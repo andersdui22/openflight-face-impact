@@ -1,7 +1,7 @@
 name: Anti-slop Audit
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
 # The audit only reads PR data. Change pull-requests to write when close-pr is

@@ -240,3 +240,15 @@ brightness. Histogram and raw code statistics run on the camera status
 request worker using a bounded sample of the existing luminance raster.
 The nominal signal range is unknown with the current provider contract.
 These setup diagnostics cannot establish clipping or Face Impact suitability.
+
+Across the three independently checked archives, 71 of 120 frames share
+exactly one payload. Its Y plane is uniformly code 1 and its UV plane is
+uniformly code 128. Other frames show spatially varying luminance. This
+identifies the repeated content as a flat near-black raster; it does not
+identify why the driver delivered it. Microsoft defines
+[CameraControl_Exposure](https://learn.microsoft.com/en-us/windows/win32/api/strmif/ne-strmif-cameracontrolproperty)
+in base-two log seconds. If the device honors that contract, -6 corresponds
+to a nominal 15.625 ms, versus the 4.762 ms mode period, and -9 to a
+nominal 1.953 ms. Actual integration time and its effect on repetition
+must be tested. The [Source Reader](https://learn.microsoft.com/en-us/windows/win32/medfound/source-reader)
+does not supply a presentation clock or establish exposure time.
