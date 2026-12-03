@@ -13,9 +13,10 @@ import numpy as np
 from .ball_contour_extraction import extract_single_bright_contour
 from .continuous_recording import read_payload
 from .experimental_face_markers import extract_unlabelled_bright_markers
+from .offline_marker_tracking import MarkerTracker
 from .windows_media_foundation import analysis_raster, validated_mode
 
-VERSION = "offline-observations-3"
+VERSION = "offline-observations-4"
 MAX_OCCLUSION_FRAMES = 5
 
 
@@ -99,9 +100,12 @@ class BallContinuity:
         return "ball_departure_candidate"
 
 
-def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
+def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *, marker_tracker=None, marker_min_area=5,
+                      marker_max_area=400, weak_threshold=45, marker_threshold=None):
     """Analyze the persisted frame index one payload at a time."""
     tracker = BallContinuity()
+    marker_tracker = marker_tracker or MarkerTracker()
+    marker_threshold = threshold if marker_threshold is None else marker_threshold
     first_by_hash = {}
     observations = []
     previous_hash = None
@@ -132,17 +136,26 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
         shapes = []
         try:
             observation = extract_unlabelled_bright_markers(
-                marker_image, threshold=threshold, expected_count=None, include_shapes=True,
+                marker_image, threshold=marker_threshold, expected_count=None, include_shapes=True,
+                min_area_px=marker_min_area, max_area_px=marker_max_area,
             )
             markers = observation.centres_px.tolist()
             if len(markers) <= marker_count:
                 shapes = [asdict(shape) for shape in observation.shapes]
         except ValueError:
             markers = None
+        tracking_points = ([shape["weighted_centroid_px"] for shape in shapes]
+                           if markers is not None and len(markers) <= marker_count else None)
+        marker_tracking = marker_tracker.update(tracking_points, duplicate=duplicate_of is not None,
+                                                sequence_delta=sequence_delta)
+        if (tracking_points is not None and len(tracking_points) == 3 and weak_threshold < marker_threshold and
+                marker_tracking["status"] in {"observed", "reacquired"}):
+            _recover_weak_observation(marker_image, marker_tracking, weak_threshold,
+                                      marker_min_area, marker_max_area)
         observations.append({
             "index": entry["index"], "ball": ball, "state": tracker.observe(ball, repeated),
             "marker_candidates": markers if markers is not None and len(markers) <= marker_count else None,
-            "marker_shapes": shapes,
+            "marker_shapes": shapes, "marker_tracking": marker_tracking,
             "marker_candidate_count": len(markers) if markers is not None else None,
             "adjacent_duplicate": adjacent,
             "duplicate_of_index": duplicate_of,
@@ -173,6 +186,9 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
         "recording_id": manifest["id"], "recording_state": manifest["state"],
         "capture_sha": manifest["app_sha"], "mode": manifest["mode"],
         "driver_controls": manifest.get("driver_controls"),
+        "marker_tracking": {**marker_tracker.metadata(), "threshold": marker_threshold,
+                            "weak_threshold": weak_threshold,
+                            "min_area_px": marker_min_area, "max_area_px": marker_max_area},
         "threshold": threshold, "minimum_area": minimum_area, "expected_markers": marker_count,
         "received": manifest["result"].get("received"), "written": manifest["result"].get("written"),
         "indexed": len(observations), "unique_payloads": len(first_by_hash),
@@ -187,6 +203,34 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
                                        for item in observations) / count if count else None,
         "frames": observations,
     }
+
+
+
+def _recover_weak_observation(image, tracking, threshold, min_area, max_area):
+    """Report one separately visible faint component near an unobserved prediction."""
+    missing = next((track for track in tracking["tracks"] if not track["observed"]), None)
+    if missing is None or missing["position_px"] is None:
+        return
+    x, y = missing["position_px"]
+    left, top = max(0, round(x) - 8), max(0, round(y) - 8)
+    crop = image[top:round(y) + 9, left:round(x) + 9]
+    try:
+        blobs = extract_unlabelled_bright_markers(
+            crop, threshold=threshold, expected_count=None, include_shapes=True,
+            min_area_px=min_area, max_area_px=max_area,
+        ).shapes
+    except ValueError:
+        return
+    if len(blobs) != 1 or blobs[0].local_contrast < 12:
+        return
+    point = np.array(blobs[0].weighted_centroid_px) + [left, top]
+    if np.linalg.norm(point - [x, y]) > 2 or any(
+        np.linalg.norm(point - track["position_px"]) < 8
+        for track in tracking["tracks"] if track["observed"]
+    ):
+        return
+    # Keep weak observations separate from accepted geometry and continuity.
+    missing["weak_candidate_px"] = point.tolist()
 
 
 def _intervals(frames, field, units_per_ms):
@@ -207,7 +251,7 @@ def compact_report(stream, manifest, report):
     writer = csv.writer(table)
     writer.writerow(("index", "state", "adjacent_duplicate", "duplicate_of_index", "payload_sha256",
                      "delivery_sequence", "delivery_sequence_delta", "host_ns", "driver_100ns",
-                     "callback_ticks", "ball_x", "ball_y", "ball_radius", "marker_candidate_count"))
+                     "callback_ticks", "ball_x", "ball_y", "ball_radius", "marker_candidate_count", "marker_tracking"))
     for item in report["frames"]:
         ball = item["ball"] or {}
         writer.writerow((item["index"], item["state"], item["adjacent_duplicate"],
@@ -215,7 +259,7 @@ def compact_report(stream, manifest, report):
                          item["delivery_sequence"], item["delivery_sequence_delta"],
                          item["host_timestamp_ns"], item["driver_sample_time_100ns"],
                          item["native_callback_qpc_ticks"], ball.get("x"), ball.get("y"),
-                         ball.get("radius"), item["marker_candidate_count"]))
+                         ball.get("radius"), item["marker_candidate_count"], json.dumps(item["marker_tracking"])))
     anchor = report["departure_candidate_index"]
     if anchor is None:
         anchor = len(report["frames"]) // 2

@@ -108,6 +108,8 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
     await expect(continuous.getByText(/indexed · 1 unique/)).toBeVisible();
     await expect(continuous.getByLabel('Replay visualization')).toHaveValue('observations');
     await expect(continuous.getByText(/uncalibrated diagnostic/)).toBeVisible();
+    await continuous.getByLabel('Replay visualization').selectOption('tracking');
+    await expect(continuous.getByText(/Marker tracking .*local track IDs/)).toBeVisible();
     const replayScreenshot = info.outputPath('continuous-recording.png');
     await continuous.screenshot({ path: replayScreenshot });
     const screenshot = info.outputPath('camera-setup.png');

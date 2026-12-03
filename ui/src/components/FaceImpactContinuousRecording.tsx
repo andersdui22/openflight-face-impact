@@ -33,6 +33,12 @@ type Observation = {
   index: number;
   ball: { x: number; y: number; radius: number; shape_score: number } | null;
   state: string;
+  marker_tracking?: {
+    status: string;
+    residual_px: number | null;
+    margin_px: number | null;
+    tracks: { id: string; state: string; observed: boolean; position_px: [number, number] | null }[];
+  };
   marker_candidates: [number, number][] | null;
   marker_shapes?: { area_px2: number; elongation: number | null; peak_luma: number }[];
   duplicate_of_index: number | null;
@@ -49,6 +55,7 @@ type Analysis = {
   threshold: number;
   minimum_area: number;
   expected_markers: number;
+  marker_tracking: { threshold: number; reference: { revision: string; evidence_class: string } | null };
   departure_candidate_index: number | null;
 };
 
@@ -85,6 +92,9 @@ export function FaceImpactContinuousRecording() {
   const [minimumArea, setMinimumArea] = useState(200);
   const [view, setView] = useState('raw');
   const [threshold, setThreshold] = useState(220);
+  const [markerThreshold, setMarkerThreshold] = useState(100);
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
   const [markerCount, setMarkerCount] = useState(4);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [last, setLast] = useState(0);
@@ -121,7 +131,7 @@ export function FaceImpactContinuousRecording() {
     void setupRequest('continuous-frame', {
       id,
       index,
-      view: view === 'enhanced' || view === 'observations' ? 'raw' : view,
+      view: ['enhanced', 'observations', 'tracking'].includes(view) ? 'raw' : view,
       threshold,
       marker_count: markerCount,
     })
@@ -310,11 +320,32 @@ export function FaceImpactContinuousRecording() {
               onChange={(event) => setMinimumArea(Number(event.target.value))}
             />
           </label>
+          <label>
+            Marker luminance threshold
+            <input
+              type="number"
+              min="0"
+              max="254"
+              value={markerThreshold}
+              onChange={(event) => setMarkerThreshold(Number(event.target.value))}
+            />
+          </label>
+          <label>
+            Labelled marker reference (optional JSON bundle)
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={(event) => setReferenceFile(event.target.files?.[0] ?? null)}
+            />
+          </label>
           <button
             disabled={busy || !recording.frames.length}
             onClick={() =>
               void run(async () => {
                 setPlaying(false);
+                if (referenceFile && referenceFile.size > 1_500_000)
+                  throw new Error('Marker reference bundle is too large');
+                const markerReference: unknown = referenceFile ? JSON.parse(await referenceFile.text()) : null;
                 setAnalysis(
                   await (
                     await setupRequest('continuous-analyze', {
@@ -322,9 +353,12 @@ export function FaceImpactContinuousRecording() {
                       threshold,
                       minimum_area: minimumArea,
                       marker_count: markerCount,
+                      marker_threshold: markerThreshold,
+                      marker_reference: markerReference,
                     })
                   ).json()
                 );
+                setAnalyzedReference(markerReference);
                 setView('observations');
               })
             }
@@ -360,6 +394,8 @@ export function FaceImpactContinuousRecording() {
                       threshold: analysis.threshold,
                       minimum_area: analysis.minimum_area,
                       marker_count: analysis.expected_markers,
+                      marker_threshold: analysis.marker_tracking.threshold,
+                      marker_reference: analyzedReference,
                       report_zip: true,
                     });
                     const url = URL.createObjectURL(await response.blob());
@@ -448,6 +484,9 @@ export function FaceImpactContinuousRecording() {
                 <option value="enhanced">Enhanced replay</option>
                 <option value="mask">Tracking mask (diagnostic)</option>
                 <option value="markers">Unlabelled marker candidates</option>
+                <option value="tracking" disabled={!analysis}>
+                  Marker Tracking
+                </option>
                 <option value="observations" disabled={!analysis}>
                   Combined offline observations
                 </option>
@@ -490,7 +529,7 @@ export function FaceImpactContinuousRecording() {
                     filter: view === 'enhanced' ? 'brightness(1.6) contrast(1.1)' : undefined,
                   }}
                 />
-                {view === 'observations' && observation && (
+                {(view === 'observations' || view === 'tracking') && observation && (
                   <svg
                     aria-hidden="true"
                     viewBox={`0 0 ${recording.mode.width} ${recording.mode.height}`}
@@ -506,15 +545,38 @@ export function FaceImpactContinuousRecording() {
                         strokeWidth="2"
                       />
                     )}
-                    {observation.marker_candidates?.map(([x, y]) => (
-                      <circle key={`${x}:${y}`} cx={x} cy={y} r={5} fill="none" stroke="#ffdc55" strokeWidth="2" />
-                    ))}
+                    {view === 'observations' &&
+                      observation.marker_candidates?.map(([x, y]) => (
+                        <circle key={`${x}:${y}`} cx={x} cy={y} r={5} fill="none" stroke="#ffdc55" strokeWidth="2" />
+                      ))}
+                    {view === 'tracking' &&
+                      observation.marker_tracking?.tracks.map((track) => {
+                        if (!track.position_px) return null;
+                        const [x, y] = track.position_px;
+                        const color = track.observed ? '#ffdc55' : '#72cafa';
+                        return (
+                          <g key={track.id}>
+                            <circle
+                              cx={x}
+                              cy={y}
+                              r={5}
+                              fill="none"
+                              stroke={color}
+                              strokeWidth={2}
+                              strokeDasharray={track.observed ? undefined : '3 2'}
+                            />
+                            <text x={x + 7} y={y} fill={color}>
+                              {track.id}
+                            </text>
+                          </g>
+                        );
+                      })}
                   </svg>
                 )}
               </div>
             )}
           </div>
-          {view === 'observations' && observation && (
+          {(view === 'observations' || view === 'tracking') && observation && (
             <p>
               {observation.state.replaceAll('_', ' ')} · {observation.marker_candidates?.length ?? 'ambiguous'}{' '}
               unlabelled markers
@@ -523,6 +585,17 @@ export function FaceImpactContinuousRecording() {
                 observation.delivery_sequence_delta !== 1 &&
                 ' · discontinuous delivery sequence'}{' '}
               · uncalibrated diagnostic
+            </p>
+          )}
+          {view === 'tracking' && observation?.marker_tracking && (
+            <p role="status">
+              Marker tracking {observation.marker_tracking.status}
+              {analysis?.marker_tracking.reference
+                ? ` · reference ${analysis.marker_tracking.reference.revision} (${analysis.marker_tracking.reference.evidence_class})`
+                : ' · local track IDs'}
+              {' · residual'} {observation.marker_tracking.residual_px?.toFixed(2) ?? 'unknown'} px · match margin{' '}
+              {observation.marker_tracking.margin_px?.toFixed(2) ?? 'unknown'} px
+              {observation.marker_tracking.tracks.map((track) => ` · ${track.id} ${track.state}`).join('')}
             </p>
           )}
           {view === 'observations' && observation?.ball && (

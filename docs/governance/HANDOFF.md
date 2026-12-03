@@ -1420,3 +1420,12 @@ Explicit approval for synthetic-only localhost network tests. Branch `gate23/loc
 ## Gate 24 — actual React browser-to-Python localhost (2026-11-09)
 
 User expressly approved browser/Socket.IO integration. Branch `gate24/react-python-localhost-e2e` stacked on Gate 23 `8555d933e781458be5dfae205d1545a9d0369750` (six successful same-SHA workflows, PR #23 draft/unmerged). Reuses existing Playwright webServer configuration launching the Python backend in mock mode at 127.0.0.1:8080 and Vite React at 127.0.0.1:5173. New `ui/tests/e2e/synthetic-face-impact-localhost.spec.ts` drives the real debug panel and real browser Socket.IO client for accepted and rejected synthetic Face Impact, offline error and recovery. No browser transport mocks, new production code, camera or physical hardware. See the current continuation point above for CI evidence. Browser test is not Electron packaging or Windows startup proof. No merge, release or Golden baseline.
+
+## 2026-12-03 — Offline temporal tracking
+
+Baseline draft PR #62 at `f60985ca4713178310ecbe67353a97d085891a21`.
+The owner's Gates 20–21 extension authorizes offline image-plane
+tracking and diagnostics. See the marker-tracking evidence document
+for the reference and benchmark contracts. Dot's original recordings
+and independent labelled physical reference remain open dependencies.
+Keep the provisional hardware profile and physical gates open.

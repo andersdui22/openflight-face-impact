@@ -22,6 +22,9 @@ class MarkerShape:
     circularity: float
     elongation: float | None
     peak_luma: int
+    binary_centroid_px: tuple[float, float]
+    weighted_centroid_px: tuple[float, float]
+    local_contrast: float
 
 
 @dataclass(frozen=True)
@@ -93,7 +96,18 @@ def extract_unlabelled_bright_markers(
             mask = np.zeros(roi.shape, dtype=np.uint8)
             cv.drawContours(mask, [contour - np.array([x, y], dtype=contour.dtype)], -1, 255, cv.FILLED)
             peak = int(cv.minMaxLoc(roi, mask=mask)[1])
-            shape = MarkerShape(area, (x, y, w, h), float(circularity), elongation, peak)
+            support = (mask != 0) & (roi > threshold)
+            rows, columns = np.nonzero(support)
+            weights = roi[support].astype(float) - threshold
+            binary_centre = (float(x + columns.mean()), float(y + rows.mean()))
+            weighted_centre = (float(x + np.average(columns, weights=weights)),
+                               float(y + np.average(rows, weights=weights)))
+            surroundings = image[y - 1:y + h + 1, x - 1:x + w + 1]
+            rim = np.ones(surroundings.shape, dtype=bool)
+            rim[1:-1, 1:-1] = ~support
+            contrast = float(peak - np.median(surroundings[rim]))
+            shape = MarkerShape(area, (x, y, w, h), float(circularity), elongation, peak,
+                                binary_centre, weighted_centre, contrast)
         candidates.append((centre, shape))
     if len(candidates) > 32 or (expected_count is not None and len(candidates) != expected_count):
         raise ValueError("marker observation ambiguous: unexpected blob count")
