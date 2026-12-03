@@ -35,7 +35,8 @@ type Observation = {
   state: string;
   marker_candidates: [number, number][] | null;
   marker_shapes?: { area_px2: number; elongation: number | null; peak_luma: number }[];
-  adjacent_duplicate: boolean;
+  duplicate_of_index: number | null;
+  delivery_sequence_delta: number | null;
   host_timestamp_ns: number;
   driver_sample_time_100ns: number | null;
   native_callback_qpc_ticks: number | null;
@@ -517,7 +518,11 @@ export function FaceImpactContinuousRecording() {
             <p>
               {observation.state.replaceAll('_', ' ')} · {observation.marker_candidates?.length ?? 'ambiguous'}{' '}
               unlabelled markers
-              {observation.adjacent_duplicate && ' · duplicate payload'} · uncalibrated diagnostic
+              {observation.duplicate_of_index != null && ` · duplicate of frame ${observation.duplicate_of_index}`}
+              {observation.delivery_sequence_delta != null &&
+                observation.delivery_sequence_delta !== 1 &&
+                ' · discontinuous delivery sequence'}{' '}
+              · uncalibrated diagnostic
             </p>
           )}
           {view === 'observations' && observation?.ball && (

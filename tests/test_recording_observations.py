@@ -56,3 +56,34 @@ def test_interval_summary_keeps_zero_and_backwards_samples():
     assert _intervals(frames, "clock", 1000) == {
         "count": 3, "min": -1, "median": 0, "max": 16, "zero_count": 1, "negative_count": 1,
     }
+
+
+def test_nonadjacent_duplicate_and_sequence_gap_break_offline_continuity():
+    from hashlib import sha256
+    from io import BytesIO
+
+    from openflight.camera.recording_observations import analyze_recording
+
+    entries = []
+    data = BytesIO()
+    for index, (x, shade, sequence) in enumerate(((45, 110, 1), (45, 111, 2), (45, 112, 3),
+                                                  (64, 113, 4), (45, 110, 5), (79, 114, 7))):
+        raster = np.zeros((120, 160), np.uint8)
+        cv.circle(raster, (x, 55), 12, shade, -1)
+        payload = raster.tobytes()
+        entries.append({"index": index, "offset": data.tell(), "size": len(payload),
+                        "sha256": sha256(payload).hexdigest(), "host_timestamp_ns": index * 1_000_000,
+                        "driver_sample": {"delivery_sequence": sequence, "sample_time_100ns": index // 3 * 160_000}})
+        data.write(payload)
+    report = analyze_recording(data, {
+        "id": "fixture", "state": "complete", "app_sha": "synthetic",
+        "mode": {"width": 160, "height": 120, "pixel_format": "GRAY8"},
+        "frames": entries, "result": {},
+    }, 90, 200, 4)
+    assert report["frames"][4]["duplicate_of_index"] == 0
+    assert report["frames"][4]["adjacent_duplicate"] is False
+    assert report["frames"][4]["state"] == "ball_detection_uncertain"
+    assert report["frames"][5]["delivery_sequence_delta"] == 2
+    assert report["frames"][5]["state"] == "ball_candidate"
+    assert report["departure_observed_index"] is None
+    assert report["driver_intervals_ms"]["zero_count"] == 4
