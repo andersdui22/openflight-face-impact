@@ -48,3 +48,23 @@ ZIP and session store intact. Complete recordings have an explicit result.
 An interrupted writer exposes its indexed on-disk prefix as partial, and
 replay and export verify frame hashes. Never derive sensor exposure cadence
 from delivery timing. Gates 20–28 remain open where evidence is missing.
+
+## 2026-12-03 — Store measurements by default, retain diagnostic media by choice
+
+The project owner approved a permanent storage policy in the request
+“OPENFLIGHT – PERMANENT LAGRINGSSTRATEGI”. This amends Project Law 1.0
+and the MDP V1.2 baseline. The reason is to retain useful shot history
+without accumulating full recordings during routine play.
+
+Normal Mode uses the existing camera owner, bounded RAM ring and session
+store. An automatically registered shot requires confirmed ball departure.
+A committed result or explicit unmeasurable status precedes release of the
+shot's frames and automatic rearming. Diagnostic capture and export remain
+operator-initiated. Preserve existing diagnostic files. Any later optional
+retention of uncertain-shot frames requires explicit opt-in and a bounded
+budget.
+
+This is a product requirement and acceptance criterion. It does not activate
+production tracking, declare physical acceptance, or expand the continuous
+diagnostic recording implementation gate. MDP Gates 14–15, 16–24 and
+26–28 govern implementation and Gates 29–32 govern physical acceptance.
