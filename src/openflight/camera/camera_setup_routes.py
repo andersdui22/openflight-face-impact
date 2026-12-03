@@ -18,6 +18,7 @@ from zipfile import ZipFile
 
 from flask import Blueprint, current_app, request, send_file
 
+from .continuous_recording_routes import _ALLOWED, recording_action, recording_download
 from .offline_recording_routes import _producer_sha
 from .offline_session_archive import OfflineSessionArchive
 
@@ -200,6 +201,9 @@ def _record(camera, data):
         raise
 
 
+camera_setup_routes.add_url_rule("/continuous-download/<token>", view_func=recording_download)
+
+
 @camera_setup_routes.post("/<action>")
 def camera_setup(action):
     from openflight import server
@@ -272,6 +276,10 @@ def _camera_action(action, server):
                 _physical_identity(data)
             if not physical_camera_authorized():
                 return {"error": "Physical camera controls require the portable desktop app"}, 403
+        if action in _ALLOWED:
+            if physical_owner and not physical_camera_authorized():
+                return {"error": "Physical camera controls require the portable desktop app"}, 403
+            return recording_action(action, current, data, physical_authorized=physical_camera_authorized())
         if action == "record":
             if current is None:
                 raise ValueError("Start the diagnostic fixture first")

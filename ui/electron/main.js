@@ -355,6 +355,24 @@ async function runDashboardSmoke(win) {
                   (await response.blob()).size < 1000) {
                 throw new Error('Packaged 38-frame diagnostic ZIP unavailable');
               }
+              const recordingResponse = await call('continuous-start', { seconds: 1, countdown: 0 });
+              if (!recordingResponse.ok) throw new Error('Packaged continuous recording did not start');
+              const { id } = await recordingResponse.json();
+              let completed = false;
+              for (let poll = 0; poll < 40; poll++) {
+                const state = await (await call('continuous-status', {})).json();
+                if (state.recording?.state === 'complete') {
+                  completed = state.recording.written > 0;
+                  break;
+                }
+                if (state.recording?.state === 'partial') break;
+                await new Promise(resolve => setTimeout(resolve, 100));
+              }
+              if (!completed) throw new Error('Packaged continuous recording did not finish');
+              const replay = await call('continuous-frame', { id, index: 0 });
+              if (!replay.ok || replay.headers.get('Content-Type') !== 'image/png') {
+                throw new Error('Packaged recording replay unavailable');
+              }
               const stopped = await call('stop', {});
               if (!stopped.ok) throw new Error('Packaged fixture did not stop');
               return;

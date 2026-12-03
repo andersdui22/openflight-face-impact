@@ -37,3 +37,14 @@ comparison. Preview On, Paused and Off remain renderer operations. Treat
 preview state at trigger as renderer metadata, readout sequence as local
 provenance and repeated payloads as evidence about bytes only. A physical
 motion retest is required to assess the reported frozen frames.
+
+## 2026-12-03 — Continuous diagnostic recording extension
+
+The owner approved an indexed versioned recording format after PR #56.
+Use one native camera reader and the existing trigger ring. The reader offers
+owned frame references to a bounded writer queue. Store payload and JSONL
+index files adjacent to the existing SQLite archive. Keep the v1 triggered
+ZIP and session store intact. Complete recordings have an explicit result.
+An interrupted writer exposes its indexed on-disk prefix as partial, and
+replay and export verify frame hashes. Never derive sensor exposure cadence
+from delivery timing. Gates 20–28 remain open where evidence is missing.

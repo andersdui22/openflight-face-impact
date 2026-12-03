@@ -1,3 +1,17 @@
+# Active Change Gate — continuous diagnostic recordings (2026-12-03)
+
+The owner explicitly approved a versioned continuous recording extension
+after draft PR #56 at `691c4f3daa5e490217d32bac2038be6a1aba524b`.
+This authorizes bounded disk writing, recovery, indexed replay and diagnostic
+export through the existing Windows capture owner and archive location.
+Preserve existing manual ZIPs, sensor uncertainty and measurement rejection.
+MDP V1.2 already covers acquisition, replay and storage under Gates 15, 26
+and 28. This implementation-level approval does not amend the MDP or close
+any gate. Physical validation and production tracking remain subject to
+their existing gate criteria.
+
+---
+
 # Active Change Gate — native Media Foundation diagnostics (2026-11-25)
 
 The project owner explicitly approved one native Windows Media Foundation

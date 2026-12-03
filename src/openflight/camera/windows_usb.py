@@ -112,6 +112,7 @@ class WindowsUsbCamera:
         self._identity_status = "not_opened" if selected_identity else "unverified_index"
         self.ring = TriggeredFrameBuffer(self.settings.pre_frames, self.settings.post_frames,
                                          capacity=diagnostic_capacity)
+        self.continuous_recording = None
         self._camera = None
         self._thread = None
         self._stop = threading.Event()
@@ -377,7 +378,7 @@ class WindowsUsbCamera:
                 if shape is not None and shape != image.shape:
                     raise RuntimeError("USB frame dimensions changed during acquisition")
                 shape = image.shape
-                self.ring.add_frame(CameraFrame(
+                frame = CameraFrame(
                     image=np.array(image, copy=True, order="C"),
                     sensor_timestamp_ns=host_ns,  # host-clock alias; NOT sensor exposure
                     host_timestamp_ns=host_ns,
@@ -386,7 +387,11 @@ class WindowsUsbCamera:
                     sensor_timestamp_is_host_alias=True,
                     driver_sample=getattr(self._camera, "sample_metadata", None),
                     native_payload=getattr(self._camera, "native_payload", None),
-                ))
+                )
+                self.ring.add_frame(frame)
+                recording = self.continuous_recording
+                if recording is not None:
+                    recording.offer(frame)
                 with self._arrival_lock:
                     self._arrival_times_ns.append(host_ns)
                     self._timing_samples.append((host_ns, getattr(self._camera, "sample_metadata", None)))
@@ -397,6 +402,9 @@ class WindowsUsbCamera:
                 self._opened_identity = None
                 self._identity_status = "continuity_lost"
         finally:
+            recording = self.continuous_recording
+            if recording is not None and not recording.finished.is_set() and not recording.stopped.is_set():
+                recording.stop(self._last_error or "camera stopped before recording completed")
             self._stop.set()
 
     def stop(self, timeout_s: float = 3.0) -> None:

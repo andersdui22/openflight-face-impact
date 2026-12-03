@@ -276,3 +276,49 @@ partial recordings while preserving the original snapshot path. The
 current gate allows manual diagnostics. It does not open production
 automatic triggers, physical calibration, estimator changes or gate
 closure. Those require the corresponding MDP dependencies and approval.
+
+## Continuous diagnostic recording
+
+The owner separately authorized a versioned extension after PR #56.
+Continuous capture uses the same camera owner and unchanged manual trigger
+ring. The queue retains existing owned frame references under a 32 MiB
+native-payload budget, plus object overhead and one writer frame. Capture
+never waits for disk I/O. The writer streams native bytes and a flushed
+JSONL index into a sidecar directory adjacent to the existing SQLite
+archive. The default trigger ZIP and offline session data retain their
+formats. A stopped or interrupted run has an indexed on-disk prefix.
+Missing completion metadata or a truncated indexed tail is reported as
+partial. Recovery targets process interruption, not filesystem failure
+or guaranteed durability after power loss.
+
+Maximum duration is 15 seconds and the native payload cap is 2 GiB.
+The start estimate uses the selected mode and a conservative native sample
+size. Admission preserves a 64 MiB free-space reserve at the initial check.
+A stopped or overrun recording reports received, written, rejected or
+unwritten frames observed by the recorder; sensor-side drops remain
+unknown. Export needs disk space for a temporary ZIP, then streams the
+download. Frame replay validates checksums and follows native callback
+intervals when available, otherwise positive host intervals. Playback
+through the HTTP preview path is suitable for inspection and stepping;
+it cannot guarantee real-time 210 FPS rendering.
+
+The artificial fixture timestamps in tests
+are software test data only. Timing groups around 16 ms and physical
+throughput at the nominal 96.8 MB/s have not been independently resolved
+or verified by this extension. Production detection, tracking and
+physical measurement remain subject to the existing validation gates.
+
+The recording viewer also supports an adjustable offline luminance mask
+and the existing unlabelled bright-marker extractor for three or four
+expected candidates. Ambiguous sets stay ambiguous. These views process
+only the decoded replay copy. They do not assign club identities, run in
+the capture loop, or alter the recorded native bytes. Ball/marker
+separation, calibrated identities and temporal tracking need their
+corresponding observations and validation criteria.
+
+A local software throughput check supplied 600 synthetic 460,800-byte
+NV12 payloads at 210 deliveries/s. The writer saved 276,480,000 bytes
+in 2.854 s, approximately 96.9 MB/s, with zero rejections. This check
+used the cloud filesystem and repeated synthetic bytes. The target
+Windows disk, camera delivery and long-run thermal behavior remain
+physical acceptance items.

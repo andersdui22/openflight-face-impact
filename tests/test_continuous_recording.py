@@ -1,0 +1,185 @@
+"""Hardware-free tests for the diagnostic recording writer and local replay API."""
+
+import io
+import json
+from hashlib import sha256
+from threading import Event
+from time import monotonic, sleep
+from zipfile import ZipFile
+
+import numpy as np
+import pytest
+
+from openflight.camera import continuous_recording as storage
+from openflight.camera.triggered_buffer import CameraFrame
+
+
+def _frame(index=0):
+    payload = bytes([index]) * 12
+    return CameraFrame(
+        image=np.zeros((2, 4), dtype=np.uint8), sensor_timestamp_ns=100 + index,
+        host_timestamp_ns=100 + index, exposure_us=0, analogue_gain=0,
+        driver_sample={"delivery_sequence": index, "sample_time_100ns": 500 + index,
+                       "python_received_sha256": sha256(payload).hexdigest()},
+        native_payload=payload,
+    )
+
+
+def _writer(root):
+    return storage.ContinuousRecording(root, {"mode": {"pixel_format": "NV12"}}, 5, 0, 12, 210)
+
+
+def test_native_bytes_and_recover_indexed_prefix(tmp_path):
+    writer = _writer(tmp_path)
+    for index in range(10):
+        writer.offer(_frame(index))
+    writer.stop()
+    assert writer.finished.wait(2)
+    manifest = storage.open_recording(writer.path)
+    assert manifest["state"] == "complete"
+    assert writer.status()["rejected"] == 0
+    with (writer.path / "frames.bin").open("rb") as stream:
+        for index, entry in enumerate(manifest["frames"]):
+            assert entry["driver_sample"]["delivery_sequence"] == index
+            assert storage.read_payload(stream, entry) == _frame(index).native_payload
+    (writer.path / "result.json").unlink()
+    with (writer.path / "frames.bin").open("r+b") as stream:
+        stream.truncate(12 * 9 + 1)
+    with (writer.path / "frames.jsonl").open("a", encoding="utf-8") as index:
+        index.write('{"index":')
+    recovered = storage.open_recording(writer.path)
+    assert recovered["state"] == "partial"
+    assert len(recovered["frames"]) == 9
+    with (writer.path / "frames.bin").open("r+b") as stream:
+        stream.write(b"break")
+        with pytest.raises(ValueError, match="SHA-256"):
+            storage.read_payload(stream, recovered["frames"][0])
+
+
+def test_slow_writer_overflow_marks_partial(tmp_path, monkeypatch):
+    reading, resume = Event(), Event()
+
+    def blocked(payload):
+        reading.set()
+        assert resume.wait(2)
+        return sha256(payload)
+
+    monkeypatch.setattr(storage, "QUEUE_BYTES", 12)
+    monkeypatch.setattr(storage, "sha256", blocked)
+    writer = _writer(tmp_path)
+    try:
+        writer.offer(_frame())
+        assert reading.wait(1)
+        writer.offer(_frame(1))
+        writer.offer(_frame(2))
+        assert writer.status()["rejected"] == 1
+        assert writer.queue.qsize() == 1
+    finally:
+        resume.set()
+    assert writer.finished.wait(2)
+    assert writer.status()["error"] == "recording queue overflow"
+    assert writer.status()["written"] == 2
+    assert storage.open_recording(writer.path)["state"] == "partial"
+
+
+def test_disk_full_admission_and_write_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda _: type("Usage", (), {"free": 20})())
+    with pytest.raises(ValueError, match="Insufficient"):
+        _writer(tmp_path)
+    monkeypatch.undo()
+    writer = _writer(tmp_path)
+    writer.limit = 12
+    writer.offer(_frame())
+    writer.offer(_frame(1))
+    assert writer.finished.wait(2)
+    assert writer.status()["unwritten"] == 1
+    assert len(storage.open_recording(writer.path)["frames"]) == 1
+
+
+def test_fixture_archive_replay_and_interval_download(tmp_path, monkeypatch):
+    from openflight import server
+    from openflight.camera import continuous_recording_routes
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    monkeypatch.setattr(continuous_recording_routes, "_job", None)
+    monkeypatch.setattr(continuous_recording_routes, "_producer_sha", lambda: "a" * 40)
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", tmp_path / "session.sqlite3")
+    client = server.app.test_client()
+    base = "/api/face-impact/camera-setup/"
+
+    def action(name, data=None):
+        response = client.post(base + name, json=data or {}, headers={"X-OpenFlight-Camera-Setup": "1"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return response
+
+    action("start", {"identity": "fixture:camera-setup-v1", "width": 320, "height": 200, "fps": 60})
+    try:
+        deadline = monotonic() + 2
+        while server.windows_usb_runtime.delivered_size is None and monotonic() < deadline:
+            sleep(.01)
+        status = action("continuous-start", {"seconds": 2, "countdown": 0}).json
+        writer = continuous_recording_routes._job
+        while writer.written < 4 and monotonic() < deadline:
+            sleep(.01)
+        action("continuous-stop")
+        assert writer.finished.wait(2)
+        recording_id = status["id"]
+        assert recording_id in action("continuous-list").json["recordings"]
+        manifest = action("continuous-open", {"id": recording_id}).json
+        assert manifest["state"] == "complete"
+        png = action("continuous-frame", {"id": recording_id, "index": 1})
+        assert png.data.startswith(b"\x89PNG")
+        mask = action("continuous-frame", {"id": recording_id, "index": 1, "view": "mask", "threshold": 220})
+        assert mask.headers["X-OpenFlight-Replay-Diagnostic"] == "Offline luminance mask"
+        assert mask.data != png.data
+        markers = action("continuous-frame", {"id": recording_id, "index": 1, "view": "markers",
+                                              "threshold": 220, "marker_count": 3})
+        assert markers.headers["X-OpenFlight-Replay-Diagnostic"] == "Candidate count or geometry ambiguous"
+        assert action("continuous-frame", {"id": recording_id, "index": 1}).data == png.data
+        ticket = action("continuous-export", {"id": recording_id, "first": 1, "last": 2}).json["download"]
+        exported = client.get(ticket)
+        assert exported.status_code == 200
+        with ZipFile(io.BytesIO(exported.data)) as archive:
+            selected = json.loads(archive.read("recording.json"))
+            assert [entry["index"] for entry in selected["frames"]] == [1, 2]
+            for entry in selected["frames"]:
+                assert sha256(archive.read(entry["file"])).hexdigest() == entry["sha256"]
+        assert client.get(ticket).status_code == 404
+    finally:
+        action("stop")
+
+
+def test_filesystem_failure_stops_and_recovers_partial_prefix(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    original = Path.open
+
+    class FullDisk:
+        def __enter__(self):
+            self.stream = original(self.path, "xb", buffering=0)
+            return self
+
+        def __exit__(self, *_error):
+            self.stream.close()
+
+        def write(self, payload):
+            if self.stream.tell():
+                self.stream.write(payload[:2])
+                raise OSError("disk full")
+            return self.stream.write(payload)
+
+    def simulate(path, *args, **kwargs):
+        if path.name == "frames.bin" and args == ("xb",):
+            failure = FullDisk()
+            failure.path = path
+            return failure
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", simulate)
+    writer = _writer(tmp_path)
+    writer.offer(_frame(0))
+    writer.offer(_frame(1))
+    assert writer.finished.wait(2)
+    assert writer.status()["error"] == "disk full"
+    assert len(storage.open_recording(writer.path)["frames"]) == 1

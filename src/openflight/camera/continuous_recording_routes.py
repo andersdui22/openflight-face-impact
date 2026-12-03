@@ -1,0 +1,194 @@
+"""Local replay and export for the diagnostic recording sidecars."""
+
+import io
+import json
+import re
+import shutil
+import time
+from threading import Lock
+from functools import lru_cache
+from pathlib import Path
+from secrets import token_urlsafe
+from tempfile import TemporaryFile
+from zipfile import ZipFile
+
+import numpy as np
+from flask import Response, current_app, request, send_file
+
+from .continuous_recording import RESERVE_BYTES, ContinuousRecording, open_recording, read_payload
+from .offline_recording_routes import _producer_sha
+
+_ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
+            "continuous-open", "continuous-frame", "continuous-export")
+_job = None
+_exports = {}
+_export_lock = Lock()
+
+
+def _root():
+    archive = current_app.config.get("OFFLINE_IMPACT_ARCHIVE_PATH")
+    if archive is None:
+        raise ValueError("Camera recording storage is not configured")
+    return Path(archive).with_suffix(".recordings")
+
+
+def _select(root, recording_id):
+    if not isinstance(recording_id, str) or not re.fullmatch(r"[a-f0-9]{32}", recording_id):
+        raise ValueError("Invalid recording ID")
+    if _job is not None and _job.path.name == recording_id and not _job.finished.is_set():
+        raise ValueError("Wait for the recording to finish")
+    path = root / recording_id
+    if not (path / "recording.json").is_file():
+        raise ValueError("Recording not found")
+    return path
+
+
+@lru_cache(maxsize=3)
+def _load_index(path):
+    # A recording reaches replay only after finalization or after recovery on restart.
+    return open_recording(path)
+
+
+def recording_action(action, camera, data, *, physical_authorized):
+    global _job  # pylint: disable=global-statement
+    root = _root()
+    if action == "continuous-status":
+        status = _job.status() if _job else None
+        if status is not None:
+            status["observed_fps"] = camera.delivered_fps if camera is not None else None
+        return {"recording": status}
+    if action == "continuous-list":
+        return {"recordings": [
+            file.parent.name for file in sorted(root.glob("*/recording.json"), key=lambda file: file.stat().st_mtime,
+                                               reverse=True)[:100]
+        ]}
+    if action == "continuous-start":
+        if _job and not _job.finished.is_set():
+            raise ValueError("A recording is already active")
+        if camera is None or not camera.is_running or camera.delivered_size is None:
+            raise ValueError("Start the camera and wait for preview delivery before recording")
+        seconds, countdown = data.get("seconds"), data.get("countdown", 0)
+        if type(seconds) is not int or type(countdown) is not int:
+            raise ValueError("Use integer seconds and countdown")
+        width, height = camera.delivered_size
+        native = camera.reported_native_mode
+        fps = camera.settings.requested_fps
+        if native is None and camera.identity_diagnostics["status"] != "fixture_match":
+            raise ValueError("Native camera mode is unknown")
+        mode = native or {"width": width, "height": height, "pixel_format": "GRAY8"}
+        size = {"GRAY8": width * height, "NV12": width * height * 3 // 2, "YUY2": width * height * 2,
+                "MJPG": width * height * 4}[mode["pixel_format"]]
+        _job = ContinuousRecording(root, {
+            "mode": mode, "identity": camera.identity_diagnostics, "app_sha": _producer_sha(),
+            "camera_session_id": camera.ring.session_id, "driver_controls": camera.reported_controls,
+            "source": "native_camera_diagnostic" if native else "synthetic_camera_setup_fixture",
+        }, seconds, countdown, size, fps)
+        camera.continuous_recording = _job
+        return _job.status()
+    if action == "continuous-stop":
+        if _job and not _job.finished.is_set():
+            _job.stop()
+        return {"recording": _job.status() if _job else None}
+    path = _select(root, data.get("id"))
+    manifest = _load_index(path)
+    if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
+        return {"error": "Native recording access requires the portable desktop app"}, 403
+    if action == "continuous-open":
+        return manifest
+    if action == "continuous-frame":
+        number = data.get("index")
+        if type(number) is not int or not 0 <= number < len(manifest["frames"]):
+            raise ValueError("Frame index outside recording")
+        with (path / "frames.bin").open("rb") as stream:
+            payload = read_payload(stream, manifest["frames"][number])
+        mode = manifest["mode"]
+        if mode["pixel_format"] == "GRAY8":
+            image = np.frombuffer(payload, dtype=np.uint8).reshape(mode["height"], mode["width"])
+        else:
+            from .windows_media_foundation import analysis_raster, validated_mode
+
+            image = analysis_raster(payload, validated_mode(mode))
+        import cv2
+
+        view = data.get("view", "raw")
+        diagnostic = None
+        if view in ("mask", "markers"):
+            threshold = data.get("threshold")
+            if type(threshold) is not int or not 0 <= threshold <= 254:
+                raise ValueError("Threshold must be an integer from 0 to 254")
+            if view == "mask":
+                _, image = cv2.threshold(image, threshold, 255, cv2.THRESH_BINARY)
+                diagnostic = "Offline luminance mask"
+            else:
+                from .experimental_face_markers import extract_unlabelled_bright_markers
+
+                count = data.get("marker_count")
+                if type(count) is not int or count not in (3, 4):
+                    raise ValueError("Select three or four expected markers")
+                annotated = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+                try:
+                    observation = extract_unlabelled_bright_markers(image, threshold=threshold, expected_count=count)
+                    for x, y in observation.centres_px:
+                        cv2.circle(annotated, (round(x), round(y)), 5, (0, 255, 255), 1)
+                    diagnostic = f"{count} unlabelled bright candidates"
+                except ValueError:
+                    diagnostic = "Candidate count or geometry ambiguous"
+                image = annotated
+        elif view != "raw":
+            raise ValueError("Invalid replay visualization")
+        ok, png = cv2.imencode(".png", image)
+        if not ok:
+            raise ValueError("Cannot encode replay image")
+        response = send_file(io.BytesIO(png.tobytes()), mimetype="image/png")
+        if diagnostic:
+            response.headers["X-OpenFlight-Replay-Diagnostic"] = diagnostic
+            response.headers["Access-Control-Expose-Headers"] = "X-OpenFlight-Replay-Diagnostic"
+        return response
+    first = data.get("first", 0)
+    last = data.get("last", len(manifest["frames"]) - 1)
+    if type(first) is not int or type(last) is not int or not 0 <= first <= last < len(manifest["frames"]):
+        raise ValueError("Invalid export frame interval")
+    now = time.monotonic()
+    with _export_lock:
+        for key in list(_exports):
+            if _exports[key][0] <= now:
+                del _exports[key]
+        if len(_exports) >= 8:
+            raise ValueError("Too many pending recording downloads")
+        token = token_urlsafe(24)
+        _exports[token] = (now + 30, path, first, last)
+    return {"download": f"/api/face-impact/camera-setup/continuous-download/{token}"}
+
+
+def recording_download(token):
+    if request.remote_addr not in ("127.0.0.1", "::1"):
+        return Response(status=403)
+    with _export_lock:
+        ticket = _exports.pop(token, None)
+    if ticket is None or ticket[0] <= time.monotonic():
+        return Response(status=404)
+    _, path, first, last = ticket
+    manifest = _load_index(path)
+    entries = manifest["frames"][first:last + 1]
+    needed = sum(entry["size"] for entry in entries) + RESERVE_BYTES
+    if shutil.disk_usage(path).free < needed:
+        return Response("Insufficient disk space for recording export", status=507)
+    output = TemporaryFile(mode="w+b", dir=path)
+    try:
+        with ZipFile(output, "w") as archive, (path / "frames.bin").open("rb") as stream:
+            for entry in entries:
+                name = f"frames/{entry['index']:05}.bin"
+                archive.writestr(name, read_payload(stream, entry))
+            archive.writestr("recording.json", json.dumps({
+                **manifest, "interval": [first, last],
+                "frames": [{**entry, "file": f"frames/{entry['index']:05}.bin"} for entry in entries],
+            }))
+        size = output.tell()
+        output.seek(0)
+        response = send_file(output, mimetype="application/zip", as_attachment=True,
+                             download_name=f"face-impact-{path.name}-{first}-{last}.zip")
+        response.content_length = size
+        return response
+    except (OSError, ValueError):
+        output.close()
+        return Response("Recording export could not be verified or written", status=422)
