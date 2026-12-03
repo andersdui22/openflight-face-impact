@@ -15,7 +15,7 @@ from .continuous_recording import read_payload
 from .experimental_face_markers import extract_unlabelled_bright_markers
 from .windows_media_foundation import analysis_raster, validated_mode
 
-VERSION = "offline-observations-2"
+VERSION = "offline-observations-3"
 MAX_OCCLUSION_FRAMES = 5
 
 
@@ -102,15 +102,26 @@ class BallContinuity:
 def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
     """Analyze the persisted frame index one payload at a time."""
     tracker = BallContinuity()
-    seen = set()
+    first_by_hash = {}
     observations = []
     previous_hash = None
+    previous_sequence = None
     for entry in manifest["frames"]:
         payload = read_payload(stream, entry)
         digest = entry["sha256"]
-        repeated = digest == previous_hash
+        first_index = first_by_hash.setdefault(digest, entry["index"])
+        duplicate_of = first_index if first_index != entry["index"] else None
+        adjacent = digest == previous_hash
         previous_hash = digest
-        seen.add(digest)
+        sample = entry["driver_sample"] or {}
+        sequence = sample.get("delivery_sequence")
+        sequence_delta = (
+            sequence - previous_sequence if type(sequence) is int and type(previous_sequence) is int else None
+        )
+        previous_sequence = sequence
+        if sequence_delta is not None and sequence_delta != 1:
+            tracker = BallContinuity()
+        repeated = duplicate_of is not None or (sequence_delta is not None and sequence_delta <= 0)
         image = decode_recorded_luma(payload, manifest["mode"])
         ball = ball_observation(image, threshold, minimum_area)
         if ball:
@@ -128,23 +139,27 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
                 shapes = [asdict(shape) for shape in observation.shapes]
         except ValueError:
             markers = None
-        sample = entry["driver_sample"] or {}
         observations.append({
             "index": entry["index"], "ball": ball, "state": tracker.observe(ball, repeated),
             "marker_candidates": markers if markers is not None and len(markers) <= marker_count else None,
             "marker_shapes": shapes,
             "marker_candidate_count": len(markers) if markers is not None else None,
-            "adjacent_duplicate": repeated,
+            "adjacent_duplicate": adjacent,
+            "duplicate_of_index": duplicate_of,
+            "payload_sha256": digest,
+            "delivery_sequence_delta": sequence_delta,
             "host_timestamp_ns": entry["host_timestamp_ns"],
             "driver_sample_time_100ns": sample.get("sample_time_100ns"),
             "native_callback_qpc_ticks": sample.get("native_callback_qpc_ticks"),
             "qpc_frequency_hz": sample.get("qpc_frequency_hz"),
-            "delivery_sequence": sample.get("delivery_sequence"),
+            "delivery_sequence": sequence,
         })
     departure = next((item["index"] for item in observations if item["state"] == "ball_departure_candidate"), None)
-    confirmed = next((item["index"] for item in observations if item["state"] == "ball_departed"), None)
-    if confirmed is not None and confirmed > 0:
-        departure = observations[confirmed - 1]["index"]
+    confirmation_position = next((position for position, item in enumerate(observations)
+                                  if item["state"] == "ball_departed"), None)
+    confirmed = observations[confirmation_position]["index"] if confirmation_position is not None else None
+    if confirmation_position:
+        departure = observations[confirmation_position - 1]["index"]
     count = len(observations)
     duration_ns = observations[-1]["host_timestamp_ns"] - observations[0]["host_timestamp_ns"] if count > 1 else 0
     return {
@@ -160,10 +175,13 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
         "driver_controls": manifest.get("driver_controls"),
         "threshold": threshold, "minimum_area": minimum_area, "expected_markers": marker_count,
         "received": manifest["result"].get("received"), "written": manifest["result"].get("written"),
-        "indexed": len(observations), "unique_payloads": len(seen),
-        "repeated_payloads": len(observations) - len(seen),
+        "indexed": len(observations), "unique_payloads": len(first_by_hash),
+        "repeated_payloads": len(observations) - len(first_by_hash),
         "driver_intervals_ms": _intervals(observations, "driver_sample_time_100ns", 10_000),
         "host_intervals_ms": _intervals(observations, "host_timestamp_ns", 1_000_000),
+        "delivery_sequence_gap_count": sum(
+            delta is not None and delta > 1 for delta in (item["delivery_sequence_delta"] for item in observations)
+        ),
         "departure_candidate_index": departure, "departure_observed_index": confirmed,
         "marker_exact_count_rate": sum(item["marker_candidate_count"] == marker_count
                                        for item in observations) / count if count else None,
@@ -187,11 +205,14 @@ def compact_report(stream, manifest, report):
     """Build a bounded contact sheet and lossless diagnostic report."""
     table = io.StringIO()
     writer = csv.writer(table)
-    writer.writerow(("index", "state", "adjacent_duplicate", "host_ns", "driver_100ns",
+    writer.writerow(("index", "state", "adjacent_duplicate", "duplicate_of_index", "payload_sha256",
+                     "delivery_sequence", "delivery_sequence_delta", "host_ns", "driver_100ns",
                      "callback_ticks", "ball_x", "ball_y", "ball_radius", "marker_candidate_count"))
     for item in report["frames"]:
         ball = item["ball"] or {}
         writer.writerow((item["index"], item["state"], item["adjacent_duplicate"],
+                         item["duplicate_of_index"], item["payload_sha256"],
+                         item["delivery_sequence"], item["delivery_sequence_delta"],
                          item["host_timestamp_ns"], item["driver_sample_time_100ns"],
                          item["native_callback_qpc_ticks"], ball.get("x"), ball.get("y"),
                          ball.get("radius"), item["marker_candidate_count"]))

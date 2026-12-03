@@ -367,3 +367,32 @@ negative timestamp intervals without replacing them with nominal timing.
 Physical marker identity requires independently labelled marker geometry
 and evidence of its validity. Pose, contact timing, automatic trigger
 and Normal Mode remain outside the verified offline scope.
+
+### Payload provenance before persistent marker identification
+
+The operator reported 1,051 received and written frames, zero rejected, 632
+unique payloads and 419 repeats. Checksums and archive integrity were
+reported valid. The operator reported unique frames 0–412, 210.25 FPS
+delivery in groups of 3–4, continued 16 ms timestamp groups, four dots
+visible at 407, a stationary ball at 408, and displaced ball at 409
+with incomplete marker separation. Reported dot height grew from about
+4–5 to 7–8 pixels. Driver exposure -7 and -8 were reported too dark.
+The original recording was unavailable for independent verification.
+The provisional profile stays at -6 and gain 100. No exposure timing,
+contact, or physical measurement is established by this report.
+
+Offline analysis now traces any repeated payload to its first indexed
+frame, including nonadjacent repetitions. It separates payload identity
+from delivery-sequence continuity and observed clocks. Repeats and invalid
+sequence changes cannot confirm an offline departure. Sequence gaps reset
+continuity. Native sequence gaps are delivery diagnostics, not proof of
+missed sensor exposures.
+
+The present Gate 20/21 authorization covers image-plane candidates,
+uncertainty and offline temporal diagnostics. Persistent labelled P1–P4
+tracking needs explicit authorization of its gate scope and a verifiable
+reference for an asymmetric marker layout. The reference needs labelled
+marker coordinates and their coordinate system, footage tying those labels
+to the observed dots, and an acceptance fixture for ambiguity, occlusion,
+reacquisition and duplicates. Pin the reference revision to exports. Pose,
+contact and physical impact remain separate gate decisions.
