@@ -1,6 +1,10 @@
 """Uncalibrated observations from immutable offline diagnostic recordings."""
 
+import csv
+import io
+import json
 from statistics import median
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import cv2 as cv
 import numpy as np
@@ -148,3 +152,59 @@ def _intervals(frames, field, units_per_ms):
     if not values:
         return None
     return {"count": len(values), "min": min(values), "median": median(values), "max": max(values)}
+
+
+def compact_report(stream, manifest, report):
+    """Build a bounded contact sheet and lossless diagnostic report."""
+    table = io.StringIO()
+    writer = csv.writer(table)
+    writer.writerow(("index", "state", "adjacent_duplicate", "host_ns", "driver_100ns",
+                     "callback_ticks", "ball_x", "ball_y", "ball_radius", "marker_candidate_count"))
+    for item in report["frames"]:
+        ball = item["ball"] or {}
+        writer.writerow((item["index"], item["state"], item["adjacent_duplicate"],
+                         item["host_timestamp_ns"], item["driver_sample_time_100ns"],
+                         item["native_callback_qpc_ticks"], ball.get("x"), ball.get("y"),
+                         ball.get("radius"), item["marker_candidate_count"]))
+    anchor = report["departure_candidate_index"]
+    if anchor is None:
+        anchor = len(report["frames"]) // 2
+    sample_indices = list(range(max(0, anchor - 4), min(len(report["frames"]), anchor + 5)))
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("analysis.json", json.dumps(report, separators=(",", ":"), allow_nan=False))
+        archive.writestr("observations.csv", table.getvalue())
+        archive.writestr("contact-sheet-index.json", json.dumps({
+            "frames": sample_indices,
+            "selection": "departure_candidate_neighborhood" if report["departure_candidate_index"] is not None
+            else "recording_midpoint_no_departure_candidate",
+        }))
+        thumbnails = []
+        for number in sample_indices:
+            payload = read_payload(stream, manifest["frames"][number])
+            raster = decode_recorded_luma(payload, manifest["mode"])
+            image = cv.cvtColor(raster, cv.COLOR_GRAY2BGR)
+            observation = report["frames"][number]
+            ball = observation["ball"]
+            if ball:
+                cv.circle(image, (round(ball["x"]), round(ball["y"])), round(ball["radius"]), (0, 255, 0), 2)
+            for x, y in observation["marker_candidates"] or ():
+                cv.circle(image, (round(x), round(y)), 5, (0, 255, 255), 1)
+            scale = min(320 / image.shape[1], 240 / image.shape[0])
+            thumbnail = cv.resize(image, (max(1, round(image.shape[1] * scale)),
+                                          max(1, round(image.shape[0] * scale))), interpolation=cv.INTER_AREA)
+            cv.putText(thumbnail, str(number), (5, 18), cv.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 255), 1)
+            ok, png = cv.imencode(".png", thumbnail)
+            if ok:
+                archive.writestr(f"annotated/{number:05}.png", png.tobytes())
+                thumbnails.append(thumbnail)
+        if thumbnails:
+            blank = np.zeros_like(thumbnails[0])
+            while len(thumbnails) % 3:
+                thumbnails.append(blank)
+            sheet = np.vstack([np.hstack(thumbnails[i:i + 3]) for i in range(0, len(thumbnails), 3)])
+            ok, png = cv.imencode(".png", sheet)
+            if ok:
+                archive.writestr("contact-sheet.png", png.tobytes())
+    buffer.seek(0)
+    return buffer

@@ -44,6 +44,9 @@ type Analysis = {
   unique_payloads: number;
   repeated_payloads: number;
   indexed: number;
+  threshold: number;
+  minimum_area: number;
+  expected_markers: number;
   departure_candidate_index: number | null;
 };
 
@@ -345,6 +348,28 @@ export function FaceImpactContinuousRecording() {
                 }}
               >
                 Export analysis JSON
+              </button>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const response = await setupRequest('continuous-analyze', {
+                      id,
+                      threshold: analysis.threshold,
+                      minimum_area: analysis.minimum_area,
+                      marker_count: analysis.expected_markers,
+                      report_zip: true,
+                    });
+                    const url = URL.createObjectURL(await response.blob());
+                    const anchor = document.createElement('a');
+                    anchor.href = url;
+                    anchor.download = `face-impact-${id}-analysis.zip`;
+                    anchor.click();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  })
+                }
+              >
+                Export compact analysis ZIP
               </button>
               {analysis.departure_candidate_index !== null && (
                 <button

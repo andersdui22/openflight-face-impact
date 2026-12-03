@@ -16,7 +16,7 @@ from flask import Response, current_app, request, send_file
 
 from .continuous_recording import RESERVE_BYTES, ContinuousRecording, open_recording, read_payload
 from .offline_recording_routes import _producer_sha
-from .recording_observations import analyze_recording, decode_recorded_luma
+from .recording_observations import analyze_recording, compact_report, decode_recorded_luma
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze")
@@ -106,7 +106,12 @@ def recording_action(action, camera, data, *, physical_authorized):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
-                return analyze_recording(stream, manifest, threshold, minimum_area, count)
+                report = analyze_recording(stream, manifest, threshold, minimum_area, count)
+                report["analysis_sha"] = _producer_sha()
+                if data.get("report_zip") is True:
+                    return send_file(compact_report(stream, manifest, report), mimetype="application/zip",
+                                     as_attachment=True, download_name=f"face-impact-{manifest['id']}-analysis.zip")
+                return report
         finally:
             _analysis_lock.release()
     if action == "continuous-frame":

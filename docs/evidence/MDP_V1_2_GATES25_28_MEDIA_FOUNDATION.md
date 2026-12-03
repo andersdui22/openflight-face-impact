@@ -341,3 +341,9 @@ transition is for inspection and cannot trigger a shot. Shape score is a
 geometric heuristic, not confidence in a calibrated measurement. Actual
 timestamp differences are summarized without a nominal-frame-rate
 substitution. Report JSON remains local and does not change originals.
+
+Compact analysis export includes JSON, observation CSV, annotated PNG
+thumbnails and a contact sheet. The sheet selects up to nine frames
+around the departure candidate or explicitly falls back to the recording
+midpoint when no candidate exists. It is an inspection artifact and
+holds no calibrated contact estimate.
