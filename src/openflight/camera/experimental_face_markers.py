@@ -14,11 +14,23 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+class MarkerShape:
+    """Image-plane properties for one unlabelled candidate."""
+
+    area_px2: float
+    bounds_px: tuple[int, int, int, int]
+    circularity: float
+    elongation: float | None
+    peak_luma: int
+
+
+@dataclass(frozen=True)
 class UnlabelledFaceMarkers:
     """Observed marker centres in pixel coordinates, without face identities."""
 
     centres_px: np.ndarray
     image_shape: tuple[int, int]
+    shapes: tuple[MarkerShape, ...] = ()
 
     def __post_init__(self):
         centres = np.asarray(self.centres_px, dtype=np.float64)
@@ -32,7 +44,7 @@ class UnlabelledFaceMarkers:
 def extract_unlabelled_bright_markers(
     image: np.ndarray, *, threshold: int = 220,
     min_area_px: float = 5.0, max_area_px: float = 400.0,
-    min_circularity: float = 0.6, expected_count: int | None = 4,
+    min_circularity: float = 0.6, expected_count: int | None = 4, include_shapes: bool = False,
 ) -> UnlabelledFaceMarkers:
     """Reject ambiguous blobs instead of guessing their face identities.
 
@@ -55,14 +67,15 @@ def extract_unlabelled_bright_markers(
         raise ValueError("expected marker count must be 3..32")
     _, binary = cv.threshold(image, threshold, 255, cv.THRESH_BINARY)
     contours, _ = cv.findContours(binary, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
-    centres = []
+    candidates = []
     height, width = image.shape
     for contour in contours:
         area = cv.contourArea(contour)
         if not min_area_px <= area <= max_area_px:
             continue
         perimeter = cv.arcLength(contour, True)
-        if perimeter <= 0 or 4 * np.pi * area / perimeter**2 < min_circularity:
+        circularity = 4 * np.pi * area / perimeter**2 if perimeter > 0 else 0
+        if circularity < min_circularity:
             continue
         x, y, w, h = cv.boundingRect(contour)
         if x <= 0 or y <= 0 or x + w >= width or y + h >= height:
@@ -70,12 +83,24 @@ def extract_unlabelled_bright_markers(
         moments = cv.moments(contour)
         if moments["m00"] <= 0:
             continue
-        centres.append((moments["m10"] / moments["m00"],
-                        moments["m01"] / moments["m00"]))
-    if len(centres) > 32 or (expected_count is not None and len(centres) != expected_count):
+        centre = (moments["m10"] / moments["m00"], moments["m01"] / moments["m00"])
+        shape = None
+        if include_shapes:
+            trace = moments["mu20"] + moments["mu02"]
+            spread = np.hypot(moments["mu20"] - moments["mu02"], 2 * moments["mu11"])
+            elongation = float(np.sqrt((trace + spread) / (trace - spread))) if trace > spread else None
+            roi = image[y:y + h, x:x + w]
+            mask = np.zeros(roi.shape, dtype=np.uint8)
+            cv.drawContours(mask, [contour - np.array([x, y], dtype=contour.dtype)], -1, 255, cv.FILLED)
+            peak = int(cv.minMaxLoc(roi, mask=mask)[1])
+            shape = MarkerShape(area, (x, y, w, h), float(circularity), elongation, peak)
+        candidates.append((centre, shape))
+    if len(candidates) > 32 or (expected_count is not None and len(candidates) != expected_count):
         raise ValueError("marker observation ambiguous: unexpected blob count")
-    points = np.asarray(sorted(centres, key=lambda p: (p[1], p[0])), dtype=np.float64).reshape(-1, 2)
-    return UnlabelledFaceMarkers(points, image.shape)
+    candidates.sort(key=lambda candidate: (candidate[0][1], candidate[0][0]))
+    points = np.asarray([centre for centre, _ in candidates], dtype=np.float64).reshape(-1, 2)
+    return UnlabelledFaceMarkers(points, image.shape, tuple(shape for _, shape in candidates if shape is not None))
+
 
 
 def associate_markers_with_reference(

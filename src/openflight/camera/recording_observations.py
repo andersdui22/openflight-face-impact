@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+from dataclasses import asdict
 from statistics import median
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -14,7 +15,8 @@ from .continuous_recording import read_payload
 from .experimental_face_markers import extract_unlabelled_bright_markers
 from .windows_media_foundation import analysis_raster, validated_mode
 
-VERSION = "offline-observations-1"
+VERSION = "offline-observations-2"
+MAX_OCCLUSION_FRAMES = 5
 
 
 def decode_recorded_luma(payload, mode):
@@ -47,41 +49,54 @@ class BallContinuity:
     def __init__(self):
         self.anchor = None
         self.streak = 0
-        self.motion = 0
+        self.candidate = None
+        self.missing = 0
         self.departed = False
 
     def observe(self, ball, repeated):
         if self.departed:
             return "ball_departed"
-        if repeated:
-            return "ball_detection_uncertain"
-        if ball is None:
-            self.motion = 0
-            if self.streak >= 3:
-                return "ball_temporarily_occluded"
-            self.streak = 0
-            self.anchor = None
-            return "ball_not_detected"
+        if repeated or ball is None:
+            self.candidate = None
+            self.missing += 1
+            if self.missing > MAX_OCCLUSION_FRAMES or self.streak < 3:
+                self.streak = 0
+                self.anchor = None
+            if repeated:
+                return "ball_detection_uncertain"
+            return "ball_temporarily_occluded" if self.anchor is not None else "ball_not_detected"
+        self.missing = 0
         if self.anchor is None:
             self.anchor = ball
-        distance = np.hypot(ball["x"] - self.anchor["x"], ball["y"] - self.anchor["y"])
+        vector = np.array([ball["x"] - self.anchor["x"], ball["y"] - self.anchor["y"]])
+        distance = float(np.linalg.norm(vector))
+        ratio = ball["radius"] / self.anchor["radius"]
+        if not 0.65 <= ratio <= 1.5:
+            self.candidate = None
+            if self.streak < 3:
+                self.streak = 1
+                self.anchor = ball
+            return "ball_detection_uncertain"
         if distance <= max(2, self.anchor["radius"] * 0.35):
-            self.motion = 0
+            self.candidate = None
             self.streak += 1
             return "ball_stable" if self.streak >= 3 else "ball_candidate"
         if self.streak < 3:
             self.anchor = ball
             self.streak = 1
             return "ball_candidate"
-        if not 0.65 <= ball["radius"] / self.anchor["radius"] <= 1.5:
-            self.motion = 0
-            return "ball_detection_uncertain"
         if distance < self.anchor["radius"]:
-            self.motion = 0
+            self.candidate = None
             return "ball_detection_uncertain"
-        self.motion += 1
-        self.departed = self.motion >= 2
-        return "ball_departed" if self.departed else "ball_departure_candidate"
+        if self.candidate is not None:
+            previous_distance = float(np.linalg.norm(self.candidate))
+            outward = distance - previous_distance >= max(2, self.anchor["radius"] * 0.2)
+            aligned = float(np.dot(vector, self.candidate)) >= 0.7 * distance * previous_distance
+            if outward and aligned:
+                self.departed = True
+                return "ball_departed"
+        self.candidate = vector
+        return "ball_departure_candidate"
 
 
 def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
@@ -103,23 +118,33 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
             cv.circle(marker_image, (round(ball["x"]), round(ball["y"])), round(ball["radius"]) + 2, 0, -1)
         else:
             marker_image = image
+        shapes = []
         try:
-            markers = extract_unlabelled_bright_markers(
-                marker_image, threshold=threshold, expected_count=None,
-            ).centres_px.tolist()
+            observation = extract_unlabelled_bright_markers(
+                marker_image, threshold=threshold, expected_count=None, include_shapes=True,
+            )
+            markers = observation.centres_px.tolist()
+            if len(markers) <= marker_count:
+                shapes = [asdict(shape) for shape in observation.shapes]
         except ValueError:
             markers = None
         sample = entry["driver_sample"] or {}
         observations.append({
             "index": entry["index"], "ball": ball, "state": tracker.observe(ball, repeated),
             "marker_candidates": markers if markers is not None and len(markers) <= marker_count else None,
+            "marker_shapes": shapes,
             "marker_candidate_count": len(markers) if markers is not None else None,
             "adjacent_duplicate": repeated,
             "host_timestamp_ns": entry["host_timestamp_ns"],
             "driver_sample_time_100ns": sample.get("sample_time_100ns"),
             "native_callback_qpc_ticks": sample.get("native_callback_qpc_ticks"),
+            "qpc_frequency_hz": sample.get("qpc_frequency_hz"),
+            "delivery_sequence": sample.get("delivery_sequence"),
         })
     departure = next((item["index"] for item in observations if item["state"] == "ball_departure_candidate"), None)
+    confirmed = next((item["index"] for item in observations if item["state"] == "ball_departed"), None)
+    if confirmed is not None and confirmed > 0:
+        departure = observations[confirmed - 1]["index"]
     count = len(observations)
     duration_ns = observations[-1]["host_timestamp_ns"] - observations[0]["host_timestamp_ns"] if count > 1 else 0
     return {
@@ -139,7 +164,10 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
         "repeated_payloads": len(observations) - len(seen),
         "driver_intervals_ms": _intervals(observations, "driver_sample_time_100ns", 10_000),
         "host_intervals_ms": _intervals(observations, "host_timestamp_ns", 1_000_000),
-        "departure_candidate_index": departure, "frames": observations,
+        "departure_candidate_index": departure, "departure_observed_index": confirmed,
+        "marker_exact_count_rate": sum(item["marker_candidate_count"] == marker_count
+                                       for item in observations) / count if count else None,
+        "frames": observations,
     }
 
 
@@ -151,7 +179,8 @@ def _intervals(frames, field, units_per_ms):
     ]
     if not values:
         return None
-    return {"count": len(values), "min": min(values), "median": median(values), "max": max(values)}
+    return {"count": len(values), "min": min(values), "median": median(values), "max": max(values),
+            "zero_count": values.count(0), "negative_count": sum(value < 0 for value in values)}
 
 
 def compact_report(stream, manifest, report):
