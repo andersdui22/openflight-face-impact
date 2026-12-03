@@ -1,6 +1,6 @@
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { useState } from 'react';
 import type { PreviewState } from './FaceImpactCameraPreview';
-import { getServerOrigin } from '../utils/serverOrigin';
 
 const fixture = 'fixture:camera-setup-v1';
 const storageKey = 'openflight.face-impact.camera-identity';
@@ -117,19 +117,6 @@ export interface CameraDiagnostics {
     processed_frames: number;
     received_frames: number | null;
   } | null;
-}
-
-export async function setupRequest(action: string, data: object = {}) {
-  const response = await fetch(`${getServerOrigin()}/api/face-impact/camera-setup/${action}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-OpenFlight-Camera-Setup': '1' },
-    body: JSON.stringify(data),
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    throw new Error(error?.error ?? 'Camera setup unavailable');
-  }
-  return response;
 }
 
 export function FaceImpactCameraSetup({

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
-import { setupRequest } from './FaceImpactCameraSetup';
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 interface RecordingStatus {
   state: string;
