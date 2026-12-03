@@ -18,6 +18,7 @@ import { FaceImpactControls } from './components/FaceImpactControls';
 import { SyntheticMotionDiagnostics } from './components/SyntheticMotionDiagnostics';
 import { useSyntheticMotionStore } from './stores/useSyntheticMotionStore';
 import { FaceImpactCameraSetup, type CameraDiagnostics } from './components/FaceImpactCameraSetup';
+import { FaceImpactContinuousRecording } from './components/FaceImpactContinuousRecording';
 import { FaceImpactCameraPreview, type PreviewState } from './components/FaceImpactCameraPreview';
 import { DisplayMode } from './components/DisplayMode';
 import { SimShotBadges } from './components/SimShotBadges';
@@ -220,6 +221,7 @@ function FaceImpactDashboard({
           setShots={setDemoShots}
         />
         <FaceImpactCameraSetup diagnostics={cameraDiagnostics} previewState={previewState} />
+        <FaceImpactContinuousRecording />
         <OfflineImpactReview />
         <FaceImpactControls />
         <details className="impact-controls" aria-label="Advanced synthetic motion diagnostics">

@@ -77,6 +77,30 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
     expect(offRequest.postDataJSON().preview_state).toBe('off');
     await setup.getByLabel('Recording window units').selectOption('ms');
     await expect(setup.getByLabel('Milliseconds before trigger')).toBeVisible();
+    const continuous = page
+      .locator('details')
+      .filter({ has: page.getByText('Continuous Recording and Frame Replay', { exact: true }) });
+    await continuous.getByText('Continuous Recording and Frame Replay').click();
+    await continuous.getByLabel('Duration (seconds)').fill('1');
+    await continuous.getByLabel('Countdown').selectOption('0');
+    await continuous.getByRole('button', { name: 'Start Recording' }).click();
+    await expect(continuous.getByRole('status')).toContainText('complete');
+    await expect(preview.getByText('Preview off · capture active')).toBeVisible();
+    await continuous.getByRole('button', { name: 'Refresh recordings' }).click();
+    const options = continuous.getByLabel('Saved recording').locator('option');
+    await expect(options).toHaveCount(2);
+    await continuous.getByLabel('Saved recording').selectOption({ index: 1 });
+    await continuous.getByRole('button', { name: 'Open recording' }).click();
+    await expect(continuous.getByRole('img', { name: 'Recording replay' })).toBeVisible();
+    await continuous.getByRole('button', { name: 'Next frame' }).click();
+    await expect(continuous.getByText(/Frame 1 · driver/)).toBeVisible();
+    const [replayZip] = await Promise.all([
+      page.waitForEvent('download'),
+      continuous.getByRole('button', { name: 'Export complete ZIP' }).click(),
+    ]);
+    expect(replayZip.suggestedFilename()).toMatch(/face-impact-.*\.zip/);
+    const replayScreenshot = info.outputPath('continuous-recording.png');
+    await continuous.screenshot({ path: replayScreenshot });
     const screenshot = info.outputPath('camera-setup.png');
     await setup.screenshot({ path: screenshot });
     await info.attach('camera-setup', { path: screenshot, contentType: 'image/png' });

@@ -1,0 +1,354 @@
+import { useEffect, useState } from 'react';
+import { getServerOrigin } from '../utils/serverOrigin';
+import { setupRequest } from './FaceImpactCameraSetup';
+
+interface RecordingStatus {
+  state: string;
+  received: number;
+  written: number;
+  queue_depth: number;
+  queue_capacity: number;
+  rejected: number;
+  unwritten?: number | null;
+  error?: string | null;
+  elapsed_seconds: number;
+  countdown_remaining: number;
+  estimated_bytes: number;
+  free_bytes_at_start: number;
+  observed_fps?: number | null;
+}
+
+type Frame = {
+  index: number;
+  host_timestamp_ns: number;
+  driver_sample: {
+    sample_time_100ns?: number | null;
+    native_callback_qpc_ticks?: number | null;
+    qpc_frequency_hz?: number | null;
+  } | null;
+};
+
+type Recording = { id: string; frames: Frame[]; state: string };
+
+function recordedDelay(left: Frame, right: Frame): number | null {
+  const first = left.driver_sample;
+  const second = right.driver_sample;
+  if (
+    first?.native_callback_qpc_ticks != null &&
+    second?.native_callback_qpc_ticks != null &&
+    first.qpc_frequency_hz &&
+    first.qpc_frequency_hz === second.qpc_frequency_hz
+  ) {
+    const delta = second.native_callback_qpc_ticks - first.native_callback_qpc_ticks;
+    if (delta > 0) return (delta * 1000) / first.qpc_frequency_hz;
+  }
+  const hostDelta = right.host_timestamp_ns - left.host_timestamp_ns;
+  return hostDelta > 0 ? hostDelta / 1e6 : null;
+}
+
+export function FaceImpactContinuousRecording() {
+  const [expanded, setExpanded] = useState(false);
+  const [seconds, setSeconds] = useState(5);
+  const [countdown, setCountdown] = useState(3);
+  const [status, setStatus] = useState<RecordingStatus | null>(null);
+  const [recordings, setRecordings] = useState<string[]>([]);
+  const [selected, setSelected] = useState('');
+  const [recording, setRecording] = useState<Recording | null>(null);
+  const [index, setIndex] = useState(0);
+  const [image, setImage] = useState<{ index: number; url: string } | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [enhanced, setEnhanced] = useState(false);
+  const [last, setLast] = useState(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
+  const id = recording?.id;
+  const frame = recording?.frames[index];
+
+  useEffect(() => {
+    if (!expanded) return;
+    let stopped = false;
+    async function poll() {
+      try {
+        const value = await (await setupRequest('continuous-status')).json();
+        if (!stopped) setStatus(value.recording);
+      } catch {
+        if (!stopped) setStatus(null);
+      }
+    }
+    void poll();
+    const timer = window.setInterval(() => void poll(), 500);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!id || !expanded) return;
+    let disposed = false;
+    let url: string | undefined;
+    void setupRequest('continuous-frame', { id, index })
+      .then((response) => response.blob())
+      .then((blob) => {
+        if (!disposed) {
+          url = URL.createObjectURL(blob);
+          setImage({ index, url });
+        }
+      })
+      .catch((failure: Error) => {
+        if (!disposed) {
+          setPlaying(false);
+          setError(failure.message);
+        }
+      });
+    return () => {
+      disposed = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, index, expanded]);
+
+  useEffect(() => {
+    if (!playing || !recording || !image || image.index !== index) return;
+    const next = recording.frames[index + 1];
+    if (!next) return;
+    const delay = recordedDelay(recording.frames[index], next);
+    if (delay === null) return;
+    const timer = window.setTimeout(() => setIndex(index + 1), delay / speed);
+    return () => window.clearTimeout(timer);
+  }, [playing, recording, image, index, speed]);
+
+  async function run(action: () => Promise<void>) {
+    setError('');
+    setBusy(true);
+    try {
+      await action();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Recording request failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function download(first: number, end: number) {
+    const result = await (await setupRequest('continuous-export', { id, first, last: end })).json();
+    const anchor = document.createElement('a');
+    anchor.href = `${getServerOrigin()}${result.download}`;
+    anchor.download = '';
+    anchor.click();
+  }
+
+  return (
+    <details className="impact-controls" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>Continuous Recording and Frame Replay</summary>
+      <div className="impact-controls__fields">
+        <label>
+          Duration (seconds)
+          <input
+            type="number"
+            min="1"
+            max="15"
+            list="recording-durations"
+            value={seconds}
+            onChange={(event) => setSeconds(Number(event.target.value))}
+          />
+          <datalist id="recording-durations">
+            {[1, 3, 5, 10, 15].map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </label>
+        <label>
+          Countdown
+          <select value={countdown} onChange={(event) => setCountdown(Number(event.target.value))}>
+            {[0, 3, 5, 10].map((value) => (
+              <option key={value} value={value}>
+                {value} s
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={busy || active}
+          onClick={() =>
+            void run(async () => {
+              setStatus(await (await setupRequest('continuous-start', { seconds, countdown })).json());
+            })
+          }
+        >
+          Start Recording
+        </button>
+        <button
+          disabled={busy || !active}
+          onClick={() =>
+            void run(async () => {
+              setStatus((await (await setupRequest('continuous-stop')).json()).recording);
+            })
+          }
+        >
+          Stop Recording
+        </button>
+      </div>
+      {status && (
+        <p role="status">
+          {status.state === 'recording' ? 'REC' : status.state} · {status.elapsed_seconds.toFixed(1)} s
+          {status.state === 'countdown' && ` · starts in ${Math.ceil(status.countdown_remaining)} s`}
+          {' · '}
+          {status.received} received / {status.written} written · queue {status.queue_depth}/{status.queue_capacity}
+          {' · '}
+          {status.rejected} rejected · {status.unwritten ?? 'unknown'} unwritten
+          {' · '}
+          {status.observed_fps?.toFixed(1) ?? 'unknown'} observed FPS
+          {' · '}
+          {Math.round(status.estimated_bytes / 1e6)} MB estimated
+          {' · '}
+          {Math.round(status.free_bytes_at_start / 1e6)} MB free at start
+          {status.error && ` · ${status.error}`}
+        </p>
+      )}
+      <div className="impact-controls__fields">
+        <button
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
+            })
+          }
+        >
+          Refresh recordings
+        </button>
+        <label>
+          Saved recording
+          <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+            <option value="">Select recording</option>
+            {recordings.map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={busy || !selected}
+          onClick={() =>
+            void run(async () => {
+              const value: Recording = await (await setupRequest('continuous-open', { id: selected })).json();
+              setPlaying(false);
+              setIndex(0);
+              setImage(null);
+              setLast(Math.max(0, value.frames.length - 1));
+              setRecording(value);
+            })
+          }
+        >
+          Open recording
+        </button>
+      </div>
+      {recording && (
+        <p>
+          {recording.state} · {recording.frames.length} indexed frames
+        </p>
+      )}
+      {recording && frame && (
+        <>
+          <div className="impact-controls__fields">
+            <button
+              disabled={index === 0}
+              onClick={() => {
+                setPlaying(false);
+                setIndex(index - 1);
+              }}
+            >
+              Previous frame
+            </button>
+            <button
+              disabled={index + 1 >= recording.frames.length}
+              onClick={() => {
+                setPlaying(false);
+                setIndex(index + 1);
+              }}
+            >
+              Next frame
+            </button>
+            <button onClick={() => setPlaying(!playing)}>{playing ? 'Pause replay' : 'Play replay'}</button>
+            <label>
+              Replay speed
+              <select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}>
+                {[0.1, 0.25, 0.5, 1].map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Timeline
+              <input
+                type="range"
+                min="0"
+                max={recording.frames.length - 1}
+                value={index}
+                onChange={(event) => {
+                  setPlaying(false);
+                  setIndex(Number(event.target.value));
+                }}
+              />
+            </label>
+            <label>
+              Replay zoom
+              <input
+                type="range"
+                min="1"
+                max="4"
+                step="0.25"
+                value={zoom}
+                onChange={(event) => setZoom(Number(event.target.value))}
+              />
+            </label>
+            <label>
+              <input type="checkbox" checked={enhanced} onChange={(event) => setEnhanced(event.target.checked)} />{' '}
+              Enhanced replay
+            </label>
+          </div>
+          {playing && recording.frames[index + 1] && recordedDelay(frame, recording.frames[index + 1]) === null && (
+            <p>Playback stopped at an unavailable frame interval. Use frame stepping.</p>
+          )}
+          <div style={{ overflow: 'auto', maxHeight: '50vh' }}>
+            {image?.index === index && (
+              <img
+                alt="Recording replay"
+                src={image.url}
+                style={{ width: `${zoom * 100}%`, filter: enhanced ? 'brightness(1.6) contrast(1.1)' : undefined }}
+              />
+            )}
+          </div>
+          <p>
+            Frame {index} · driver {frame.driver_sample?.sample_time_100ns ?? 'unknown'} (100 ns)
+            {' · '}callback {frame.driver_sample?.native_callback_qpc_ticks ?? 'unknown'} (QPC ticks)
+            {' · '}host {frame.host_timestamp_ns} (ns)
+          </p>
+          <div className="impact-controls__fields">
+            <button disabled={busy} onClick={() => void run(() => download(index, index))}>
+              Export current frame
+            </button>
+            <label>
+              Last frame in export
+              <input
+                type="number"
+                min={index}
+                max={recording.frames.length - 1}
+                value={last}
+                onChange={(event) => setLast(Number(event.target.value))}
+              />
+            </label>
+            <button disabled={busy || last < index} onClick={() => void run(() => download(index, last))}>
+              Export frame interval
+            </button>
+            <button disabled={busy} onClick={() => void run(() => download(0, recording.frames.length - 1))}>
+              Export complete ZIP
+            </button>
+          </div>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </details>
+  );
+}

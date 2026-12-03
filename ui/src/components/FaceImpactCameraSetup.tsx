@@ -119,7 +119,7 @@ export interface CameraDiagnostics {
   } | null;
 }
 
-async function setupRequest(action: string, data: object = {}) {
+export async function setupRequest(action: string, data: object = {}) {
   const response = await fetch(`${getServerOrigin()}/api/face-impact/camera-setup/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-OpenFlight-Camera-Setup': '1' },
