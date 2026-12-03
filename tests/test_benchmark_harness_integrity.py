@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -47,7 +48,8 @@ def _commit_repo(checkout):
     _git(checkout, "config", "commit.gpgsign", "false")
     _git(checkout, "config", "core.hooksPath", str(hooks))
     (checkout / "tracked.txt").write_text("one\n", encoding="utf-8")
-    _git(checkout, "add", "tracked.txt")
+    _snapshot_package(checkout)
+    _git(checkout, "add", "tracked.txt", "src")
     _git(checkout, "commit", "-m", "init")
     return _git_stdout(checkout, "rev-parse", "HEAD")
 
@@ -75,7 +77,10 @@ def _invoke(monkeypatch, checkout, commit, archive, out, config_sha, package_sha
     def stop(args, output, root, env):
         calls.append(json.loads((output / "manifest.json").read_text(encoding="utf-8")))
         assert (root / "tools" / "PR63_Config.json").is_file()
-        assert env["PYTHONHASHSEED"] == "0"
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+        assert env["PYTHONNOUSERSITE"] == "1"
+        assert "PYTHONPATH" not in env
+        assert "GIT_DIR" not in env
         assert args.commit == commit
         return 0
 
@@ -195,17 +200,21 @@ def test_runner_records_verified_digests_before_replay(tmp_path, monkeypatch):
     out = tmp_path / "out"
     status, calls = _invoke(monkeypatch, checkout, head, archive, out, config_sha, package_sha)
     assert status == 0
-    assert calls == [
-        {
-            "commit": head,
-            "frozen_config_path": "tools/PR63_Config.json",
-            "frozen_config_raw_sha256": sha256(raw.encode()).hexdigest(),
-            "frozen_config_sha256": config_sha,
-            "package_sha256": package_sha,
-            "worktree": "clean",
-        }
-    ]
-    assert json.loads((out / "manifest.json").read_text(encoding="utf-8")) == calls[0]
+    manifest = calls[0]
+    assert manifest["commit"] == head
+    assert manifest["verified_commit"] == head
+    assert len(manifest["verified_tree_sha"]) == 40
+    assert manifest["frozen_config_path"] == "tools/PR63_Config.json"
+    assert manifest["frozen_config_raw_sha256"] == sha256(raw.encode()).hexdigest()
+    assert manifest["frozen_config_sha256"] == config_sha
+    assert manifest["package_sha256"] == package_sha
+    assert manifest["worktree"] == "clean"
+    assert manifest["isolated_source_root"] == "verified_src"
+    assert manifest["source_snapshot_mode"] == "git-archive"
+    assert manifest["isolated_cwd"] == "replay_cwd"
+    assert manifest["verified_openflight_file"].endswith("verified_src/src/openflight/__init__.py")
+    assert manifest["python_executable"]
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8")) == manifest
 
 
 def test_runner_rejects_package_or_frozen_config_before_replay(tmp_path, monkeypatch):
@@ -440,7 +449,7 @@ def test_rejects_missing_pr63_config_even_when_root_frozen_config_matches(
     with pytest.raises(SystemExit) as caught:
         _main(checkout, archive, tmp_path / "out", HARNESS.canonical_config_sha256(config))
     assert caught.value.code == 2
-    assert "PR63" in capsys.readouterr().err
+    assert "ambiguous" in capsys.readouterr().err
 
 
 def test_rejects_tampered_pr63_config_hash(tmp_path, monkeypatch, capsys):
@@ -535,9 +544,14 @@ def test_rejects_archive_member_that_escapes_or_is_a_symlink(tmp_path):
 
 
 def _run_replay_shim(tools, config_text, canonical, raw_sha):
+    del config_text
+    snapshot = tools.parent / "verified_src"
+    if not (snapshot / "src" / "openflight" / "__init__.py").is_file():
+        _snapshot_package(snapshot)
     return subprocess.run(
         [
             sys.executable,
+            "-I",
             "-c",
             HARNESS.REPLAY,
             str(tools),
@@ -548,6 +562,7 @@ def _run_replay_shim(tools, config_text, canonical, raw_sha):
             "A",
             canonical,
             raw_sha,
+            str(snapshot),
         ],
         capture_output=True,
         text=True,
@@ -708,3 +723,147 @@ def test_documents_gitignore_and_info_exclude_remain_invisible(tmp_path):
     exclude.write_text(exclude.read_text(encoding="utf-8") + "local-only.txt\n", encoding="utf-8")
     (checkout / "local-only.txt").write_text("hidden by info exclude\n", encoding="utf-8")
     HARNESS.verify_clean_worktree(checkout)
+
+
+def _hide_tracked_edit(checkout, flag):
+    (checkout / "tracked.txt").write_text("hidden edit\n", encoding="utf-8")
+    _git(checkout, "update-index", flag, "tracked.txt")
+
+
+def test_rejects_assume_unchanged_tracked_edit(tmp_path):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    _hide_tracked_edit(checkout, "--assume-unchanged")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="index"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_skip_worktree_tracked_edit(tmp_path):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    _hide_tracked_edit(checkout, "--skip-worktree")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="index"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_symlink_checkout_path(tmp_path):
+    checkout = tmp_path / "checkout"
+    head = _commit_repo(checkout)
+    link = tmp_path / "via-link"
+    link.symlink_to(checkout, target_is_directory=True)
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="symlink"):
+        HARNESS.verify_git_head(link, head)
+
+
+def test_rejects_duplicate_archive_member_names(tmp_path):
+    archive = tmp_path / "duplicate.zip"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("tools/PR63_Config.json", '{"threshold": 1}')
+        bundle.writestr("tools/PR63_Config.json", '{"threshold": 2}')
+    root = tmp_path / "extracted"
+    root.mkdir()
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="duplicate"):
+        HARNESS.extract_archive(archive, root)
+
+
+def test_swapped_transfer_path_is_not_extracted(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    good = '{"threshold": 100}'
+    archive = tmp_path / "transfer.zip"
+    package_sha = _zip(archive, {"tools/PR63_Config.json": good})
+    bad = tmp_path / "bad.zip"
+    _zip(bad, {"tools/PR63_Config.json": '{"threshold": 9}'})
+    bad_bytes = bad.read_bytes()
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    real_zip = HARNESS.ZipFile
+
+    def wrapped(file, mode="r", *args, **kwargs):
+        if not hasattr(file, "read"):
+            Path(file).write_bytes(bad_bytes)
+        return real_zip(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(HARNESS, "ZipFile", wrapped)
+    seen = {}
+
+    def stop(args, output, root, env):
+        del args, output, env
+        seen["config"] = (root / "tools" / "PR63_Config.json").read_text(encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(HARNESS, "run_benchmark", stop)
+    status = _main(
+        checkout, archive, tmp_path / "out", HARNESS.canonical_config_sha256({"threshold": 100})
+    )
+    assert status == 0
+    assert seen["config"] == good
+
+
+def _snapshot_package(root):
+    package = root / "src" / "openflight"
+    camera = package / "camera"
+    camera.mkdir(parents=True)
+    (package / "__init__.py").write_text('MARKER = "verified"\n', encoding="utf-8")
+    (camera / "__init__.py").write_text("", encoding="utf-8")
+    (camera / "recording_observations.py").write_text('MARKER = "verified"\n', encoding="utf-8")
+
+
+def test_pythonpath_cwd_and_checkout_cannot_shadow_verified_openflight(tmp_path):
+    snapshot = tmp_path / "verified_src"
+    _snapshot_package(snapshot)
+    fake = tmp_path / "fake"
+    _snapshot_package(fake)
+    (fake / "src" / "openflight" / "__init__.py").write_text(
+        'MARKER = "shadow"\n', encoding="utf-8"
+    )
+    cwd = tmp_path / "caller"
+    cwd.mkdir()
+    (cwd / "openflight.py").write_text('MARKER = "cwd"\n', encoding="utf-8")
+    checkout = tmp_path / "checkout"
+    _snapshot_package(checkout)
+    (checkout / "src" / "openflight" / "__init__.py").write_text(
+        'MARKER = "worktree"\n', encoding="utf-8"
+    )
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    raw = '{"threshold": 1}'
+    (tools / "PR63_Config.json").write_text(raw, encoding="utf-8")
+    (tools / "replay_pr63_transfer.py").write_text(
+        "def run(args):\n"
+        "    import openflight\n"
+        "    from pathlib import Path\n"
+        "    Path(args.out).mkdir(parents=True, exist_ok=True)\n"
+        "    (Path(args.out) / 'origin').write_text(openflight.__file__, encoding='utf-8')\n"
+        "    (Path(args.out) / 'marker').write_text(openflight.MARKER, encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(fake / "src")
+    env["GIT_DIR"] = str(tmp_path / "not-a-git")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            HARNESS.REPLAY,
+            str(tools),
+            "c" * 40,
+            str(checkout),
+            str(tmp_path),
+            str(out),
+            "A",
+            HARNESS.canonical_config_sha256({"threshold": 1}),
+            sha256(raw.encode()).hexdigest(),
+            str(snapshot),
+        ],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    origin = (out / "origin").read_text(encoding="utf-8")
+    assert origin.startswith(str((snapshot / "src" / "openflight").resolve()))
+    assert (out / "marker").read_text(encoding="utf-8") == "verified"

@@ -20,10 +20,24 @@ Independent QA returned **FAIL** at
 `bbf86d349e63941c909b43532068bc742fdfb7c8` because the first
 implementation checked root `frozen_config.json` and a bypassable
 `git status --porcelain`. The corrective tests failed on that SHA and
-pass after the fix. Analysis metadata still reports the effective
-`max_area_px` cap. The internal scorer's identity total remains the
-3 px association; that defect is documented and not fixed. Benchmark
-results stay unknown.
+pass after the fix. Audit #2 returned **FAIL** at
+`aa91e407c0ce9c2c5bdff8a3622fdc28cf96cb1b` because assume-unchanged and
+skip-worktree edits, a reopened transfer path, and the process
+`PYTHONPATH` could still change what ran. Round 3 exports the verified
+commit with `git archive`, hashes and extracts one staged archive
+handle, and launches `python -I` against that snapshot only.
+
+Trust boundary: the supplied commit, the supplied config digest, the
+Git object store, the `git` binary, and the interpreter plus its venv
+site-packages are the trusted base. Working-tree edits, environment
+paths, and the original zip path are not. A tracked `.gitignore` or
+`.git/info/exclude` can still hide untracked paths from status. The
+kernel and root user are outside this control.
+
+Analysis metadata still reports the effective `max_area_px` cap. The
+internal scorer's identity total remains the 3 px association; that
+defect is documented and not fixed. Benchmark B is untouched and
+benchmark results stay unknown.
 
 This gate remains **OPEN** awaiting re-audit and explicit approval.
 Tracking behavior, labels, acceptance criteria, Project Law, and the

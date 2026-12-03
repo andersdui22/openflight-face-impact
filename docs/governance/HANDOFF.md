@@ -1447,10 +1447,20 @@ checks the canonical and raw SHA-256 of `tools/PR63_Config.json`
 against the caller-supplied `--frozen-config-sha256` before replay and
 again inside the replay shim. `manifest.json` records
 `frozen_config_path`, `frozen_config_sha256`, and
-`frozen_config_raw_sha256`. Those regression tests pass after the fix.
-A tracked `.gitignore` or `.git/info/exclude` can still hide untracked
-paths, and paths outside the checkout are not inspected. Analysis
-metadata reports the effective marker area cap. The internal scorer
-still scores identity at 3 px; the regression test documents that
-defect and does not fix it. Benchmark outcomes remain unknown. This
-gate remains **OPEN** awaiting re-audit and explicit approval.
+`frozen_config_raw_sha256`. Those regression tests pass after the fix. Audit #2 then failed at
+`aa91e407c0ce9c2c5bdff8a3622fdc28cf96cb1b`. Before Round 3, assume-unchanged
+and skip-worktree edits were accepted, duplicate zip members were
+extracted, a rewritten transfer path changed the extracted config, and
+isolated Python still imported the environment copy of `openflight`.
+Round 3 exports the verified tree with `git archive` into `verified_src`,
+hashes one read-only archive handle and extracts that handle, and runs
+replay with `python -I` from a private cwd so `openflight.__file__`
+must stay inside the snapshot. The manifest records the commit, tree,
+interpreter, and resolved package file. A tracked `.gitignore` or
+`.git/info/exclude` can still hide untracked paths. The Git object
+store, `git` binary, interpreter, and venv site-packages remain inside
+the trust boundary. Analysis metadata reports the effective marker area
+cap. The internal scorer still scores identity at 3 px; the regression
+test documents that defect and does not fix it. Benchmark B is
+untouched and benchmark outcomes remain unknown. This gate remains
+**OPEN** awaiting re-audit and explicit approval.

@@ -42,9 +42,39 @@ differed, and `git status --porcelain` honored repo-local
 `GIT_CONFIG_COUNT`, and `GIT_CONFIG_PARAMETERS`. The same tests pass
 after this change.
 
-Remaining Git limitation: `--untracked-files=all` still omits paths
+Audit #2 then returned **FAIL** at
+`aa91e407c0ce9c2c5bdff8a3622fdc28cf96cb1b`. Before the Round 3 change,
+six regression tests failed on that SHA: `--assume-unchanged` and
+`--skip-worktree` edits were invisible to status, a symlink checkout
+was accepted, duplicate zip members were extracted, rewriting the
+transfer path between the hash and `ZipFile` changed the extracted
+config, and `python -I` still imported the environment's `openflight`
+instead of a verified snapshot. Those tests pass after this change.
+
+Round 3 keeps the earlier checks and adds a chain of custody. The
+runner resolves `<commit>^{tree}`, rejects assume-unchanged and
+skip-worktree index tags from `git ls-files -v`, and rejects a symlink
+in the checkout path. It exports that commit with `git archive` into
+`verified_src` and runs replay only against `verified_src/src`. The
+transfer zip is copied into a private stage, hashed through one
+read-only file handle, and extracted from that same handle. Duplicate
+members, symlink members, path escapes, and `frozen_config.json` are
+rejected. Replay uses `python -I` with `PYTHON*` and `GIT_*` removed,
+a private cwd, and a post-import check that `openflight.__file__`
+stays inside the snapshot. `manifest.json` records the verified commit,
+tree, snapshot mode, interpreter, and resolved `openflight` path.
+
+Trust boundary: the caller-supplied `--commit` and
+`--frozen-config-sha256`, the Git object store, the `git` binary, and
+the Python interpreter with its venv site-packages are trusted inputs.
+The working tree, `PYTHONPATH`, user site-packages, and the original
+zip path after the staged handle is open are not.
+
+Remaining limitations: `--untracked-files=all` still omits paths
 matched by a tracked `.gitignore` or by `.git/info/exclude`. Paths
-outside `--checkout` are not inspected.
+outside `--checkout` are not inspected. The operating system, kernel,
+and root user are outside this control. A tracked `.gitignore` cannot
+hide the committed bytes that `git archive` exports.
 
 `marker_tracking.max_area_px` now reports the cap extraction already
 uses, `min(marker_max_area, max(32, minimum_area - 1))`. Weak-candidate
