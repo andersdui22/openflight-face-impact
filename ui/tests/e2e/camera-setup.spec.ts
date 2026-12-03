@@ -21,19 +21,50 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
     await expect(setup.getByText('640 × 400', { exact: true })).toBeVisible({ timeout: 11000 });
     await expect(setup.getByText('Host arrival only · independent exposure timing unavailable')).toBeVisible();
     const preview = page.getByLabel('USB camera preview');
-    await expect(preview.getByRole('img')).toBeVisible();
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toBeVisible();
+    await preview.getByText('Software preview controls').click();
+    await preview.getByLabel('Preview rendering').selectOption('enhanced');
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCSS('filter', /brightness/);
+    await preview.getByLabel('Preview rendering').selectOption('auto');
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCSS('filter', /brightness/);
+    await preview.getByRole('button', { name: 'Reset Preview Settings' }).click();
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCSS('filter', 'none');
+    await preview.getByText('Software preview controls').click();
+    await preview.getByText('Source image quality').click();
+    await expect(preview.getByRole('img', { name: 'Source luminance histogram' })).toBeVisible();
+    await preview.getByText('Source image quality').click();
     await preview.getByRole('button', { name: 'Pause preview' }).click();
     await expect(preview.getByText('Preview paused · capture active')).toBeVisible();
-    await expect(preview.getByRole('img')).toHaveCount(0);
-    const [recording] = await Promise.all([
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCount(0);
+    await expect(preview.locator('canvas')).toBeVisible();
+    const [recording, request] = await Promise.all([
       page.waitForEvent('download'),
+      page.waitForRequest('**/api/face-impact/camera-setup/record'),
       setup.getByRole('button', { name: 'Record and export diagnostic' }).click(),
     ]);
+    expect(request.postDataJSON().preview_state).toBe('paused');
     expect(recording.suggestedFilename()).toBe('face-impact-diagnostic.zip');
     await expect(setup.getByText('Diagnostic capture exported', { exact: false })).toBeVisible();
     await expect(setup.getByText(/Unknown \/ [0-9]+ \/ 38/)).toBeVisible();
     await preview.getByRole('button', { name: 'Resume preview' }).click();
-    await expect(preview.getByRole('img')).toBeVisible();
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toBeVisible();
+    await preview.getByRole('button', { name: 'Turn preview off' }).click();
+    await expect(preview.getByText('Preview off · capture active')).toBeVisible();
+    await expect(preview.locator('canvas')).toBeHidden();
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const response = await page.request.get('http://127.0.0.1:8080/api/camera/usb/status');
+        return (await response.json()).capture_diagnostics.buffer.history_frames;
+      })
+      .toBeGreaterThanOrEqual(18);
+    const [offDownload, offRequest] = await Promise.all([
+      page.waitForEvent('download'),
+      page.waitForRequest('**/api/face-impact/camera-setup/record'),
+      setup.getByRole('button', { name: 'Record and export diagnostic' }).click(),
+    ]);
+    expect(offDownload.suggestedFilename()).toBe('face-impact-diagnostic.zip');
+    expect(offRequest.postDataJSON().preview_state).toBe('off');
     await setup.getByLabel('Recording window units').selectOption('ms');
     await expect(setup.getByLabel('Milliseconds before trigger')).toBeVisible();
     const screenshot = info.outputPath('camera-setup.png');
@@ -93,6 +124,12 @@ test('physical setup requires explicit activation and uses advertised native mod
   await load.click();
   await expect(setup.getByText('Advertised native modes loaded.')).toBeVisible();
   await expect(modePicker).toHaveValue('1280:800:10000000:83333:2');
+  await setup.getByRole('button', { name: 'Use profile values' }).click();
+  await expect(setup.getByRole('alert')).toContainText('requires exactly one matching advertised NV12 mode');
+  await setup.getByLabel('Proposed camera profile').selectOption({ label: 'High Resolution' });
+  await setup.getByRole('button', { name: 'Use profile values' }).click();
+  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-9');
+  await expect(setup.getByLabel('Gain (driver units)')).toHaveValue('100');
   expect(starts).toBe(0);
   const screenshot = info.outputPath('physical-camera-controls.png');
   await setup.screenshot({ path: screenshot });

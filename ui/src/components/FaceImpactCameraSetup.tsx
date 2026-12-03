@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { PreviewState } from './FaceImpactCameraPreview';
 import { getServerOrigin } from '../utils/serverOrigin';
 
 const fixture = 'fixture:camera-setup-v1';
@@ -15,6 +16,39 @@ const fpsLabel = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1, useG
 
 function modeKey(mode: Mode) {
   return [mode.width, mode.height, mode.numerator, mode.denominator, mode.format].join(':');
+}
+
+const cameraPresets = [
+  { label: 'Face Impact – Default', width: 640, height: 480, fps: 210, exposure: '-9', gain: '100' },
+  { label: 'High Resolution', width: 1280, height: 800, fps: 120, exposure: '-9', gain: '100' },
+  { label: 'High Speed', width: 320, height: 240, fps: 420, exposure: '-10', gain: '150' },
+  { label: 'Ultra High Speed – Experimental', width: 160, height: 120, fps: 640, exposure: '-11', gain: '150' },
+];
+
+type SavedCameraSettings = {
+  mode: string;
+  exposureMode: string;
+  exposure: string;
+  gain: string;
+  profileControls: boolean;
+};
+
+function savedCameraSettings(identity: string): SavedCameraSettings | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${storageKey}.settings.${identity}`) ?? 'null');
+    if (
+      saved &&
+      typeof saved.mode === 'string' &&
+      ['unchanged', 'auto', 'manual'].includes(saved.exposureMode) &&
+      typeof saved.exposure === 'string' &&
+      typeof saved.gain === 'string' &&
+      typeof saved.profileControls === 'boolean'
+    )
+      return saved;
+  } catch {
+    // Invalid browser preferences cannot prevent camera setup.
+  }
+  return null;
 }
 
 type Device = { identity: string; name: string; status: string };
@@ -56,6 +90,15 @@ export interface CameraDiagnostics {
   >;
   driver_ranges?: Record<string, ControlRange | null> | null;
   capture_diagnostics?: {
+    luminance?: {
+      mean: number;
+      median: number;
+      min: number;
+      max: number;
+      p95_minus_p05: number;
+      histogram: number[];
+      count: number;
+    } | null;
     timing: Record<string, IntervalStats | number | null>;
     buffer: {
       history_frames: number;
@@ -82,7 +125,13 @@ async function setupRequest(action: string, data: object = {}) {
   return response;
 }
 
-export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiagnostics | null }) {
+export function FaceImpactCameraSetup({
+  diagnostics,
+  previewState,
+}: {
+  diagnostics: CameraDiagnostics | null;
+  previewState?: PreviewState;
+}) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [identity, setIdentity] = useState(() =>
     typeof window === 'undefined' ? fixture : (window.localStorage.getItem(storageKey) ?? fixture)
@@ -90,6 +139,9 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
   const [modes, setModes] = useState<Mode[]>([]);
   const [nativeMode, setNativeMode] = useState('');
   const [activatePhysical, setActivatePhysical] = useState(false);
+  const [applyProposedProfile, setApplyProposedProfile] = useState(false);
+  const [presetIndex, setPresetIndex] = useState('0');
+  const [tracePayload, setTracePayload] = useState(false);
   const [exposureMode, setExposureMode] = useState('unchanged');
   const physicalSelected = identity !== fixture;
   const physicalRunning =
@@ -152,6 +204,7 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
             onChange={(event) => {
               setIdentity(event.target.value);
               setModes([]);
+              setApplyProposedProfile(false);
               setNativeMode('');
               localStorage.setItem(storageKey, event.target.value);
             }}
@@ -176,13 +229,24 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
                 void run(async () => {
                   const response = await (await setupRequest('modes', { identity, activate_physical: true })).json();
                   const advertised: Mode[] = response.modes;
+                  const saved = !modes.length ? savedCameraSettings(identity) : null;
                   const nextMode =
-                    advertised.find((mode) => modeKey(mode) === nativeMode) ??
-                    (modes.length ? undefined : advertised[0]);
+                    advertised.find((mode) => modeKey(mode) === (saved?.mode ?? nativeMode)) ??
+                    (modes.length || saved ? undefined : advertised[0]);
+                  if (saved && nextMode) {
+                    setExposureMode(saved.exposureMode);
+                    setExposure(saved.exposure);
+                    setGain(saved.gain);
+                    setApplyProposedProfile(saved.profileControls);
+                  }
                   setModes(advertised);
                   setNativeMode(nextMode ? modeKey(nextMode) : '');
                   setStatus(
-                    response.modes.length ? 'Advertised native modes loaded.' : 'No supported native mode advertised.'
+                    saved && !nextMode
+                      ? 'The saved mode is no longer advertised. Select a native mode.'
+                      : response.modes.length
+                        ? 'Advertised native modes loaded.'
+                        : 'No supported native mode advertised.'
                   );
                 })
               }
@@ -190,8 +254,59 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
               Load advertised modes
             </button>
             <label>
+              Proposed camera profile
+              <select value={presetIndex} onChange={(event) => setPresetIndex(event.target.value)}>
+                {cameraPresets.map((preset, index) => (
+                  <option key={preset.label} value={index}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={busy || modes.length === 0}
+              onClick={() =>
+                void run(async () => {
+                  const preset = cameraPresets[Number(presetIndex)];
+                  const matching = modes.filter(
+                    (mode) =>
+                      mode.width === preset.width &&
+                      mode.height === preset.height &&
+                      mode.pixel_format === 'NV12' &&
+                      Math.abs(mode.numerator / mode.denominator - preset.fps) < 0.05
+                  );
+                  if (matching.length !== 1) {
+                    throw new Error(
+                      'This profile requires exactly one matching advertised NV12 mode. Select a native mode manually.'
+                    );
+                  }
+                  setNativeMode(modeKey(matching[0]));
+                  setExposureMode('manual');
+                  setExposure(preset.exposure);
+                  setGain(preset.gain);
+                  setWindowUnit('frames');
+                  setApplyProposedProfile(true);
+                  setPreFrames('20');
+                  setPostFrames('20');
+                  setStatus(
+                    'Profile proposed. Start or reconnect to apply controls and check driver readback and recording limits.'
+                  );
+                })
+              }
+            >
+              Use profile values
+            </button>
+            <label>
               Advertised camera mode
-              <select value={nativeMode} disabled={busy} onChange={(event) => setNativeMode(event.target.value)}>
+              <select
+                value={nativeMode}
+                disabled={busy}
+                onChange={(event) => {
+                  setNativeMode(event.target.value);
+                  setApplyProposedProfile(false);
+                }}
+              >
                 <option value="">Select a native mode</option>
                 {modes.map((mode) => (
                   <option key={modeKey(mode)} value={modeKey(mode)} title={`${mode.numerator}/${mode.denominator} FPS`}>
@@ -203,7 +318,13 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
             </label>
             <label>
               Exposure mode{' '}
-              <select value={exposureMode} onChange={(event) => setExposureMode(event.target.value)}>
+              <select
+                value={exposureMode}
+                onChange={(event) => {
+                  setExposureMode(event.target.value);
+                  setApplyProposedProfile(false);
+                }}
+              >
                 <option value="unchanged">Driver default</option>
                 <option value="auto">Auto</option>
                 <option value="manual">Manual</option>
@@ -216,6 +337,14 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
                 onChange={(event) => setActivatePhysical(event.target.checked)}
               />{' '}
               Enable physical diagnostics
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={tracePayload}
+                onChange={(event) => setTracePayload(event.target.checked)}
+              />
+              Trace payload checksums on next start
             </label>
           </>
         ) : (
@@ -269,12 +398,31 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
                 activate_physical: physicalSelected && activatePhysical,
                 mode: physicalSelected ? selectedMode : undefined,
                 exposure_mode: exposureMode,
+                trace_payload: tracePayload,
+                apply_proposed_profile: applyProposedProfile,
                 width,
                 height,
                 fps: Number(fps),
                 exposure: exposure === '' ? null : Number(exposure),
                 gain: gain === '' ? null : Number(gain),
               });
+              if (physicalSelected && selectedMode) {
+                try {
+                  localStorage.setItem(
+                    `${storageKey}.settings.${identity}`,
+                    JSON.stringify({
+                      mode: modeKey(selectedMode),
+                      exposureMode,
+                      exposure,
+                      gain,
+                      profileControls: applyProposedProfile,
+                    } satisfies SavedCameraSettings)
+                  );
+                } catch {
+                  setStatus('Capture started. Browser storage could not save the requested settings.');
+                  return;
+                }
+              }
               setStatus(
                 physicalSelected
                   ? 'Physical diagnostic capture started or reconnected.'
@@ -344,7 +492,11 @@ export function FaceImpactCameraSetup({ diagnostics }: { diagnostics: CameraDiag
                 windowUnit === 'frames'
                   ? { pre_frames: Number(preFrames), post_frames: Number(postFrames) }
                   : { pre_ms: Number(preFrames), post_ms: Number(postFrames) };
-              const response = await setupRequest('record', { purpose, ...windowSettings });
+              const response = await setupRequest('record', {
+                purpose,
+                ...windowSettings,
+                preview_state: previewState,
+              });
               const blob = await response.blob();
               setExportedFrames(response.headers.get('X-OpenFlight-Exported-Frames'));
               const url = URL.createObjectURL(blob);

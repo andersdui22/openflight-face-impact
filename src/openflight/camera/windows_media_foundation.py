@@ -5,8 +5,9 @@ from __future__ import annotations
 import ctypes as c
 import math
 import sys
+from hashlib import sha256
 from pathlib import Path
-from time import monotonic_ns
+from time import monotonic_ns, perf_counter_ns
 
 import numpy as np
 
@@ -23,7 +24,8 @@ class Mode(c.Structure):
 class Sample(c.Structure):
     _fields_ = [("time_100ns", c.c_int64), ("duration_100ns", c.c_int64), ("callback_time_100ns", c.c_int64),
                 ("size", c.c_uint32), ("flags", c.c_uint32), ("discontinuity", c.c_uint32),
-                ("callback_qpc_ticks", c.c_int64), ("qpc_frequency_hz", c.c_int64), ("readout_qpc_ticks", c.c_int64)]
+                ("callback_qpc_ticks", c.c_int64), ("qpc_frequency_hz", c.c_int64), ("readout_qpc_ticks", c.c_int64),
+                ("delivery_sequence", c.c_uint64)]
 
 
 _DEVICE = c.CFUNCTYPE(None, c.c_wchar_p, c.c_wchar_p)
@@ -105,11 +107,12 @@ class MediaFoundationCamera:
 
     capture_backend = "media_foundation"
 
-    def __init__(self, identity, mode, exposure_mode):
+    def __init__(self, identity, mode, exposure_mode, *, trace_payload=False):
         self._dll = _library()
         self._handle = c.c_void_p()
         self.mode = mode
         self._exposure_mode = exposure_mode
+        self._trace_payload = trace_payload
         self.sample_metadata = None
         self.native_frames_received = 0
         self.native_payload = None
@@ -131,9 +134,17 @@ class MediaFoundationCamera:
         return (current.value, flag.value) if status >= 0 else None
 
     def set(self, prop, value):
-        if prop == 15 and self._exposure_mode != "manual":
+        if prop not in (14, 15) or (prop == 15 and self._exposure_mode != "manual"):
             return False
-        return prop in (14, 15) and self._control(prop, True, int(value)) is not None
+        return self._control(prop, True, int(value)) is not None
+
+    def validate_manual_profile(self, exposure, gain):
+        for label, prop, value in (("exposure", 15, exposure), ("gain", 14, gain)):
+            limits = self.control_range(prop)
+            if (value is None or limits is None or not limits["supports_manual"]
+                    or not limits["minimum"] <= value <= limits["maximum"]
+                    or (limits["step"] > 0 and (value - limits["minimum"]) % limits["step"])):
+                raise ValueError(f"Profile {label} is unsupported by this camera. Select a supported manual value.")
 
     def get(self, prop):
         negotiation = {3: self.mode.width, 4: self.mode.height, 5: self.mode.numerator / self.mode.denominator}
@@ -169,6 +180,7 @@ class MediaFoundationCamera:
             _check(result, "sample read")
             if result == 0:
                 self.host_arrival_ns = monotonic_ns()
+                arrival_perf_ns = perf_counter_ns()
                 self.native_frames_received += 1
                 break
         else:
@@ -184,6 +196,10 @@ class MediaFoundationCamera:
             "native_readout_qpc_ticks": sample.readout_qpc_ticks if sample.qpc_frequency_hz > 0 else None,
             "qpc_frequency_hz": sample.qpc_frequency_hz or None,
             "frame_processed_monotonic_ns": monotonic_ns(),
+            "delivery_sequence": sample.delivery_sequence or None,
+            "python_received_sha256": sha256(payload).hexdigest() if self._trace_payload else None,
+            "python_arrival_perf_ns": arrival_perf_ns,
+            "python_processed_perf_ns": perf_counter_ns(),
             "flags": sample.flags, "discontinuity": bool(sample.discontinuity),
             "sequence": None, "provenance": "media_foundation_stream_sample",
         }

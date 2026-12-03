@@ -28,3 +28,12 @@ that budget. Retain native payloads and stream diagnostic ZIPs through the
 existing format. Separate driver media time, native callback QPC, host
 arrival and processing observations. Keep sensor and drop metrics unknown
 without evidence. See the [recording and timing evidence](../evidence/MDP_V1_2_GATES25_28_MEDIA_FOUNDATION.md).
+
+## 2026-12-03 — Localize repeated diagnostic payloads
+
+Keep capture, frame ownership, and triggering with the current provider
+and ring. Add a readout sequence and opt-in receipt-to-export SHA-256
+comparison. Preview On, Paused and Off remain renderer operations. Treat
+preview state at trigger as renderer metadata, readout sequence as local
+provenance and repeated payloads as evidence about bytes only. A physical
+motion retest is required to assess the reported frozen frames.

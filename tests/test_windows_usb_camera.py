@@ -526,3 +526,15 @@ def test_burst_diagnostics_keep_clock_domains_and_missing_data_separate():
     assert result["discontinuities"] == 1
     assert result["native_callback_ms"] is None
     assert result["dropped_frames"] is None
+
+
+def test_preview_luminance_samples_owned_raster_without_modifying_codes():
+    from openflight.camera.windows_usb import preview_luminance
+
+    raster = np.tile(np.array([16, 16, 128, 235], dtype=np.uint8), (120, 32))
+    original = raster.copy()
+    result = preview_luminance(raster)
+    assert (result["min"], result["max"], result["median"]) == (16, 235, 72)
+    assert result["count"] == sum(result["histogram"])
+    assert result["nominal_range"] is None
+    assert np.array_equal(raster, original)

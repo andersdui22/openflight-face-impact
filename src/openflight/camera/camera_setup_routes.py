@@ -113,6 +113,9 @@ def _record(camera, data):
     purpose = data.get("purpose", "diagnostic")
     if purpose not in CAPTURE_PURPOSES:
         raise ValueError("Unknown diagnostic capture purpose")
+    preview = data.get("preview_state")
+    if preview is not None and preview not in ("on", "paused", "off"):
+        raise ValueError("Invalid preview state")
     pre, post = _recording_window(camera, data)
     if not camera.trigger(window=(pre, post)):
         raise ValueError(f"Wait for {pre} fresh pre-trigger frames before recording")
@@ -141,8 +144,12 @@ def _record(camera, data):
                         if frame.native_payload is None:
                             raise ValueError("Native frame payload missing")
                         name = f"native/{index:03}.{'jpg' if camera.reported_native_mode['pixel_format'] == 'MJPG' else 'bin'}"
+                        exported_hash = sha256(frame.native_payload).hexdigest()
+                        received_hash = (frame.driver_sample or {}).get("python_received_sha256")
+                        if received_hash is not None and received_hash != exported_hash:
+                            raise ValueError("Native payload changed between receipt and export")
                         package.writestr(name, frame.native_payload)
-                        native.append({"file": name, "sha256": sha256(frame.native_payload).hexdigest(),
+                        native.append({"file": name, "sha256": exported_hash,
                                        "driver_sample": frame.driver_sample,
                                        "host_timestamp_ns": frame.host_timestamp_ns})
                 manifest = {
@@ -153,6 +160,9 @@ def _record(camera, data):
                                                                for frame in capture.frames)),
                     "live_diagnostics": camera.native_diagnostics,
                     "exported_frames": len(capture.frames),
+                    "preview_state": preview,
+                    "preview_state_source": "renderer_at_trigger" if preview is not None else None,
+                    "unique_native_payloads": len({entry["sha256"] for entry in native}) if physical else None,
                     "adjacent_equal_native_payloads": sum(a["sha256"] == b["sha256"] for a, b in zip(native, native[1:]))
                     if physical else None,
                     "driver_ranges": camera.driver_ranges,
@@ -292,7 +302,19 @@ def _camera_action(action, server):
                     raise ValueError("Enter a manual exposure value in driver units")
                 settings = _settings({**data, "width": mode.width, "height": mode.height,
                                       "fps": mode.numerator / mode.denominator})
-                factory = lambda link: MediaFoundationCamera(link, mode, exposure_mode)
+                trace_payload = data.get("trace_payload", False)
+                if type(trace_payload) is not bool:
+                    raise ValueError("Invalid payload trace option")
+                def factory(link):
+                    camera = MediaFoundationCamera(link, mode, exposure_mode, trace_payload=trace_payload)
+                    try:
+                        if data.get("apply_proposed_profile") is True:
+                            camera.validate_manual_profile(data.get("exposure"), data.get("gain"))
+                        return camera
+                    except Exception:
+                        camera.release()
+                        raise
+
                 pixel_format = mode.settings()["pixel_format"]
             if current is not None:
                 current.stop()

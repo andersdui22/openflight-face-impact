@@ -191,3 +191,64 @@ and again after **Resume preview**. The control only stops preview requests. Rep
 the original ZIPs. Compare adjacent sample, QPC callback and host intervals
 together with native readout, Python preparation and preview costs.
 Gates 20–28 remain open.
+
+## Physical capture-integrity evidence and follow-up
+
+Three operator-provided archives from `631dcf1` were independently checked.
+All contained 20 pre-trigger and 20 post-trigger NV12 frames, 640 × 480 at
+the exact rate 10000000/47619. All native and grayscale SHA-256 values matched.
+The three exports contained 34, 1 and 17 unique native payloads. Sample
+intervals over 10 ms occurred 11, 12 and 12 times out of 39, and callback
+medians were 0.516, 0.400 and 0.389 ms. The host clock was quantized to
+0 or 15–16 ms between frames. The burst pattern was already present in
+the Source Reader media timestamps and native QPC callback observations.
+The data does not localize the origin to USB, driver, sensor or Source Reader.
+
+The operator additionally reported continuous movement with preview paused,
+40 distinct driver timestamps and only one unique valid NV12 payload.
+That fourth archive was not available for independent analysis. The
+reported exposure readback of -6 and gain of 16 are driver units.
+Neither proves exposure duration or a relationship with repeated payloads.
+
+The native callback holds a COM reference to the sample until readout. The
+DLL copies into reusable caller scratch, and Python's `ctypes.string_at`
+takes an owned immutable bytes copy. The ring stores that bytes object
+and an independent luminance raster. Trigger retains those frame references.
+Preview JPEG reads a raster from the ring only. Renderer pause/off stops
+image requests and never controls capture. The paused canvas holds its own
+display copy. Optional tracing hashes the immutable bytes at Python receipt
+and checks that hash again at ZIP export. It does not hash in the callback
+or expose a driver sample identifier. The DLL sequence counts successful
+native readouts per handle. It is not a sensor sequence or drop counter.
+The export records the renderer's reported preview state at trigger time.
+Python processing uses its own performance-counter pair, separate from
+the pre-existing timestamps and their measurement rejection semantics.
+Gates 20–28 remain open pending physical evidence.
+
+The setup panel offers four provisional NV12 profiles. A profile requires
+one advertised raster/format/rate match, and manual values are checked
+against the opened driver's range and step. Users apply controls on
+start/reconnect. For High Resolution, the proposed 20+20 recording is
+larger than the existing 26-frame budget. Change the window before
+recording; camera startup remains independent. Per-camera browser
+preferences restore the last requested mode and controls after a new mode
+scan verifies the mode still exists. Enhanced Preview applies display-only
+brightness, contrast and gamma to the live image or frozen canvas.
+
+Auto Brighten uses the latest sampled source luminance to set renderer-only
+brightness. Histogram and raw code statistics run on the camera status
+request worker using a bounded sample of the existing luminance raster.
+The nominal signal range is unknown with the current provider contract.
+These setup diagnostics cannot establish clipping or Face Impact suitability.
+
+Across the three independently checked archives, 71 of 120 frames share
+exactly one payload. Its Y plane is uniformly code 1 and its UV plane is
+uniformly code 128. Other frames show spatially varying luminance. This
+identifies the repeated content as a flat near-black raster; it does not
+identify why the driver delivered it. Microsoft defines
+[CameraControl_Exposure](https://learn.microsoft.com/en-us/windows/win32/api/strmif/ne-strmif-cameracontrolproperty)
+in base-two log seconds. If the device honors that contract, -6 corresponds
+to a nominal 15.625 ms, versus the 4.762 ms mode period, and -9 to a
+nominal 1.953 ms. Actual integration time and its effect on repetition
+must be tested. The [Source Reader](https://learn.microsoft.com/en-us/windows/win32/medfound/source-reader)
+does not supply a presentation clock or establish exposure time.

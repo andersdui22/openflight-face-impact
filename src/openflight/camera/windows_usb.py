@@ -44,16 +44,17 @@ def diagnostic_timing(samples):
         frequency = sample.get("qpc_frequency_hz")
         if old_tick is not None and new_tick is not None and frequency and frequency == previous.get("qpc_frequency_hz"):
             clocks["native_callback_ms"].append((new_tick - old_tick) * 1000 / frequency)
-    for host, sample in samples:
+    for _, sample in samples:
         if sample is None:
             continue
         callback, readout = sample.get("native_callback_qpc_ticks"), sample.get("native_readout_qpc_ticks")
         frequency = sample.get("qpc_frequency_hz")
         if callback is not None and readout is not None and frequency and readout >= callback:
             clocks["callback_to_readout_ms"].append((readout - callback) * 1000 / frequency)
-        processed = sample.get("frame_processed_monotonic_ns")
-        if processed is not None and processed >= host:
-            clocks["python_processing_ms"].append((processed - host) / 1e6)
+        arrived = sample.get("python_arrival_perf_ns")
+        processed = sample.get("python_processed_perf_ns")
+        if arrived is not None and processed is not None and processed >= arrived:
+            clocks["python_processing_ms"].append((processed - arrived) / 1e6)
         duration = sample.get("sample_duration_100ns")
         if duration is not None:
             clocks["sample_duration_ms"].append(duration / 10_000)
@@ -64,6 +65,20 @@ def diagnostic_timing(samples):
         "adjacent_equal_sample_timestamps": sum(repeated_sample_timestamps) if repeated_sample_timestamps else None,
         "discontinuities": sum(discontinuities) if discontinuities else None,
         "dropped_frames": None,
+    }
+
+
+def preview_luminance(image):
+    """Sample raw luminance codes for setup on the diagnostics worker."""
+    stride = max(1, math.ceil(math.sqrt(image.size / 16_384)))
+    sample = image[::stride, ::stride]
+    bins = np.bincount((sample // 16).ravel(), minlength=16)
+    return {
+        "mean": float(sample.mean()), "median": float(np.median(sample)),
+        "min": int(sample.min()), "max": int(sample.max()),
+        "p95_minus_p05": float(np.percentile(sample, 95) - np.percentile(sample, 5)),
+        "histogram": bins.tolist(), "count": int(sample.size),
+        "nominal_range": None,
     }
 
 
@@ -133,7 +148,9 @@ class WindowsUsbCamera:
     def native_diagnostics(self):
         with self._arrival_lock:
             samples = tuple(self._timing_samples)
+        frame = self.ring.latest_frame if self.is_running and self.ring.capture_capacity is not None else None
         return {
+            "luminance": preview_luminance(frame.image) if frame is not None else None,
             "timing": diagnostic_timing(samples),
             "buffer": self.ring.diagnostics(),
             "preview": {"encodes": self._preview_count, "encode_wall_ms": self._preview_wall_ns / 1e6},
