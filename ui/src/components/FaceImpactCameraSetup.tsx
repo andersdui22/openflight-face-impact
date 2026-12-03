@@ -19,6 +19,7 @@ function modeKey(mode: Mode) {
 }
 
 const cameraPresets = [
+  { label: 'Face Impact – IR Tracking', width: 640, height: 480, fps: 210, exposure: '-4', gain: '100' },
   { label: 'Face Impact – Default', width: 640, height: 480, fps: 210, exposure: '-9', gain: '100' },
   { label: 'High Resolution', width: 1280, height: 800, fps: 120, exposure: '-9', gain: '100' },
   { label: 'High Speed', width: 320, height: 240, fps: 420, exposure: '-10', gain: '150' },
@@ -33,9 +34,15 @@ type SavedCameraSettings = {
   profileControls: boolean;
 };
 
-function savedCameraSettings(identity: string): SavedCameraSettings | null {
+function userCameraProfileKey(identity: string, name: string) {
+  return `${storageKey}.profile.${JSON.stringify([identity, name])}`;
+}
+
+function savedCameraSettings(identity: string, name?: string): SavedCameraSettings | null {
   try {
-    const saved = JSON.parse(localStorage.getItem(`${storageKey}.settings.${identity}`) ?? 'null');
+    const saved = JSON.parse(
+      localStorage.getItem(name ? userCameraProfileKey(identity, name) : `${storageKey}.settings.${identity}`) ?? 'null'
+    );
     if (
       saved &&
       typeof saved.mode === 'string' &&
@@ -140,6 +147,7 @@ export function FaceImpactCameraSetup({
   const [nativeMode, setNativeMode] = useState('');
   const [activatePhysical, setActivatePhysical] = useState(false);
   const [applyProposedProfile, setApplyProposedProfile] = useState(false);
+  const [customName, setCustomName] = useState('');
   const [presetIndex, setPresetIndex] = useState('0');
   const [tracePayload, setTracePayload] = useState(false);
   const [exposureMode, setExposureMode] = useState('unchanged');
@@ -290,12 +298,59 @@ export function FaceImpactCameraSetup({
                   setPreFrames('20');
                   setPostFrames('20');
                   setStatus(
-                    'Profile proposed. Start or reconnect to apply controls and check driver readback and recording limits.'
+                    presetIndex === '0'
+                      ? 'Provisional IR profile. Use IR illumination and check driver readback after start.'
+                      : 'Profile proposed. Start or reconnect to apply controls and check driver readback and recording limits.'
                   );
                 })
               }
             >
               Use profile values
+            </button>
+            <label>
+              Custom camera profile name
+              <input value={customName} maxLength={60} onChange={(event) => setCustomName(event.target.value)} />
+            </label>
+            <button
+              type="button"
+              disabled={busy || !selectedMode || !customName.trim()}
+              onClick={() =>
+                void run(async () => {
+                  const profileName = customName.trim();
+                  const profile = {
+                    mode: nativeMode,
+                    exposureMode,
+                    exposure,
+                    gain,
+                    profileControls: applyProposedProfile,
+                  };
+                  localStorage.setItem(userCameraProfileKey(identity, profileName), JSON.stringify(profile));
+                  setStatus(`Saved camera profile ${profileName} for this device.`);
+                })
+              }
+            >
+              Save custom profile
+            </button>
+            <button
+              type="button"
+              disabled={busy || !modes.length || !customName.trim()}
+              onClick={() =>
+                void run(async () => {
+                  const saved = savedCameraSettings(identity, customName.trim());
+                  if (!saved) throw new Error('No profile with that name is saved for this camera.');
+                  if (!modes.some((mode) => modeKey(mode) === saved.mode)) {
+                    throw new Error('The saved profile mode is no longer advertised by this camera.');
+                  }
+                  setNativeMode(saved.mode);
+                  setExposureMode(saved.exposureMode);
+                  setExposure(saved.exposure);
+                  setGain(saved.gain);
+                  setApplyProposedProfile(saved.profileControls);
+                  setStatus('Custom settings loaded. Start or reconnect to apply them.');
+                })
+              }
+            >
+              Load custom profile
             </button>
             <label>
               Advertised camera mode

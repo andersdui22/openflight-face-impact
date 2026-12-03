@@ -252,3 +252,27 @@ to a nominal 15.625 ms, versus the 4.762 ms mode period, and -9 to a
 nominal 1.953 ms. Actual integration time and its effect on repetition
 must be tested. The [Source Reader](https://learn.microsoft.com/en-us/windows/win32/medfound/source-reader)
 does not supply a presentation clock or establish exposure time.
+
+## IR setup and recording dependencies
+
+The operator reported a visible ball, club head and moving reflective dots
+under IR, 40 distinct payloads, and matching receipt/export hashes at the
+announced 640 × 480 NV12 mode near 210 FPS. The five newly named archives
+were not available to independently verify those reports. The earlier
+16 ms grouping remains open. Sensor exposure cadence, full-speed blur,
+contact and ball departure remain unverified.
+
+Face Impact – IR Tracking proposes manual driver exposure -4 and gain
+100 with 20+20 frames. The existing opened-device capability checks
+and exact mode selection remain in force. This is diagnostic setup,
+with IR illumination recommended and no physical exposure conversion.
+Fullscreen uses the same preview element and a renderer-only viewport.
+
+The next development dependency is a reviewed continuous diagnostic
+recording contract. The existing 64 MiB snapshot capture and replay
+contract cannot admit 5–15 s at the announced native rates. Any extension
+must define bounded streaming, disk admission, recovery and replay of
+partial recordings while preserving the original snapshot path. The
+current gate allows manual diagnostics. It does not open production
+automatic triggers, physical calibration, estimator changes or gate
+closure. Those require the corresponding MDP dependencies and approval.
