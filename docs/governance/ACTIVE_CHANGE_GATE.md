@@ -10,6 +10,11 @@ and 28. This implementation-level approval does not amend the MDP or close
 any gate. Physical validation and production tracking remain subject to
 their existing gate criteria.
 
+The later product-owner storage amendment is recorded in Project Law §11A
+and the decision register. Default results-only persistence is a future
+Normal Mode requirement. This gate still covers continuous diagnostic
+recording, indexed replay and diagnostic export.
+
 ---
 
 # Active Change Gate — native Media Foundation diagnostics (2026-11-25)
