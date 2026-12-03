@@ -16,7 +16,6 @@ from flask import Response, current_app, request, send_file
 
 from .continuous_recording import RESERVE_BYTES, ContinuousRecording, open_recording, read_payload
 from .offline_recording_routes import _producer_sha
-from .recording_observations import analyze_recording, compact_report, decode_recorded_luma
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze")
@@ -97,6 +96,8 @@ def recording_action(action, camera, data, *, physical_authorized):
     if action == "continuous-open":
         return manifest
     if action == "continuous-analyze":
+        from .recording_observations import analyze_recording, compact_report
+
         threshold, minimum_area, count = (data.get(key) for key in ("threshold", "minimum_area", "marker_count"))
         if (type(threshold) is not int or not 0 <= threshold <= 254
                 or type(minimum_area) is not int or not 25 <= minimum_area <= 100_000
@@ -115,6 +116,8 @@ def recording_action(action, camera, data, *, physical_authorized):
         finally:
             _analysis_lock.release()
     if action == "continuous-frame":
+        from .recording_observations import decode_recorded_luma
+
         number = data.get("index")
         if type(number) is not int or not 0 <= number < len(manifest["frames"]):
             raise ValueError("Frame index outside recording")
