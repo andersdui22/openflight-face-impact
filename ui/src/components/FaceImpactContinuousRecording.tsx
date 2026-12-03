@@ -34,6 +34,7 @@ type Observation = {
   ball: { x: number; y: number; radius: number; shape_score: number } | null;
   state: string;
   marker_candidates: [number, number][] | null;
+  marker_shapes?: { area_px2: number; elongation: number | null; peak_luma: number }[];
   adjacent_duplicate: boolean;
   host_timestamp_ns: number;
   driver_sample_time_100ns: number | null;
@@ -518,6 +519,22 @@ export function FaceImpactContinuousRecording() {
               unlabelled markers
               {observation.adjacent_duplicate && ' · duplicate payload'} · uncalibrated diagnostic
             </p>
+          )}
+          {view === 'observations' && observation?.ball && (
+            <p>
+              Ball centre ({observation.ball.x.toFixed(1)}, {observation.ball.y.toFixed(1)}) px · radius{' '}
+              {observation.ball.radius.toFixed(1)} px · shape score {observation.ball.shape_score.toFixed(2)}
+            </p>
+          )}
+          {view === 'observations' && !!observation?.marker_shapes?.length && (
+            <ul aria-label="Unlabelled candidate shapes">
+              {observation.marker_shapes.map((shape, number) => (
+                <li key={number}>
+                  Candidate {number + 1} · area {shape.area_px2.toFixed(1)} px² · elongation{' '}
+                  {shape.elongation?.toFixed(2) ?? 'unknown'} · peak luma {shape.peak_luma}
+                </li>
+              ))}
+            </ul>
           )}
           {diagnostic && <p>{diagnostic} · diagnostic only</p>}
           <p>

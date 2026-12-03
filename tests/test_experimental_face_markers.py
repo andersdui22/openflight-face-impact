@@ -87,3 +87,15 @@ def test_invalid_marker_area_limits_fail_before_extraction(minimum, maximum):
         extract_unlabelled_bright_markers(
             np.zeros((64, 64), dtype=np.uint8), min_area_px=minimum, max_area_px=maximum,
         )
+
+
+def test_unlabelled_shapes_preserve_order_and_brightness():
+    image = _image()
+    result = extract_unlabelled_bright_markers(image, include_shapes=True)
+    assert len(result.shapes) == len(result.centres_px) == 4
+    for (x, y), shape in zip(result.centres_px, result.shapes):
+        left, top, width, height = shape.bounds_px
+        assert left <= x < left + width and top <= y < top + height
+        assert shape.area_px2 > 0
+        assert 220 < shape.peak_luma <= 255
+        assert shape.elongation is not None and shape.elongation >= 1

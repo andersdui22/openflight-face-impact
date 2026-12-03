@@ -347,3 +347,23 @@ thumbnails and a contact sheet. The sheet selects up to nine frames
 around the departure candidate or explicitly falls back to the recording
 midpoint when no candidate exists. It is an inspection artifact and
 holds no calibrated contact estimate.
+
+### Offline continuity and candidate-shape diagnostics
+
+The follow-up builds on PR #60. Repeated or missing frames invalidate an
+unconfirmed relocation. A stationary reflection away from the previous ball
+position cannot confirm departure by being detected twice. Confirmation
+requires successive, directionally consistent outward displacement.
+The stationary reference expires after five missing or repeated observations.
+These limits are expressed in observations, without a presumed sensor period.
+
+Offline marker diagnostics now preserve subpixel centers with contour area,
+bounding box, circularity, elongation and in-contour peak luminance.
+Elongation is an image-plane diagnostic, not measured motion blur.
+Candidate order does not assign physical IDs. Reports retain delivery
+sequence and callback clock frequency when supplied, and count zero and
+negative timestamp intervals without replacing them with nominal timing.
+
+Physical marker identity requires independently labelled marker geometry
+and evidence of its validity. Pose, contact timing, automatic trigger
+and Normal Mode remain outside the verified offline scope.
