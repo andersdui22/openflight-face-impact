@@ -59,7 +59,10 @@ export function FaceImpactContinuousRecording() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [zoom, setZoom] = useState(1);
-  const [enhanced, setEnhanced] = useState(false);
+  const [view, setView] = useState('raw');
+  const [threshold, setThreshold] = useState(220);
+  const [markerCount, setMarkerCount] = useState(4);
+  const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [last, setLast] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,12 +93,22 @@ export function FaceImpactContinuousRecording() {
     if (!id || !expanded) return;
     let disposed = false;
     let url: string | undefined;
-    void setupRequest('continuous-frame', { id, index })
-      .then((response) => response.blob())
-      .then((blob) => {
+    void setupRequest('continuous-frame', {
+      id,
+      index,
+      view: view === 'enhanced' ? 'raw' : view,
+      threshold,
+      marker_count: markerCount,
+    })
+      .then(async (response) => ({
+        blob: await response.blob(),
+        label: response.headers.get('X-OpenFlight-Replay-Diagnostic'),
+      }))
+      .then(({ blob, label }) => {
         if (!disposed) {
           url = URL.createObjectURL(blob);
           setImage({ index, url });
+          setDiagnostic(label);
         }
       })
       .catch((failure: Error) => {
@@ -108,7 +121,7 @@ export function FaceImpactContinuousRecording() {
       disposed = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [id, index, expanded]);
+  }, [id, index, expanded, view, threshold, markerCount]);
 
   useEffect(() => {
     if (!playing || !recording || !image || image.index !== index) return;
@@ -304,9 +317,35 @@ export function FaceImpactContinuousRecording() {
               />
             </label>
             <label>
-              <input type="checkbox" checked={enhanced} onChange={(event) => setEnhanced(event.target.checked)} />{' '}
-              Enhanced replay
+              Replay visualization
+              <select value={view} onChange={(event) => setView(event.target.value)}>
+                <option value="raw">Raw replay</option>
+                <option value="enhanced">Enhanced replay</option>
+                <option value="mask">Tracking mask (diagnostic)</option>
+                <option value="markers">Unlabelled marker candidates</option>
+              </select>
             </label>
+            {(view === 'mask' || view === 'markers') && (
+              <label>
+                Replay luminance threshold
+                <input
+                  type="number"
+                  min="0"
+                  max="254"
+                  value={threshold}
+                  onChange={(event) => setThreshold(Number(event.target.value))}
+                />
+              </label>
+            )}
+            {view === 'markers' && (
+              <label>
+                Expected markers
+                <select value={markerCount} onChange={(event) => setMarkerCount(Number(event.target.value))}>
+                  <option>3</option>
+                  <option>4</option>
+                </select>
+              </label>
+            )}
           </div>
           {playing && recording.frames[index + 1] && recordedDelay(frame, recording.frames[index + 1]) === null && (
             <p>Playback stopped at an unavailable frame interval. Use frame stepping.</p>
@@ -316,10 +355,14 @@ export function FaceImpactContinuousRecording() {
               <img
                 alt="Recording replay"
                 src={image.url}
-                style={{ width: `${zoom * 100}%`, filter: enhanced ? 'brightness(1.6) contrast(1.1)' : undefined }}
+                style={{
+                  width: `${zoom * 100}%`,
+                  filter: view === 'enhanced' ? 'brightness(1.6) contrast(1.1)' : undefined,
+                }}
               />
             )}
           </div>
+          {diagnostic && <p>{diagnostic} · diagnostic only</p>}
           <p>
             Frame {index} · driver {frame.driver_sample?.sample_time_100ns ?? 'unknown'} (100 ns)
             {' · '}callback {frame.driver_sample?.native_callback_qpc_ticks ?? 'unknown'} (QPC ticks)

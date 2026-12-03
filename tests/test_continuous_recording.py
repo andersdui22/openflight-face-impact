@@ -130,6 +130,13 @@ def test_fixture_archive_replay_and_interval_download(tmp_path, monkeypatch):
         assert manifest["state"] == "complete"
         png = action("continuous-frame", {"id": recording_id, "index": 1})
         assert png.data.startswith(b"\x89PNG")
+        mask = action("continuous-frame", {"id": recording_id, "index": 1, "view": "mask", "threshold": 220})
+        assert mask.headers["X-OpenFlight-Replay-Diagnostic"] == "Offline luminance mask"
+        assert mask.data != png.data
+        markers = action("continuous-frame", {"id": recording_id, "index": 1, "view": "markers",
+                                              "threshold": 220, "marker_count": 3})
+        assert markers.headers["X-OpenFlight-Replay-Diagnostic"] == "Candidate count or geometry ambiguous"
+        assert action("continuous-frame", {"id": recording_id, "index": 1}).data == png.data
         ticket = action("continuous-export", {"id": recording_id, "first": 1, "last": 2}).json["download"]
         exported = client.get(ticket)
         assert exported.status_code == 200

@@ -94,6 +94,11 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
     await expect(continuous.getByRole('img', { name: 'Recording replay' })).toBeVisible();
     await continuous.getByRole('button', { name: 'Next frame' }).click();
     await expect(continuous.getByText(/Frame 1 · driver/)).toBeVisible();
+    await continuous.getByLabel('Replay visualization').selectOption('mask');
+    await expect(continuous.getByText('Offline luminance mask · diagnostic only')).toBeVisible();
+    await continuous.getByLabel('Replay visualization').selectOption('markers');
+    await continuous.getByLabel('Expected markers').selectOption('3');
+    await expect(continuous.getByText('Candidate count or geometry ambiguous · diagnostic only')).toBeVisible();
     const [replayZip] = await Promise.all([
       page.waitForEvent('download'),
       continuous.getByRole('button', { name: 'Export complete ZIP' }).click(),

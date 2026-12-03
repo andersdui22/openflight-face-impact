@@ -110,10 +110,40 @@ def recording_action(action, camera, data, *, physical_authorized):
             image = analysis_raster(payload, validated_mode(mode))
         import cv2
 
+        view = data.get("view", "raw")
+        diagnostic = None
+        if view in ("mask", "markers"):
+            threshold = data.get("threshold")
+            if type(threshold) is not int or not 0 <= threshold <= 254:
+                raise ValueError("Threshold must be an integer from 0 to 254")
+            if view == "mask":
+                _, image = cv2.threshold(image, threshold, 255, cv2.THRESH_BINARY)
+                diagnostic = "Offline luminance mask"
+            else:
+                from .experimental_face_markers import extract_unlabelled_bright_markers
+
+                count = data.get("marker_count")
+                if type(count) is not int or count not in (3, 4):
+                    raise ValueError("Select three or four expected markers")
+                annotated = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+                try:
+                    observation = extract_unlabelled_bright_markers(image, threshold=threshold, expected_count=count)
+                    for x, y in observation.centres_px:
+                        cv2.circle(annotated, (round(x), round(y)), 5, (0, 255, 255), 1)
+                    diagnostic = f"{count} unlabelled bright candidates"
+                except ValueError:
+                    diagnostic = "Candidate count or geometry ambiguous"
+                image = annotated
+        elif view != "raw":
+            raise ValueError("Invalid replay visualization")
         ok, png = cv2.imencode(".png", image)
         if not ok:
             raise ValueError("Cannot encode replay image")
-        return send_file(io.BytesIO(png.tobytes()), mimetype="image/png")
+        response = send_file(io.BytesIO(png.tobytes()), mimetype="image/png")
+        if diagnostic:
+            response.headers["X-OpenFlight-Replay-Diagnostic"] = diagnostic
+            response.headers["Access-Control-Expose-Headers"] = "X-OpenFlight-Replay-Diagnostic"
+        return response
     first = data.get("first", 0)
     last = data.get("last", len(manifest["frames"]) - 1)
     if type(first) is not int or type(last) is not int or not 0 <= first <= last < len(manifest["frames"]):

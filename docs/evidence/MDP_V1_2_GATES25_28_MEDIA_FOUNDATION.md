@@ -307,3 +307,18 @@ are software test data only. Timing groups around 16 ms and physical
 throughput at the nominal 96.8 MB/s have not been independently resolved
 or verified by this extension. Production detection, tracking and
 physical measurement remain subject to the existing validation gates.
+
+The recording viewer also supports an adjustable offline luminance mask
+and the existing unlabelled bright-marker extractor for three or four
+expected candidates. Ambiguous sets stay ambiguous. These views process
+only the decoded replay copy. They do not assign club identities, run in
+the capture loop, or alter the recorded native bytes. Ball/marker
+separation, calibrated identities and temporal tracking need their
+corresponding observations and validation criteria.
+
+A local software throughput check supplied 600 synthetic 460,800-byte
+NV12 payloads at 210 deliveries/s. The writer saved 276,480,000 bytes
+in 2.854 s, approximately 96.9 MB/s, with zero rejections. This check
+used the cloud filesystem and repeated synthetic bytes. The target
+Windows disk, camera delivery and long-run thermal behavior remain
+physical acceptance items.
