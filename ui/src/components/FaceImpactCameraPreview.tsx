@@ -70,12 +70,16 @@ export function FaceImpactCameraPreview({
   const [rendering, setRendering] = useState('raw');
   const [luminance, setLuminance] = useState<NonNullable<CameraDiagnostics['capture_diagnostics']>['luminance']>();
   const enhanced = rendering === 'enhanced';
-  const displayBrightness =
-    rendering === 'auto' && luminance ? Math.max(1, Math.min(3, 100 / Math.max(1, luminance.mean))) : brightness;
   const [brightness, setBrightness] = useState(1.5);
   const [contrast, setContrast] = useState(1);
   const [gamma, setGamma] = useState(1);
-  const displayFilter = enhanced ? `brightness(${brightness}) contrast(${contrast}) url("#${filterId}")` : undefined;
+  const automaticBrightness = luminance ? Math.max(1, Math.min(3, 100 / Math.max(1, luminance.mean))) : 1;
+  const displayFilter =
+    rendering === 'auto'
+      ? `brightness(${automaticBrightness})`
+      : enhanced
+        ? `brightness(${brightness}) contrast(${contrast}) url("#${filterId}")`
+        : undefined;
   const paused = previewState === 'paused';
   const [previewFailed, setPreviewFailed] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
