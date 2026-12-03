@@ -90,6 +90,15 @@ export interface CameraDiagnostics {
   >;
   driver_ranges?: Record<string, ControlRange | null> | null;
   capture_diagnostics?: {
+    luminance?: {
+      mean: number;
+      median: number;
+      min: number;
+      max: number;
+      p95_minus_p05: number;
+      histogram: number[];
+      count: number;
+    } | null;
     timing: Record<string, IntervalStats | number | null>;
     buffer: {
       history_frames: number;

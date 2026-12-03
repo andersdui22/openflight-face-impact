@@ -68,6 +68,20 @@ def diagnostic_timing(samples):
     }
 
 
+def preview_luminance(image):
+    """Sample raw luminance codes for setup on the diagnostics worker."""
+    stride = max(1, math.ceil(math.sqrt(image.size / 16_384)))
+    sample = image[::stride, ::stride]
+    bins = np.bincount((sample // 16).ravel(), minlength=16)
+    return {
+        "mean": float(sample.mean()), "median": float(np.median(sample)),
+        "min": int(sample.min()), "max": int(sample.max()),
+        "p95_minus_p05": float(np.percentile(sample, 95) - np.percentile(sample, 5)),
+        "histogram": bins.tolist(), "count": int(sample.size),
+        "nominal_range": None,
+    }
+
+
 @dataclass(frozen=True)
 class UsbCameraSettings:
     device_index: int = 0
@@ -134,7 +148,9 @@ class WindowsUsbCamera:
     def native_diagnostics(self):
         with self._arrival_lock:
             samples = tuple(self._timing_samples)
+        frame = self.ring.latest_frame if self.is_running and self.ring.capture_capacity is not None else None
         return {
+            "luminance": preview_luminance(frame.image) if frame is not None else None,
             "timing": diagnostic_timing(samples),
             "buffer": self.ring.diagnostics(),
             "preview": {"encodes": self._preview_count, "encode_wall_ms": self._preview_wall_ns / 1e6},

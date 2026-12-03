@@ -67,7 +67,11 @@ export function FaceImpactCameraPreview({
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const filterId = useId();
-  const [enhanced, setEnhanced] = useState(false);
+  const [rendering, setRendering] = useState('raw');
+  const [luminance, setLuminance] = useState<NonNullable<CameraDiagnostics['capture_diagnostics']>['luminance']>();
+  const enhanced = rendering === 'enhanced';
+  const displayBrightness =
+    rendering === 'auto' && luminance ? Math.max(1, Math.min(3, 100 / Math.max(1, luminance.mean))) : brightness;
   const [brightness, setBrightness] = useState(1.5);
   const [contrast, setContrast] = useState(1);
   const [gamma, setGamma] = useState(1);
@@ -104,6 +108,7 @@ export function FaceImpactCameraPreview({
         setPhysical((physicalPreview = nextState === 'running' && status.identity?.backend === 'media_foundation'));
         onDiagnostics?.(status.enabled ? status : null);
         setCalibration(status.calibration ?? null);
+        setLuminance(status.capture_diagnostics?.luminance);
         setError(nextState === 'error' ? (status.last_error ?? 'Camera error') : null);
         setPreviewFailed(false);
         if (nextState === 'running') {
@@ -116,6 +121,7 @@ export function FaceImpactCameraPreview({
           setPhysical(false);
           onDiagnostics?.(null);
           setCalibration(null);
+          setLuminance(null);
           setError(null);
         }
       } finally {
@@ -188,12 +194,10 @@ export function FaceImpactCameraPreview({
           <summary>Software preview controls</summary>
           <label>
             Preview rendering
-            <select
-              value={enhanced ? 'enhanced' : 'raw'}
-              onChange={(event) => setEnhanced(event.target.value === 'enhanced')}
-            >
+            <select value={rendering} onChange={(event) => setRendering(event.target.value)}>
               <option value="raw">Raw Preview</option>
               <option value="enhanced">Enhanced Preview</option>
+              <option value="auto">Auto Brighten Preview</option>
             </select>
           </label>
           {(
@@ -220,7 +224,7 @@ export function FaceImpactCameraPreview({
           <button
             type="button"
             onClick={() => {
-              setEnhanced(false);
+              setRendering('raw');
               setBrightness(1.5);
               setContrast(1);
               setGamma(1);
@@ -239,6 +243,29 @@ export function FaceImpactCameraPreview({
           </feComponentTransfer>
         </filter>
       </svg>
+      {state === 'running' && (
+        <details>
+          <summary>Source image quality</summary>
+          {luminance ? (
+            <>
+              <p>
+                Source luma codes, mean {luminance.mean.toFixed(1)} · median {luminance.median} · range {luminance.min}–
+                {luminance.max} · contrast {luminance.p95_minus_p05.toFixed(1)}
+              </p>
+              <svg viewBox="0 0 160 45" width="160" height="45" role="img" aria-label="Source luminance histogram">
+                {luminance.histogram.map((count, bin) => {
+                  const height = (44 * count) / Math.max(1, ...luminance.histogram);
+                  return <rect key={bin} x={bin * 10} y={45 - height} width="9" height={height} fill="currentColor" />;
+                })}
+              </svg>
+              {luminance.mean < 32 && <p>Low source luminance. Try more light or adjust hardware gain.</p>}
+              <small>Driver signal range unknown · setup diagnostics</small>
+            </>
+          ) : (
+            <p>Image Quality Unknown</p>
+          )}
+        </details>
+      )}
       {error && <span role="alert">{error}</span>}
       {physical && <small>Physical camera · diagnostic image</small>}
       <small>USB preview only · no impact measurement</small>

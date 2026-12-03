@@ -21,16 +21,21 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
     await expect(setup.getByText('640 × 400', { exact: true })).toBeVisible({ timeout: 11000 });
     await expect(setup.getByText('Host arrival only · independent exposure timing unavailable')).toBeVisible();
     const preview = page.getByLabel('USB camera preview');
-    await expect(preview.getByRole('img')).toBeVisible();
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toBeVisible();
     await preview.getByText('Software preview controls').click();
     await preview.getByLabel('Preview rendering').selectOption('enhanced');
-    await expect(preview.getByRole('img')).toHaveCSS('filter', /brightness/);
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCSS('filter', /brightness/);
+    await preview.getByLabel('Preview rendering').selectOption('auto');
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCSS('filter', /brightness/);
     await preview.getByRole('button', { name: 'Reset Preview Settings' }).click();
-    await expect(preview.getByRole('img')).toHaveCSS('filter', 'none');
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCSS('filter', 'none');
     await preview.getByText('Software preview controls').click();
+    await preview.getByText('Source image quality').click();
+    await expect(preview.getByRole('img', { name: 'Source luminance histogram' })).toBeVisible();
+    await preview.getByText('Source image quality').click();
     await preview.getByRole('button', { name: 'Pause preview' }).click();
     await expect(preview.getByText('Preview paused · capture active')).toBeVisible();
-    await expect(preview.getByRole('img')).toHaveCount(0);
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCount(0);
     await expect(preview.locator('canvas')).toBeVisible();
     const [recording, request] = await Promise.all([
       page.waitForEvent('download'),
@@ -42,11 +47,11 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
     await expect(setup.getByText('Diagnostic capture exported', { exact: false })).toBeVisible();
     await expect(setup.getByText(/Unknown \/ [0-9]+ \/ 38/)).toBeVisible();
     await preview.getByRole('button', { name: 'Resume preview' }).click();
-    await expect(preview.getByRole('img')).toBeVisible();
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toBeVisible();
     await preview.getByRole('button', { name: 'Turn preview off' }).click();
     await expect(preview.getByText('Preview off · capture active')).toBeVisible();
     await expect(preview.locator('canvas')).toBeHidden();
-    await expect(preview.getByRole('img')).toHaveCount(0);
+    await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCount(0);
     await expect
       .poll(async () => {
         const response = await page.request.get('http://127.0.0.1:8080/api/camera/usb/status');

@@ -234,3 +234,9 @@ recording; camera startup remains independent. Per-camera browser
 preferences restore the last requested mode and controls after a new mode
 scan verifies the mode still exists. Enhanced Preview applies display-only
 brightness, contrast and gamma to the live image or frozen canvas.
+
+Auto Brighten uses the latest sampled source luminance to set renderer-only
+brightness. Histogram and raw code statistics run on the camera status
+request worker using a bounded sample of the existing luminance raster.
+The nominal signal range is unknown with the current provider contract.
+These setup diagnostics cannot establish clipping or Face Impact suitability.
