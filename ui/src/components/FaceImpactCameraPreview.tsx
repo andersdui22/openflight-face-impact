@@ -65,6 +65,12 @@ export function FaceImpactCameraPreview({
   const [physical, setPhysical] = useState(false);
   const [state, setState] = useState<CameraState>('checking');
   const [error, setError] = useState<string | null>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const [actualPixels, setActualPixels] = useState(false);
+  const [frameWidth, setFrameWidth] = useState<number>();
+  const [fullscreenError, setFullscreenError] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const filterId = useId();
   const [rendering, setRendering] = useState('raw');
@@ -145,42 +151,103 @@ export function FaceImpactCameraPreview({
     };
   }, [origin, onDiagnostics]);
 
+  async function toggleFullscreen() {
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement === surface.current) {
+        await document.exitFullscreen();
+      } else {
+        await surface.current?.requestFullscreen();
+      }
+    } catch {
+      setFullscreenError(true);
+    }
+  }
+
+  const imageWidth = actualPixels && frameWidth ? `${frameWidth * zoom}px` : `${zoom * 100}%`;
+  const frameStyle = { width: imageWidth, height: 'auto', filter: displayFilter };
   const active = state === 'running' && previewState === 'on' && !previewFailed;
   return (
-    <div className="impact-workspace__empty" aria-label="USB camera preview">
-      {active ? (
-        <img
-          alt="Live USB camera preview — not calibrated or measured"
-          src={`${origin}/api/camera/preview.jpg?frame=${frameKey}`}
-          onLoad={(event) => {
-            setPreviewFailed(false);
-            const image = event.currentTarget;
-            const target = canvas.current;
-            if (target) {
-              target.width = image.naturalWidth;
-              target.height = image.naturalHeight;
-              target.getContext('2d')?.drawImage(image, 0, 0);
-            }
-          }}
-          onError={() => setPreviewFailed(true)}
-          style={{ maxWidth: '100%', maxHeight: 180, objectFit: 'contain', filter: displayFilter }}
-        />
-      ) : (
-        <span>
-          {state === 'running' && paused
-            ? 'Preview paused · capture active'
-            : state === 'running' && previewState === 'off'
-              ? 'Preview off · capture active'
-              : previewFailed
-                ? 'Camera preview unavailable'
-                : `Camera: ${state}`}
-        </span>
+    <div className="impact-workspace__empty impact-camera-view" aria-label="USB camera preview" ref={surface}>
+      {state === 'running' && (
+        <div className="impact-camera-view__toolbar">
+          <button type="button" onClick={() => void toggleFullscreen()}>
+            Toggle fullscreen preview
+          </button>
+          <label>
+            View scale
+            <select
+              value={actualPixels ? 'pixels' : 'fit'}
+              onChange={(event) => {
+                setActualPixels(event.target.value === 'pixels');
+                setZoom(1);
+                viewport.current?.scrollTo(0, 0);
+              }}
+            >
+              <option value="fit">Fit to window</option>
+              <option value="pixels">1:1 pixels</option>
+            </select>
+          </label>
+          <label>
+            Digital zoom
+            <input
+              type="range"
+              min="1"
+              max="4"
+              step="0.25"
+              value={zoom}
+              onChange={(event) => setZoom(Number(event.target.value))}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1);
+              viewport.current?.scrollTo(0, 0);
+            }}
+          >
+            Reset zoom
+          </button>
+        </div>
       )}
-      <canvas
-        ref={canvas}
-        hidden={!paused || state !== 'running'}
-        style={{ maxWidth: '100%', maxHeight: 180, filter: displayFilter }}
-      />
+      {fullscreenError && <p role="status">Fullscreen is unavailable in this window.</p>}
+      <div
+        className={`impact-camera-view__viewport${!actualPixels && zoom === 1 ? ' impact-camera-view__viewport--fit' : ''}`}
+        ref={viewport}
+        tabIndex={active || paused ? 0 : undefined}
+        aria-label="Camera image viewport"
+      >
+        {active ? (
+          <img
+            alt="Live USB camera preview — not calibrated or measured"
+            src={`${origin}/api/camera/preview.jpg?frame=${frameKey}`}
+            onLoad={(event) => {
+              setPreviewFailed(false);
+              const image = event.currentTarget;
+              setFrameWidth(image.naturalWidth);
+              const target = canvas.current;
+              if (target) {
+                target.width = image.naturalWidth;
+                target.height = image.naturalHeight;
+                target.getContext('2d')?.drawImage(image, 0, 0);
+              }
+            }}
+            onError={() => setPreviewFailed(true)}
+            style={frameStyle}
+          />
+        ) : (
+          <span>
+            {state === 'running' && paused
+              ? 'Preview paused · capture active'
+              : state === 'running' && previewState === 'off'
+                ? 'Preview off · capture active'
+                : previewFailed
+                  ? 'Camera preview unavailable'
+                  : `Camera: ${state}`}
+          </span>
+        )}
+        <canvas ref={canvas} hidden={!paused || state !== 'running'} style={frameStyle} />
+      </div>
       {state === 'running' && onPreviewState && (
         <div>
           <button type="button" onClick={() => onPreviewState(previewState === 'on' ? 'paused' : 'on')}>

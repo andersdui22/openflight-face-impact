@@ -20,6 +20,8 @@ on:
       - ui/electron/main.js
       - ui/electron/backendProcess.js
       - ui/src/utils/serverOrigin.ts
+      - ui/src/components/FaceImpactCameraPreview.tsx
+      - ui/src/components/FaceImpactCameraSetup.tsx
       - .github/workflows/face-impact-windows-backend-prototype.yml
 
 permissions:

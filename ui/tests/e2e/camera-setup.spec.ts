@@ -22,6 +22,16 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
     await expect(setup.getByText('Host arrival only · independent exposure timing unavailable')).toBeVisible();
     const preview = page.getByLabel('USB camera preview');
     await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toBeVisible();
+    const liveImage = preview.getByRole('img', { name: /Live USB camera preview/ });
+    await preview.getByLabel('View scale').selectOption('pixels');
+    await expect(liveImage).toHaveCSS('width', '640px');
+    await expect(liveImage).toHaveCSS('height', '400px');
+    await preview.getByRole('button', { name: 'Toggle fullscreen preview' }).click();
+    await expect
+      .poll(() => page.evaluate(() => document.fullscreenElement?.getAttribute('aria-label')))
+      .toBe('USB camera preview');
+    await preview.getByRole('button', { name: 'Toggle fullscreen preview' }).click();
+    await preview.getByLabel('View scale').selectOption('fit');
     await preview.getByText('Software preview controls').click();
     await preview.getByLabel('Preview rendering').selectOption('enhanced');
     await expect(preview.getByRole('img', { name: /Live USB camera preview/ })).toHaveCSS('filter', /brightness/);
@@ -84,7 +94,15 @@ test('physical setup requires explicit activation and uses advertised native mod
     { width: 1280, height: 800, numerator: 10_000_000, denominator: 83_333, format: 3, pixel_format: 'MJPG' },
     { width: 640, height: 480, numerator: 30, denominator: 1, format: 1, pixel_format: 'YUY2' },
   ];
-  const inventories = [modes, [...modes].reverse(), modes.slice(0, 2)];
+  const irMode = {
+    width: 640,
+    height: 480,
+    numerator: 10_000_000,
+    denominator: 47_619,
+    format: 2,
+    pixel_format: 'NV12',
+  };
+  const inventories = [[...modes, irMode], [...modes].reverse(), modes.slice(0, 2)];
   await page.route('**/api/face-impact/camera-setup/inventory', (route) =>
     route.fulfill({
       json: {
@@ -121,6 +139,22 @@ test('physical setup requires explicit activation and uses advertised native mod
   const load = setup.getByRole('button', { name: 'Load advertised modes' });
   await expect(modePicker).toHaveValue('1280:800:10000000:83333:2');
   await expect(modePicker.getByRole('option', { name: '1280 × 800 · 120 FPS · NV12' })).toHaveCount(1);
+  await expect(setup.getByLabel('Proposed camera profile').locator('option:checked')).toHaveText(
+    'Face Impact – IR Tracking'
+  );
+  await setup.getByRole('button', { name: 'Use profile values' }).click();
+  await expect(modePicker).toHaveValue('640:480:10000000:47619:2');
+  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-4');
+  await expect(setup.getByLabel('Gain (driver units)')).toHaveValue('100');
+  await expect(setup.getByLabel('Frames before trigger')).toHaveValue('20');
+  await expect(setup.getByLabel('Frames after trigger')).toHaveValue('20');
+  await expect(setup.getByRole('status')).toContainText('Use IR illumination');
+  await setup.getByLabel('Custom camera profile name').fill('IR station');
+  await setup.getByRole('button', { name: 'Save custom profile' }).click();
+  await setup.getByLabel('Exposure (driver units)').fill('-7');
+  await setup.getByRole('button', { name: 'Load custom profile' }).click();
+  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-4');
+  await modePicker.selectOption('1280:800:10000000:83333:2');
   await load.click();
   await expect(setup.getByText('Advertised native modes loaded.')).toBeVisible();
   await expect(modePicker).toHaveValue('1280:800:10000000:83333:2');
