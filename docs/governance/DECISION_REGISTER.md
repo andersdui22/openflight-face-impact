@@ -68,3 +68,13 @@ This is a product requirement and acceptance criterion. It does not activate
 production tracking, declare physical acceptance, or expand the continuous
 diagnostic recording implementation gate. MDP Gates 14–15, 16–24 and
 26–28 govern implementation and Gates 29–32 govern physical acceptance.
+
+## 2026-12-03 — Authorize offline geometric and temporal marker tracking
+
+The owner explicitly extended the previous unlabelled-only Gate 20/21
+scope after PR #62. Resolve correspondences with bounded image-plane
+geometry and reject ambiguous assignments. Separate predictions and actual
+image observations. Use local track IDs by default and bind labelled
+results to an independently supplied reference revision and its image hash.
+The owner retained the provisional ELP profile and excluded metric pose,
+contact calculation, publication, production activation and gate closure.

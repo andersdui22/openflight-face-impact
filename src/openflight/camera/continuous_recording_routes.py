@@ -1,5 +1,6 @@
 """Local replay and export for the diagnostic recording sidecars."""
 
+from base64 import b64decode
 import io
 import json
 import re
@@ -96,6 +97,7 @@ def recording_action(action, camera, data, *, physical_authorized):
     if action == "continuous-open":
         return manifest
     if action == "continuous-analyze":
+        from .offline_marker_tracking import MarkerTracker, reference_geometry
         from .recording_observations import analyze_recording, compact_report
 
         threshold, minimum_area, count = (data.get(key) for key in ("threshold", "minimum_area", "marker_count"))
@@ -103,11 +105,33 @@ def recording_action(action, camera, data, *, physical_authorized):
                 or type(minimum_area) is not int or not 25 <= minimum_area <= 100_000
                 or type(count) is not int or count not in (3, 4)):
             raise ValueError("Invalid offline observation parameters")
+        options = {
+            "marker_threshold": data.get("marker_threshold", threshold),
+            "marker_min_area": data.get("marker_min_area", 5),
+            "marker_max_area": data.get("marker_max_area", 400),
+            "weak_threshold": data.get("weak_threshold", 45),
+        }
+        if (any(type(value) is not int for value in options.values())
+                or not 0 <= options["marker_threshold"] <= 254
+                or not 0 <= options["weak_threshold"] <= 254
+                or not 0 < options["marker_min_area"] <= options["marker_max_area"] <= 4000):
+            raise ValueError("Invalid marker extraction parameters")
+        reference = data.get("marker_reference")
+        if reference is not None:
+            if not isinstance(reference, dict) or count != 4:
+                raise ValueError("A marker reference requires four expected markers")
+            encoded_image = reference.get("image_base64")
+            document = reference.get("document")
+            if (not isinstance(encoded_image, str) or not 1 <= len(encoded_image) <= 1_400_000
+                    or not isinstance(document, dict)):
+                raise ValueError("Invalid marker reference bundle")
+            image = b64decode(encoded_image, validate=True)
+            options["marker_tracker"] = MarkerTracker(reference=reference_geometry(document, image))
         if not _analysis_lock.acquire(blocking=False):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
-                report = analyze_recording(stream, manifest, threshold, minimum_area, count)
+                report = analyze_recording(stream, manifest, threshold, minimum_area, count, **options)
                 report["analysis_sha"] = _producer_sha()
                 if data.get("report_zip") is True:
                     return send_file(compact_report(stream, manifest, report), mimetype="application/zip",

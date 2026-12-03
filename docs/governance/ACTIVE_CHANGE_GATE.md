@@ -184,3 +184,14 @@ and local report export. Physical calibration, labelled marker tracking,
 pose, contact, automatic trigger, real-time capture changes and normal-mode
 measurement publishing remain subject to their own evidence and gate
 criteria. No gate is closed.
+
+## 2026-12-03 — Gates 20–21 offline marker tracking
+
+The owner expanded the PR #62 offline scope at baseline
+`f60985ca4713178310ecbe67353a97d085891a21`. Gates 20–21 now authorize
+geometric image-plane matching, individual temporal tracking, occlusion,
+reacquisition, uncertainty, replay and benchmarks. Use recording-local IDs
+until a revisioned, verifiable labelled reference exists. This authority
+covers offline software and fixture tests. No gate is closed. Metric pose,
+physical contact, measurement publication and production activation remain
+separate decisions.
