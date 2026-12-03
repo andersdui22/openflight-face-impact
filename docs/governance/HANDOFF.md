@@ -1429,3 +1429,17 @@ tracking and diagnostics. See the marker-tracking evidence document
 for the reference and benchmark contracts. Dot's original recordings
 and independent labelled physical reference remain open dependencies.
 Keep the provisional hardware profile and physical gates open.
+
+## 2026-12-03 — Benchmark Harness Integrity
+
+Baseline `362396ce7ac5454963f7f7a879f473cad11c17e8` on draft PR #65,
+branch `mdp-v1.2/gates20-21-benchmark-v1.1-tracking`. The runner now
+rejects a checkout whose `git rev-parse HEAD` is not `--commit`, a
+non-empty `git status --porcelain`, a transfer archive whose SHA-256
+is not the pinned package digest, and a `frozen_config.json` whose
+canonical SHA-256 is not `--frozen-config-sha256`. Verified digests are
+written to `manifest.json` before replay. Analysis metadata reports the
+effective marker area cap. The internal scorer still scores identity at
+3 px regardless of the tighter reported tolerances; the regression test
+documents that defect and does not fix it. Benchmark outcomes remain
+unknown. This gate remains **OPEN** awaiting explicit approval.

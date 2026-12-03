@@ -1,3 +1,42 @@
+# Active Change Gate — Benchmark Harness Integrity (2026-12-03)
+
+The owner authorized this implementation gate on baseline
+`362396ce7ac5454963f7f7a879f473cad11c17e8`
+(`mdp-v1.2/gates20-21-benchmark-v1.1-tracking`, draft PR #65).
+The scope is the private Benchmark V1.1 runner and the offline metadata
+field that reports `max_area_px`. Tracking, detection thresholds,
+ball-departure behavior, scorer math, labels, and acceptance criteria
+stay as they were on that baseline.
+
+The runner in `scripts/check-marker-benchmark-v11.py` now fails closed
+before replay when any of these checks fail:
+
+- `git rev-parse HEAD` in `--checkout` must equal `--commit`. An
+  unresolved HEAD is rejected.
+- `git status --porcelain` for that checkout must be empty, including
+  modified, staged, and untracked files.
+- The transfer archive SHA-256 must equal the pinned package digest.
+  The verified digest is written to `manifest.json`.
+- `frozen_config.json` at the transfer root is hashed as canonical JSON
+  (sorted keys, compact separators, UTF-8) and must equal
+  `--frozen-config-sha256`. The verified config hash is written to
+  `manifest.json` before replay.
+
+`marker_tracking.max_area_px` now reports the cap extraction already
+uses, `min(marker_max_area, max(32, minimum_area - 1))`. Weak-candidate
+search still receives the requested maximum. No threshold moved.
+
+`marker_tracking_benchmark.score` still evaluates identity on the 3 px
+association regardless of the tighter reported centroid tolerances.
+A regression test documents that defect. This gate does not fix it.
+Private benchmark inputs were not committed, and benchmark outcomes
+remain unknown.
+
+This gate remains **OPEN** awaiting explicit approval. It does not close
+Gates 20–21 and does not authorize a merge or a release.
+
+---
+
 # Active Change Gate — continuous diagnostic recordings (2026-12-03)
 
 The owner explicitly approved a versioned continuous recording extension

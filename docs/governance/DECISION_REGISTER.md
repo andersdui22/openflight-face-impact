@@ -1,5 +1,24 @@
 # Face Impact architecture decisions
 
+## 2026-12-03 — Benchmark Harness Integrity gate opened
+
+Baseline `362396ce7ac5454963f7f7a879f473cad11c17e8` on
+`mdp-v1.2/gates20-21-benchmark-v1.1-tracking` (draft PR #65).
+
+The benchmark runner must fail closed before replay unless the checkout
+HEAD equals `--commit`, `git status --porcelain` is empty, the transfer
+archive matches the pinned package SHA-256, and `frozen_config.json`
+matches `--frozen-config-sha256` under the canonical JSON hash. Verified
+package and config digests are recorded in `manifest.json`. Analysis
+metadata reports the effective `max_area_px` cap extraction already
+applies. The internal scorer's identity total remains the 3 px
+association regardless of the tighter reported tolerances; that defect
+is documented and not fixed. Benchmark results stay unknown.
+
+This gate remains **OPEN** awaiting explicit approval. Tracking behavior,
+labels, acceptance criteria, Project Law, and the Master Development Plan
+are unchanged. No merge or release is authorized.
+
 ## 2026-11-25 — Media Foundation diagnostic provider
 
 **Approved by the project owner** after PR #51, baseline
