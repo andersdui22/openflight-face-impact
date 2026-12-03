@@ -2,12 +2,13 @@
 
 import importlib.util
 import json
+import stat
 import subprocess
 import sys
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import numpy as np
 import pytest
@@ -63,7 +64,7 @@ def _git_stdout(checkout, *args):
 
 def _transfer(path, config):
     with ZipFile(path, "w") as archive:
-        archive.writestr("frozen_config.json", json.dumps(config, indent=2))
+        archive.writestr("tools/PR63_Config.json", json.dumps(config, indent=2))
     return sha256(path.read_bytes()).hexdigest()
 
 
@@ -73,7 +74,7 @@ def _invoke(monkeypatch, checkout, commit, archive, out, config_sha, package_sha
 
     def stop(args, output, root, env):
         calls.append(json.loads((output / "manifest.json").read_text(encoding="utf-8")))
-        assert (root / "frozen_config.json").is_file()
+        assert (root / "tools" / "PR63_Config.json").is_file()
         assert env["PYTHONHASHSEED"] == "0"
         assert args.commit == commit
         return 0
@@ -188,6 +189,7 @@ def test_runner_records_verified_digests_before_replay(tmp_path, monkeypatch):
     head = _commit_repo(checkout)
     config = {"threshold": 100, "marker_max_area": 400, "split": "A"}
     archive = tmp_path / "transfer.zip"
+    raw = json.dumps(config, indent=2)
     package_sha = _transfer(archive, config)
     config_sha = HARNESS.canonical_config_sha256(config)
     out = tmp_path / "out"
@@ -196,6 +198,8 @@ def test_runner_records_verified_digests_before_replay(tmp_path, monkeypatch):
     assert calls == [
         {
             "commit": head,
+            "frozen_config_path": "tools/PR63_Config.json",
+            "frozen_config_raw_sha256": sha256(raw.encode()).hexdigest(),
             "frozen_config_sha256": config_sha,
             "package_sha256": package_sha,
             "worktree": "clean",
@@ -368,3 +372,339 @@ def test_documents_known_defect_identity_scoring_uses_3px_regardless_of_toleranc
     assert beyond_three["centroid_tolerances_px"]["3"]["true_positive"] == 1
     assert beyond_three["verified_identity_matches"] == 1
     assert beyond_three["verified_identity_comparisons"] == 1
+
+
+def _zip(path, files):
+    with ZipFile(path, "w") as archive:
+        for name, content in files.items():
+            data = content.encode("utf-8") if isinstance(content, str) else content
+            archive.writestr(name, data)
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def _block_replay(monkeypatch):
+    monkeypatch.setattr(
+        HARNESS, "run_benchmark", lambda *args, **kwargs: pytest.fail("benchmark ran")
+    )
+
+
+def _main(checkout, archive, out, config_sha):
+    return HARNESS.main(
+        [
+            str(archive),
+            "--checkout",
+            str(checkout),
+            "--commit",
+            _git_stdout(checkout, "rev-parse", "HEAD"),
+            "--out",
+            str(out),
+            "--frozen-config-sha256",
+            config_sha,
+        ]
+    )
+
+
+def test_accepts_original_pr63_config_and_records_identity(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    config = {"threshold": 100, "marker_max_area": 400}
+    raw = json.dumps(config, indent=2)
+    archive = tmp_path / "transfer.zip"
+    package_sha = _zip(archive, {"tools/PR63_Config.json": raw})
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    seen = {}
+
+    def stop(args, output, root, env):
+        del args, env
+        seen["manifest"] = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        assert (root / "tools" / "PR63_Config.json").read_text(encoding="utf-8") == raw
+        return 0
+
+    monkeypatch.setattr(HARNESS, "run_benchmark", stop)
+    assert _main(checkout, archive, tmp_path / "out", HARNESS.canonical_config_sha256(config)) == 0
+    assert seen["manifest"]["frozen_config_path"] == "tools/PR63_Config.json"
+    assert seen["manifest"]["frozen_config_sha256"] == HARNESS.canonical_config_sha256(config)
+    assert seen["manifest"]["frozen_config_raw_sha256"] == sha256(raw.encode()).hexdigest()
+
+
+def test_rejects_missing_pr63_config_even_when_root_frozen_config_matches(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    config = {"threshold": 100}
+    archive = tmp_path / "transfer.zip"
+    package_sha = _zip(archive, {"frozen_config.json": json.dumps(config)})
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    _block_replay(monkeypatch)
+    with pytest.raises(SystemExit) as caught:
+        _main(checkout, archive, tmp_path / "out", HARNESS.canonical_config_sha256(config))
+    assert caught.value.code == 2
+    assert "PR63" in capsys.readouterr().err
+
+
+def test_rejects_tampered_pr63_config_hash(tmp_path, monkeypatch, capsys):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    archive = tmp_path / "transfer.zip"
+    package_sha = _zip(archive, {"tools/PR63_Config.json": '{"threshold": 5}'})
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    _block_replay(monkeypatch)
+    trusted = HARNESS.canonical_config_sha256({"threshold": 100})
+    with pytest.raises(SystemExit) as caught:
+        _main(checkout, archive, tmp_path / "out", trusted)
+    assert caught.value.code == 2
+    assert "SHA-256 mismatch" in capsys.readouterr().err
+
+
+def test_rejects_ambiguous_root_frozen_config_beside_pr63(tmp_path, monkeypatch, capsys):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    trusted = {"threshold": 100, "marker_max_area": 400}
+    archive = tmp_path / "transfer.zip"
+    package_sha = _zip(
+        archive,
+        {
+            "frozen_config.json": json.dumps(trusted),
+            "tools/PR63_Config.json": json.dumps({"threshold": 1, "marker_max_area": 9}),
+        },
+    )
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    _block_replay(monkeypatch)
+    with pytest.raises(SystemExit) as caught:
+        _main(checkout, archive, tmp_path / "out", HARNESS.canonical_config_sha256(trusted))
+    assert caught.value.code == 2
+    assert "ambiguous" in capsys.readouterr().err
+
+
+def test_rejects_duplicate_pr63_config_anywhere_else(tmp_path, monkeypatch, capsys):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    config = {"threshold": 100}
+    archive = tmp_path / "transfer.zip"
+    package_sha = _zip(
+        archive,
+        {
+            "tools/PR63_Config.json": json.dumps(config),
+            "nested/PR63_Config.json": json.dumps(config),
+        },
+    )
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    _block_replay(monkeypatch)
+    with pytest.raises(SystemExit) as caught:
+        _main(checkout, archive, tmp_path / "out", HARNESS.canonical_config_sha256(config))
+    assert caught.value.code == 2
+    assert "PR63" in capsys.readouterr().err
+
+
+def test_rejects_pr63_symlink_and_invalid_config_documents(tmp_path):
+    root = tmp_path / "root"
+    tools = root / "tools"
+    tools.mkdir(parents=True)
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"threshold": 1}\n', encoding="utf-8")
+    (tools / "PR63_Config.json").symlink_to(outside)
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="regular file|symlink"):
+        HARNESS.verify_pr63_config(root, HARNESS.canonical_config_sha256({"threshold": 1}))
+    (tools / "PR63_Config.json").unlink()
+    (tools / "PR63_Config.json").write_text("{", encoding="utf-8")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="cannot be read"):
+        HARNESS.verify_pr63_config(root, "a" * 64)
+    (tools / "PR63_Config.json").write_text("[1]", encoding="utf-8")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="JSON object"):
+        HARNESS.verify_pr63_config(root, "b" * 64)
+
+
+def test_rejects_archive_member_that_escapes_or_is_a_symlink(tmp_path):
+    escaped = tmp_path / "escape.zip"
+    with ZipFile(escaped, "w") as archive:
+        archive.writestr("../escaped.txt", "nope")
+        archive.writestr("tools/PR63_Config.json", '{"a": 1}')
+    root = tmp_path / "root"
+    root.mkdir()
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="escapes"):
+        HARNESS.extract_archive(escaped, root)
+    assert not (tmp_path / "escaped.txt").exists()
+    linked = tmp_path / "link.zip"
+    info = ZipInfo("tools/PR63_Config.json")
+    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+    with ZipFile(linked, "w") as archive:
+        archive.writestr(info, "../outside.json")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="symlink"):
+        HARNESS.extract_archive(linked, root)
+
+
+def _run_replay_shim(tools, config_text, canonical, raw_sha):
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            HARNESS.REPLAY,
+            str(tools),
+            "c" * 40,
+            str(tools.parent),
+            str(tools.parent),
+            str(tools.parent / "out"),
+            "A",
+            canonical,
+            raw_sha,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_replay_shim_binds_exact_pr63_config_before_run(tmp_path):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    config = {"threshold": 100}
+    raw = json.dumps(config, indent=2)
+    (tools / "PR63_Config.json").write_text(raw, encoding="utf-8")
+    canonical = HARNESS.canonical_config_sha256(config)
+    raw_sha = sha256(raw.encode()).hexdigest()
+    (tools / "replay_pr63_transfer.py").write_text(
+        "from pathlib import Path\n"
+        "CONFIG_PATH = Path(__file__).resolve().parent / 'decoy.json'\n"
+        "def run(args):\n"
+        "    raise SystemExit('replay ran')\n",
+        encoding="utf-8",
+    )
+    mismatched = _run_replay_shim(tools, raw, canonical, raw_sha)
+    combined = mismatched.stdout + mismatched.stderr
+    assert mismatched.returncode != 0
+    assert "replay config path mismatch" in combined
+    assert "replay ran" not in combined
+    (tools / "replay_pr63_transfer.py").write_text(
+        "from pathlib import Path\n"
+        "CONFIG_PATH = Path(__file__).resolve().parent / 'PR63_Config.json'\n"
+        "def run(args):\n"
+        "    Path(args.out).mkdir(parents=True)\n"
+        "    (Path(args.out) / 'ran').write_text('yes', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    (tools / "PR63_Config.json").write_text('{"threshold": 1}', encoding="utf-8")
+    tampered = _run_replay_shim(tools, raw, canonical, raw_sha)
+    assert tampered.returncode != 0
+    assert "SHA-256" in (tampered.stdout + tampered.stderr)
+    assert not (tools.parent / "out" / "ran").exists()
+    (tools / "PR63_Config.json").write_text(raw, encoding="utf-8")
+    matched = _run_replay_shim(tools, raw, canonical, raw_sha)
+    assert matched.returncode == 0
+    assert (tools.parent / "out" / "ran").read_text(encoding="utf-8") == "yes"
+
+
+@pytest.mark.parametrize("mutation", ("modified", "staged", "untracked"))
+def test_rejects_ordinary_dirty_states_under_strict_status(tmp_path, mutation):
+    checkout = tmp_path / "strict"
+    _commit_repo(checkout)
+    _git(checkout, "config", "status.showUntrackedFiles", "no")
+    if mutation == "modified":
+        (checkout / "tracked.txt").write_text("two\n", encoding="utf-8")
+    elif mutation == "staged":
+        (checkout / "tracked.txt").write_text("two\n", encoding="utf-8")
+        _git(checkout, "add", "tracked.txt")
+    else:
+        (checkout / "extra.txt").write_text("new\n", encoding="utf-8")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="dirty working tree"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_untracked_hidden_by_repo_show_untracked_files(tmp_path):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    _git(checkout, "config", "status.showUntrackedFiles", "no")
+    (checkout / "hidden.txt").write_text("x\n", encoding="utf-8")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="dirty working tree"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_untracked_hidden_by_git_config_global_excludes(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    (checkout / "hidden.txt").write_text("x\n", encoding="utf-8")
+    exclude = tmp_path / "exclude"
+    exclude.write_text("hidden.txt\n", encoding="utf-8")
+    global_config = tmp_path / "global.gitconfig"
+    global_config.write_text(
+        f"[status]\n\tshowUntrackedFiles = no\n[core]\n\texcludesFile = {exclude}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="dirty working tree"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_untracked_hidden_by_git_config_count(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    (checkout / "hidden.txt").write_text("x\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "status.showUntrackedFiles")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "no")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="dirty working tree"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_untracked_hidden_by_git_config_parameters(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    (checkout / "hidden.txt").write_text("x\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'status.showUntrackedFiles=no'")
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="dirty working tree"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_dirty_checkout_when_git_env_points_at_clean_decoy(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    (checkout / "tracked.txt").write_text("two\n", encoding="utf-8")
+    decoy = tmp_path / "decoy"
+    _commit_repo(decoy)
+    monkeypatch.setenv("GIT_DIR", str(decoy / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(decoy))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(decoy / ".git" / "index"))
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="dirty working tree"):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_rejects_checkout_that_is_not_the_worktree_root(tmp_path):
+    checkout = tmp_path / "checkout"
+    head = _commit_repo(checkout)
+    nested = checkout / "nested"
+    nested.mkdir()
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="worktree root"):
+        HARNESS.verify_git_head(nested, head)
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="worktree root"):
+        HARNESS.verify_clean_worktree(nested)
+
+
+def test_clean_check_fails_closed_when_git_cannot_run(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+
+    def boom(*args, **kwargs):
+        raise OSError("git missing")
+
+    monkeypatch.setattr(HARNESS.subprocess, "run", boom)
+    with pytest.raises(HARNESS.HarnessIntegrityError):
+        HARNESS.verify_clean_worktree(checkout)
+
+
+def test_documents_gitignore_and_info_exclude_remain_invisible(tmp_path):
+    """Document the remaining untracked-file blind spot for this gate.
+
+    ``git status --untracked-files=all`` still omits paths matched by a tracked
+    ``.gitignore`` or by ``.git/info/exclude``. A clean result does not prove
+    those paths are absent, and paths outside ``--checkout`` are not inspected.
+    """
+    checkout = tmp_path / "checkout"
+    _commit_repo(checkout)
+    (checkout / ".gitignore").write_text("secret.txt\n", encoding="utf-8")
+    _git(checkout, "add", ".gitignore")
+    _git(checkout, "commit", "-m", "ignore secret")
+    (checkout / "secret.txt").write_text("hidden by gitignore\n", encoding="utf-8")
+    exclude = checkout / ".git" / "info" / "exclude"
+    exclude.write_text(exclude.read_text(encoding="utf-8") + "local-only.txt\n", encoding="utf-8")
+    (checkout / "local-only.txt").write_text("hidden by info exclude\n", encoding="utf-8")
+    HARNESS.verify_clean_worktree(checkout)

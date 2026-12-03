@@ -11,16 +11,40 @@ stay as they were on that baseline.
 The runner in `scripts/check-marker-benchmark-v11.py` now fails closed
 before replay when any of these checks fail:
 
-- `git rev-parse HEAD` in `--checkout` must equal `--commit`. An
-  unresolved HEAD is rejected.
-- `git status --porcelain` for that checkout must be empty, including
-  modified, staged, and untracked files.
+- `--checkout` must be the git worktree root. `git rev-parse HEAD`
+  there must equal `--commit`. An unresolved HEAD is rejected.
+  Every `GIT_*` variable is removed from the git environment.
+  `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` pointing at the null
+  device, and `GIT_TERMINAL_PROMPT=0` are set. Cleanliness uses
+  `status --porcelain=v1 -z --untracked-files=all --no-renames` with
+  `-c status.showUntrackedFiles=all`, `-c core.excludesFile=`, and
+  `-c diff.ignoreSubmodules=none`.
 - The transfer archive SHA-256 must equal the pinned package digest.
   The verified digest is written to `manifest.json`.
-- `frozen_config.json` at the transfer root is hashed as canonical JSON
-  (sorted keys, compact separators, UTF-8) and must equal
-  `--frozen-config-sha256`. The verified config hash is written to
-  `manifest.json` before replay.
+- Replay reads `tools/PR63_Config.json`. That exact regular file is
+  hashed as canonical JSON and must equal the caller-supplied
+  `--frozen-config-sha256`. The expected digest is never read from the
+  archive. A missing file, symlink, path escape, invalid JSON,
+  non-object, wrong hash, root `frozen_config.json`, or any other
+  `PR63_Config.json` is rejected. The replay shim checks the same path
+  and both digests again immediately before `replay.run`.
+
+`manifest.json` records `frozen_config_path`
+(`tools/PR63_Config.json`), `frozen_config_sha256`, and
+`frozen_config_raw_sha256` before replay.
+
+Independent QA returned **FAIL** on draft PR #66 at
+`bbf86d349e63941c909b43532068bc742fdfb7c8`. Before this corrective
+change, 14 new regression tests failed on that SHA: the runner looked
+for root `frozen_config.json` and accepted a package whose replay file
+differed, and `git status --porcelain` honored repo-local
+`status.showUntrackedFiles=no` plus `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_COUNT`, and `GIT_CONFIG_PARAMETERS`. The same tests pass
+after this change.
+
+Remaining Git limitation: `--untracked-files=all` still omits paths
+matched by a tracked `.gitignore` or by `.git/info/exclude`. Paths
+outside `--checkout` are not inspected.
 
 `marker_tracking.max_area_px` now reports the cap extraction already
 uses, `min(marker_max_area, max(32, minimum_area - 1))`. Weak-candidate

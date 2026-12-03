@@ -1433,13 +1433,24 @@ Keep the provisional hardware profile and physical gates open.
 ## 2026-12-03 — Benchmark Harness Integrity
 
 Baseline `362396ce7ac5454963f7f7a879f473cad11c17e8` on draft PR #65,
-branch `mdp-v1.2/gates20-21-benchmark-v1.1-tracking`. The runner now
-rejects a checkout whose `git rev-parse HEAD` is not `--commit`, a
-non-empty `git status --porcelain`, a transfer archive whose SHA-256
-is not the pinned package digest, and a `frozen_config.json` whose
-canonical SHA-256 is not `--frozen-config-sha256`. Verified digests are
-written to `manifest.json` before replay. Analysis metadata reports the
-effective marker area cap. The internal scorer still scores identity at
-3 px regardless of the tighter reported tolerances; the regression test
-documents that defect and does not fix it. Benchmark outcomes remain
-unknown. This gate remains **OPEN** awaiting explicit approval.
+branch `mdp-v1.2/gates20-21-benchmark-v1.1-tracking`. Draft PR #66 at
+`bbf86d349e63941c909b43532068bc742fdfb7c8` failed independent QA.
+Before the fix, regression tests on that SHA showed the runner reading
+root `frozen_config.json` instead of `tools/PR63_Config.json`, and
+`git status --porcelain` hiding untracked files under repo-local
+`status.showUntrackedFiles=no` and under `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_COUNT`, and `GIT_CONFIG_PARAMETERS`.
+
+The runner now verifies the worktree root, strips every `GIT_*`
+variable, forces untracked files and an empty `core.excludesFile`, and
+checks the canonical and raw SHA-256 of `tools/PR63_Config.json`
+against the caller-supplied `--frozen-config-sha256` before replay and
+again inside the replay shim. `manifest.json` records
+`frozen_config_path`, `frozen_config_sha256`, and
+`frozen_config_raw_sha256`. Those regression tests pass after the fix.
+A tracked `.gitignore` or `.git/info/exclude` can still hide untracked
+paths, and paths outside the checkout are not inspected. Analysis
+metadata reports the effective marker area cap. The internal scorer
+still scores identity at 3 px; the regression test documents that
+defect and does not fix it. Benchmark outcomes remain unknown. This
+gate remains **OPEN** awaiting re-audit and explicit approval.

@@ -6,18 +6,28 @@ Baseline `362396ce7ac5454963f7f7a879f473cad11c17e8` on
 `mdp-v1.2/gates20-21-benchmark-v1.1-tracking` (draft PR #65).
 
 The benchmark runner must fail closed before replay unless the checkout
-HEAD equals `--commit`, `git status --porcelain` is empty, the transfer
-archive matches the pinned package SHA-256, and `frozen_config.json`
-matches `--frozen-config-sha256` under the canonical JSON hash. Verified
-package and config digests are recorded in `manifest.json`. Analysis
-metadata reports the effective `max_area_px` cap extraction already
-applies. The internal scorer's identity total remains the 3 px
-association regardless of the tighter reported tolerances; that defect
-is documented and not fixed. Benchmark results stay unknown.
+is the worktree root and its HEAD equals `--commit`, strict porcelain
+status is empty, the transfer archive matches the pinned package
+SHA-256, and `tools/PR63_Config.json` matches the caller-supplied
+`--frozen-config-sha256`. That expected digest is independent of the
+archive. Verified path, canonical hash, and raw hash are recorded in
+`manifest.json`. Git commands ignore `GIT_*` environment values and
+local or global status/exclude overrides passed on the command. A
+tracked `.gitignore` or `.git/info/exclude` can still hide untracked
+paths, and paths outside the checkout are not inspected.
 
-This gate remains **OPEN** awaiting explicit approval. Tracking behavior,
-labels, acceptance criteria, Project Law, and the Master Development Plan
-are unchanged. No merge or release is authorized.
+Independent QA returned **FAIL** at
+`bbf86d349e63941c909b43532068bc742fdfb7c8` because the first
+implementation checked root `frozen_config.json` and a bypassable
+`git status --porcelain`. The corrective tests failed on that SHA and
+pass after the fix. Analysis metadata still reports the effective
+`max_area_px` cap. The internal scorer's identity total remains the
+3 px association; that defect is documented and not fixed. Benchmark
+results stay unknown.
+
+This gate remains **OPEN** awaiting re-audit and explicit approval.
+Tracking behavior, labels, acceptance criteria, Project Law, and the
+Master Development Plan are unchanged. No merge or release is authorized.
 
 ## 2026-11-25 — Media Foundation diagnostic provider
 
