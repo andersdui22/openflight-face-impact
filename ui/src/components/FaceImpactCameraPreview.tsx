@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { CameraDiagnostics } from './FaceImpactCameraSetup';
 import { getServerOrigin } from '../utils/serverOrigin';
+
+export type PreviewState = 'on' | 'paused' | 'off';
 
 type CameraState = 'checking' | 'disabled' | 'starting' | 'running' | 'stopped' | 'error' | 'offline';
 
@@ -52,12 +54,25 @@ function calibrationLabel(status: CalibrationStatus | null): string {
 
 export function FaceImpactCameraPreview({
   onDiagnostics,
-}: { onDiagnostics?: (value: CameraDiagnostics | null) => void } = {}) {
+  previewState = 'on',
+  onPreviewState,
+}: {
+  onDiagnostics?: (value: CameraDiagnostics | null) => void;
+  previewState?: PreviewState;
+  onPreviewState?: (state: PreviewState) => void;
+} = {}) {
   const origin = getServerOrigin();
   const [physical, setPhysical] = useState(false);
   const [state, setState] = useState<CameraState>('checking');
   const [error, setError] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const filterId = useId();
+  const [enhanced, setEnhanced] = useState(false);
+  const [brightness, setBrightness] = useState(1.5);
+  const [contrast, setContrast] = useState(1);
+  const [gamma, setGamma] = useState(1);
+  const displayFilter = enhanced ? `brightness(${brightness}) contrast(${contrast}) url("#${filterId}")` : undefined;
+  const paused = previewState === 'paused';
   const [previewFailed, setPreviewFailed] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
   const [calibration, setCalibration] = useState<CalibrationStatus | null>(null);
@@ -120,31 +135,110 @@ export function FaceImpactCameraPreview({
     };
   }, [origin, onDiagnostics]);
 
-  const active = state === 'running' && !paused && !previewFailed;
+  const active = state === 'running' && previewState === 'on' && !previewFailed;
   return (
     <div className="impact-workspace__empty" aria-label="USB camera preview">
       {active ? (
         <img
           alt="Live USB camera preview — not calibrated or measured"
           src={`${origin}/api/camera/preview.jpg?frame=${frameKey}`}
-          onLoad={() => setPreviewFailed(false)}
+          onLoad={(event) => {
+            setPreviewFailed(false);
+            const image = event.currentTarget;
+            const target = canvas.current;
+            if (target) {
+              target.width = image.naturalWidth;
+              target.height = image.naturalHeight;
+              target.getContext('2d')?.drawImage(image, 0, 0);
+            }
+          }}
           onError={() => setPreviewFailed(true)}
-          style={{ maxWidth: '100%', maxHeight: 180, objectFit: 'contain' }}
+          style={{ maxWidth: '100%', maxHeight: 180, objectFit: 'contain', filter: displayFilter }}
         />
       ) : (
         <span>
           {state === 'running' && paused
             ? 'Preview paused · capture active'
-            : previewFailed
-              ? 'Camera preview unavailable'
-              : `Camera: ${state}`}
+            : state === 'running' && previewState === 'off'
+              ? 'Preview off · capture active'
+              : previewFailed
+                ? 'Camera preview unavailable'
+                : `Camera: ${state}`}
         </span>
       )}
-      {state === 'running' && (
-        <button type="button" onClick={() => setPaused(!paused)}>
-          {paused ? 'Resume preview' : 'Pause preview'}
-        </button>
+      <canvas
+        ref={canvas}
+        hidden={!paused || state !== 'running'}
+        style={{ maxWidth: '100%', maxHeight: 180, filter: displayFilter }}
+      />
+      {state === 'running' && onPreviewState && (
+        <div>
+          <button type="button" onClick={() => onPreviewState(previewState === 'on' ? 'paused' : 'on')}>
+            {previewState === 'on' ? 'Pause preview' : 'Resume preview'}
+          </button>
+          {previewState !== 'off' && (
+            <button type="button" onClick={() => onPreviewState('off')}>
+              Turn preview off
+            </button>
+          )}
+        </div>
       )}
+      {state === 'running' && (
+        <details>
+          <summary>Software preview controls</summary>
+          <label>
+            Preview rendering
+            <select
+              value={enhanced ? 'enhanced' : 'raw'}
+              onChange={(event) => setEnhanced(event.target.value === 'enhanced')}
+            >
+              <option value="raw">Raw Preview</option>
+              <option value="enhanced">Enhanced Preview</option>
+            </select>
+          </label>
+          {(
+            [
+              ['Brightness', brightness, setBrightness],
+              ['Contrast', contrast, setContrast],
+              ['Gamma', gamma, setGamma],
+            ] as const
+          ).map(([label, value, update]) => (
+            <label key={label}>
+              Preview {label} {value.toFixed(1)}
+              <input
+                aria-label={`Preview ${label}`}
+                type="range"
+                min="0.5"
+                max="3"
+                step="0.1"
+                value={value}
+                onChange={(event) => update(Number(event.target.value))}
+                disabled={!enhanced}
+              />
+            </label>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setEnhanced(false);
+              setBrightness(1.5);
+              setContrast(1);
+              setGamma(1);
+            }}
+          >
+            Reset Preview Settings
+          </button>
+        </details>
+      )}
+      <svg width="0" height="0" aria-hidden="true">
+        <filter id={filterId} colorInterpolationFilters="sRGB">
+          <feComponentTransfer>
+            <feFuncR type="gamma" exponent={1 / gamma} />
+            <feFuncG type="gamma" exponent={1 / gamma} />
+            <feFuncB type="gamma" exponent={1 / gamma} />
+          </feComponentTransfer>
+        </filter>
+      </svg>
       {error && <span role="alert">{error}</span>}
       {physical && <small>Physical camera · diagnostic image</small>}
       <small>USB preview only · no impact measurement</small>

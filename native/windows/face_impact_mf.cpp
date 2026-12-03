@@ -67,6 +67,7 @@ struct Session {
     ComPtr<IMFSourceReader> reader;
     ComPtr<ReaderCallback> callback;
     bool started = false;
+    UINT64 delivered_sequence = 0;
     LARGE_INTEGER qpc_frequency{};
     std::wstring identity;
     ~Session() {
@@ -219,6 +220,7 @@ struct FrameInfo {
     DWORD bytes, flags;
     UINT32 discontinuity;
     LONGLONG callback_qpc_ticks, qpc_frequency_hz, readout_qpc_ticks;
+    UINT64 delivery_sequence;
 };
 OFI_API HRESULT ofi_read(Session* session, BYTE* output, DWORD capacity, FrameInfo* info) {
     ComScope com;
@@ -252,6 +254,7 @@ OFI_API HRESULT ofi_read(Session* session, BYTE* output, DWORD capacity, FrameIn
         LARGE_INTEGER readout{};
         QueryPerformanceCounter(&readout);
         info->readout_qpc_ticks = readout.QuadPart;
+        info->delivery_sequence = ++session->delivered_sequence;
         return S_OK;
     }
     BYTE* bytes = nullptr;
@@ -263,6 +266,7 @@ OFI_API HRESULT ofi_read(Session* session, BYTE* output, DWORD capacity, FrameIn
     LARGE_INTEGER readout{};
     QueryPerformanceCounter(&readout);
     info->readout_qpc_ticks = readout.QuadPart;
+    if (SUCCEEDED(result)) info->delivery_sequence = ++session->delivered_sequence;
     return result;
 }
 

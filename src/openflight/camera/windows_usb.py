@@ -44,16 +44,17 @@ def diagnostic_timing(samples):
         frequency = sample.get("qpc_frequency_hz")
         if old_tick is not None and new_tick is not None and frequency and frequency == previous.get("qpc_frequency_hz"):
             clocks["native_callback_ms"].append((new_tick - old_tick) * 1000 / frequency)
-    for host, sample in samples:
+    for _, sample in samples:
         if sample is None:
             continue
         callback, readout = sample.get("native_callback_qpc_ticks"), sample.get("native_readout_qpc_ticks")
         frequency = sample.get("qpc_frequency_hz")
         if callback is not None and readout is not None and frequency and readout >= callback:
             clocks["callback_to_readout_ms"].append((readout - callback) * 1000 / frequency)
-        processed = sample.get("frame_processed_monotonic_ns")
-        if processed is not None and processed >= host:
-            clocks["python_processing_ms"].append((processed - host) / 1e6)
+        arrived = sample.get("python_arrival_perf_ns")
+        processed = sample.get("python_processed_perf_ns")
+        if arrived is not None and processed is not None and processed >= arrived:
+            clocks["python_processing_ms"].append((processed - arrived) / 1e6)
         duration = sample.get("sample_duration_100ns")
         if duration is not None:
             clocks["sample_duration_ms"].append(duration / 10_000)

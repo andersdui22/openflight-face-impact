@@ -46,7 +46,8 @@ def test_native_scan_drops_ambiguous_links(monkeypatch):
     assert [device["identity"] for device in mf.scan_devices()] == ["xyz"]
 
 
-def test_physical_route_preserves_sample_times_without_publishing_impact(monkeypatch):
+@pytest.mark.parametrize("preview_state", ["on", "paused", "off"])
+def test_physical_route_preserves_sample_times_without_publishing_impact(monkeypatch, preview_state):
     class NativeLibrary:
         def ofi_modes(self, identity, callback):
             assert identity == "selected-device"
@@ -82,7 +83,11 @@ def test_physical_route_preserves_sample_times_without_publishing_impact(monkeyp
 
         def ofi_read(self, _handle, output, _capacity, sample):
             sleep(0.01)
-            c.memmove(output, bytes(range(16)), 16)
+            sequence = len(delivered) + 1
+            payload = bytes(range(16)) if preview_state == "on" else bytes([sequence % 256]) * 16
+            c.memmove(output, payload, 16)
+            delivered.append(payload)
+            sample._obj.delivery_sequence = sequence
             sample._obj.size = 16
             sample._obj.time_100ns = -1
             sample._obj.duration_100ns = 200
@@ -96,7 +101,7 @@ def test_physical_route_preserves_sample_times_without_publishing_impact(monkeyp
         def ofi_close(self, handle):
             closed.append(handle.value)
 
-    opened, closed = [], []
+    opened, closed, delivered = [], [], []
     monkeypatch.setattr(mf, "_library", NativeLibrary)
     monkeypatch.setattr(camera_setup_routes, "_physical_identity", lambda data: data["identity"])
     monkeypatch.setattr(camera_setup_routes, "_producer_sha", lambda: "a" * 40)
@@ -107,7 +112,7 @@ def test_physical_route_preserves_sample_times_without_publishing_impact(monkeyp
     base = "/api/face-impact/camera-setup/"
     headers = {"X-OpenFlight-Camera-Setup": "1", "X-OpenFlight-Physical-Camera": "trusted-desktop"}
     config = {"identity": "selected-device", "activate_physical": True, "pre_frames": 2, "post_frames": 2,
-              "exposure_mode": "manual", "exposure": -6, "gain": 7,
+              "exposure_mode": "manual", "exposure": -6, "gain": 7, "trace_payload": True,
               "mode": {"width": 4, "height": 2, "numerator": 10_000_000, "denominator": 83_333, "format": 1}}
     assert client.post(base + "start", json=config, headers={"X-OpenFlight-Camera-Setup": "1"}).status_code == 403
     assert client.post(base + "start", json={**config, "activate_physical": False}, headers=headers).status_code == 422
@@ -124,7 +129,8 @@ def test_physical_route_preserves_sample_times_without_publishing_impact(monkeyp
             sleep(.01)
         assert client.get("/api/camera/preview.jpg").status_code == 403
         assert client.get("/api/camera/preview.jpg", headers=headers).status_code == 200
-        response = client.post(base + "record", json={"purpose": "golf_diagnostic"}, headers=headers)
+        response = client.post(base + "record", json={"purpose": "golf_diagnostic", "preview_state": preview_state},
+                               headers=headers)
         assert response.status_code == 200, response.json
         with ZipFile(io.BytesIO(response.data)) as archive:
             manifest = json.loads(archive.read("diagnostic.json"))
@@ -133,7 +139,11 @@ def test_physical_route_preserves_sample_times_without_publishing_impact(monkeyp
             assert manifest["sensor_exposure_timestamp"] is None
             assert len(manifest["native_frames"]) == 4
             assert manifest["capture_timing"]["callback_to_readout_ms"]["median"] == 0.1
-            assert manifest["adjacent_equal_native_payloads"] == 3
+            assert manifest["preview_state"] == preview_state
+            assert manifest["unique_native_payloads"] == (1 if preview_state == "on" else 4)
+            assert manifest["adjacent_equal_native_payloads"] == (3 if preview_state == "on" else 0)
+            sequences = [item["driver_sample"]["delivery_sequence"] for item in manifest["native_frames"]]
+            assert sequences == list(range(sequences[0], sequences[0] + 4))
             assert manifest["capture_timing"]["dropped_frames"] is None
             assert manifest["driver_ranges"]["exposure"]["supports_auto"] is True
             assert manifest["driver_ranges"]["gain"] is None
@@ -144,7 +154,9 @@ def test_physical_route_preserves_sample_times_without_publishing_impact(monkeyp
                 "requested": 7, "accepted_by_driver": False, "reported": None,
             }
             for item in manifest["native_frames"]:
-                assert archive.read(item["file"]) == bytes(range(16))
+                sequence = item["driver_sample"]["delivery_sequence"]
+                assert archive.read(item["file"]) == delivered[sequence - 1]
+                assert item["sha256"] == item["driver_sample"]["python_received_sha256"]
                 assert item["driver_sample"]["sample_time_100ns"] is None
                 assert item["driver_sample"]["sample_duration_100ns"] == 200
                 assert item["driver_sample"]["source_reader_time_100ns"] == 500
@@ -215,3 +227,16 @@ def test_native_mode_record_capacity_and_nominal_ms(data, capacity, ten_ms):
     assert camera_setup_routes._recording_window(camera, {"pre_ms": 10, "post_ms": 10}) == (ten_ms, ten_ms)
     with pytest.raises(ValueError, match="total recording frames"):
         camera_setup_routes._recording_window(camera, {"pre_frames": capacity, "post_frames": 1})
+
+
+def test_proposed_manual_profile_fails_when_range_is_unavailable_or_off_step(monkeypatch):
+    camera = mf.MediaFoundationCamera.__new__(mf.MediaFoundationCamera)
+    exposure = {"minimum": -13, "maximum": -1, "step": 2, "supports_manual": True}
+    gain = {"minimum": 16, "maximum": 255, "step": 1, "supports_manual": True}
+    monkeypatch.setattr(camera, "control_range", {15: exposure, 14: gain}.get)
+    camera.validate_manual_profile(-9, 100)
+    with pytest.raises(ValueError, match="Profile exposure"):
+        camera.validate_manual_profile(-8, 100)
+    monkeypatch.setattr(camera, "control_range", {15: exposure}.get)
+    with pytest.raises(ValueError, match="Profile gain"):
+        camera.validate_manual_profile(-9, 100)

@@ -18,7 +18,7 @@ import { FaceImpactControls } from './components/FaceImpactControls';
 import { SyntheticMotionDiagnostics } from './components/SyntheticMotionDiagnostics';
 import { useSyntheticMotionStore } from './stores/useSyntheticMotionStore';
 import { FaceImpactCameraSetup, type CameraDiagnostics } from './components/FaceImpactCameraSetup';
-import { FaceImpactCameraPreview } from './components/FaceImpactCameraPreview';
+import { FaceImpactCameraPreview, type PreviewState } from './components/FaceImpactCameraPreview';
 import { DisplayMode } from './components/DisplayMode';
 import { SimShotBadges } from './components/SimShotBadges';
 import { ShotProcessingArea } from './components/ShotProcessingArea';
@@ -64,6 +64,7 @@ function FaceImpactDashboard({
   const contentRef = useRef<HTMLDivElement>(null);
   const contentDragScroll = useDragScroll(contentRef);
   const syntheticMotion = useSyntheticMotionStore((state) => state.payload);
+  const [previewState, setPreviewState] = useState<PreviewState>('on');
   const [cameraDiagnostics, setCameraDiagnostics] = useState<CameraDiagnostics | null>(null);
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [demoShots, setDemoShots] = useState<DemoShot[]>([]);
@@ -192,7 +193,11 @@ function FaceImpactDashboard({
                   )}
                 </div>
               ) : panel.content === 'camera' ? (
-                <FaceImpactCameraPreview onDiagnostics={setCameraDiagnostics} />
+                <FaceImpactCameraPreview
+                  onDiagnostics={setCameraDiagnostics}
+                  previewState={previewState}
+                  onPreviewState={setPreviewState}
+                />
               ) : panel.content === 'replay' ? (
                 <div className="impact-workspace__empty">
                   <span className="impact-workspace__play">▷</span>No shot replay selected
@@ -214,7 +219,7 @@ function FaceImpactDashboard({
           shots={demoShots}
           setShots={setDemoShots}
         />
-        <FaceImpactCameraSetup diagnostics={cameraDiagnostics} />
+        <FaceImpactCameraSetup diagnostics={cameraDiagnostics} previewState={previewState} />
         <OfflineImpactReview />
         <FaceImpactControls />
         <details className="impact-controls" aria-label="Advanced synthetic motion diagnostics">
