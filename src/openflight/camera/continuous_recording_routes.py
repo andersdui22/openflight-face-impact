@@ -12,17 +12,18 @@ from secrets import token_urlsafe
 from tempfile import TemporaryFile
 from zipfile import ZipFile
 
-import numpy as np
 from flask import Response, current_app, request, send_file
 
 from .continuous_recording import RESERVE_BYTES, ContinuousRecording, open_recording, read_payload
 from .offline_recording_routes import _producer_sha
+from .recording_observations import analyze_recording, decode_recorded_luma
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
-            "continuous-open", "continuous-frame", "continuous-export")
+            "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze")
 _job = None
 _exports = {}
 _export_lock = Lock()
+_analysis_lock = Lock()
 
 
 def _root():
@@ -95,19 +96,26 @@ def recording_action(action, camera, data, *, physical_authorized):
         return {"error": "Native recording access requires the portable desktop app"}, 403
     if action == "continuous-open":
         return manifest
+    if action == "continuous-analyze":
+        threshold, minimum_area, count = (data.get(key) for key in ("threshold", "minimum_area", "marker_count"))
+        if (type(threshold) is not int or not 0 <= threshold <= 254
+                or type(minimum_area) is not int or not 25 <= minimum_area <= 100_000
+                or type(count) is not int or count not in (3, 4)):
+            raise ValueError("Invalid offline observation parameters")
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return analyze_recording(stream, manifest, threshold, minimum_area, count)
+        finally:
+            _analysis_lock.release()
     if action == "continuous-frame":
         number = data.get("index")
         if type(number) is not int or not 0 <= number < len(manifest["frames"]):
             raise ValueError("Frame index outside recording")
         with (path / "frames.bin").open("rb") as stream:
             payload = read_payload(stream, manifest["frames"][number])
-        mode = manifest["mode"]
-        if mode["pixel_format"] == "GRAY8":
-            image = np.frombuffer(payload, dtype=np.uint8).reshape(mode["height"], mode["width"])
-        else:
-            from .windows_media_foundation import analysis_raster, validated_mode
-
-            image = analysis_raster(payload, validated_mode(mode))
+        image = decode_recorded_luma(payload, manifest["mode"])
         import cv2
 
         view = data.get("view", "raw")

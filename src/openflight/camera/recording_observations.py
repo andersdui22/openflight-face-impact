@@ -1,0 +1,150 @@
+"""Uncalibrated observations from immutable offline diagnostic recordings."""
+
+from statistics import median
+
+import cv2 as cv
+import numpy as np
+
+from .ball_contour_extraction import extract_single_bright_contour
+from .continuous_recording import read_payload
+from .experimental_face_markers import extract_unlabelled_bright_markers
+from .windows_media_foundation import analysis_raster, validated_mode
+
+VERSION = "offline-observations-1"
+
+
+def decode_recorded_luma(payload, mode):
+    if mode["pixel_format"] == "GRAY8":
+        return np.frombuffer(payload, dtype=np.uint8).reshape(mode["height"], mode["width"])
+    return analysis_raster(payload, validated_mode(mode))
+
+
+def ball_observation(image, threshold, minimum_area):
+    """Return one isolated round component, or leave the observation uncertain."""
+    try:
+        contour = extract_single_bright_contour(
+            image, threshold=threshold, min_area_px=minimum_area,
+            border_margin_px=1, min_circularity=0.55,
+        ).astype(np.float32)
+    except ValueError:
+        return None
+    (x, y), radius = cv.minEnclosingCircle(contour)
+    if radius <= 0 or radius > min(image.shape) / 4:
+        return None
+    fill = cv.contourArea(contour) / (np.pi * radius**2)
+    if fill < 0.45:
+        return None
+    return {"x": x, "y": y, "radius": radius, "shape_score": min(1.0, float(fill))}
+
+
+class BallContinuity:
+    """Track a stationary candidate and observed relocation without inferring contact."""
+
+    def __init__(self):
+        self.anchor = None
+        self.streak = 0
+        self.motion = 0
+        self.departed = False
+
+    def observe(self, ball, repeated):
+        if self.departed:
+            return "ball_departed"
+        if repeated:
+            return "ball_detection_uncertain"
+        if ball is None:
+            self.motion = 0
+            if self.streak >= 3:
+                return "ball_temporarily_occluded"
+            self.streak = 0
+            self.anchor = None
+            return "ball_not_detected"
+        if self.anchor is None:
+            self.anchor = ball
+        distance = np.hypot(ball["x"] - self.anchor["x"], ball["y"] - self.anchor["y"])
+        if distance <= max(2, self.anchor["radius"] * 0.35):
+            self.motion = 0
+            self.streak += 1
+            return "ball_stable" if self.streak >= 3 else "ball_candidate"
+        if self.streak < 3:
+            self.anchor = ball
+            self.streak = 1
+            return "ball_candidate"
+        if not 0.65 <= ball["radius"] / self.anchor["radius"] <= 1.5:
+            self.motion = 0
+            return "ball_detection_uncertain"
+        if distance < self.anchor["radius"]:
+            self.motion = 0
+            return "ball_detection_uncertain"
+        self.motion += 1
+        self.departed = self.motion >= 2
+        return "ball_departed" if self.departed else "ball_departure_candidate"
+
+
+def analyze_recording(stream, manifest, threshold, minimum_area, marker_count):
+    """Analyze the persisted frame index one payload at a time."""
+    tracker = BallContinuity()
+    seen = set()
+    observations = []
+    previous_hash = None
+    for entry in manifest["frames"]:
+        payload = read_payload(stream, entry)
+        digest = entry["sha256"]
+        repeated = digest == previous_hash
+        previous_hash = digest
+        seen.add(digest)
+        image = decode_recorded_luma(payload, manifest["mode"])
+        ball = ball_observation(image, threshold, minimum_area)
+        if ball:
+            marker_image = image.copy()
+            cv.circle(marker_image, (round(ball["x"]), round(ball["y"])), round(ball["radius"]) + 2, 0, -1)
+        else:
+            marker_image = image
+        try:
+            markers = extract_unlabelled_bright_markers(
+                marker_image, threshold=threshold, expected_count=None,
+            ).centres_px.tolist()
+        except ValueError:
+            markers = None
+        sample = entry["driver_sample"] or {}
+        observations.append({
+            "index": entry["index"], "ball": ball, "state": tracker.observe(ball, repeated),
+            "marker_candidates": markers if markers is not None and len(markers) <= marker_count else None,
+            "marker_candidate_count": len(markers) if markers is not None else None,
+            "adjacent_duplicate": repeated,
+            "host_timestamp_ns": entry["host_timestamp_ns"],
+            "driver_sample_time_100ns": sample.get("sample_time_100ns"),
+            "native_callback_qpc_ticks": sample.get("native_callback_qpc_ticks"),
+        })
+    departure = next((item["index"] for item in observations if item["state"] == "ball_departure_candidate"), None)
+    count = len(observations)
+    duration_ns = observations[-1]["host_timestamp_ns"] - observations[0]["host_timestamp_ns"] if count > 1 else 0
+    return {
+        "observed_host_fps": (count - 1) * 1e9 / duration_ns if duration_ns > 0 else None,
+        "ball_candidate_rate": sum(item["ball"] is not None for item in observations) / count if count else None,
+        "marker_candidate_histogram": {
+            str(number): sum(item["marker_candidate_count"] == number for item in observations)
+            for number in range(5)
+        },
+        "analysis_version": VERSION, "validation_status": "uncalibrated_diagnostic",
+        "recording_id": manifest["id"], "recording_state": manifest["state"],
+        "capture_sha": manifest["app_sha"], "mode": manifest["mode"],
+        "driver_controls": manifest.get("driver_controls"),
+        "threshold": threshold, "minimum_area": minimum_area, "expected_markers": marker_count,
+        "received": manifest["result"].get("received"), "written": manifest["result"].get("written"),
+        "indexed": len(observations), "unique_payloads": len(seen),
+        "repeated_payloads": len(observations) - len(seen),
+        "driver_intervals_ms": _intervals(observations, "driver_sample_time_100ns", 10_000),
+        "host_intervals_ms": _intervals(observations, "host_timestamp_ns", 1_000_000),
+        "departure_candidate_index": departure, "frames": observations,
+    }
+
+
+def _intervals(frames, field, units_per_ms):
+    values = [
+        (right[field] - left[field]) / units_per_ms
+        for left, right in zip(frames, frames[1:])
+        if left[field] is not None and right[field] is not None
+    ]
+    if not values:
+        return None
+    return {"count": len(values), "min": min(values), "median": median(values), "max": max(values)}

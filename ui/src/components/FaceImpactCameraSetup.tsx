@@ -19,7 +19,7 @@ function modeKey(mode: Mode) {
 }
 
 const cameraPresets = [
-  { label: 'Face Impact – IR Tracking', width: 640, height: 480, fps: 210, exposure: '-4', gain: '100' },
+  { label: 'Face Impact – IR Tracking', width: 640, height: 480, fps: 210, exposure: '-6', gain: '100' },
   { label: 'Face Impact – Default', width: 640, height: 480, fps: 210, exposure: '-9', gain: '100' },
   { label: 'High Resolution', width: 1280, height: 800, fps: 120, exposure: '-9', gain: '100' },
   { label: 'High Speed', width: 320, height: 240, fps: 420, exposure: '-10', gain: '150' },
