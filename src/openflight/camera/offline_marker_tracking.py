@@ -7,7 +7,7 @@ import json
 import numpy as np
 
 
-VERSION = "offline-marker-tracking-1"
+VERSION = "offline-marker-tracking-2"
 LABELS = ("P1", "P2", "P3", "P4")
 
 
@@ -74,6 +74,7 @@ class MarkerTracker:
         self.last = None
         self.missing = 0
         self.generation = 0
+        self.observation = 0
 
     @staticmethod
     def _complex(points):
@@ -126,7 +127,15 @@ class MarkerTracker:
         if not np.isfinite(points).all() or len(points) > 4:
             return self._gap("ambiguous")
         if len(points) < (3 if self.last is not None else 4):
-            return self._gap("occluded" if len(points) else "missing")
+            continuous = self.last is not None and self.missing == 0
+            result = self._gap("occluded" if len(points) else "missing")
+            if len(points) >= 2 or (len(points) == 1 and continuous):
+                self.observation += 1
+                result["tracks"].extend({
+                    "id": f"U{self.observation}.{index + 1}", "state": "tentative",
+                    "observed": True, "position_px": [float(point.real), float(point.imag)],
+                } for index, point in enumerate(points))
+            return result
         if self.geometry is None:
             if len(set(points)) != 4 or np.linalg.matrix_rank(np.column_stack((points.real, points.imag)) -
                                                              [points.real.mean(), points.imag.mean()]) != 2:
@@ -146,7 +155,8 @@ class MarkerTracker:
                 residual = float(np.sqrt(np.mean(abs(mapped[list(indices)] - observed) ** 2)))
                 if self.last is not None:
                     motion = max(abs(mapped - self.last))
-                    if motion > self.config.step_px * (1 + self.missing):
+                    extent = max(abs(self.geometry - self.geometry.mean()))
+                    if motion > max(self.config.step_px, 4 * extent) * (1 + self.missing):
                         continue
                 ranked.append((residual, mapped, dict(zip(indices, observed))))
         ranked.sort(key=lambda hypothesis: hypothesis[0])

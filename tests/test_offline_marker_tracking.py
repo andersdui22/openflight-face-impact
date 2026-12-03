@@ -75,3 +75,13 @@ def test_revisioned_reference_and_benchmark():
     assert report["verified_identity_matches"] == 4
     assert report["identity_switches"] == 0
     assert report["duplicate_correct"] == 1
+
+
+def test_partial_image_observation_without_geometry_does_not_confirm_identity():
+    tracker = MarkerTracker()
+    report = tracker.update(POINTS[:3])
+    assert report["status"] == "occluded"
+    assert len(report["tracks"]) == 3
+    assert all(track["observed"] and track["state"] == "tentative" for track in report["tracks"])
+    assert tracker.update(POINTS[:3], duplicate=True)["tracks"] == []
+    assert tracker.update(POINTS)["tracks"][0]["id"] == "T1.1"

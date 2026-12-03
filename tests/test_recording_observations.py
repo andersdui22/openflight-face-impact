@@ -87,3 +87,15 @@ def test_nonadjacent_duplicate_and_sequence_gap_break_offline_continuity():
     assert report["frames"][5]["state"] == "ball_candidate"
     assert report["departure_observed_index"] is None
     assert report["driver_intervals_ms"]["zero_count"] == 4
+
+
+def test_ball_fallback_finds_raster_with_faint_bridge_and_bright_fragments():
+    from openflight.camera.recording_observations import ball_observation
+
+    raster = np.zeros((80, 120), dtype=np.uint8)
+    cv.circle(raster, (60, 40), 10, 85, -1)
+    raster[37:44, 54:58] = 125
+    raster[37:44, 62:66] = 125
+    observation = ball_observation(raster, 100, 25)
+    assert observation is not None
+    assert (observation["x"], observation["y"]) == (60, 40)
