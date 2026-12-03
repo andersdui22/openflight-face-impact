@@ -104,6 +104,10 @@ test('configures the diagnostic camera and exports buffered host-timed frames', 
       continuous.getByRole('button', { name: 'Export complete ZIP' }).click(),
     ]);
     expect(replayZip.suggestedFilename()).toMatch(/face-impact-.*\.zip/);
+    await continuous.getByRole('button', { name: 'Analyze Recording' }).click();
+    await expect(continuous.getByText(/indexed · 1 unique/)).toBeVisible();
+    await expect(continuous.getByLabel('Replay visualization')).toHaveValue('observations');
+    await expect(continuous.getByText(/uncalibrated diagnostic/)).toBeVisible();
     const replayScreenshot = info.outputPath('continuous-recording.png');
     await continuous.screenshot({ path: replayScreenshot });
     const screenshot = info.outputPath('camera-setup.png');
@@ -173,7 +177,7 @@ test('physical setup requires explicit activation and uses advertised native mod
   );
   await setup.getByRole('button', { name: 'Use profile values' }).click();
   await expect(modePicker).toHaveValue('640:480:10000000:47619:2');
-  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-4');
+  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-6');
   await expect(setup.getByLabel('Gain (driver units)')).toHaveValue('100');
   await expect(setup.getByLabel('Frames before trigger')).toHaveValue('20');
   await expect(setup.getByLabel('Frames after trigger')).toHaveValue('20');
@@ -182,7 +186,7 @@ test('physical setup requires explicit activation and uses advertised native mod
   await setup.getByRole('button', { name: 'Save custom profile' }).click();
   await setup.getByLabel('Exposure (driver units)').fill('-7');
   await setup.getByRole('button', { name: 'Load custom profile' }).click();
-  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-4');
+  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-6');
   await modePicker.selectOption('1280:800:10000000:83333:2');
   await load.click();
   await expect(setup.getByText('Advertised native modes loaded.')).toBeVisible();

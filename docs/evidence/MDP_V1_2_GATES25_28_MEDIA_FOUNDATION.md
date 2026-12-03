@@ -322,3 +322,28 @@ in 2.854 s, approximately 96.9 MB/s, with zero rejections. This check
 used the cloud filesystem and repeated synthetic bytes. The target
 Windows disk, camera delivery and long-run thermal behavior remain
 physical acceptance items.
+
+## Offline ball and marker observations
+
+The owner reported full-speed swings with visible ball and four
+asymmetric retroreflective dots at 640 × 480 NV12, requested 210 FPS,
+exposure -6 and gain 100 with external IR. Reported replay photographs
+showed partial overlap and temporarily fewer visible dots. The original
+new NV12 recording could not be independently accessed. Sensor exposure
+duration, optical movement, contact and physical accuracy are unverified.
+
+The proposed IR profile now uses -6 as a driver value. Saved values are
+preserved. Offline analysis reads and verifies one payload at a time,
+extracts one sufficiently large round candidate or rejects ambiguity,
+excludes the selected ball region before extracting unlabelled dots, and
+tracks stationary/repeated/missing/displaced observations. A candidate
+transition is for inspection and cannot trigger a shot. Shape score is a
+geometric heuristic, not confidence in a calibrated measurement. Actual
+timestamp differences are summarized without a nominal-frame-rate
+substitution. Report JSON remains local and does not change originals.
+
+Compact analysis export includes JSON, observation CSV, annotated PNG
+thumbnails and a contact sheet. The sheet selects up to nine frames
+around the departure candidate or explicitly falls back to the recording
+midpoint when no candidate exists. It is an inspection artifact and
+holds no calibrated contact estimate.

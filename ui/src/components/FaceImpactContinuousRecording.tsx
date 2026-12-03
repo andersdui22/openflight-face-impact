@@ -28,7 +28,27 @@ type Frame = {
   } | null;
 };
 
-type Recording = { id: string; frames: Frame[]; state: string };
+type Recording = { id: string; frames: Frame[]; state: string; mode: { width: number; height: number } };
+type Observation = {
+  index: number;
+  ball: { x: number; y: number; radius: number; shape_score: number } | null;
+  state: string;
+  marker_candidates: [number, number][] | null;
+  adjacent_duplicate: boolean;
+  host_timestamp_ns: number;
+  driver_sample_time_100ns: number | null;
+  native_callback_qpc_ticks: number | null;
+};
+type Analysis = {
+  frames: Observation[];
+  unique_payloads: number;
+  repeated_payloads: number;
+  indexed: number;
+  threshold: number;
+  minimum_area: number;
+  expected_markers: number;
+  departure_candidate_index: number | null;
+};
 
 function recordedDelay(left: Frame, right: Frame): number | null {
   const first = left.driver_sample;
@@ -59,6 +79,8 @@ export function FaceImpactContinuousRecording() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [zoom, setZoom] = useState(1);
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [minimumArea, setMinimumArea] = useState(200);
   const [view, setView] = useState('raw');
   const [threshold, setThreshold] = useState(220);
   const [markerCount, setMarkerCount] = useState(4);
@@ -69,6 +91,7 @@ export function FaceImpactContinuousRecording() {
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
   const id = recording?.id;
   const frame = recording?.frames[index];
+  const observation = analysis?.frames[index];
 
   useEffect(() => {
     if (!expanded) return;
@@ -96,7 +119,7 @@ export function FaceImpactContinuousRecording() {
     void setupRequest('continuous-frame', {
       id,
       index,
-      view: view === 'enhanced' ? 'raw' : view,
+      view: view === 'enhanced' || view === 'observations' ? 'raw' : view,
       threshold,
       marker_count: markerCount,
     })
@@ -251,6 +274,7 @@ export function FaceImpactContinuousRecording() {
               setImage(null);
               setLast(Math.max(0, value.frames.length - 1));
               setRecording(value);
+              setAnalysis(null);
             })
           }
         >
@@ -261,6 +285,105 @@ export function FaceImpactContinuousRecording() {
         <p>
           {recording.state} · {recording.frames.length} indexed frames
         </p>
+      )}
+      {recording && (
+        <div className="impact-controls__fields">
+          <label>
+            Analysis threshold
+            <input
+              type="number"
+              min="0"
+              max="254"
+              value={threshold}
+              onChange={(event) => setThreshold(Number(event.target.value))}
+            />
+          </label>
+          <label>
+            Minimum ball area (px²)
+            <input
+              type="number"
+              min="25"
+              max="100000"
+              value={minimumArea}
+              onChange={(event) => setMinimumArea(Number(event.target.value))}
+            />
+          </label>
+          <button
+            disabled={busy || !recording.frames.length}
+            onClick={() =>
+              void run(async () => {
+                setPlaying(false);
+                setAnalysis(
+                  await (
+                    await setupRequest('continuous-analyze', {
+                      id,
+                      threshold,
+                      minimum_area: minimumArea,
+                      marker_count: markerCount,
+                    })
+                  ).json()
+                );
+                setView('observations');
+              })
+            }
+          >
+            Analyze Recording
+          </button>
+          {analysis && (
+            <>
+              <span>
+                {analysis.indexed} indexed · {analysis.unique_payloads} unique · {analysis.repeated_payloads} repeated
+                payloads
+              </span>
+              <button
+                onClick={() => {
+                  const url = URL.createObjectURL(
+                    new Blob([JSON.stringify(analysis, null, 2)], { type: 'application/json' })
+                  );
+                  const anchor = document.createElement('a');
+                  anchor.href = url;
+                  anchor.download = `face-impact-${id}-observations.json`;
+                  anchor.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+              >
+                Export analysis JSON
+              </button>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const response = await setupRequest('continuous-analyze', {
+                      id,
+                      threshold: analysis.threshold,
+                      minimum_area: analysis.minimum_area,
+                      marker_count: analysis.expected_markers,
+                      report_zip: true,
+                    });
+                    const url = URL.createObjectURL(await response.blob());
+                    const anchor = document.createElement('a');
+                    anchor.href = url;
+                    anchor.download = `face-impact-${id}-analysis.zip`;
+                    anchor.click();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  })
+                }
+              >
+                Export compact analysis ZIP
+              </button>
+              {analysis.departure_candidate_index !== null && (
+                <button
+                  onClick={() => {
+                    setPlaying(false);
+                    setIndex(analysis.departure_candidate_index ?? 0);
+                  }}
+                >
+                  Go to departure candidate
+                </button>
+              )}
+            </>
+          )}
+        </div>
       )}
       {recording && frame && (
         <>
@@ -323,6 +446,9 @@ export function FaceImpactContinuousRecording() {
                 <option value="enhanced">Enhanced replay</option>
                 <option value="mask">Tracking mask (diagnostic)</option>
                 <option value="markers">Unlabelled marker candidates</option>
+                <option value="observations" disabled={!analysis}>
+                  Combined offline observations
+                </option>
               </select>
             </label>
             {(view === 'mask' || view === 'markers') && (
@@ -352,16 +478,47 @@ export function FaceImpactContinuousRecording() {
           )}
           <div style={{ overflow: 'auto', maxHeight: '50vh' }}>
             {image?.index === index && (
-              <img
-                alt="Recording replay"
-                src={image.url}
-                style={{
-                  width: `${zoom * 100}%`,
-                  filter: view === 'enhanced' ? 'brightness(1.6) contrast(1.1)' : undefined,
-                }}
-              />
+              <div style={{ position: 'relative', width: `${zoom * 100}%` }}>
+                <img
+                  alt="Recording replay"
+                  src={image.url}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    filter: view === 'enhanced' ? 'brightness(1.6) contrast(1.1)' : undefined,
+                  }}
+                />
+                {view === 'observations' && observation && (
+                  <svg
+                    aria-hidden="true"
+                    viewBox={`0 0 ${recording.mode.width} ${recording.mode.height}`}
+                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+                  >
+                    {observation.ball && (
+                      <circle
+                        cx={observation.ball.x}
+                        cy={observation.ball.y}
+                        r={observation.ball.radius}
+                        fill="none"
+                        stroke="#55ffad"
+                        strokeWidth="2"
+                      />
+                    )}
+                    {observation.marker_candidates?.map(([x, y]) => (
+                      <circle key={`${x}:${y}`} cx={x} cy={y} r={5} fill="none" stroke="#ffdc55" strokeWidth="2" />
+                    ))}
+                  </svg>
+                )}
+              </div>
             )}
           </div>
+          {view === 'observations' && observation && (
+            <p>
+              {observation.state.replaceAll('_', ' ')} · {observation.marker_candidates?.length ?? 'ambiguous'}{' '}
+              unlabelled markers
+              {observation.adjacent_duplicate && ' · duplicate payload'} · uncalibrated diagnostic
+            </p>
+          )}
           {diagnostic && <p>{diagnostic} · diagnostic only</p>}
           <p>
             Frame {index} · driver {frame.driver_sample?.sample_time_100ns ?? 'unknown'} (100 ns)

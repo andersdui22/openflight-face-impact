@@ -32,7 +32,7 @@ class UnlabelledFaceMarkers:
 def extract_unlabelled_bright_markers(
     image: np.ndarray, *, threshold: int = 220,
     min_area_px: float = 5.0, max_area_px: float = 400.0,
-    min_circularity: float = 0.6, expected_count: int = 4,
+    min_circularity: float = 0.6, expected_count: int | None = 4,
 ) -> UnlabelledFaceMarkers:
     """Reject ambiguous blobs instead of guessing their face identities.
 
@@ -51,8 +51,7 @@ def extract_unlabelled_bright_markers(
         raise ValueError("marker area bounds invalid")
     if not np.isfinite(min_circularity) or not 0 < min_circularity <= 1:
         raise ValueError("marker circularity threshold invalid")
-    if (not isinstance(expected_count, int) or isinstance(expected_count, bool)
-            or not 3 <= expected_count <= 32):
+    if expected_count is not None and (type(expected_count) is not int or not 3 <= expected_count <= 32):
         raise ValueError("expected marker count must be 3..32")
     _, binary = cv.threshold(image, threshold, 255, cv.THRESH_BINARY)
     contours, _ = cv.findContours(binary, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
@@ -73,9 +72,9 @@ def extract_unlabelled_bright_markers(
             continue
         centres.append((moments["m10"] / moments["m00"],
                         moments["m01"] / moments["m00"]))
-    if len(centres) != expected_count:
+    if len(centres) > 32 or (expected_count is not None and len(centres) != expected_count):
         raise ValueError("marker observation ambiguous: unexpected blob count")
-    points = np.asarray(sorted(centres, key=lambda p: (p[1], p[0])), dtype=np.float64)
+    points = np.asarray(sorted(centres, key=lambda p: (p[1], p[0])), dtype=np.float64).reshape(-1, 2)
     return UnlabelledFaceMarkers(points, image.shape)
 
 

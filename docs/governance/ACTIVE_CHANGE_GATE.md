@@ -173,3 +173,14 @@ The Phase 2 authorization below is historical, not the current active gate.
 
 ## Prior gates
 Gate 07 closed by user; Gate 08 closed by user on `5c71d6a5c599a7fde17bbfc34bbc834160666e70`. Gate 09 was opened explicitly, and the new bundled authorization covers Gates 09–11.
+
+## 2026-12-03 — Offline recording observations
+
+The owner instructed offline ball and marker development after the
+continuous recording extension. This iteration applies Gates 20 and 21
+to checksum-verified replay data in the existing diagnostics surface.
+The scope covers image-plane candidates, uncertainty, temporal diagnostics
+and local report export. Physical calibration, labelled marker tracking,
+pose, contact, automatic trigger, real-time capture changes and normal-mode
+measurement publishing remain subject to their own evidence and gate
+criteria. No gate is closed.

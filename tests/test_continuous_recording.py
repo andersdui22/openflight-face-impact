@@ -137,6 +137,20 @@ def test_fixture_archive_replay_and_interval_download(tmp_path, monkeypatch):
                                               "threshold": 220, "marker_count": 3})
         assert markers.headers["X-OpenFlight-Replay-Diagnostic"] == "Candidate count or geometry ambiguous"
         assert action("continuous-frame", {"id": recording_id, "index": 1}).data == png.data
+        report = action("continuous-analyze", {
+            "id": recording_id, "threshold": 220, "minimum_area": 200, "marker_count": 4,
+        }).json
+        assert report["validation_status"] == "uncalibrated_diagnostic"
+        assert report["indexed"] == len(manifest["frames"])
+        assert report["unique_payloads"] == 1
+        assert report["departure_candidate_index"] is None
+        compact = action("continuous-analyze", {
+            "id": recording_id, "threshold": 220, "minimum_area": 200, "marker_count": 4, "report_zip": True,
+        })
+        assert len(compact.data) < 10 * 1024**2
+        with ZipFile(io.BytesIO(compact.data)) as archive:
+            assert {"analysis.json", "observations.csv", "contact-sheet.png"} <= set(archive.namelist())
+            assert json.loads(archive.read("analysis.json"))["recording_id"] == recording_id
         ticket = action("continuous-export", {"id": recording_id, "first": 1, "last": 2}).json["download"]
         exported = client.get(ticket)
         assert exported.status_code == 200

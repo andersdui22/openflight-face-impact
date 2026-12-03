@@ -373,6 +373,15 @@ async function runDashboardSmoke(win) {
               if (!replay.ok || replay.headers.get('Content-Type') !== 'image/png') {
                 throw new Error('Packaged recording replay unavailable');
               }
+              const analysisResponse = await call('continuous-analyze', {
+                id, threshold: 220, minimum_area: 200, marker_count: 4
+              });
+              if (!analysisResponse.ok) throw new Error('Packaged recording analysis unavailable');
+              const report = await analysisResponse.json();
+              if (report.validation_status !== 'uncalibrated_diagnostic' ||
+                  report.indexed < 2 || report.departure_candidate_index !== null) {
+                throw new Error('Unexpected packaged offline observation report');
+              }
               const stopped = await call('stop', {});
               if (!stopped.ok) throw new Error('Packaged fixture did not stop');
               return;

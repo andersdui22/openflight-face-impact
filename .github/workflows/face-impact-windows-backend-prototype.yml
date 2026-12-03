@@ -12,6 +12,8 @@ on:
       - scripts/face-impact-backend-entry.py
       - src/openflight/camera/offline_capture_recording.py
       - src/openflight/camera/continuous_recording*.py
+      - src/openflight/camera/recording_observations.py
+      - src/openflight/camera/experimental_face_markers.py
       - ui/src/components/FaceImpactContinuousRecording.tsx
       - src/openflight/camera/offline_recorded_replay.py
       - src/openflight/camera/offline_marker_runner.py
