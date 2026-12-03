@@ -2,6 +2,7 @@
 
 **Dato:** 10. november 2026  
 **Status:** Godkendt af brugeren efter oprindelig fremlæggelse; arkiveret i GitHub 11. november 2026.  
+**Ændring:** Permanent lagringsstrategi godkendt 3. december 2026 (§8).
 **Omfang:** 8 faser · 35 Gates.  
 **Styrende dokument:** `docs/governance/PROJECT_LAW.md` (Project Law V1).  
 **Bemærkning:** Dette er den godkendte *plan*, ikke en live-status. Faktisk fremdrift dokumenteres separat i Active Change Gate, handoff, PR'er og samme-SHA CI. De oprindelige Gate-numre i ældre OpenFlight-arbejde er ikke MDP V1.2-numre.
@@ -113,7 +114,44 @@ Ved 120 FPS er der ca. 8,3 ms mellem frames, ofte længere end selve bold-kølle
 | 27 | Statistik, spredning og køllespecifik analyse | Konsistente, mærkede beregninger |
 | 28 | Indstillinger, diagnostik, fejlhåndtering og integrationstest | Sammenhængende system |
 
-Hvert slag har entydigt ID, billedsekvens, køllemodel, kalibrering, beregningsversion og kvalitetsstatus. Slag uden pålideligt træfpunkt skal kunne håndteres uden opdigtet resultat.
+### Lagringsstrategi for automatisk slagregistrering
+
+**Ændring godkendt af projektejeren 3. december 2026.** Denne ændring
+uddyber Gates 14–15 og 26–28 under Project Law §11A. Den ændrer hverken
+gate-rækkefølgen eller kravene til fysisk evidens.
+
+**Normal Mode** er standard. Kameraet skriver løbende til den eksisterende,
+afgrænsede RAM-ringbuffer. Automatisk bold- og kølletracking bekræfter
+boldafgang, før et slag registreres. Fasthold de relevante frames omkring
+kontakt midlertidigt, beregn Face Impact, og bekræft at udfaldet er gemt i
+den eksisterende sessionslagring. Frigiv derefter de fastholdte frames og
+genaktivér slagregistreringen automatisk. Råbilleder og video gemmes ikke
+permanent som led i Normal Mode. En lagringsfejl skal fremgå eksplicit og
+håndteres inden for RAM-grænsen.
+
+Det permanente slag har Shot ID, Session ID, Club ID, dato og tidspunkt,
+Calibration ID, Algorithm version, Measurement status og eventuel fejlårsag.
+Gem Face Impact X/Y i millimeter, heel/toe offset, high/low offset,
+confidence og måleusikkerhed, når evidensen understøtter dem. Koordinater og
+offsets kræver gyldig kalibrering og tilstrækkelig evidens. Utilstrækkelige
+målinger gemmes med status og årsag og uden opdigtede værdier.
+
+**Diagnostic Mode** bevarer Manual Capture, Continuous Recording, Frame
+Replay, native frame payloads, Tracking Mask, Detection Overlay, ZIP-eksport,
+timestamps og checksums via den eksisterende kameraejer og optagearkitektur.
+Permanent lagring kræver et aktivt brugervalg. En senere valgfri funktion til
+at gemme råframes ved usikre målinger skal være slået fra som standard og
+have en konfigurerbar lagergrænse. Eksisterende diagnostiske optagelser
+slettes aldrig automatisk som følge af denne ændring.
+
+**Afhængigheder og accept.** Gates 14–15 dækker den delte RAM-ring og
+triggerforløbet. Gates 16–24 dækker kalibrering, tracking, bekræftet
+boldafgang, Face Impact og afvisning. Gates 26–28 dækker vedvarende
+resultatlagring, historik og opt-in-diagnostik. Verificér gentagne slag,
+afvisning, lagringsfejl og rearming med afgrænset RAM og uden permanente
+råframes i Normal Mode. Kontrollér særskilt, at eksisterende diagnostiske
+arkiver fortsat kan åbnes. Gates 29–32 kræver fysisk evidens før godkendelse.
+Implementér kun inden for den autoriserede Active Change Gate.
 
 ## 9. Fase 7 — Fysisk validering og præcision
 

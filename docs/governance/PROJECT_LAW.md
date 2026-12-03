@@ -1,6 +1,7 @@
 # OPENFLIGHT FACE IMPACT - PROJECT LAW V1
 
-Version: 1.0 · 2026-11-08
+Version: 1.1 · 2026-12-03
+Previous version: 1.0 · 2026-11-08
 Status: ADOPTED for this project by Anders Nørgaard's approval of Gate 01
 (`Det er godkendt. Fortsæt`, 2026-11-08).
 Authority: the user's Initial Work Handoff V1 and the currently approved
@@ -87,6 +88,37 @@ Maintain concise evidence, decision, candidate, test and baseline registers alon
 Every handoff records repository/branch; verified remote HEAD and time; law version; gate and authorization; open PRs; latest same-SHA CI; completed phases; Golden baselines; tests/evidence; unresolved questions; blockers; and the next authorized task. Include exact commands or procedures where needed, but no credentials.
 
 A successor must verify GitHub and reconcile drift before acting. If authority or evidence cannot be rebuilt, permitted activity is read-only investigation and reporting until resolved.
+
+## 11A. Permanent storage for automatic shot registration
+
+The project owner approved this product requirement on 2026-12-03. Normal
+Mode defaults to a bounded in-memory ring under the existing camera owner.
+Track the ball and club automatically and register a shot after confirmed
+ball departure. Retain the relevant contact frames temporarily. Analyze,
+commit the outcome to the existing session store, then release the retained
+frames and rearm automatically. The normal workflow must not write raw
+images or video to persistent storage. Failed writes must remain visible and
+must not be treated as committed outcomes. Retry or report the failure
+within the same bounded memory policy.
+
+Each persistent shot records its shot ID, session ID, club ID, date and
+time, calibration ID, algorithm version, measurement status and any failure
+reason. Record Face Impact X/Y in millimetres, heel/toe and high/low offsets,
+confidence and measurement uncertainty when supported. Coordinates and
+offsets require valid calibration and sufficient evidence. When the evidence
+is insufficient, store status and reason and leave unsupported measurements
+empty.
+
+Diagnostic Mode preserves Manual Capture, Continuous Recording, Frame Replay,
+native payloads, Tracking Mask, Detection Overlay, ZIP export, timestamps and
+checksums. Permanent diagnostic media requires an explicit operator choice.
+A future opt-in to retain uncertain-shot frames must have a configurable
+storage limit and be off by default. This amendment grants no automatic
+deletion of existing diagnostic recordings and authorizes no duplicate
+camera owner, pipeline or session store.
+
+Existing implementation gates and physical acceptance rules apply. Synthetic
+test success alone cannot establish physical validity.
 
 ## 12. Amendment
 
