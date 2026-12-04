@@ -47,6 +47,9 @@ test('recognizes a compatible club before opening any recording and binds it whe
     expect(route.request().postDataJSON()).toMatchObject({ profiles: [{ reference_px: points }] });
     return route.fulfill({ json: { reference_px: points, recognition: { profile_index: 0 } } });
   });
+  await page.route('**/api/face-impact/camera-setup/continuous-status', (route) =>
+    route.fulfill({ json: { recording: null } })
+  );
   await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
     route.fulfill({ json: { live: null } })
   );
