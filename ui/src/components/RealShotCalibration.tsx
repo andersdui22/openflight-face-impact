@@ -13,7 +13,17 @@ function frameList(value: string) {
   return values.map(Number);
 }
 
-export function RealShotCalibration({ recordingId, disabled }: { recordingId: string; disabled: boolean }) {
+export function RealShotCalibration({
+  recordingId,
+  disabled,
+  frameIndex,
+  markerThreshold,
+}: {
+  recordingId: string;
+  disabled: boolean;
+  frameIndex: number;
+  markerThreshold: number;
+}) {
   const [columns, setColumns] = useState('');
   const [rows, setRows] = useState('');
   const [square, setSquare] = useState('');
@@ -23,6 +33,44 @@ export function RealShotCalibration({ recordingId, disabled }: { recordingId: st
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [optics, setOptics] = useState<File | null>(null);
+  const [boardFrame, setBoardFrame] = useState('');
+  const [coplanar, setCoplanar] = useState(false);
+  const [scale, setScale] = useState<{
+    planar_scale: { marker_xy_mm: [number, number][]; validation_rms_mm: number };
+  } | null>(null);
+
+  function download(value: object, suffix: string) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `face-impact-${recordingId}-${suffix}.json`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function estimateScale() {
+    if (!optics) return;
+    setScale(null);
+    setError('');
+    setBusy(true);
+    try {
+      if (optics.size > 64 * 1024) throw new Error('Choose an optics candidate file up to 64 KiB.');
+      const response = await setupRequest('continuous-setup-reference', {
+        id: recordingId,
+        index: frameIndex,
+        marker_threshold: markerThreshold,
+        scale_board_index: Number(boardFrame),
+        scale_calibration_json: await optics.text(),
+        reference_is_coplanar: coplanar,
+      });
+      setScale(await response.json());
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Reference scale could not be estimated.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function fitCandidate() {
     setCandidate(null);
@@ -103,22 +151,47 @@ export function RealShotCalibration({ recordingId, disabled }: { recordingId: st
             {candidate.geometry ? 'measured club geometry supplied' : 'club geometry missing'}. Marker-to-image binding
             and physical impact are not validated.
           </p>
-          <button
-            onClick={() => {
-              const url = URL.createObjectURL(
-                new Blob([JSON.stringify(candidate, null, 2)], { type: 'application/json' })
-              );
-              const anchor = document.createElement('a');
-              anchor.href = url;
-              anchor.download = `face-impact-${recordingId}-calibration-candidate.json`;
-              anchor.click();
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}
-          >
+          <button onClick={() => download(candidate, 'calibration-candidate')}>
             Export calibration candidate JSON
           </button>
         </>
       )}
+      <details>
+        <summary>Scale a planar dot reference with a measured board</summary>
+        <p>
+          In one setup recording, show the measured board, then replace it with the club without moving the camera. Use
+          a jig to keep the flat club dots in the same plane and within the former board footprint. Select the club
+          frame in replay ({frameIndex}). Do not use this for curved faces.
+        </p>
+        <label>
+          Optics candidate for this camera and mode
+          <input type="file" accept=".json,application/json" onChange={(e) => setOptics(e.target.files?.[0] ?? null)} />
+        </label>
+        <label>
+          Board frame index
+          <input type="number" min="0" value={boardFrame} onChange={(e) => setBoardFrame(e.target.value)} />
+        </label>
+        <label>
+          <input type="checkbox" checked={coplanar} onChange={(e) => setCoplanar(e.target.checked)} />I physically
+          placed the dots on the board plane and kept the camera fixed.
+        </label>
+        <button
+          disabled={disabled || busy || !optics || !coplanar || boardFrame === ''}
+          onClick={() => void estimateScale()}
+        >
+          Estimate planar marker scale
+        </button>
+        {scale && (
+          <>
+            <p role="status">
+              {scale.planar_scale.marker_xy_mm.length} marker coordinates in the board plane. Held-out chart RMS{' '}
+              {scale.planar_scale.validation_rms_mm.toFixed(2)} mm. Not a calibrated face center or a physical impact
+              result.
+            </p>
+            <button onClick={() => download(scale, 'planar-reference')}>Export planar reference JSON</button>
+          </>
+        )}
+      </details>
     </details>
   );
 }
