@@ -1,29 +1,36 @@
 """Local replay and export for the diagnostic recording sidecars."""
 
-from base64 import b64decode
 import io
 import json
 import re
 import shutil
+import sqlite3
 import time
-from threading import Lock
+from base64 import b64decode
 from functools import lru_cache
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryFile
+from threading import Lock
 from zipfile import ZipFile
 
 from flask import Response, current_app, request, send_file
 
 from .continuous_recording import (
-    RESERVE_BYTES, ContinuousRecording, open_recording, read_payload, shot_metadata,
+    RESERVE_BYTES,
+    ContinuousRecording,
+    open_recording,
+    read_payload,
+    shot_metadata,
 )
 from .offline_recording_routes import _producer_sha
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
-            "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review")
+            "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
+            "continuous-metric-history", "continuous-live-start", "continuous-live-status", "continuous-live-stop")
 _job = None
+_live = None
 _exports = {}
 _export_lock = Lock()
 _analysis_lock = Lock()
@@ -53,9 +60,87 @@ def _load_index(path):
     return open_recording(path)
 
 
+def _recording_config(camera):
+    if camera is None or not camera.is_running or camera.delivered_size is None:
+        raise ValueError("Start the camera and wait for preview delivery before recording")
+    width, height = camera.delivered_size
+    native = camera.reported_native_mode
+    fps = camera.settings.requested_fps
+    if native is None and camera.identity_diagnostics["status"] != "fixture_match":
+        raise ValueError("Native camera mode is unknown")
+    mode = native or {"width": width, "height": height, "pixel_format": "GRAY8"}
+    size = {"GRAY8": width * height, "NV12": width * height * 3 // 2, "YUY2": width * height * 2,
+            "MJPG": width * height * 4}[mode["pixel_format"]]
+    return {
+        "mode": mode, "identity": camera.identity_diagnostics, "app_sha": _producer_sha(),
+        "camera_session_id": camera.ring.session_id, "driver_controls": camera.reported_controls,
+        "requested_fps": fps, "exposure_mode": getattr(camera, "reported_exposure_mode", None),
+        "source": "native_camera_diagnostic" if native else "synthetic_camera_setup_fixture",
+    }, size, fps
+
+
+def _matching_profile(manifest, club_profile):
+    if club_profile is None:
+        return None
+    from .real_shot_marker_profile import marker_profile
+
+    mode = manifest["mode"]
+    identity = manifest.get("identity", {}).get("opened")
+    if (not isinstance(club_profile, dict) or not identity
+            or identity != club_profile.get("camera_identity")
+            or mode != club_profile.get("mode")):
+        raise ValueError("Club profile needs the same camera and native mode as the recording")
+    validated_profile = marker_profile(club_profile, (mode["width"], mode["height"]))
+    if club_profile.get("calibration_json") is not None:
+        from .real_shot_calibration import club_candidate_metadata
+
+        validated_profile["calibration"] = club_candidate_metadata(
+            club_profile["calibration_json"], identity, mode,
+            len(validated_profile["reference_px"]),
+        )
+    return validated_profile
+
+
+def _live_recording_action(action, camera, data, *, physical_authorized):
+    from .live_shot_recording import LiveShotRecording
+    from .offline_session_archive import OfflineSessionArchive
+
+    global _live  # pylint: disable=global-statement
+    if (_live and _live.metadata["source"] == "native_camera_diagnostic" and not physical_authorized):
+        return {"error": "Native recording access requires the portable desktop app"}, 403
+    if action == "continuous-live-start":
+        if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
+            raise ValueError("A recording mode is already active")
+        metadata, size, _ = _recording_config(camera)
+        if metadata["source"] == "native_camera_diagnostic" and not physical_authorized:
+            return {"error": "Native recording access requires the portable desktop app"}, 403
+        ids = {key: data.get(key) for key in ("player_id", "club_id", "calibration_id")}
+        if any(value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 128)
+               for value in ids.values()):
+            raise ValueError("Invalid live player, club or calibration identity")
+        profile = _matching_profile(metadata, data.get("club_profile"))
+        if profile is not None and ids["club_id"] is None:
+            raise ValueError("Select the active club identity for live shot registration")
+        archive = OfflineSessionArchive(Path(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"]))
+        observation = {
+            "threshold": data.get("threshold"), "minimum_area": data.get("minimum_area"),
+            "marker_threshold": data.get("marker_threshold", 200), "club_profile": profile,
+        }
+        _live = LiveShotRecording(
+            {**metadata, **ids}, size, observation=observation,
+            save_result=lambda evidence, provenance: archive.save(evidence, provenance, kind="real_live"),
+        )
+        camera.continuous_recording = _live
+    elif action == "continuous-live-stop" and _live and not _live.finished.is_set():
+        _live.stop()
+    return {"live": _live.status() if _live else None}
+
+
 def recording_action(action, camera, data, *, physical_authorized):
     global _job  # pylint: disable=global-statement
     root = _root()
+    if action.startswith("continuous-live-"):
+        return _live_recording_action(action, camera, data, physical_authorized=physical_authorized)
     if action == "continuous-status":
         status = _job.status() if _job else None
         if status is not None:
@@ -67,33 +152,27 @@ def recording_action(action, camera, data, *, physical_authorized):
                                                reverse=True)[:100]
         ]}
     if action == "continuous-start":
-        if _job and not _job.finished.is_set():
-            raise ValueError("A recording is already active")
-        if camera is None or not camera.is_running or camera.delivered_size is None:
-            raise ValueError("Start the camera and wait for preview delivery before recording")
+        if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
+            raise ValueError("A recording mode is already active")
         seconds, countdown = data.get("seconds"), data.get("countdown", 0)
         if type(seconds) is not int or type(countdown) is not int:
             raise ValueError("Use integer seconds and countdown")
-        width, height = camera.delivered_size
-        native = camera.reported_native_mode
-        fps = camera.settings.requested_fps
-        if native is None and camera.identity_diagnostics["status"] != "fixture_match":
-            raise ValueError("Native camera mode is unknown")
-        mode = native or {"width": width, "height": height, "pixel_format": "GRAY8"}
-        size = {"GRAY8": width * height, "NV12": width * height * 3 // 2, "YUY2": width * height * 2,
-                "MJPG": width * height * 4}[mode["pixel_format"]]
-        _job = ContinuousRecording(root, {
-            "mode": mode, "identity": camera.identity_diagnostics, "app_sha": _producer_sha(),
-            "camera_session_id": camera.ring.session_id, "driver_controls": camera.reported_controls,
-            "requested_fps": fps, "exposure_mode": getattr(camera, "reported_exposure_mode", None),
-            "source": "native_camera_diagnostic" if native else "synthetic_camera_setup_fixture",
-        }, seconds, countdown, size, fps)
+        metadata, size, fps = _recording_config(camera)
+        _job = ContinuousRecording(root, metadata, seconds, countdown, size, fps)
         camera.continuous_recording = _job
         return _job.status()
     if action == "continuous-stop":
         if _job and not _job.finished.is_set():
             _job.stop()
         return {"recording": _job.status() if _job else None}
+    if action == "continuous-metric-history":
+        from .offline_session_archive import OfflineSessionArchive
+        from .real_shot_metric_history import recent_metric_reviews
+
+        if not physical_authorized:
+            return {"error": "Metric history requires the portable desktop app"}, 403
+        archive = OfflineSessionArchive(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
+        return recent_metric_reviews(archive, data.get("offset", 0))
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
@@ -122,7 +201,21 @@ def recording_action(action, camera, data, *, physical_authorized):
             for entry in manifest["frames"]:
                 if entry["index"] in selected:
                     read_payload(stream, entry)
-        return {**result, "analysis_sha": _producer_sha()}
+        analysis_sha = _producer_sha()
+        selection = data.get("history_profile")
+        if selection is None:
+            return {**result, "analysis_sha": analysis_sha}
+        if not physical_authorized:
+            return {"error": "Saving metric history requires the portable desktop app"}, 403
+        from .offline_session_archive import OfflineSessionArchive
+        from .real_shot_metric_history import save_metric_review
+
+        archive = OfflineSessionArchive(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
+        try:
+            saved = save_metric_review(archive, manifest, data["evidence"], {**result, "analysis_sha": analysis_sha}, selection)
+        except (sqlite3.Error, OSError):
+            return {**result, "analysis_sha": analysis_sha, "history_error": "Metric history write failed."}
+        return {**saved, "archived": True}
     if action == "continuous-calibrate":
         from .real_shot_calibration import fit_recording_calibration
 
@@ -153,25 +246,9 @@ def recording_action(action, camera, data, *, physical_authorized):
                 or not 0 <= options["weak_threshold"] <= 254
                 or not 0 < options["marker_min_area"] <= options["marker_max_area"] <= 4000):
             raise ValueError("Invalid marker extraction parameters")
-        club_profile = data.get("club_profile")
-        if club_profile is not None:
-            from .real_shot_marker_profile import marker_profile
-
-            mode = manifest["mode"]
-            identity = manifest.get("identity", {}).get("opened")
-            if (not isinstance(club_profile, dict) or not identity
-                    or identity != club_profile.get("camera_identity")
-                    or mode != club_profile.get("mode")):
-                raise ValueError("Club profile needs the same camera and native mode as the recording")
-            validated_profile = marker_profile(club_profile, (mode["width"], mode["height"]))
-            if club_profile.get("calibration_json") is not None:
-                from .real_shot_calibration import club_candidate_metadata
-
-                validated_profile["calibration"] = club_candidate_metadata(
-                    club_profile["calibration_json"], identity, mode,
-                    len(validated_profile["reference_px"]),
-                )
-            options["club_profile"] = validated_profile
+        profile = _matching_profile(manifest, data.get("club_profile"))
+        if profile is not None:
+            options["club_profile"] = profile
         reference = data.get("marker_reference")
         if reference is not None:
             if not isinstance(reference, dict) or count != 4:

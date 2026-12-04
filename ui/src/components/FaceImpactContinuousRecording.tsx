@@ -3,6 +3,8 @@ import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
 import { RealShotMetricReview } from './RealShotMetricReview';
+import type { MetricProfile } from '../utils/realShotMetricHistory';
+import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
 import { RealShotCalibration } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
@@ -110,6 +112,7 @@ export function FaceImpactContinuousRecording() {
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
   const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
+  const [metricProfile, setMetricProfile] = useState<MetricProfile | null>(null);
   const [analyzedClub, setAnalyzedClub] = useState<ClubMarkerProfile | null>(null);
   const [markerCount, setMarkerCount] = useState(4);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
@@ -162,6 +165,7 @@ export function FaceImpactContinuousRecording() {
         setImage(null);
         setLast(Math.max(0, value.frames.length - 1));
         setClubProfile(null);
+        setMetricProfile(null);
         setRecording(value);
         setAnalysis(null);
         setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
@@ -265,6 +269,16 @@ export function FaceImpactContinuousRecording() {
   return (
     <details className="impact-controls" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>Continuous Recording and Frame Replay</summary>
+      {expanded && (
+        <FaceImpactAutomaticShots
+          threshold={threshold}
+          minimumArea={minimumArea}
+          markerThreshold={markerThreshold}
+          club={clubProfile}
+          profile={metricProfile}
+          manualActive={active}
+        />
+      )}
       <p>
         Record uses the running ELP camera. Export writes one ZIP with the frames and shot-metadata.json (mode,
         requested FPS, exposure, gain and host timestamps). Host time is not sensor exposure time, and the file is not a
@@ -391,6 +405,7 @@ export function FaceImpactContinuousRecording() {
               setImage(null);
               setLast(Math.max(0, value.frames.length - 1));
               setClubProfile(null);
+              setMetricProfile(null);
               setRecording(value);
               setAnalysis(null);
             })
@@ -424,10 +439,13 @@ export function FaceImpactContinuousRecording() {
             });
             return (await response.json()).recognition?.profile_index ?? null;
           }}
-          onChange={setClubProfile}
+          onChange={(profile, identity) => {
+            setClubProfile(profile);
+            setMetricProfile(identity);
+          }}
         />
       )}
-      {recording && <RealShotMetricReview key={recording.id} recordingId={recording.id} />}
+      <RealShotMetricReview key={recording?.id ?? 'history'} recordingId={recording?.id} profile={metricProfile} />
       {recording && (
         <RealShotCalibration
           key={recording.id}

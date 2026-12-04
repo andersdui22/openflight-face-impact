@@ -480,3 +480,13 @@ native mode selector and ELP desktop launch path remain in place. Allowed
 scope: native camera bridge, Windows USB reader, existing local setup and
 preview routes, camera setup and preview UI, and their targeted tests.
 No benchmark, independent tracking thresholds, or physical-gate changes.
+
+## Automatic live registration and persistent contact reviews
+
+The owner requests live auto-rearm and persistent reviews per player and club.
+Scope: existing camera recording routes, bounded live observer, existing Face
+Impact session archive, contact-review and recording UI and targeted tests.
+Project Law §11A applies: normal mode keeps raw frames in RAM only; diagnostic
+capture is still explicit. Live physical values are withheld pending qualified
+camera, club and ball evidence. Archive metadata remains distinct from private
+benchmark data. No physical gate change.
