@@ -63,7 +63,8 @@ tal er ikke fysisk præcision. Fysiske valideringsgates lukkes ikke.
   jf. ejerens fejlretningsopgave 4. december 2026)
 - `scripts/Record-with-ELP-camera.cmd` og `scripts/build-face-impact-windows.ps1`
   (ELP-launcher i pakken med Python og native kameraunderstøttelse)
-- `tests/windows_packaged_smoke.ps1` (start via den pakkede ELP-launcher og verificér inventory-ruten)
+- `tests/test_windows_camera_launcher.py` og `tests/windows_packaged_smoke.ps1`
+  (komplet pakke, start via ELP-launcheren og verificér inventory-ruten)
 - `ui/src/components/RealShotTrackingSummary.tsx` og dens test (nye)
 - `ui/src/components/FaceImpactContinuousRecording.tsx` (viser rapporten)
 - `docs/governance/ACTIVE_CHANGE_GATE.md`, `DECISION_REGISTER.md`, `HANDOFF.md`
