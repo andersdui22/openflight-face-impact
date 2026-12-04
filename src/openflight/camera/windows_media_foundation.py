@@ -14,8 +14,14 @@ import numpy as np
 _CONTROLS = {
     "exposure": 15, "gain": 14, "brightness": 100, "contrast": 101, "hue": 102,
     "saturation": 103, "sharpness": 104, "gamma": 105, "color_enable": 106,
-    "white_balance": 107, "backlight_compensation": 108,
+    "white_balance": 107, "backlight_compensation": 108, "anti_flicker": 109,
     "pan": 200, "tilt": 201, "roll": 202, "zoom": 203, "iris": 205, "focus": 206,
+    "low_light_compensation": 207,
+}
+# These are SDK enum labels, not camera ranges or defaults.
+_ENUM_CONTROLS = {
+    "anti_flicker": ("Off", "50 Hz", "60 Hz", "Automatic"),
+    "low_light_compensation": ("Off", "On"),
 }
 _FORMATS = {1: "YUY2", 2: "NV12", 3: "MJPG"}
 
@@ -167,6 +173,25 @@ class MediaFoundationCamera:
         return {"minimum": minimum, "maximum": maximum, "step": step, "default": default,
                 "supports_auto": bool(flags & 1), "supports_manual": bool(flags & 2)}
 
+    @staticmethod
+    def _enum_control_row(name, limits, current):
+        if current is None:
+            return None
+        labels = _ENUM_CONTROLS[name]
+        low, high, step, default = (limits[key] for key in ("minimum", "maximum", "step", "default"))
+        if not 0 <= low <= high < len(labels) or (step <= 0 and low != high):
+            return None
+        options = {
+            value: labels[value] for value in range(low, high + 1, max(step, 1))
+        }
+        if default not in options or current[0] not in options:
+            return None
+        return {
+            **limits, "reported": current[0], "reported_mode": "manual",
+            "supports_auto": False, "options": options,
+            "requires_exposure_auto": name == "low_light_compensation",
+        }
+
     def control_inventory(self):
         rows = {}
         for name, prop in _CONTROLS.items():
@@ -174,6 +199,11 @@ class MediaFoundationCamera:
             if limits is None or limits["minimum"] > limits["maximum"]:
                 continue
             current = self._control(prop, False)
+            if name in _ENUM_CONTROLS:
+                enum_row = self._enum_control_row(name, limits, current)
+                if enum_row is not None:
+                    rows[name] = enum_row
+                continue
             rows[name] = {**limits, "reported": current[0] if current else None,
                           "reported_mode": {1: "auto", 2: "manual"}.get(current[1]) if current else None}
         return rows
@@ -206,6 +236,12 @@ class MediaFoundationCamera:
             else:
                 raise ValueError(f"{name} does not support requested camera control mode")
             planned[name] = (raw, mode)
+        low_light = "low_light_compensation"
+        if low_light in planned and "exposure" in planned:
+            # Low-light compensation is only writable in driver-reported auto exposure.
+            # When switching away from Auto, apply it before the exposure change.
+            first = "exposure" if planned["exposure"][1] == "auto" else low_light
+            planned = {first: planned[first], **planned}
         results = {}
         for name, (value, mode) in planned.items():
             accepted = self._control(_CONTROLS[name], True, value, 1 if mode == "auto" else 2) is not None
@@ -213,7 +249,14 @@ class MediaFoundationCamera:
                 self._exposure_mode = "auto" if mode == "auto" else "manual"
                 self._auto_accepted = accepted if mode == "auto" else None
             results[name] = {"requested": value, "requested_mode": mode, "accepted_by_driver": accepted}
-        return {"controls": self.control_inventory() if results else inventory, "results": results}
+        readback = self.control_inventory() if results else inventory
+        for name in results.keys() & _ENUM_CONTROLS.keys():
+            actual = readback.get(name, {}).get("reported")
+            results[name]["observed_as_requested"] = (
+                results[name]["accepted_by_driver"] and actual == results[name]["requested"]
+                if actual is not None else None
+            )
+        return {"controls": readback, "results": results}
 
     def configure_driver_exposure(self):
         if self._exposure_mode == "auto":

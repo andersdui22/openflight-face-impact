@@ -172,7 +172,7 @@ class WindowsUsbCamera:
         return self._recovery is not None and self._recovery.is_alive()
 
     def start_reconnecting(self, *, interval_s: float = 2.0) -> None:
-        """Retry the selected device index without owning two camera handles."""
+        """Retry the selected device without owning two camera handles."""
         if not math.isfinite(interval_s) or interval_s <= 0:
             raise ValueError("invalid reconnect interval")
         self._validate_settings()

@@ -1,10 +1,11 @@
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { FaceImpactNativeControls } from './FaceImpactNativeControls';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PreviewState } from './FaceImpactCameraPreview';
 
 const fixture = 'fixture:camera-setup-v1';
 const storageKey = 'openflight.face-impact.camera-identity';
+const restoreKey = `${storageKey}.restore.v1`;
 type Mode = {
   width: number;
   height: number;
@@ -59,6 +60,32 @@ function savedCameraSettings(identity: string, name?: string): SavedCameraSettin
   return null;
 }
 
+type RestoreCamera = {
+  identity: string;
+  activate_physical: true;
+  mode: Mode;
+  exposure_mode: string;
+  trace_payload: boolean;
+  apply_proposed_profile: boolean;
+  exposure: number | null;
+  gain: number | null;
+};
+
+function restoreRequest(): RestoreCamera | null {
+  try {
+    const data = JSON.parse(localStorage.getItem(restoreKey) ?? 'null') as RestoreCamera | null;
+    return data?.identity &&
+      data.identity !== fixture &&
+      data.identity === localStorage.getItem(storageKey) &&
+      data.mode &&
+      typeof data.mode.pixel_format === 'string'
+      ? data
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 type Device = { identity: string; name: string; status: string };
 
 type IntervalStats = { min: number; max: number; median: number; stddev: number; p95: number; p99: number };
@@ -73,6 +100,7 @@ type ControlRange = {
 
 export interface CameraDiagnostics {
   last_error?: string | null;
+  reconnect_enabled?: boolean;
   requested?: { width: number; height: number; requested_fps: number } | null;
   negotiated?: { width: number | null; height: number | null; reported_fps: number | null } | null;
   delivered_size?: [number, number] | null;
@@ -139,6 +167,7 @@ export function FaceImpactCameraSetup({
   const [customName, setCustomName] = useState('');
   const [presetIndex, setPresetIndex] = useState('0');
   const [tracePayload, setTracePayload] = useState(false);
+  const [autoReconnect, setAutoReconnect] = useState(() => Boolean(restoreRequest()));
   const [exposureMode, setExposureMode] = useState('unchanged');
   const physicalSelected = identity !== fixture;
   const physicalRunning =
@@ -163,6 +192,26 @@ export function FaceImpactCameraSetup({
   const capture = diagnostics?.capture_diagnostics;
   const ranges = physicalRunning ? diagnostics?.driver_ranges : null;
   const finite = (value?: number | null) => (value == null ? 'Unknown' : value.toFixed(1));
+
+  const restoreTask = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    if (!window.openFlightDesktop?.backendAvailable) return;
+    const saved = restoreRequest();
+    if (!saved) return;
+    let active = true;
+    restoreTask.current ??= setupRequest('restore-selected', saved).then(() => undefined);
+    void restoreTask.current.then(
+      () => {
+        if (active) setStatus('Saved camera requested. Waiting for the same device and native mode.');
+      },
+      (failure: unknown) => {
+        if (active) setError(failure instanceof Error ? failure.message : 'Saved camera could not reconnect.');
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -203,6 +252,8 @@ export function FaceImpactCameraSetup({
               setModes([]);
               setApplyProposedProfile(false);
               setNativeMode('');
+              setAutoReconnect(false);
+              localStorage.removeItem(restoreKey);
               localStorage.setItem(storageKey, event.target.value);
             }}
           >
@@ -382,6 +433,19 @@ export function FaceImpactCameraSetup({
               />{' '}
               Enable physical diagnostics
             </label>
+            {window.openFlightDesktop?.backendAvailable && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={autoReconnect}
+                  onChange={(event) => {
+                    setAutoReconnect(event.target.checked);
+                    if (!event.target.checked) localStorage.removeItem(restoreKey);
+                  }}
+                />{' '}
+                Remember this camera and reconnect automatically on the next start
+              </label>
+            )}
             <label>
               <input
                 type="checkbox"
@@ -437,21 +501,35 @@ export function FaceImpactCameraSetup({
           onClick={() =>
             void run(async () => {
               const [width, height] = resolution.split('x').map(Number);
-              await setupRequest('start', {
+              const requested = {
                 identity,
                 activate_physical: physicalSelected && activatePhysical,
                 mode: physicalSelected ? selectedMode : undefined,
                 exposure_mode: exposureMode,
                 trace_payload: tracePayload,
+                auto_reconnect: physicalSelected && autoReconnect,
                 apply_proposed_profile: applyProposedProfile,
                 width,
                 height,
                 fps: Number(fps),
                 exposure: exposure === '' ? null : Number(exposure),
                 gain: gain === '' ? null : Number(gain),
-              });
+              };
+              await setupRequest('start', requested);
               if (physicalSelected && selectedMode) {
                 try {
+                  if (autoReconnect) {
+                    localStorage.setItem(
+                      restoreKey,
+                      JSON.stringify({
+                        ...requested,
+                        mode: selectedMode,
+                        activate_physical: true,
+                      } satisfies RestoreCamera)
+                    );
+                  } else {
+                    localStorage.removeItem(restoreKey);
+                  }
                   localStorage.setItem(
                     `${storageKey}.settings.${identity}`,
                     JSON.stringify({
@@ -469,7 +547,9 @@ export function FaceImpactCameraSetup({
               }
               setStatus(
                 physicalSelected
-                  ? 'Physical diagnostic capture started or reconnected.'
+                  ? autoReconnect
+                    ? 'Saved camera requested. Waiting for the same device and native mode.'
+                    : 'Physical diagnostic capture started or reconnected.'
                   : 'Diagnostic fixture started or reconnected.'
               );
             })
@@ -481,6 +561,8 @@ export function FaceImpactCameraSetup({
           disabled={busy}
           onClick={() =>
             void run(async () => {
+              localStorage.removeItem(restoreKey);
+              setAutoReconnect(false);
               await setupRequest('stop');
               setStatus('Camera capture stopped.');
             })
@@ -559,9 +641,11 @@ export function FaceImpactCameraSetup({
       <p>
         {physicalRunning
           ? 'Physical camera · diagnostic only'
-          : diagnostics?.identity?.status === 'fixture_match'
-            ? 'Diagnostic fixture'
-            : 'Camera inactive'}
+          : diagnostics?.reconnect_enabled
+            ? 'Waiting for selected camera and native mode'
+            : diagnostics?.identity?.status === 'fixture_match'
+              ? 'Diagnostic fixture'
+              : 'Camera inactive'}
       </p>
       {physicalRunning && (
         <FaceImpactNativeControls

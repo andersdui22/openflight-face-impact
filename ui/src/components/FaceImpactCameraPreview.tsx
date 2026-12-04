@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CameraPreviewViewControls } from './CameraPreviewViewControls';
+import { CameraPreviewQualityReview } from './CameraPreviewQualityReview';
+import { CameraPreviewFilterProfiles } from './CameraPreviewFilterProfiles';
 import { cameraPreviewViewQuery, defaultCameraPreviewView } from '../utils/cameraPreviewView';
 import type { CameraDiagnostics } from './FaceImpactCameraSetup';
 import { getServerOrigin } from '../utils/serverOrigin';
@@ -156,6 +158,11 @@ export function FaceImpactCameraPreview({
     };
   }, [origin, onDiagnostics]);
 
+  function updateView(value: typeof frameView) {
+    setFrameView(value);
+    setPreviewFailed(false);
+  }
+
   async function toggleFullscreen() {
     setFullscreenError(false);
     try {
@@ -269,13 +276,11 @@ export function FaceImpactCameraPreview({
         <details>
           <summary>Software preview controls</summary>
           {physical && (
-            <CameraPreviewViewControls
-              value={frameView}
-              onChange={(value) => {
-                setFrameView(value);
-                setPreviewFailed(false);
-              }}
-            />
+            <>
+              <CameraPreviewViewControls value={frameView} onChange={updateView} />
+              <CameraPreviewQualityReview origin={origin} value={frameView} onChange={updateView} />
+              <CameraPreviewFilterProfiles value={frameView} onChange={updateView} />
+            </>
           )}
           <label>
             Preview rendering

@@ -490,3 +490,11 @@ Project Law §11A applies: normal mode keeps raw frames in RAM only; diagnostic
 capture is still explicit. Live physical values are withheld pending qualified
 camera, club and ball evidence. Archive metadata remains distinct from private
 benchmark data. No physical gate change.
+
+## Software-only continuation: camera recovery and image quality
+
+The owner's follow-up after PR #71 prioritizes software and defers all physical
+tests. Existing camera setup, exact-device recovery, driver discovery, raw-frame
+diagnostics and filter profile UI plus focused tests are in scope. No automatic
+change to camera settings or tracking thresholds based on unqualified imagery.
+No private benchmark tuning and no physical scope or gate closure.

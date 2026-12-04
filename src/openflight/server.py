@@ -1738,6 +1738,23 @@ def windows_usb_camera_status():
     })
 
 
+def _quality_from_preview(camera):
+    from .camera.camera_preview_quality import assess_camera_preview
+    from .camera.camera_preview_views import preview_view_options
+
+    frame = camera.ring.latest_frame
+    if not camera.is_running or camera.delivery_stale or frame is None:
+        return {"error": "Insufficient evidence: wait for a live preview frame"}, 409
+    mode = camera.reported_native_mode or {}
+    numerator, denominator = mode.get("numerator"), mode.get("denominator")
+    nominal = numerator / denominator if numerator and denominator else None
+    quality = assess_camera_preview(
+        frame.image, preview_view_options(request.args), host_fps=camera.delivered_fps, nominal_fps=nominal,
+        payload_window=camera.native_diagnostics.get("payload_window"),
+    )
+    return jsonify(quality), 200, {"Cache-Control": "no-store"}
+
+
 @app.route("/api/camera/preview.jpg")
 def camera_capture_preview():
     """Single still from the capture runtime's concurrent main stream.
@@ -1752,6 +1769,10 @@ def camera_capture_preview():
         return "Physical preview requires the portable desktop app", 403
     try:
         view = request.args.get("view", "raw")
+        if request.args.get("quality") == "1":
+            if windows_usb_runtime is None:
+                raise ValueError("Quality review requires the Windows USB camera")
+            return _quality_from_preview(source)
         if view == "raw":
             jpeg = source.capture_preview_jpeg()
         elif windows_usb_runtime is not None:
@@ -1764,9 +1785,9 @@ def camera_capture_preview():
     except RuntimeError as exc:
         logger.warning("[CAMERA] Preview unavailable: %s", exc)
         return "Camera preview unavailable", 503
-    if jpeg is None:
-        return "Camera not running", 503
-    return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    return ("Camera not running", 503) if jpeg is None else Response(
+        jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"}
+    )
 
 
 @app.route("/api/camera/exposure-quality")

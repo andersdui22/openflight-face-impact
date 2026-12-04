@@ -272,13 +272,18 @@ def _camera_action(action, server):
             current.reported_native_mode is not None or
             (current.identity_diagnostics["selected"] not in (FIXTURE_ID, None))
         )
-        physical_request = (action == "modes" or
+        restore = action == "restore-selected"
+        physical_request = (action == "modes" or restore or
                             (action == "start" and data.get("identity") != FIXTURE_ID))
-        if (physical_request or physical_owner) and action in ("modes", "start", "stop", "record"):
-            if physical_request:
+        if (physical_request or physical_owner) and action in ("modes", "start", "restore-selected", "stop", "record"):
+            if physical_request and not restore:
                 _physical_identity(data)
             if not physical_camera_authorized():
                 return {"error": "Physical camera controls require the portable desktop app"}, 403
+            if restore:
+                _physical_identity(data)
+        if restore and current is not None:
+            return {"source": current.identity_diagnostics["selected"], "already_owned": True}
         if action == "native-controls":
             if not physical_camera_authorized():
                 return {"error": "Physical camera controls require the portable desktop app"}, 403
@@ -299,9 +304,14 @@ def _camera_action(action, server):
             if current is not None:
                 return {"error": "Stop the current capture before querying native modes"}, 409
             return {"modes": announced_modes(_physical_identity(data))}
-        if action == "start":
+        if action == "start" or restore:
+            auto_reconnect = restore or data.get("auto_reconnect", False)
+            if type(auto_reconnect) is not bool:
+                raise ValueError("Invalid automatic reconnect option")
             identity = data.get("identity")
             if identity == FIXTURE_ID:
+                if auto_reconnect:
+                    raise ValueError("Automatic reconnect requires a saved physical camera")
                 settings = _settings(data)
                 factory = lambda _identity: DiagnosticFixture(settings)
                 pixel_format = None
@@ -338,6 +348,9 @@ def _camera_action(action, server):
             _managed = WindowsUsbCamera(settings, selected_identity=identity, identity_factory=factory,
                                         diagnostic_capacity=_capture_capacity(settings, pixel_format))
             server.windows_usb_runtime = _managed
+            if auto_reconnect:
+                _managed.start_reconnecting()
+                return {"source": identity, "auto_reconnect": True}
             _managed.start()
             return {"source": identity}
         if action == "stop":

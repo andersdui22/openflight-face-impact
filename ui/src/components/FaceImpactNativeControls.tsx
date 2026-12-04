@@ -10,10 +10,17 @@ type Control = {
   supports_manual: boolean;
   reported: number | null;
   reported_mode: string | null;
+  options?: Record<number, string>;
+  requires_exposure_auto?: boolean;
 };
 type Change = { mode: 'auto' | 'default' | 'manual'; value?: number };
 type Changes = Record<string, Change>;
-type Result = { requested: number; requested_mode: string; accepted_by_driver: boolean };
+type Result = {
+  requested: number;
+  requested_mode: string;
+  accepted_by_driver: boolean;
+  observed_as_requested?: boolean | null;
+};
 type Reply = { controls: Record<string, Control>; results: Record<string, Result> };
 
 export function FaceImpactNativeControls({ identity }: { identity: string }) {
@@ -161,29 +168,56 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
               <p>
                 Requested {results[label].requested} ({results[label].requested_mode}) ·{' '}
                 {results[label].accepted_by_driver ? 'accepted' : 'rejected'}
+                {results[label].observed_as_requested === false && ' · requested value not confirmed by readback'}
+              </p>
+            )}
+            {row.requires_exposure_auto && (
+              <p>
+                Changes require driver-reported automatic exposure. Low light compensation can reduce delivery rate.
               </p>
             )}
             {row.supports_manual && (
               <>
                 <label>
                   Manual {label.replace(/_/g, ' ')}
-                  <input
-                    type="number"
-                    min={row.minimum}
-                    max={row.maximum}
-                    step={row.step > 0 ? row.step : 'any'}
-                    value={values[label] ?? row.reported ?? ''}
-                    onChange={(event) => setValues({ ...values, [label]: event.target.value })}
-                  />
+                  {row.options ? (
+                    <select
+                      value={values[label] ?? String(row.reported)}
+                      onChange={(event) => setValues({ ...values, [label]: event.target.value })}
+                    >
+                      {Object.entries(row.options).map(([code, title]) => (
+                        <option key={code} value={code}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="number"
+                      min={row.minimum}
+                      max={row.maximum}
+                      step={row.step > 0 ? row.step : 'any'}
+                      value={values[label] ?? row.reported ?? ''}
+                      onChange={(event) => setValues({ ...values, [label]: event.target.value })}
+                    />
+                  )}
                 </label>
                 <button
                   type="button"
-                  disabled={busy || !values[label]}
+                  disabled={
+                    busy ||
+                    !values[label] ||
+                    (row.requires_exposure_auto && inventory.exposure?.reported_mode !== 'auto')
+                  }
                   onClick={() => void send({ [label]: { mode: 'manual', value: Number(values[label]) } })}
                 >
                   Apply value
                 </button>
-                <button type="button" disabled={busy} onClick={() => void send({ [label]: { mode: 'default' } })}>
+                <button
+                  type="button"
+                  disabled={busy || (row.requires_exposure_auto && inventory.exposure?.reported_mode !== 'auto')}
+                  onClick={() => void send({ [label]: { mode: 'default' } })}
+                >
                   Reset this control
                 </button>
               </>
