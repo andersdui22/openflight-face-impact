@@ -1460,6 +1460,9 @@ the 16 committed skill symlinks and could apply `export-ignore`,
 `git cat-file --batch` with `--no-replace-objects`, checks every blob
 id, and keeps a committed relative symlink whose target stays in the
 snapshot. Links on `src/` may not leave `src/` or name a missing path.
+`.claude/skills/react-best-practices` dangles outside `src/` and is
+kept for that reason. The shim checks `CONFIG_PATH` as a path and
+`PR63_CONFIG` as the loaded JSON object.
 The manifest adds the object format, file count, symlink count, and a
 digest of the sorted path, mode, and blob id rows. A three-run synthetic
 package completed the real `analyze_recording` and in-repo scorer

@@ -71,10 +71,18 @@ if not _origin.is_relative_to(source / "openflight") or not _observed.is_relativ
 sys.path.insert(0, str(tools))
 import replay_pr63_transfer as replay
 expected = config_path.resolve()
-for name in ("CONFIG_PATH", "PR63_CONFIG"):
-    value = getattr(replay, name, None)
-    if value is not None and Path(value).resolve() != expected:
-        raise SystemExit("replay config path mismatch")
+located = getattr(replay, "CONFIG_PATH", None)
+if located is None or Path(located).resolve() != expected:
+    raise SystemExit("replay config path mismatch")
+loaded = getattr(replay, "PR63_CONFIG", None)
+if isinstance(loaded, dict):
+    loaded_bytes = json.dumps(
+        loaded, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    if hashlib.sha256(loaded_bytes).hexdigest() != sys.argv[7]:
+        raise SystemExit("replay loaded configuration mismatch")
+elif loaded is not None and Path(loaded).resolve() != expected:
+    raise SystemExit("replay config path mismatch")
 implied = Path(replay.__file__).resolve().parent / "PR63_Config.json"
 if implied.is_symlink() or implied.resolve() != expected:
     raise SystemExit("replay config path mismatch")

@@ -69,10 +69,18 @@ stays inside the snapshot, and a link on `src/` cannot point outside
 `src/` or at a path absent from the commit. `manifest.json` records
 `snapshot_object_format`, `snapshot_file_count`, `snapshot_symlink_count`,
 and `snapshot_manifest_sha256` over the sorted path, mode, and blob id
-list. A synthetic package exercised the real `analyze_recording` and
-`marker_tracking_benchmark.score` through the runner for three separate
-output directories. That synthetic result is not a score of the private
-Benchmark V1.1 package. The original package outcome remains unknown.
+list. The replay shim accepts `CONFIG_PATH` as the verified file and
+`PR63_CONFIG` as the dict loaded from that file. Passing the dict to
+`Path()` was the startup failure for an adapter that follows that
+contract. A link under `src/` whose target is missing from the commit
+is rejected. `.claude/skills/react-best-practices` points at
+`.agents/skills/react-best-practices`, which is not in the tree. That
+link stays because it is outside `src/` and outside the replay import
+path, so it cannot supply executed code. A synthetic package exercised
+the real `analyze_recording` and `marker_tracking_benchmark.score`
+through `tools/replay_pr63_transfer.py` and the runner shim. That
+synthetic result is not a score of the private Benchmark V1.1 package.
+The original package outcome remains unknown.
 
 Trust boundary: the caller-supplied `--commit` and
 `--frozen-config-sha256`, the Git object store, the `git` binary, and

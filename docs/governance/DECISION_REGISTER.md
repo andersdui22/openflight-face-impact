@@ -29,9 +29,11 @@ Audit #3 returned **FAIL** at
 `d4ade130ddd4c8b281c0d77e77ec8d1c4e3dded3` because that snapshot came
 from `git archive`, which dropped or rewrote committed symlinks and
 honored export attributes and replace refs. Round 4 copies blob bytes
-with `git cat-file` and checks each path, mode, and blob id. A synthetic
-end-to-end run of the real analyzer is not evidence about the private
-benchmark package.
+with `git cat-file` and checks each path, mode, and blob id. The shim
+treats `PR63_CONFIG` as the loaded object, not a path. Dangling links
+outside `src/` stay in the snapshot; a dangling link under `src/` is
+rejected. A synthetic end-to-end run of the real analyzer is not
+evidence about the private benchmark package.
 
 Trust boundary: the supplied commit, the supplied config digest, the
 Git object store, the `git` binary, and the interpreter plus its venv

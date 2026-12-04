@@ -831,9 +831,12 @@ def test_pythonpath_cwd_and_checkout_cannot_shadow_verified_openflight(tmp_path)
     raw = '{"threshold": 1}'
     (tools / "PR63_Config.json").write_text(raw, encoding="utf-8")
     (tools / "replay_pr63_transfer.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n"
+        "CONFIG_PATH = Path(__file__).resolve().parent / 'PR63_Config.json'\n"
+        "PR63_CONFIG = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))\n"
         "def run(args):\n"
         "    import openflight\n"
-        "    from pathlib import Path\n"
         "    Path(args.out).mkdir(parents=True, exist_ok=True)\n"
         "    (Path(args.out) / 'origin').write_text(openflight.__file__, encoding='utf-8')\n"
         "    (Path(args.out) / 'marker').write_text(openflight.MARKER, encoding='utf-8')\n",
@@ -970,6 +973,86 @@ def test_positive_in_tree_relative_symlink(tmp_path):
     assert (dest / "link-readme").resolve() == (dest / "docs" / "readme.txt").resolve()
 
 
+def test_rejects_dangling_symlink_under_src(tmp_path):
+    """A dangling link under src can be imported. Links outside src may dangle.
+
+    ``.claude/skills/react-best-practices`` points at
+    ``.agents/skills/react-best-practices``, which is not in the commit.
+    Replay never imports that path, so the snapshot keeps the committed link.
+    """
+
+    def files(path):
+        package = path / "src" / "openflight"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "missing.py").symlink_to("gone.py")
+
+    repo = tmp_path / "dangling-src"
+    head = _repo_with(repo, files)
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="not in the commit"):
+        HARNESS.export_verified_source(repo, head, tmp_path / "dangling-snap")
+
+
+def test_replay_adapter_config_dict_runs_real_analyzer_from_snapshot(tmp_path):
+    repo = Path(__file__).resolve().parents[1]
+    head = _git_stdout(repo, "rev-parse", "HEAD")
+    snapshot = tmp_path / "verified_src"
+    HARNESS.export_verified_source(repo, head, snapshot)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    config = {"threshold": 100, "minimum_area": 200, "marker_count": 4}
+    raw = json.dumps(config)
+    (tools / "PR63_Config.json").write_text(raw, encoding="utf-8")
+    (tools / "replay_pr63_transfer.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n"
+        "CONFIG_PATH = Path(__file__).resolve().parent / 'PR63_Config.json'\n"
+        "PR63_CONFIG = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))\n"
+        "def run(args):\n"
+        "    from openflight.camera.recording_observations import analyze_recording\n"
+        "    from hashlib import sha256\n"
+        "    from io import BytesIO\n"
+        "    import numpy as np\n"
+        "    raster = np.zeros((32, 32), np.uint8)\n"
+        "    payload = raster.tobytes()\n"
+        "    stream = BytesIO(payload)\n"
+        "    manifest = {'id': 'synthetic-benchmark', 'state': 'complete', 'app_sha': 'synthetic',\n"
+        "                'mode': {'width': 32, 'height': 32, 'pixel_format': 'GRAY8'},\n"
+        "                'frames': [{'index': 0, 'offset': 0, 'size': len(payload),\n"
+        "                            'sha256': sha256(payload).hexdigest(), 'host_timestamp_ns': 0,\n"
+        "                            'driver_sample': {'delivery_sequence': 1}}], 'result': {}}\n"
+        "    report = analyze_recording(stream, manifest, int(PR63_CONFIG['threshold']),\n"
+        "                              int(PR63_CONFIG['minimum_area']), int(PR63_CONFIG['marker_count']))\n"
+        "    out = Path(args.out)\n"
+        "    out.mkdir(parents=True, exist_ok=True)\n"
+        "    (out / 'origin').write_text(analyze_recording.__code__.co_filename, encoding='utf-8')\n"
+        "    (out / 'recording').write_text(report['recording_id'], encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    env = HARNESS.replay_environment()
+    result = subprocess.run(
+        [
+            sys.executable, "-I", "-c", HARNESS.REPLAY,
+            str(tools), "c" * 40, str(repo), str(tmp_path), str(out), "A",
+            HARNESS.canonical_config_sha256(config), sha256(raw.encode()).hexdigest(),
+            str(snapshot),
+        ],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    (tmp_path / "cwd").mkdir(exist_ok=True)
+    assert result.returncode == 0, result.stderr
+    origin = (out / "origin").read_text(encoding="utf-8")
+    assert origin.startswith(str(snapshot / "src" / "openflight"))
+    assert (out / "recording").read_text(encoding="utf-8") == "synthetic-benchmark"
+
+
 REPLAY_TOOL = """
 import json
 from hashlib import sha256
@@ -977,6 +1060,9 @@ from io import BytesIO
 from pathlib import Path
 
 import numpy as np
+
+CONFIG_PATH = Path(__file__).resolve().parent / "PR63_Config.json"
+PR63_CONFIG = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 
 from openflight.camera.recording_observations import analyze_recording
 
