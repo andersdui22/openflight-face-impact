@@ -122,7 +122,7 @@ def recording_action(action, camera, data, *, physical_authorized):
             for entry in manifest["frames"]:
                 if entry["index"] in selected:
                     read_payload(stream, entry)
-        return result
+        return {**result, "analysis_sha": _producer_sha()}
     if action == "continuous-calibrate":
         from .real_shot_calibration import fit_recording_calibration
 
