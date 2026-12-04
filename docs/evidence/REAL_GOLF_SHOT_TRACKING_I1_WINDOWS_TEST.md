@@ -127,3 +127,7 @@ tætte, vises ingen pose; den seneste sikre vinkel bruges kun ved korte
 huller. En dot bag bolden kan estimeres geometrisk i rapporten, men er
 ikke observeret. Dette er en billedplan-reference, ikke fysisk kalibrering
 af en krum driverslagflade.
+En eksporteret kandidat for samme kamera og mode kan tilknyttes den
+enkelte profil. Koplingen ændrer ikke tracking til millimetre og er ikke
+fysisk valideret. Hvis kandidaten indeholder målte dots, skal antallet
+svare til billedreferencens fire eller fem dots.

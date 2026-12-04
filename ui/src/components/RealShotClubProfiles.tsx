@@ -4,6 +4,7 @@ export type ClubMarkerProfile = {
   club: string;
   reference_px: [number, number][];
   camera_identity: string;
+  calibration_json?: string;
   mode: Record<string, unknown> & { width: number; height: number };
 };
 
@@ -32,6 +33,7 @@ export function RealShotClubProfiles({
   const [club, setClub] = useState('');
   const [points, setPoints] = useState('');
   const [error, setError] = useState('');
+  const [calibration, setCalibration] = useState<string>();
   const sameMode = (a: ClubMarkerProfile['mode'], b: ClubMarkerProfile['mode']) =>
     Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
   const available = profiles.filter((p) => p?.camera_identity === cameraIdentity && p.mode && sameMode(p.mode, mode));
@@ -64,6 +66,7 @@ export function RealShotClubProfiles({
         reference_px: pairs as ClubMarkerProfile['reference_px'],
         camera_identity: cameraIdentity,
         mode,
+        calibration_json: calibration,
       };
       const next = [...profiles.filter((p) => p?.club !== result.club || !available.includes(p)), result];
       localStorage.setItem(key, JSON.stringify(next));
@@ -92,6 +95,7 @@ export function RealShotClubProfiles({
             const profile = available.find((p) => p.club === value) ?? null;
             setSelected(value);
             onChange(profile);
+            setCalibration(profile?.calibration_json);
             if (profile) {
               setClub(profile.club);
               setPoints(profile.reference_px.map((p) => p.join(' ')).join('\n'));
@@ -113,6 +117,39 @@ export function RealShotClubProfiles({
         Reference pixels, one X Y pair per line{' '}
         <textarea value={points} onChange={(event) => setPoints(event.target.value)} />
       </label>
+      <label>
+        Camera and measured club geometry candidate (optional JSON)
+        <input
+          type="file"
+          accept=".json,application/json"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            void (async () => {
+              try {
+                if (file.size > 64 * 1024) throw new Error('Choose a candidate file up to 64 KiB.');
+                const raw = await file.text();
+                const data = JSON.parse(raw);
+                if (
+                  data.schema !== 'openflight-real-shot-calibration-candidate-v1' ||
+                  data.camera_identity !== cameraIdentity ||
+                  !data.mode ||
+                  !sameMode(data.mode, mode)
+                ) {
+                  throw new Error('Use a calibration candidate for the same camera and native mode.');
+                }
+                setCalibration(raw);
+                setError('');
+              } catch (failure) {
+                setError(failure instanceof Error ? failure.message : 'Could not load calibration candidate');
+              }
+            })();
+          }}
+        />
+      </label>
+      {calibration && (
+        <button onClick={() => setCalibration(undefined)}>Remove attached candidate from profile draft</button>
+      )}
       <button onClick={save}>Save and select club profile</button>
       {error && <p role="alert">{error}</p>}
       <p>Image reference only. For a metric face model, use separately measured club geometry.</p>

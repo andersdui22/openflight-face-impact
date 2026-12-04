@@ -128,5 +128,6 @@ def match_profile_window(frames, bracket, profile):
         "marker_count": len(reference),
         "marker_ids": [f"M{i+1}" for i in range(len(reference))],
         "club": profile["club"],
+        "club_calibration_candidate": profile.get("calibration"),
         "frames": [result[index] for index in sorted(result)],
     }

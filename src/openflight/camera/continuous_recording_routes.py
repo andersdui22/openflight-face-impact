@@ -140,7 +140,15 @@ def recording_action(action, camera, data, *, physical_authorized):
                     or identity != club_profile.get("camera_identity")
                     or mode != club_profile.get("mode")):
                 raise ValueError("Club profile needs the same camera and native mode as the recording")
-            options["club_profile"] = marker_profile(club_profile, (mode["width"], mode["height"]))
+            validated_profile = marker_profile(club_profile, (mode["width"], mode["height"]))
+            if club_profile.get("calibration_json") is not None:
+                from .real_shot_calibration import club_candidate_metadata
+
+                validated_profile["calibration"] = club_candidate_metadata(
+                    club_profile["calibration_json"], identity, mode,
+                    len(validated_profile["reference_px"]),
+                )
+            options["club_profile"] = validated_profile
         reference = data.get("marker_reference")
         if reference is not None:
             if not isinstance(reference, dict) or count != 4:

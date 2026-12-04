@@ -13,7 +13,13 @@ export type RealShotSummary = {
   contact_frame_estimate: number | null;
   departure_bracket_indexes?: [number, number];
   departure_confirmed_index?: number;
-  local_clubhead?: { anchor_index: number | null; frames: ClubheadFrame[]; marker_count?: number; club?: string };
+  local_clubhead?: {
+    anchor_index: number | null;
+    frames: ClubheadFrame[];
+    marker_count?: number;
+    club?: string;
+    club_calibration_candidate?: { has_measured_geometry: boolean } | null;
+  };
   contact_pose_2d?: {
     estimate: {
       center_px: [number, number];
@@ -79,6 +85,7 @@ function markerSummary(shot: RealShotSummary) {
   return (
     <p>
       {local.club ? `Club profile: ${local.club}. ` : ''}Local marker anchor: frame {local.anchor_index}.
+      {local.club_calibration_candidate && ' Calibration candidate attached; not validated for physical impact.'}
       {estimate &&
         ` Last stable ball frame ${before}: ${estimate.observed.filter(Boolean).length}/${count} observed markers, image-plane estimate only.`}
       {motion?.image_plane_center_px == null

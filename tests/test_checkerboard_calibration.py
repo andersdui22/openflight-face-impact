@@ -179,3 +179,25 @@ def test_recording_candidate_fits_held_out_board_and_keeps_physical_impact_disab
     geometry = {**parameters["geometry"], "marker_xy_mm": [[0, 0], [1, 0], [2, 0], [3, 0]]}
     with pytest.raises(ValueError, match="nondegenerate convex pattern"):
         fit_recording_calibration(BytesIO(), manifest, {**parameters, "geometry": geometry})
+
+
+def test_club_binds_candidate_to_matching_camera_mode_and_dot_count():
+    import json
+
+    from openflight.camera.real_shot_calibration import club_candidate_metadata
+
+    mode = {"width": 640, "height": 480, "pixel_format": "NV12"}
+    data = {
+        "schema": "openflight-real-shot-calibration-candidate-v1",
+        "camera_identity": "unit-camera", "mode": mode,
+        "geometry": {"marker_xy_mm": [[-18, -9], [18, -8], [-15, 11], [17, 7], [0, 12]],
+                     "face_outline_xy_mm": [[-25, -12], [25, -12], [25, 13], [-25, 13]]},
+    }
+    raw = json.dumps(data)
+    result = club_candidate_metadata(raw, "unit-camera", mode, 5)
+    assert result["has_measured_geometry"]
+    assert not result["physically_validated"]
+    with pytest.raises(ValueError, match="same dot count"):
+        club_candidate_metadata(raw, "unit-camera", mode, 4)
+    with pytest.raises(ValueError, match="same camera and native mode"):
+        club_candidate_metadata(raw, "another-camera", mode, 5)

@@ -117,3 +117,27 @@ def fit_recording_calibration(stream, manifest, data):
     }
     serialized = json.dumps(candidate, sort_keys=True, allow_nan=False, separators=(",", ":"))
     return {**candidate, "candidate_sha256": sha256(serialized.encode()).hexdigest()}
+
+def club_candidate_metadata(raw, identity, mode, marker_count):
+    """Bind the saved camera/geometry candidate to a compatible named club profile."""
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 64 * 1024:
+        raise ValueError("Choose a calibration candidate JSON file up to 64 KiB")
+    candidate = json.loads(raw)
+    if (not isinstance(candidate, dict)
+            or candidate.get("schema") != "openflight-real-shot-calibration-candidate-v1"
+            or candidate.get("camera_identity") != identity or candidate.get("mode") != mode):
+        raise ValueError("Calibration candidate needs the same camera and native mode")
+    geometry = candidate.get("geometry")
+    if geometry is not None:
+        if not isinstance(geometry, dict):
+            raise ValueError("Invalid measured club geometry")
+        geometry = _geometry({
+            key: geometry.get(key) for key in ("marker_xy_mm", "face_outline_xy_mm")
+        })
+        if len(geometry["marker_xy_mm"]) != marker_count:
+            raise ValueError("Measured geometry and image reference must use the same dot count")
+    return {
+        "file_sha256": sha256(raw.encode()).hexdigest(),
+        "has_measured_geometry": geometry is not None,
+        "physically_validated": False,
+    }
