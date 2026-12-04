@@ -114,3 +114,35 @@ def test_review_history_keeps_older_rows_available(local_review):
     assert older["has_older"] is False
     assert [entry["shot_id"] for entry in older["shots"]] == ["metric-0", "metric-1", "metric-2"]
     assert call("continuous-metric-history", {"offset": -1}).status_code == 422
+
+
+def test_live_outcome_filters_and_exact_false_registration_scope(local_review):
+    archive_path, _, call, _ = local_review
+    archive = OfflineSessionArchive(archive_path)
+    for session, shot, player, club in (
+        ("a", "shot-1", "alice", "iron"), ("a", "shot-2", "bob", "driver"),
+        ("b", "shot-1", "alice", "iron"),
+    ):
+        evidence = {"session_id": session, "shot_id": shot, "player_id": player, "club_id": club,
+                    "measurement_status": "withheld", "x_mm": None, "y_mm": None}
+        archive.save(evidence, {"source": "synthetic_camera_setup_fixture"}, kind="real_live")
+    archive.save({"session_id": "a", "shot_id": "review"}, {}, kind="real_metric_review")
+    assert call("continuous-outcome-history", desktop=False).status_code == 403
+    response = call("continuous-outcome-history", {"filters": {"player_id": "alice", "club_id": "iron"}})
+    assert response.status_code == 200
+    assert {row["session_id"] for row in response.json["shots"]} == {"a", "b"}
+    assert set(response.json["options"]["player_id"]) == {"alice", "bob"}
+    assert call("continuous-outcome-history", {"filters": {"date_from": "2999-01-01"}}).json["shots"] == []
+    assert call("continuous-outcome-history", {"filters": {"date_from": "2027-02-01",
+                                                          "date_to": "2026-02-01"}}).status_code == 422
+    assert call("continuous-outcome-history", {"filters": {"x": "anything"}}).status_code == 422
+    assert call("continuous-exclude-outcome", {"session_id": "a", "shot_id": "review"}).json == {"updated": False}
+    assert call("continuous-exclude-outcome", {"session_id": "a", "shot_id": "shot-1"},
+                desktop=False).status_code == 403
+    assert call("continuous-exclude-outcome", {"session_id": "a", "shot_id": "shot-1"}).json == {"updated": True}
+    assert len(archive.recent_shots("real_metric_review")) == 1
+    assert {(row["evidence"]["session_id"], row["evidence"]["shot_id"])
+            for row in archive.recent_shots("real_live")} == {("a", "shot-2"), ("b", "shot-1")}
+    assert call("continuous-exclude-outcome", {"session_id": "a", "shot_id": "shot-1",
+                                               "restore": True}).json == {"updated": True}
+    assert len(archive.recent_shots("real_live")) == 3

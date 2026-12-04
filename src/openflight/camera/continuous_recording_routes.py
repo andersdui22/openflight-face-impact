@@ -28,7 +28,8 @@ from .offline_recording_routes import _producer_sha
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
-            "continuous-metric-history", "continuous-live-start", "continuous-live-status", "continuous-live-stop")
+            "continuous-metric-history", "continuous-outcome-history", "continuous-exclude-outcome",
+            "continuous-live-start", "continuous-live-status", "continuous-live-stop")
 _job = None
 _live = None
 _exports = {}
@@ -165,14 +166,19 @@ def recording_action(action, camera, data, *, physical_authorized):
         if _job and not _job.finished.is_set():
             _job.stop()
         return {"recording": _job.status() if _job else None}
-    if action == "continuous-metric-history":
+    if action in ("continuous-metric-history", "continuous-outcome-history", "continuous-exclude-outcome"):
         from .offline_session_archive import OfflineSessionArchive
-        from .real_shot_metric_history import recent_metric_reviews
+        from .real_shot_metric_history import recent_live_outcomes, recent_metric_reviews
 
         if not physical_authorized:
             return {"error": "Metric history requires the portable desktop app"}, 403
         archive = OfflineSessionArchive(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
-        return recent_metric_reviews(archive, data.get("offset", 0))
+        if action == "continuous-exclude-outcome":
+            return {"updated": archive.exclude_false_live_registration(
+                data.get("session_id"), data.get("shot_id"), restore=data.get("restore", False),
+            )}
+        read = recent_metric_reviews if action == "continuous-metric-history" else recent_live_outcomes
+        return read(archive, data.get("offset", 0), data.get("filters"))
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:

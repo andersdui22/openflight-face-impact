@@ -1,6 +1,13 @@
 import { useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import {
+  RealShotOutcomeHistory,
+  ShotHistoryFilter,
+  type ShotHistoryFilters,
+  type ShotHistoryOptions,
+} from './RealShotOutcomeHistory';
+import { RealShotHistoryAnalytics } from './RealShotHistoryAnalytics';
+import {
   archivedMetricEstimates,
   makeMetricShot,
   metricGroupKey,
@@ -57,6 +64,8 @@ export function RealShotMetricReview({
   const [history, setHistory] = useState<MetricShot[]>([]);
   const [unresolved, setUnresolved] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [filters, setFilters] = useState<ShotHistoryFilters>();
+  const [options, setOptions] = useState<ShotHistoryOptions>({ player_id: [], club_id: [], session_id: [] });
   const [hasOlder, setHasOlder] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [transient, setTransient] = useState<MetricShot | null>(null);
@@ -75,13 +84,17 @@ export function RealShotMetricReview({
   const selected = shots.find((shot) => metricShotKey(shot) === shotSelection) ?? shots.at(-1);
   const stats = metricSummary(shots);
 
-  async function reloadHistory(pageOffset = 0) {
+  async function reloadHistory(pageOffset = 0, nextFilters = filters) {
     const request = ++historyRequest.current;
     try {
-      const { shots: rows, has_older: older } = await (
-        await setupRequest('continuous-metric-history', { offset: pageOffset })
-      ).json();
+      const {
+        shots: rows,
+        has_older: older,
+        options: nextOptions,
+      } = await (await setupRequest('continuous-metric-history', { offset: pageOffset, filters: nextFilters })).json();
       if (request !== historyRequest.current) return;
+      setFilters(nextFilters);
+      if (nextOptions) setOptions(nextOptions);
       setOffset(pageOffset);
       setHasOlder(older === true);
       const estimates = archivedMetricEstimates(rows);
@@ -129,106 +142,112 @@ export function RealShotMetricReview({
   }
 
   return (
-    <details
-      aria-label="Calibrated contact evidence and metric history"
-      onToggle={(event) => {
-        if (event.currentTarget.open) {
-          setHistoryError('');
-          void reloadHistory();
-        }
-      }}
-    >
-      <summary>Review calibrated contact evidence and metric history</summary>
-      {recordingId && (
-        <>
-          <p>
-            Review requires independent calibrated evidence from the original recording; ordinary 2D replay is not
-            sufficient.
-          </p>
-          <p>
-            New estimates: {profile ? `${profile.playerName} / ${profile.clubName}` : 'Unassigned player / club'}.
-            {profile?.guest
-              ? ' Guest estimates are not saved permanently.'
-              : profile
-                ? ' Reviews are saved to the Face Impact session archive.'
-                : ' Select a saved player and club to archive this review.'}
-          </p>
-          <label>
-            Calibrated contact evidence JSON
-            <input
-              type="file"
-              accept=".json,application/json"
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-            />
-          </label>
-          <button disabled={!file || busy} onClick={() => void review()}>
-            Review candidate impact
-          </button>
-          {error && <p role="alert">{error}</p>}
-          {rejected && (
-            <p role="status">No supported metric impact for this review: contact evidence is insufficient.</p>
-          )}
-        </>
-      )}
-      {historyError && <p role="alert">{historyError}</p>}
-      {(offset > 0 || hasOlder) && (
-        <p>
-          <button disabled={offset === 0} onClick={() => void reloadHistory(Math.max(0, offset - 200))}>
-            Newer reviews
-          </button>
-          <button disabled={!hasOlder} onClick={() => void reloadHistory(offset + 200)}>
-            Older reviews
-          </button>
-        </p>
-      )}
-      {unresolved > 0 && <p>{unresolved} saved review(s) withheld a metric result.</p>}
-      {!selected ? (
-        <p>No saved metric estimates on this page.</p>
-      ) : (
-        <>
-          <label>
-            Player, club and calibration
-            <select
-              value={group}
-              onChange={(event) => {
-                setGroupSelection(event.target.value);
-                setShotSelection('');
-              }}
-            >
-              {Array.from(groups, ([id, shot]) => (
-                <option key={id} value={id}>
-                  {groupLabel(shot)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Metric estimate
-            <select value={metricShotKey(selected)} onChange={(event) => setShotSelection(event.target.value)}>
-              {shots.map((shot) => (
-                <option key={metricShotKey(shot)} value={metricShotKey(shot)}>
-                  {new Date(shot.savedAt).toLocaleString()} · {shot.recording_id.slice(0, 8)} · frames{' '}
-                  {shot.departure_bracket_indexes.join('–')}
-                  {shot === transient ? ' · not saved' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p>Estimated from supplied calibrated evidence. Not physically validated.</p>
-          {diagram(selected.outline_xy_mm, selected.impact)}
-          <p>
-            {selected.impact.radial_mm.toFixed(1)} mm from face center; box shows variation across supplied hypotheses.
-          </p>
-          {stats && (
+    <>
+      <RealShotOutcomeHistory />
+      <details
+        aria-label="Calibrated contact evidence and metric history"
+        onToggle={(event) => {
+          if (event.currentTarget.open) {
+            setHistoryError('');
+            void reloadHistory();
+          }
+        }}
+      >
+        <summary>Review calibrated contact evidence and metric history</summary>
+        {recordingId && (
+          <>
             <p>
-              {stats.count} reviewed shot(s) on this page with this calibration · mean X/Y {stats.x.toFixed(1)},{' '}
-              {stats.y.toFixed(1)} mm
-              {stats.rms !== null && ` · RMS spread ${stats.rms.toFixed(1)} mm`}
+              Review requires independent calibrated evidence from the original recording; ordinary 2D replay is not
+              sufficient.
             </p>
-          )}
-          <button onClick={() => downloadHistory(shots)}>Export selected metric history</button>
-        </>
-      )}
-    </details>
+            <p>
+              New estimates: {profile ? `${profile.playerName} / ${profile.clubName}` : 'Unassigned player / club'}.
+              {profile?.guest
+                ? ' Guest estimates are not saved permanently.'
+                : profile
+                  ? ' Reviews are saved to the Face Impact session archive.'
+                  : ' Select a saved player and club to archive this review.'}
+            </p>
+            <label>
+              Calibrated contact evidence JSON
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              />
+            </label>
+            <button disabled={!file || busy} onClick={() => void review()}>
+              Review candidate impact
+            </button>
+            {error && <p role="alert">{error}</p>}
+            {rejected && (
+              <p role="status">No supported metric impact for this review: contact evidence is insufficient.</p>
+            )}
+          </>
+        )}
+        {historyError && <p role="alert">{historyError}</p>}
+        <ShotHistoryFilter prefix="Review" options={options} onApply={(next) => void reloadHistory(0, next)} />
+        {(offset > 0 || hasOlder) && (
+          <p>
+            <button disabled={offset === 0} onClick={() => void reloadHistory(Math.max(0, offset - 200))}>
+              Newer reviews
+            </button>
+            <button disabled={!hasOlder} onClick={() => void reloadHistory(offset + 200)}>
+              Older reviews
+            </button>
+          </p>
+        )}
+        {unresolved > 0 && <p>{unresolved} saved review(s) withheld a metric result.</p>}
+        {!selected ? (
+          <p>No saved metric estimates on this page.</p>
+        ) : (
+          <>
+            <label>
+              Player, club and calibration
+              <select
+                value={group}
+                onChange={(event) => {
+                  setGroupSelection(event.target.value);
+                  setShotSelection('');
+                }}
+              >
+                {Array.from(groups, ([id, shot]) => (
+                  <option key={id} value={id}>
+                    {groupLabel(shot)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Metric estimate
+              <select value={metricShotKey(selected)} onChange={(event) => setShotSelection(event.target.value)}>
+                {shots.map((shot) => (
+                  <option key={metricShotKey(shot)} value={metricShotKey(shot)}>
+                    {new Date(shot.savedAt).toLocaleString()} · {shot.recording_id.slice(0, 8)} · frames{' '}
+                    {shot.departure_bracket_indexes.join('–')}
+                    {shot === transient ? ' · not saved' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>Estimated from supplied calibrated evidence. Not physically validated.</p>
+            {diagram(selected.outline_xy_mm, selected.impact)}
+            <p>
+              {selected.impact.radial_mm.toFixed(1)} mm from face center; box shows variation across supplied
+              hypotheses.
+            </p>
+            {stats && (
+              <p>
+                {stats.count} reviewed shot(s) on this page with this calibration · mean X/Y {stats.x.toFixed(1)},{' '}
+                {stats.y.toFixed(1)} mm
+                {stats.rms !== null && ` · RMS spread ${stats.rms.toFixed(1)} mm`}
+              </p>
+            )}
+            <button onClick={() => downloadHistory(shots)}>Export selected metric history</button>
+            {selected !== transient && <RealShotHistoryAnalytics selected={selected} entries={history} />}
+          </>
+        )}
+      </details>
+    </>
   );
 }

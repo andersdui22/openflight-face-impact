@@ -62,7 +62,19 @@ def save_metric_review(archive: OfflineSessionArchive, manifest, evidence, resul
     )
 
 
-def recent_metric_reviews(archive: OfflineSessionArchive, offset):
+def recent_metric_reviews(archive: OfflineSessionArchive, offset, filters=None):
     """Return recent review metadata; media and raw observations are not part of this archive."""
-    rows = archive.recent_shots(METRIC_REVIEW_KIND, limit=201, offset=offset)
-    return {"has_older": len(rows) > 200, "shots": [row["evidence"] for row in rows[-200:]]}
+    rows = archive.recent_shots(METRIC_REVIEW_KIND, limit=201, offset=offset, filters=filters)
+    return {"has_older": len(rows) > 200, "shots": [row["evidence"] for row in rows[-200:]],
+            "options": archive.outcome_filter_options(METRIC_REVIEW_KIND)}
+
+
+def recent_live_outcomes(archive: OfflineSessionArchive, offset, filters=None):
+    """Read confirmed automatic outcomes as metadata, retaining source and abstention labels."""
+    rows = archive.recent_shots("real_live", limit=201, offset=offset, filters=filters)
+    return {
+        "has_older": len(rows) > 200,
+        "shots": [{**row["evidence"], "savedAt": row["saved_at_utc"],
+                   "source": row["provenance"].get("source")} for row in rows[-200:]],
+        "options": archive.outcome_filter_options("real_live"),
+    }

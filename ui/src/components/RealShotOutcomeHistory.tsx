@@ -1,0 +1,227 @@
+import { useRef, useState } from 'react';
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+
+export type ShotHistoryFilters = {
+  player_id: string;
+  club_id: string;
+  session_id: string;
+  date_from: string;
+  date_to: string;
+};
+export type ShotHistoryOptions = Record<'player_id' | 'club_id' | 'session_id', string[]>;
+const blank: ShotHistoryFilters = { player_id: '', club_id: '', session_id: '', date_from: '', date_to: '' };
+const noOptions: ShotHistoryOptions = { player_id: [], club_id: [], session_id: [] };
+const lookup = 'openflight.face-impact.player-club-profiles.v2';
+
+function historyLabel(field: keyof ShotHistoryOptions, value: string) {
+  try {
+    const bag = JSON.parse(localStorage.getItem(lookup) ?? '{}');
+    if (field === 'player_id') {
+      if (value === 'default') return 'Default player';
+      if (value === 'guest') return 'Guest';
+      return bag.players?.find((profile: { id: string }) => profile.id === value)?.name ?? value;
+    }
+    if (field === 'club_id') {
+      return bag.profiles?.find((profile: { id: string }) => profile.id === value)?.club ?? value;
+    }
+  } catch {
+    // Older outcomes have identities even when a profile is no longer present.
+  }
+  return value;
+}
+
+export function ShotHistoryFilter({
+  options,
+  onApply,
+  prefix,
+}: {
+  options: ShotHistoryOptions;
+  onApply: (filters: ShotHistoryFilters) => void;
+  prefix: string;
+}) {
+  const [values, setValues] = useState(blank);
+  const fields = [
+    ['player_id', 'player'],
+    ['club_id', 'club'],
+    ['session_id', 'session'],
+  ] as const;
+  return (
+    <form
+      className="impact-controls__fields"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onApply(values);
+      }}
+    >
+      {fields.map(([name, label]) => (
+        <label key={name}>
+          {prefix} {label}
+          <select value={values[name]} onChange={(event) => setValues({ ...values, [name]: event.target.value })}>
+            <option value="">All</option>
+            {options[name].map((id) => (
+              <option key={id} value={id}>
+                {historyLabel(name, id)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+      <label>
+        {prefix} from date (UTC){' '}
+        <input
+          type="date"
+          value={values.date_from}
+          onChange={(event) => setValues({ ...values, date_from: event.target.value })}
+        />
+      </label>
+      <label>
+        {prefix} through date (UTC){' '}
+        <input
+          type="date"
+          value={values.date_to}
+          onChange={(event) => setValues({ ...values, date_to: event.target.value })}
+        />
+      </label>
+      <button type="submit">Apply {prefix.toLowerCase()} filters</button>
+    </form>
+  );
+}
+
+type Outcome = {
+  shot_id: string;
+  session_id: string;
+  savedAt: string;
+  created_utc?: string;
+  source?: string;
+  player_id?: string;
+  club_id?: string;
+  calibration_id?: string;
+  algorithm_version: string;
+  measurement_status: string;
+  failure_reason: string | null;
+  departure_bracket_indexes?: [number, number];
+};
+type Page = { shots: Outcome[]; options: ShotHistoryOptions; has_older: boolean };
+
+function outcomeKey(row: Outcome) {
+  return JSON.stringify([row.session_id, row.shot_id]);
+}
+
+export function RealShotOutcomeHistory() {
+  const [page, setPage] = useState<Page>();
+  const [offset, setOffset] = useState(0);
+  const [filters, setFilters] = useState(blank);
+  const [selection, setSelection] = useState('');
+  const [excluded, setExcluded] = useState<Outcome>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sequence = useRef(0);
+  const selected = page?.shots.find((row) => outcomeKey(row) === selection) ?? page?.shots.at(-1);
+
+  async function load(start: number, next: ShotHistoryFilters) {
+    const token = ++sequence.current;
+    try {
+      const result = await (await setupRequest('continuous-outcome-history', { offset: start, filters: next })).json();
+      if (sequence.current !== token) return;
+      setPage(result);
+      setOffset(start);
+      setFilters(next);
+      setError('');
+    } catch (failure) {
+      if (sequence.current === token)
+        setError(failure instanceof Error ? failure.message : 'Shot history unavailable.');
+    }
+  }
+
+  async function exclude(row: Outcome, restore: boolean) {
+    if (
+      !restore &&
+      !window.confirm('Mark this one registration as false? It will be hidden from history; the record is retained.')
+    )
+      return;
+    setBusy(true);
+    try {
+      const result = await (
+        await setupRequest('continuous-exclude-outcome', {
+          session_id: row.session_id,
+          shot_id: row.shot_id,
+          restore,
+        })
+      ).json();
+      if (!result.updated) throw new Error('The saved live registration was not found.');
+      setExcluded(restore ? undefined : row);
+      await load(0, filters);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Shot history could not be updated.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details
+      aria-label="Automatic shot history"
+      onToggle={(event) => {
+        if (event.currentTarget.open) void load(offset, filters);
+      }}
+    >
+      <summary>Automatic shot history</summary>
+      <p>
+        Reopen saved outcomes without camera frames. A confirmed registration is not a verified physical impact
+        measurement.
+      </p>
+      <ShotHistoryFilter prefix="Shot" options={page?.options ?? noOptions} onApply={(next) => void load(0, next)} />
+      <button onClick={() => void load(offset, filters)}>Refresh shot history</button>
+      {error && <p role="alert">{error}</p>}
+      {excluded && (
+        <button disabled={busy} onClick={() => void exclude(excluded, true)}>
+          Undo false registration exclusion
+        </button>
+      )}
+      {selected && page ? (
+        <>
+          <label>
+            Saved automatic registration
+            <select value={outcomeKey(selected)} onChange={(event) => setSelection(event.target.value)}>
+              {page.shots.map((row) => (
+                <option key={outcomeKey(row)} value={outcomeKey(row)}>
+                  {new Date(row.created_utc ?? row.savedAt).toLocaleString()} ·{' '}
+                  {row.club_id ? historyLabel('club_id', row.club_id) : 'Club unassigned'} · {row.shot_id.slice(0, 8)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            Player: {selected.player_id ? historyLabel('player_id', selected.player_id) : 'Unassigned'} · Session:{' '}
+            {selected.session_id}
+          </p>
+          <p>
+            Source: {selected.source ?? 'Not recorded'} · Calibration: {selected.calibration_id ?? 'None'} · Algorithm:{' '}
+            {selected.algorithm_version}
+          </p>
+          <p>
+            Status: {selected.measurement_status}. {selected.failure_reason}
+          </p>
+          {selected.departure_bracket_indexes && (
+            <p>Departure bracket: {selected.departure_bracket_indexes.join('–')} (frame indices, not sensor time).</p>
+          )}
+          <button disabled={busy} onClick={() => void exclude(selected, false)}>
+            Mark selected registration as false
+          </button>
+        </>
+      ) : (
+        <p>No saved automatic outcomes match this view.</p>
+      )}
+      {(offset > 0 || page?.has_older) && (
+        <p>
+          <button disabled={offset === 0} onClick={() => void load(Math.max(0, offset - 200), filters)}>
+            Newer outcomes
+          </button>
+          <button disabled={!page?.has_older} onClick={() => void load(offset + 200, filters)}>
+            Older outcomes
+          </button>
+        </p>
+      )}
+    </details>
+  );
+}

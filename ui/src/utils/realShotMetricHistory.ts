@@ -20,6 +20,7 @@ export type MetricShot = MetricReview & {
   profile: MetricProfile | null;
   geometryRevision: string;
   savedAt: string;
+  session_id?: string;
 };
 
 const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
@@ -106,4 +107,45 @@ export function metricSummary(records: MetricShot[]) {
         )
       : null;
   return { count, x, y, rms };
+}
+
+export function comparableSessionSummaries(records: MetricShot[]) {
+  const groups = new Map<string, MetricShot[]>();
+  for (const shot of records) {
+    if (!shot.session_id || !supportedEstimate(shot)) continue;
+    const id = JSON.stringify([shot.session_id, metricGroupKey(shot)]);
+    groups.set(id, [...(groups.get(id) ?? []), shot]);
+  }
+  return Array.from(groups, ([id, shots]) => ({ id, reference: shots[0], stats: metricSummary(shots)! }));
+}
+
+export function metricHeatCells(reference: MetricShot, records: MetricShot[]) {
+  if (!supportedEstimate(reference)) return [];
+  const { outline_xy_mm: outline } = reference;
+  const x = outline.map(([a]) => a);
+  const y = outline.map(([, b]) => b);
+  const left = Math.min(...x),
+    right = Math.max(...x),
+    bottom = Math.min(...y),
+    top = Math.max(...y);
+  const dx = (right - left) / 8,
+    dy = (top - bottom) / 6;
+  if (!(dx > 0) || !(dy > 0)) return [];
+  const bins = new Map<number, number>();
+  for (const shot of records) {
+    if (metricGroupKey(shot) !== metricGroupKey(reference) || !supportedEstimate(shot)) continue;
+    const { x_mm: sx, y_mm: sy } = shot.impact;
+    if (sx < left || sx > right || sy < bottom || sy > top) continue;
+    const col = Math.min(7, Math.floor((sx - left) / dx));
+    const row = Math.min(5, Math.floor((sy - bottom) / dy));
+    const id = row * 8 + col;
+    bins.set(id, (bins.get(id) ?? 0) + 1);
+  }
+  return Array.from(bins, ([id, count]) => ({
+    x: left + (id % 8) * dx,
+    y: bottom + Math.floor(id / 8) * dy,
+    width: dx,
+    height: dy,
+    count,
+  }));
 }
