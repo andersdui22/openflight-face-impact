@@ -3,10 +3,41 @@
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 _KINDS = ("synthetic", "real_metric_review", "real_live")
+_KIND = "COALESCE(json_extract(document, '$.measurement_kind'), 'synthetic')"
+_PLAYER = "COALESCE(json_extract(document, '$.evidence.player_id'), json_extract(document, '$.evidence.profile.playerId'))"
+_CLUB = "COALESCE(json_extract(document, '$.evidence.club_id'), json_extract(document, '$.evidence.profile.clubId'))"
+_FIELDS = {"player_id": _PLAYER, "club_id": _CLUB, "session_id": "session_id"}
+_VISIBLE = "json_extract(document, '$.excluded_false_registration') IS NULL"
+
+
+def _selection(filters):
+    if not isinstance(filters, dict) or set(filters) - {*_FIELDS, "date_from", "date_to"}:
+        raise ValueError("Invalid Face Impact filters")
+    clauses, values = [], []
+    for key, expression in _FIELDS.items():
+        value = filters.get(key)
+        if value in ("", None):
+            continue
+        if not isinstance(value, str) or not 1 <= len(value) <= 128:
+            raise ValueError("Invalid history filter identity")
+        clauses.append(f"{expression} = ?")
+        values.append(value)
+    for key, operator in (("date_from", ">="), ("date_to", "<=")):
+        value = filters.get(key)
+        if value in ("", None):
+            continue
+        if not isinstance(value, str) or len(value) != 10 or date.fromisoformat(value).isoformat() != value:
+            raise ValueError("Use ISO calendar dates for history filtering")
+        clauses.append(f"substr(saved_at, 1, 10) {operator} ?")
+        values.append(value)
+    if "date_from" in filters and filters.get("date_from") and filters.get("date_to"):
+        if filters["date_from"] > filters["date_to"]:
+            raise ValueError("History start date must not follow end date")
+    return clauses, values
 
 
 class OfflineSessionArchive:
@@ -57,20 +88,50 @@ class OfflineSessionArchive:
                 raise ValueError("Session and shot already identify a different evidence kind")
             return saved["evidence"]
 
-    def recent_shots(self, kind: str, *, limit: int = 200, offset: int = 0) -> list[dict]:
-        """Read a bounded recent history from the same authoritative shot table."""
+    def recent_shots(self, kind: str, *, limit: int = 200, offset: int = 0, filters=None) -> list[dict]:
+        """Read a bounded history page, applying optional filters before pagination."""
         valid_limit = isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 500
         valid_offset = (isinstance(offset, int) and not isinstance(offset, bool)
                         and 0 <= offset < 2**63)
         if kind not in _KINDS or not valid_limit or not valid_offset:
             raise ValueError("Invalid Face Impact history query")
+        clauses, values = _selection({} if filters is None else filters)
+        where = " AND ".join([f"{_KIND} = ?", _VISIBLE, *clauses])
         with self._connection() as connection:
-            rows = connection.execute("""
-                SELECT document FROM offline_shots
-                WHERE COALESCE(json_extract(document, '$.measurement_kind'), 'synthetic') = ?
+            rows = connection.execute(f"""
+                SELECT document FROM offline_shots WHERE {where}
                 ORDER BY saved_at DESC, session_id DESC, shot_id DESC LIMIT ? OFFSET ?
-            """, (kind, limit, offset)).fetchall()
+            """, (kind, *values, limit, offset)).fetchall()
         return [json.loads(row[0]) for row in reversed(rows)]
+
+    def outcome_filter_options(self, kind: str) -> dict:
+        """List distinct saved outcome identities for local filter controls."""
+        if kind not in ("real_live", "real_metric_review"):
+            raise ValueError("Invalid Face Impact outcome kind")
+        with self._connection() as connection:
+            return {
+                name: [row[0] for row in connection.execute(f"""
+                    SELECT {expression} AS identity FROM offline_shots
+                    WHERE {_KIND} = ? AND {_VISIBLE} AND {expression} IS NOT NULL
+                    GROUP BY identity ORDER BY MAX(saved_at) DESC, identity LIMIT 250
+                """, (kind,))]
+                for name, expression in _FIELDS.items()
+            }
+
+    def exclude_false_live_registration(self, session_id, shot_id, *, restore=False) -> bool:
+        """Hide or restore one exact live outcome without deleting its record or touching media."""
+        if (not all(isinstance(value, str) and 1 <= len(value) <= 128
+                    for value in (session_id, shot_id)) or not isinstance(restore, bool)):
+            raise ValueError("Expected one live session and shot identity")
+        updated = ("json_remove(document, '$.excluded_false_registration')" if restore
+                   else "json_set(document, '$.excluded_false_registration', ?)")
+        stamp = [] if restore else [datetime.now(timezone.utc).isoformat()]
+        with self._connection() as connection:
+            row = connection.execute(f"""
+                UPDATE offline_shots SET document = {updated}
+                WHERE session_id = ? AND shot_id = ? AND {_KIND} = 'real_live'
+            """, (*stamp, session_id, shot_id))
+        return row.rowcount == 1
 
     def save_diagnostic_manifest(self, manifest: dict) -> None:
         """Retain an export receipt without creating or admitting an impact shot."""

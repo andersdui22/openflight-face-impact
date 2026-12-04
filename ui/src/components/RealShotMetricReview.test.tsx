@@ -2,6 +2,8 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   archivedMetricEstimates,
+  comparableSessionSummaries,
+  metricHeatCells,
   makeMetricShot,
   metricSummary,
   type MetricProfile,
@@ -40,6 +42,15 @@ function result(recordingId: string, center: number): MetricShot {
 }
 
 describe('metric history', () => {
+  it('only bins qualified same-revision estimates and never pools session summaries', () => {
+    const one = { ...result('1', 3), session_id: 'one' };
+    const other = { ...result('2', 4), session_id: 'two' };
+    const incompatible = { ...result('3', 3), session_id: 'one', geometryRevision: 'different' };
+    const rejected = { ...one, recording_id: '4', status: 'withheld' };
+    const rows = [one, other, incompatible, rejected];
+    expect(metricHeatCells(one, rows).reduce((sum, cell) => sum + cell.count, 0)).toBe(2);
+    expect(comparableSessionSummaries(rows).map((part) => part.stats.count)).toEqual([1, 1, 1]);
+  });
   it('can open history without a recording but cannot run an evidence review then', () => {
     const history = renderToString(<RealShotMetricReview />);
     expect(history).toContain('Review calibrated contact evidence and metric history');
