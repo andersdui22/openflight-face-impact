@@ -776,6 +776,11 @@ def main(argv=None):
         required=True,
         help="expected canonical SHA-256 of tools/PR63_Config.json",
     )
+    parser.add_argument(
+        "--package-sha256",
+        default=PACKAGE_SHA,
+        help="expected transfer SHA-256; defaults to the pinned private package",
+    )
     args = parser.parse_args(argv)
     if args.split == "B" and not args.stress_test:
         parser.error("B requires --stress-test")
@@ -793,7 +798,7 @@ def main(argv=None):
     handle = None
     try:
         stage = output.parent / f".{output.name}.stage"
-        handle, digest = open_verified_archive(args.archive, PACKAGE_SHA, stage)
+        handle, digest = open_verified_archive(args.archive, args.package_sha256, stage)
         output.mkdir(mode=0o700, parents=True, exist_ok=False)
         kept = output / "package-stage"
         kept.mkdir(mode=0o700)
