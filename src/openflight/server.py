@@ -1751,7 +1751,16 @@ def camera_capture_preview():
     if getattr(source, "reported_native_mode", None) and not physical_camera_authorized():
         return "Physical preview requires the portable desktop app", 403
     try:
-        jpeg = source.capture_preview_jpeg()
+        view = request.args.get("view", "raw")
+        if view == "raw":
+            jpeg = source.capture_preview_jpeg()
+        elif windows_usb_runtime is not None:
+            from .camera.camera_preview_views import preview_view_options
+            jpeg = source.capture_preview_jpeg(view=preview_view_options(request.args))
+        else:
+            raise ValueError("Software preview views require the Windows USB camera")
+    except ValueError as exc:
+        return str(exc), 400
     except RuntimeError as exc:
         logger.warning("[CAMERA] Preview unavailable: %s", exc)
         return "Camera preview unavailable", 503

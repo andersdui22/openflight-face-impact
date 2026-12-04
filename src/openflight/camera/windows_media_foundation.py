@@ -11,6 +11,12 @@ from time import monotonic_ns, perf_counter_ns
 
 import numpy as np
 
+_CONTROLS = {
+    "exposure": 15, "gain": 14, "brightness": 100, "contrast": 101, "hue": 102,
+    "saturation": 103, "sharpness": 104, "gamma": 105, "color_enable": 106,
+    "white_balance": 107, "backlight_compensation": 108,
+    "pan": 200, "tilt": 201, "roll": 202, "zoom": 203, "iris": 205, "focus": 206,
+}
 _FORMATS = {1: "YUY2", 2: "NV12", 3: "MJPG"}
 
 
@@ -160,6 +166,54 @@ class MediaFoundationCamera:
         minimum, maximum, step, default, flags = (value.value for value in values)
         return {"minimum": minimum, "maximum": maximum, "step": step, "default": default,
                 "supports_auto": bool(flags & 1), "supports_manual": bool(flags & 2)}
+
+    def control_inventory(self):
+        rows = {}
+        for name, prop in _CONTROLS.items():
+            limits = self.control_range(prop)
+            if limits is None or limits["minimum"] > limits["maximum"]:
+                continue
+            current = self._control(prop, False)
+            rows[name] = {**limits, "reported": current[0] if current else None,
+                          "reported_mode": {1: "auto", 2: "manual"}.get(current[1]) if current else None}
+        return rows
+
+    def change_controls(self, data):
+        """Apply a validated batch on the active native handle and read actual values."""
+        inventory = self.control_inventory()
+        changes = data.get("changes", {})
+        if not isinstance(changes, dict) or type(data.get("restore_all", False)) is not bool:
+            raise ValueError("Invalid camera control request")
+        if data.get("restore_all"):
+            if changes:
+                raise ValueError("Restore defaults must be a separate request")
+            changes = {name: {"mode": "default"} for name, row in inventory.items()
+                       if row["supports_manual"]}
+        planned = {}
+        for name, change in changes.items():
+            if name not in inventory or not isinstance(change, dict):
+                raise ValueError(f"Unsupported camera control: {name}")
+            row = inventory[name]
+            mode = change.get("mode")
+            value = change.get("value")
+            if mode == "auto" and row["supports_auto"]:
+                raw = row["reported"] if row["reported"] is not None else row["default"]
+            elif mode in ("manual", "default") and row["supports_manual"]:
+                raw = row["default"] if mode == "default" else value
+                if (type(raw) is not int or not row["minimum"] <= raw <= row["maximum"]
+                        or (row["step"] > 0 and (raw - row["minimum"]) % row["step"])):
+                    raise ValueError(f"{name} value is outside the driver range or step")
+            else:
+                raise ValueError(f"{name} does not support requested camera control mode")
+            planned[name] = (raw, mode)
+        results = {}
+        for name, (value, mode) in planned.items():
+            accepted = self._control(_CONTROLS[name], True, value, 1 if mode == "auto" else 2) is not None
+            if name == "exposure" and accepted:
+                self._exposure_mode = "auto" if mode == "auto" else "manual"
+                self._auto_accepted = accepted if mode == "auto" else None
+            results[name] = {"requested": value, "requested_mode": mode, "accepted_by_driver": accepted}
+        return {"controls": self.control_inventory() if results else inventory, "results": results}
 
     def configure_driver_exposure(self):
         if self._exposure_mode == "auto":

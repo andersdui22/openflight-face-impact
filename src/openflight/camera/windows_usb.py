@@ -9,7 +9,9 @@ import math
 import threading
 import time
 from collections import deque
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from dataclasses import dataclass
+from queue import Empty, Full, Queue
 from statistics import fmean, median, pstdev, quantiles
 from typing import Callable
 
@@ -122,6 +124,7 @@ class WindowsUsbCamera:
         self._started_ns = None
         self._arrival_times_ns = deque(maxlen=256)
         self._timing_samples = deque(maxlen=256)
+        self._control_requests = Queue(maxsize=1)
         self._preview_lock = threading.Lock()
         self._preview_count = 0
         self._preview_wall_ns = 0
@@ -149,10 +152,14 @@ class WindowsUsbCamera:
     def native_diagnostics(self):
         with self._arrival_lock:
             samples = tuple(self._timing_samples)
+        hashes = [sample.get("python_received_sha256") for _, sample in samples if sample]
+        hashes = [digest for digest in hashes if digest is not None]
         frame = self.ring.latest_frame if self.is_running and self.ring.capture_capacity is not None else None
         return {
             "luminance": preview_luminance(frame.image) if frame is not None else None,
             "timing": diagnostic_timing(samples),
+            "payload_window": {"frames": len(hashes), "unique": len(set(hashes)),
+                               "repeated": len(hashes) - len(set(hashes))} if hashes else None,
             "buffer": self.ring.diagnostics(),
             "preview": {"encodes": self._preview_count, "encode_wall_ms": self._preview_wall_ns / 1e6},
             "processed_frames": self.frames_received,
@@ -356,10 +363,48 @@ class WindowsUsbCamera:
         self._thread = threading.Thread(target=self._read_loop, name="openflight-usb-reader", daemon=True)
         self._thread.start()
 
+    def change_native_controls(self, data):
+        if not self.is_running or not hasattr(self._camera, "change_controls"):
+            raise ValueError("Start a physical Media Foundation camera before changing controls")
+        future = Future()
+        try:
+            self._control_requests.put_nowait((data, future))
+            return future.result(timeout=3)
+        except Full as error:
+            raise RuntimeError("Another camera control request is still pending") from error
+        except FutureTimeout as error:
+            cancelled = future.cancel()
+            message = "Camera control request cancelled before application" if cancelled else (
+                "Camera control completion is unknown; refresh driver readback before retrying"
+            )
+            raise RuntimeError(message) from error
+
+    def _service_native_controls(self):
+        try:
+            data, future = self._control_requests.get_nowait()
+        except Empty:
+            return
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            result = self._camera.change_controls(data)
+            for name in ("exposure", "gain"):
+                if name in result["results"]:
+                    self._reported_controls = {
+                        **self._reported_controls,
+                        name: {**result["results"][name], "reported": result["controls"].get(name, {}).get("reported")},
+                    }
+            self.reported_exposure_mode = self._camera.exposure_diagnostics()
+        except (ValueError, RuntimeError, OSError) as exc:
+            future.set_exception(exc)
+        else:
+            future.set_result(result)
+
     def _read_loop(self) -> None:
         shape = None
         try:
             while not self._stop.is_set():
+                self._service_native_controls()
                 ok, image = self._camera.read()
                 host_ns = getattr(self._camera, "host_arrival_ns", None) or time.monotonic_ns()
                 if not ok or image is None:
@@ -428,6 +473,12 @@ class WindowsUsbCamera:
             self._camera.release()
             self._camera = None
         self._thread = None
+        try:
+            _, future = self._control_requests.get_nowait()
+        except Empty:
+            pass
+        else:
+            future.cancel()
         self._opened_identity = None
         if self._selected_identity:
             self._identity_status = "not_opened"
@@ -448,7 +499,7 @@ class WindowsUsbCamera:
         return (last is not None
                 and time.monotonic_ns() - last > max(1e9, 3e9 / self.settings.requested_fps))
 
-    def capture_preview_jpeg(self) -> bytes | None:
+    def capture_preview_jpeg(self, view=None) -> bytes | None:
         """Encode the latest buffered frame; never read the device twice.
 
         OpenCV is only needed when preview is requested. This method never
@@ -464,17 +515,19 @@ class WindowsUsbCamera:
         except ImportError as exc:
             raise RuntimeError("USB preview requires opencv-python") from exc
         if self.ring.capture_capacity is None:
-            return _encode_preview(cv2, frame)
+            return _encode_preview(cv2, frame, view)
         if not self._preview_lock.acquire(blocking=False):
-            return self._preview_cache
+            cached = self._preview_cache
+            return cached[1] if cached is not None and cached[0] == view else None
         try:
             start_ns = time.monotonic_ns()
-            if self._preview_cache is None or start_ns - self._preview_at_ns >= 100_000_000:
-                self._preview_cache = _encode_preview(cv2, frame)
+            if (self._preview_cache is None or self._preview_cache[0] != view
+                    or start_ns - self._preview_at_ns >= 100_000_000):
+                self._preview_cache = (view, _encode_preview(cv2, frame, view))
                 self._preview_at_ns = time.monotonic_ns()
                 self._preview_count += 1
                 self._preview_wall_ns += self._preview_at_ns - start_ns
-            return self._preview_cache
+            return self._preview_cache[1]
         finally:
             self._preview_lock.release()
 
@@ -483,8 +536,12 @@ class WindowsUsbCamera:
         return (self.is_running and not self._stop.is_set() and not self.delivery_stale
                 and self.ring.trigger(time.monotonic_ns(), window=window))
 
-def _encode_preview(cv2, frame):
-    ok, encoded = cv2.imencode(".jpg", frame.image)
+def _encode_preview(cv2, frame, view):
+    image = frame.image
+    if view is not None:
+        from .camera_preview_views import render_preview_view  # pylint: disable=import-outside-toplevel
+        image = render_preview_view(image, view)
+    ok, encoded = cv2.imencode(".jpg", image)
     if not ok:
         raise RuntimeError("USB camera JPEG preview encoding failed")
     return encoded.tobytes()

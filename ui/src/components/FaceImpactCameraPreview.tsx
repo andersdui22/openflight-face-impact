@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { CameraPreviewViewControls } from './CameraPreviewViewControls';
+import { cameraPreviewViewQuery, defaultCameraPreviewView } from '../utils/cameraPreviewView';
 import type { CameraDiagnostics } from './FaceImpactCameraSetup';
 import { getServerOrigin } from '../utils/serverOrigin';
 
@@ -74,6 +76,9 @@ export function FaceImpactCameraPreview({
   const canvas = useRef<HTMLCanvasElement>(null);
   const filterId = useId();
   const [rendering, setRendering] = useState('raw');
+  const [frameView, setFrameView] = useState(defaultCameraPreviewView);
+  const frameViewQuery = physical ? cameraPreviewViewQuery(frameView) : '';
+
   const [luminance, setLuminance] = useState<NonNullable<CameraDiagnostics['capture_diagnostics']>['luminance']>();
   const enhanced = rendering === 'enhanced';
   const [brightness, setBrightness] = useState(1.5);
@@ -165,7 +170,7 @@ export function FaceImpactCameraPreview({
   }
 
   const imageWidth = actualPixels && frameWidth ? `${frameWidth * zoom}px` : `${zoom * 100}%`;
-  const frameStyle = { width: imageWidth, height: 'auto', filter: displayFilter };
+  const frameStyle = { width: imageWidth, height: 'auto', filter: frameViewQuery ? undefined : displayFilter };
   const active = state === 'running' && previewState === 'on' && !previewFailed;
   return (
     <div className="impact-workspace__empty impact-camera-view" aria-label="USB camera preview" ref={surface}>
@@ -220,7 +225,7 @@ export function FaceImpactCameraPreview({
         {active ? (
           <img
             alt="Live USB camera preview — not calibrated or measured"
-            src={`${origin}/api/camera/preview.jpg?frame=${frameKey}`}
+            src={`${origin}/api/camera/preview.jpg?frame=${frameKey}${frameViewQuery}`}
             onLoad={(event) => {
               setPreviewFailed(false);
               const image = event.currentTarget;
@@ -263,6 +268,15 @@ export function FaceImpactCameraPreview({
       {state === 'running' && (
         <details>
           <summary>Software preview controls</summary>
+          {physical && (
+            <CameraPreviewViewControls
+              value={frameView}
+              onChange={(value) => {
+                setFrameView(value);
+                setPreviewFailed(false);
+              }}
+            />
+          )}
           <label>
             Preview rendering
             <select value={rendering} onChange={(event) => setRendering(event.target.value)}>
