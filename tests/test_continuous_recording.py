@@ -156,7 +156,13 @@ def test_fixture_archive_replay_and_interval_download(tmp_path, monkeypatch):
         assert exported.status_code == 200
         with ZipFile(io.BytesIO(exported.data)) as archive:
             selected = json.loads(archive.read("recording.json"))
+            metadata = json.loads(archive.read("shot-metadata.json"))
             assert [entry["index"] for entry in selected["frames"]] == [1, 2]
+            assert metadata["physically_validated"] is False
+            assert metadata["sensor_exposure_timestamp"] is None
+            assert metadata["frame_count"] == 2
+            assert metadata["requested_fps"] == 60
+            assert metadata["evidence_class"] == "unverified_camera_recording"
             for entry in selected["frames"]:
                 assert sha256(archive.read(entry["file"])).hexdigest() == entry["sha256"]
         assert client.get(ticket).status_code == 404

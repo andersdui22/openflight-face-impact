@@ -15,7 +15,9 @@ from zipfile import ZipFile
 
 from flask import Response, current_app, request, send_file
 
-from .continuous_recording import RESERVE_BYTES, ContinuousRecording, open_recording, read_payload
+from .continuous_recording import (
+    RESERVE_BYTES, ContinuousRecording, open_recording, read_payload, shot_metadata,
+)
 from .offline_recording_routes import _producer_sha
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
@@ -82,6 +84,7 @@ def recording_action(action, camera, data, *, physical_authorized):
         _job = ContinuousRecording(root, {
             "mode": mode, "identity": camera.identity_diagnostics, "app_sha": _producer_sha(),
             "camera_session_id": camera.ring.session_id, "driver_controls": camera.reported_controls,
+            "requested_fps": fps, "exposure_mode": getattr(camera, "reported_exposure_mode", None),
             "source": "native_camera_diagnostic" if native else "synthetic_camera_setup_fixture",
         }, seconds, countdown, size, fps)
         camera.continuous_recording = _job
@@ -131,7 +134,10 @@ def recording_action(action, camera, data, *, physical_authorized):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
-                report = analyze_recording(stream, manifest, threshold, minimum_area, count, **options)
+                report = analyze_recording(
+                    stream, manifest, threshold, minimum_area, count,
+                    include_real_shot_tracking=True, **options,
+                )
                 report["analysis_sha"] = _producer_sha()
                 if data.get("report_zip") is True:
                     return send_file(compact_report(stream, manifest, report), mimetype="application/zip",
@@ -219,10 +225,12 @@ def recording_download(token):
             for entry in entries:
                 name = f"frames/{entry['index']:05}.bin"
                 archive.writestr(name, read_payload(stream, entry))
-            archive.writestr("recording.json", json.dumps({
+            exported = {
                 **manifest, "interval": [first, last],
                 "frames": [{**entry, "file": f"frames/{entry['index']:05}.bin"} for entry in entries],
-            }))
+            }
+            archive.writestr("recording.json", json.dumps(exported))
+            archive.writestr("shot-metadata.json", json.dumps(shot_metadata(exported), indent=2))
         size = output.tell()
         output.seek(0)
         response = send_file(output, mimetype="application/zip", as_attachment=True,

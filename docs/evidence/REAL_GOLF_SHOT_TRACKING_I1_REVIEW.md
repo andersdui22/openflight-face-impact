@@ -1,0 +1,96 @@
+# Gennemgang: tracking af golfslag, iteration 1
+
+Dato: 4. december 2026, CET. Base `35da419c8ec15d7e3eb7ed8834e9d1a1170932de`.
+Der er ingen rå optagelse af et virkeligt golfslag i repoet, i Git LFS,
+i releases eller i docs. `session_logs/*.jsonl` er radarlog, ikke billeder.
+Tallene i `REAL_GOLF_SHOT_TRACKING_I1_METRICS.json` er syntetiske.
+
+## 1. Køllehoved
+
+Fire lyse markører kan følges i billedplanet, når alle fire er synlige
+(`offline_marker_tracking.py` `MarkerTracker.update` linje 115). Efter
+mere end tre frames uden association glemmes geometrien (linje 19 og 108),
+og næste firepunkt-frame starter en ny generation. Umarkeret køllehoved
+genkendes ikke (`experimental_face_markers.py` linje 47). Iteration 1
+holder samme generation i op til otte frames
+(`real_shot_tracking.py` linje 19–20).
+
+## 2. Bold før slaget
+
+`ball_observation` (`recording_observations.py` linje 28) finder én rund
+komponent. `BallContinuity` (linje 61) kræver tre stille observationer.
+Centret er rammens omskrevne cirkel og hopper, når segmenteringen hopper.
+Iteration 1 låser medianen af de seneste stille observationer.
+
+## 3. Boldafgang og kontakt
+
+Afgang bekræftes først, når flytningen er mindst én radius og næste frame
+fortsætter udad (`recording_observations.py` linje 95–112). Bekræftelsen
+ligger derfor efter første bevægelse. `synthetic_observed_impact.py`
+linje 46 fastslår, at den syntetiske kontaktfunktion ikke vælger
+kontaktøjeblikket. Gates 29–31 lukkes ikke. Iteration 1 interpolerer
+tærskelkrydsningen mellem sidste stille frame og første kandidat og
+mærker tiden som frameindeks, ikke sensoreksponering.
+
+## 4. Køllehoved omkring impact
+
+Analyse stempler en skive med radius plus 2 px væk, før markørerne findes
+(`recording_observations.py` linje 163–164 i den hidtidige sti). En markør
+lige uden for bolden forsvinder. Under et hul på fem frames med kun to
+markører taber standardtrackeren identiteten. Iteration 1 fjerner kun
+markører, hvis centrum ligger inde i boldens radius
+(`real_shot_tracking.py` linje 33–51), og beholder posen i hullet.
+
+## 5. Face impact-koordinater
+
+Kalibreret millimeterkontakt findes kun, når kalibrering, boldkontur,
+landemærker og fladepolygon allerede er givet
+(`synthetic_observed_impact.py` linje 22). Optagelsesanalysen udgiver
+ikke et slagpunkt. Iteration 1 mapper den låste bold gennem de fire
+markører. Uden flademodel er resultatet normaliseret u/v.
+Millimetre kræver en eksplicit, ikke-verificeret model.
+`calibration_id` er tom, og `physically_validated` er false.
+
+## 6. UI
+
+`FaceImpactView.tsx` linje 36 tegner et syntetisk punkt i millimeter på
+en kendt polygon. `FaceImpactContinuousRecording.tsx` linje 532 tegner
+bold og markører på replay. Ingen af dem viste et slagpunkt fra en
+optagelse. Iteration 1 viser billedplan-diagrammet i den samme
+optagelsesflade via `RealShotTrackingSummary.tsx`.
+
+## 7. Gentagne slag
+
+Når `BallContinuity` først har sagt `ball_departed` (linje 72), bliver
+den i den tilstand. Et senere slag i samme optagelse bliver ikke et nyt
+slag. Iteration 1 venter, til bolden har været væk i seks frames, og
+armer igen (`real_shot_tracking.py` `_cooldown`).
+
+## 8. Windows-testversion
+
+`WindowsUsbCamera.start` (`windows_usb.py` linje 268) og
+`MediaFoundationCamera` (`windows_media_foundation.py` linje 105) er
+kameraejeren. Kontinuerlig optagelse skriver `frames.bin` og
+`frames.jsonl` (`continuous_recording.py`). Eksport-ZIP'en har nu også
+`shot-metadata.json` med tilstand, anmodet FPS, eksponering/gain og
+host-tidsstempler. Knapperne Record shot og Export shot ZIP sidder i
+Shot Replay-flisen og i optagelsespanelet.
+Den pakkede Electron-app starter stadig med `--mock`, medmindre
+`OPENFLIGHT_FACE_IMPACT_CAMERA=1`. Workflowet er ikke ændret.
+
+## Denne iteration
+
+På den syntetiske sekvens, samme input før og efter:
+
+| Mål | Før | Efter |
+| --- | --- | --- |
+| Bekræftede slag | 1 | 2 |
+| Tidsfejl for første afgang | 2,286 frames | 0,000007 frames |
+| Tidsfejl for andet slag | ikke segmenteret | 0,048 frames |
+| Køllegenerationer hen over hullet | 1 og 2 | kun 1 |
+| Boldens spredning mod sand position | 0,894 px RMS | 0,000 px lås |
+| Markører ved boldkant | 3 | 4 |
+| Fladepunkt i mm | findes ikke | 0,185 mm fejl mod den syntetiske model |
+
+Fejlen på 0,185 mm er afvigelsen fra den samme syntetiske homografi.
+Den er ikke en fysisk målefejl.

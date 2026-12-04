@@ -19,6 +19,7 @@ import { SyntheticMotionDiagnostics } from './components/SyntheticMotionDiagnost
 import { useSyntheticMotionStore } from './stores/useSyntheticMotionStore';
 import { FaceImpactCameraSetup, type CameraDiagnostics } from './components/FaceImpactCameraSetup';
 import { FaceImpactContinuousRecording } from './components/FaceImpactContinuousRecording';
+import { FaceImpactShotCapture } from './components/FaceImpactShotCapture';
 import { FaceImpactCameraPreview, type PreviewState } from './components/FaceImpactCameraPreview';
 import { DisplayMode } from './components/DisplayMode';
 import { SimShotBadges } from './components/SimShotBadges';
@@ -201,7 +202,7 @@ function FaceImpactDashboard({
                 />
               ) : panel.content === 'replay' ? (
                 <div className="impact-workspace__empty">
-                  <span className="impact-workspace__play">▷</span>No shot replay selected
+                  <FaceImpactShotCapture />
                   <button type="button" onClick={() => onNavigate('shots')}>
                     OPEN SHOT HISTORY
                   </button>

@@ -6,7 +6,12 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
+import { backendArguments, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
+
+test('packaged backend stays on the mock camera unless the operator opts in', () => {
+  assert.equal(backendArguments({}).includes('--mock'), true);
+  assert.equal(backendArguments({ OPENFLIGHT_FACE_IMPACT_CAMERA: '1' }).includes('--mock'), false);
+});
 
 test('backend disabled by default', () => {
   assert.equal(resolveBackendExecutable({}), null);

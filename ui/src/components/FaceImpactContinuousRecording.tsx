@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
 interface RecordingStatus {
+  id?: string;
   state: string;
   received: number;
   written: number;
@@ -57,6 +59,7 @@ type Analysis = {
   expected_markers: number;
   marker_tracking: { threshold: number; reference: { revision: string; evidence_class: string } | null };
   departure_candidate_index: number | null;
+  real_shot_tracking?: RealShotReport;
 };
 
 function recordedDelay(left: Frame, right: Frame): number | null {
@@ -76,7 +79,7 @@ function recordedDelay(left: Frame, right: Frame): number | null {
 }
 
 export function FaceImpactContinuousRecording() {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [seconds, setSeconds] = useState(5);
   const [countdown, setCountdown] = useState(3);
   const [status, setStatus] = useState<RecordingStatus | null>(null);
@@ -123,6 +126,31 @@ export function FaceImpactContinuousRecording() {
       window.clearInterval(timer);
     };
   }, [expanded]);
+
+  useEffect(() => {
+    if (!expanded || status?.state !== 'complete' || !status.id || recording?.id === status.id) return;
+    const recordingId = status.id;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const value: Recording = await (await setupRequest('continuous-open', { id: recordingId })).json();
+        if (cancelled) return;
+        setSelected(recordingId);
+        setPlaying(false);
+        setIndex(0);
+        setImage(null);
+        setLast(Math.max(0, value.frames.length - 1));
+        setRecording(value);
+        setAnalysis(null);
+        setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
+      } catch (failure) {
+        if (!cancelled) setError(failure instanceof Error ? failure.message : 'Recording could not be opened');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [expanded, recording?.id, status?.id, status?.state]);
 
   useEffect(() => {
     if (!id || !expanded) return;
@@ -189,8 +217,33 @@ export function FaceImpactContinuousRecording() {
   }
 
   return (
-    <details className="impact-controls" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>Continuous Recording and Frame Replay</summary>
+    <details className="impact-controls" open onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>Record a shot and export it</summary>
+      <p>
+        Record uses the running ELP camera. Export writes one ZIP with the frames and shot-metadata.json (mode,
+        requested FPS, exposure, gain and host timestamps). Host time is not sensor exposure time, and the file is not a
+        face-impact measurement.
+      </p>
+      <div className="impact-controls__fields">
+        <button
+          disabled={busy || active}
+          onClick={() =>
+            void run(async () => {
+              setSeconds(5);
+              setCountdown(3);
+              setStatus(await (await setupRequest('continuous-start', { seconds: 5, countdown: 3 })).json());
+            })
+          }
+        >
+          Record shot
+        </button>
+        <button
+          disabled={busy || !recording?.frames.length}
+          onClick={() => void run(() => download(0, recording ? recording.frames.length - 1 : 0))}
+        >
+          Export shot ZIP
+        </button>
+      </div>
       <div className="impact-controls__fields">
         <label>
           Duration (seconds)
@@ -587,6 +640,7 @@ export function FaceImpactContinuousRecording() {
               · uncalibrated diagnostic
             </p>
           )}
+          {analysis?.real_shot_tracking && <RealShotTrackingSummary report={analysis.real_shot_tracking} />}
           {view === 'tracking' && observation?.marker_tracking && (
             <p role="status">
               Marker tracking {observation.marker_tracking.status}
