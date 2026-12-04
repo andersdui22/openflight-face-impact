@@ -114,12 +114,18 @@ class BallContinuity:
         return "ball_departure_candidate"
 
 
+def effective_marker_max_area_px(marker_max_area, minimum_area):
+    """Return the marker area cap extraction applies."""
+    return min(marker_max_area, max(32, minimum_area - 1))
+
+
 def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *, marker_tracker=None, marker_min_area=5,
                       marker_max_area=400, weak_threshold=45, marker_threshold=None):
     """Analyze the persisted frame index one payload at a time."""
     tracker = BallContinuity()
     marker_tracker = marker_tracker or MarkerTracker()
     marker_threshold = threshold if marker_threshold is None else marker_threshold
+    marker_area_cap = effective_marker_max_area_px(marker_max_area, minimum_area)
     first_by_hash = {}
     observations = []
     previous_hash = None
@@ -151,7 +157,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
         try:
             components = extract_offline_marker_components(
                 marker_image, threshold=marker_threshold,
-                min_area_px=marker_min_area, max_area_px=min(marker_max_area, max(32, minimum_area - 1)),
+                min_area_px=marker_min_area, max_area_px=marker_area_cap,
             )
             markers = [list(shape.weighted_centroid_px) for shape in components]
             if len(markers) <= marker_count:
@@ -202,7 +208,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
         "driver_controls": manifest.get("driver_controls"),
         "marker_tracking": {**marker_tracker.metadata(), "threshold": marker_threshold,
                             "weak_threshold": weak_threshold,
-                            "min_area_px": marker_min_area, "max_area_px": marker_max_area},
+                            "min_area_px": marker_min_area, "max_area_px": marker_area_cap},
         "threshold": threshold, "minimum_area": minimum_area, "expected_markers": marker_count,
         "received": manifest["result"].get("received"), "written": manifest["result"].get("written"),
         "indexed": len(observations), "unique_payloads": len(first_by_hash),

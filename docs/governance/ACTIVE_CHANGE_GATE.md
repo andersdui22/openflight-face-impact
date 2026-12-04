@@ -1,3 +1,140 @@
+# Active Change Gate — Benchmark Harness Integrity (2026-12-03)
+
+The owner authorized this implementation gate on baseline
+`362396ce7ac5454963f7f7a879f473cad11c17e8`
+(`mdp-v1.2/gates20-21-benchmark-v1.1-tracking`, draft PR #65).
+The scope is the private Benchmark V1.1 runner and the offline metadata
+field that reports `max_area_px`. Tracking, detection thresholds,
+ball-departure behavior, scorer math, labels, and acceptance criteria
+stay as they were on that baseline.
+
+The runner in `scripts/check-marker-benchmark-v11.py` now fails closed
+before replay when any of these checks fail:
+
+- `--checkout` must be the git worktree root. `git rev-parse HEAD`
+  there must equal `--commit`. An unresolved HEAD is rejected.
+  Every `GIT_*` variable is removed from the git environment.
+  `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` pointing at the null
+  device, and `GIT_TERMINAL_PROMPT=0` are set. Cleanliness uses
+  `status --porcelain=v1 -z --untracked-files=all --no-renames` with
+  `-c status.showUntrackedFiles=all`, `-c core.excludesFile=`, and
+  `-c diff.ignoreSubmodules=none`.
+- The transfer archive SHA-256 must equal the pinned package digest.
+  The verified digest is written to `manifest.json`.
+- Replay reads `tools/PR63_Config.json`. That exact regular file is
+  hashed as canonical JSON and must equal the caller-supplied
+  `--frozen-config-sha256`. The expected digest is never read from the
+  archive. A missing file, symlink, path escape, invalid JSON,
+  non-object, wrong hash, root `frozen_config.json`, or any other
+  `PR63_Config.json` is rejected. The replay shim checks the same path
+  and both digests again immediately before `replay.run`.
+
+`manifest.json` records `frozen_config_path`
+(`tools/PR63_Config.json`), `frozen_config_sha256`, and
+`frozen_config_raw_sha256` before replay.
+
+Independent QA returned **FAIL** on draft PR #66 at
+`bbf86d349e63941c909b43532068bc742fdfb7c8`. Before this corrective
+change, 14 new regression tests failed on that SHA: the runner looked
+for root `frozen_config.json` and accepted a package whose replay file
+differed, and `git status --porcelain` honored repo-local
+`status.showUntrackedFiles=no` plus `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_COUNT`, and `GIT_CONFIG_PARAMETERS`. The same tests pass
+after this change.
+
+Audit #2 then returned **FAIL** at
+`aa91e407c0ce9c2c5bdff8a3622fdc28cf96cb1b`. Before the Round 3 change,
+six regression tests failed on that SHA: `--assume-unchanged` and
+`--skip-worktree` edits were invisible to status, a symlink checkout
+was accepted, duplicate zip members were extracted, rewriting the
+transfer path between the hash and `ZipFile` changed the extracted
+config, and `python -I` still imported the environment's `openflight`
+instead of a verified snapshot. Those tests pass after this change.
+
+Round 3 keeps the earlier checks and adds a chain of custody. The
+runner resolves `<commit>^{tree}`, rejects assume-unchanged and
+skip-worktree index tags from `git ls-files -v`, and rejects a symlink
+in the checkout path. Replay uses `python -I` with `PYTHON*` and `GIT_*`
+removed, a private cwd, and a post-import check that `openflight.__file__`
+stays inside the snapshot.
+
+Audit #3 returned **FAIL** at
+`d4ade130ddd4c8b281c0d77e77ec8d1c4e3dded3` because `git archive` rejected
+the repository's 16 committed symlinks and could apply export attributes
+or replace refs. Round 4 materializes the tree with
+`git ls-tree` and `git cat-file --batch` under `--no-replace-objects`.
+Every path, mode, and blob id is checked against the commit. A committed
+symlink is kept only when its blob is the relative target, the target
+stays inside the snapshot, and a link on `src/` cannot point outside
+`src/` or at a path absent from the commit. `manifest.json` records
+`snapshot_object_format`, `snapshot_file_count`, `snapshot_symlink_count`,
+and `snapshot_manifest_sha256` over the sorted path, mode, and blob id
+list. The replay shim accepts `CONFIG_PATH` as the verified file and
+`PR63_CONFIG` as the dict loaded from that file. Passing the dict to
+`Path()` was the startup failure for an adapter that follows that
+contract. A link under `src/` whose target is missing from the commit
+is rejected. `.claude/skills/react-best-practices` points at
+`.agents/skills/react-best-practices`, which is not in the tree. That
+link stays because it is outside `src/` and outside the replay import
+path, so it cannot supply executed code. A synthetic package exercised
+the real `analyze_recording` and `marker_tracking_benchmark.score`
+through `tools/replay_pr63_transfer.py` and the runner shim. That
+synthetic result is not a score of the private Benchmark V1.1 package.
+The original package outcome remains unknown.
+
+Audit #4 returned the two remaining integration failures at
+`1dc7e7f3021af7265d0b622f77998b2a3cfe81bc`. Before Round 5, validator,
+scorer, and comparator stopped with `No module named 'transfer_input'`,
+and replay stopped with `replay config path mismatch` for an adapter
+that only sets `CONFIG_FILE`. Round 5 keeps `python -I`. The launcher
+inserts the verified snapshot `src/` first and the unpacked `tools/`
+directory second, so sibling imports resolve from the verified package
+and project modules still come from the snapshot. The shim accepts
+`CONFIG_FILE` when `CONFIG_PATH` is absent, hashes the file it actually
+reads, and, when the snapshot has no `.git`, passes pins built from
+the commit's blob bytes. It does not import `openflight` before
+`run`. The separate runtime probe is unchanged. A passing synthetic
+fixture does not approve the private package or close this gate.
+
+Audit #5 at `54bb2c8e14cd2e83b3ca86e858dba0ba0ad2960c` rejected replay
+because `snapshot_pins.json` contained every direct `src/openflight/camera/*.py`
+name. The adapter compares that object for exact equality with its
+seven modules. Round 6 keeps full tree materialization and blob
+verification, and writes pins only for `ball_contour_extraction.py`,
+`ball_contour_quality.py`, `continuous_recording.py`,
+`experimental_face_markers.py`, `offline_marker_tracking.py`,
+`recording_observations.py`, and `windows_media_foundation.py`.
+Each value is the SHA-256 of that commit blob's raw bytes. A missing
+one of those seven fails closed. Extra tracked camera files stay in
+the snapshot and stay out of the pin file.
+
+Trust boundary: the caller-supplied `--commit` and
+`--frozen-config-sha256`, the Git object store, the `git` binary, and
+the Python interpreter with its venv site-packages are trusted inputs.
+The working tree, `PYTHONPATH`, user site-packages, and the original
+zip path after the staged handle is open are not.
+
+Remaining limitations: `--untracked-files=all` still omits paths
+matched by a tracked `.gitignore` or by `.git/info/exclude`. Paths
+outside `--checkout` are not inspected. The operating system, kernel,
+and root user are outside this control. A tracked `.gitignore` cannot
+hide the committed bytes that `git archive` exports.
+
+`marker_tracking.max_area_px` now reports the cap extraction already
+uses, `min(marker_max_area, max(32, minimum_area - 1))`. Weak-candidate
+search still receives the requested maximum. No threshold moved.
+
+`marker_tracking_benchmark.score` still evaluates identity on the 3 px
+association regardless of the tighter reported centroid tolerances.
+A regression test documents that defect. This gate does not fix it.
+Private benchmark inputs were not committed, and benchmark outcomes
+remain unknown.
+
+This gate remains **OPEN** awaiting explicit approval. It does not close
+Gates 20–21 and does not authorize a merge or a release.
+
+---
+
 # Active Change Gate — continuous diagnostic recordings (2026-12-03)
 
 The owner explicitly approved a versioned continuous recording extension
