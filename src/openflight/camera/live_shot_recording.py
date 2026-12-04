@@ -1,0 +1,206 @@
+"""Opt-in live shot registration without retaining raw frames on disk."""
+
+from collections import deque
+from datetime import datetime, timezone
+from hashlib import blake2b
+from queue import Empty, Full, Queue
+from threading import Event, Thread
+from uuid import uuid4
+
+from .real_shot_tracking import VERSION, RealShotTracker, _distance, _shot_ball
+
+_WINDOW_BYTES = 48 * 1024**2
+_QUEUE_BYTES = 12 * 1024**2
+
+
+class _BallOnlyTracker(RealShotTracker):
+    """Reuse the offline ball lock and confirming motion without live club fitting."""
+
+    def __init__(self, **options):
+        super().__init__(**options)
+        self._previous_address = None
+        self._saw_absence = False
+
+    def observe_ball(self, image, index):
+        """Feed one distinct frame and return only its departure bracket."""
+        ball, _ = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
+        previous_lock = self.lock
+        self._observe_ball(ball, index)
+        self.samples = self.samples[-5:]
+        self._previous_distinct_index = index
+        if not self.shots:
+            return None
+        self._previous_address, self._saw_absence = previous_lock, False
+        return self.shots.pop()["departure_bracket_indexes"]  # pylint: disable=unsubscriptable-object
+
+    def _cooldown(self, ball):
+        if ball is None:
+            self._saw_absence = True
+        old = self._previous_address
+        if (self._saw_absence and old and ball
+                and 0.8 <= ball["radius"] / old["radius"] <= 1.25
+                and _distance(ball, old) <= max(2, old["radius"] * 0.75)):
+            # An observed empty address followed by a plausible replacement still
+            # needs the original three distinct stable samples before arming.
+            self.phase = "seeking"
+            return
+        super()._cooldown(ball)
+
+
+class LiveShotRecording:
+    """Drop optional analysis, not camera samples, when the observer falls behind."""
+
+    def __init__(self, metadata, size, *, observation, save_result):
+        limits = {
+            "threshold": (0, 254), "minimum_area": (25, 100_000), "marker_threshold": (0, 254),
+        }
+        for key, (low, high) in limits.items():
+            value = observation.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+                raise ValueError(f"Invalid live observation parameter: {key}")
+        fps = metadata["requested_fps"]
+        footprint = size + metadata["mode"]["width"] * metadata["mode"]["height"]
+        capacity = _WINDOW_BYTES // footprint
+        self.post = max(3, min(capacity // 3, round(fps * 0.10)))
+        self.pre = min(capacity - self.post, max(7, round(fps * 0.25)))
+        if self.pre < 7:
+            raise ValueError("This camera mode is too large for a bounded automatic shot recording")
+        self.metadata, self._save_result = metadata, save_result
+        self.queue = Queue(maxsize=max(2, min(64, _QUEUE_BYTES // footprint)))
+        self._ball_options = {"ball_threshold": observation["threshold"],
+                              "ball_minimum_area": observation["minimum_area"]}
+        self._club_options = {"marker_threshold": observation["marker_threshold"],
+                              "club_profile": observation.get("club_profile")}
+        self.stopped, self.finished = Event(), Event()
+        self.confirmed_count = self.dropped_frames = self._offered = 0
+        self._last_frame = -1
+        self._history = deque(maxlen=self.pre)
+        self._digests = deque(maxlen=self.pre)
+        self._pending = None
+        self._saving = False
+        self.latest_shot = None
+        self.error = None
+        self._tracker = _BallOnlyTracker(**self._ball_options)
+        self._worker = Thread(target=self._run, name="face-impact-live-shot-detector", daemon=True)
+        self._worker.start()
+
+    def offer(self, frame):
+        """Called only by the camera reader; no image processing or disk I/O here."""
+        if self.stopped.is_set():
+            return
+        index = self._offered
+        self._offered += 1
+        try:
+            self.queue.put_nowait((index, frame))
+        except Full:
+            self.dropped_frames += 1
+
+    def stop(self, error=None):
+        """Disarm without blocking the camera reader."""
+        if error is not None and self.error is None:
+            self.error = error
+        self.stopped.set()
+
+    def status(self):
+        """Expose current acquisition and the last committed result only."""
+        phase = "collecting" if self._pending is not None else self._tracker.phase
+        return {
+            "state": ("error" if self.error else "stopped") if self.stopped.is_set()
+            else "analyzing" if self._saving else phase,
+            "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
+            "error": self.error, "latest_shot": self.latest_shot,
+        }
+
+    def _observe(self, index, frame):
+        prior_sample = self._history[-1][1].driver_sample if self._history else None
+        prior_sequence = (prior_sample or {}).get("delivery_sequence")
+        sample = frame.driver_sample or {}
+        sequence = sample.get("delivery_sequence")
+        sequence_gap = (sequence is not None and prior_sequence is not None
+                        and sequence != prior_sequence + 1)
+        if index != self._last_frame + 1 or sample.get("discontinuity") or sequence_gap:
+            self._tracker = _BallOnlyTracker(**self._ball_options)
+            self._pending = None
+            self._history.clear()
+            self._digests.clear()
+        self._last_frame = index
+        digest = blake2b(frame.image, digest_size=16).digest()
+        duplicate = digest in self._digests
+        self._digests.append(digest)
+        self._history.append((index, frame, duplicate))
+        self._collect_tail(index)
+        if duplicate:
+            return
+        bracket = self._tracker.observe_ball(frame.image, index)
+        if bracket is None or self._pending is not None:
+            return
+        first = self._history[0][0]
+        before, after = bracket
+        if first <= before < after:
+            self._pending = (list(self._history), bracket, index)
+
+    def _collect_tail(self, index):
+        if self._pending is None:
+            return
+        observations, bracket, confirmed = self._pending
+        observations.append(self._history[-1])
+        if index == confirmed + self.post:
+            self._pending = None
+            self._saving = True
+            try:
+                self._commit(observations, bracket)
+            finally:
+                self._saving = False
+
+    def _commit(self, observations, bracket):
+        tracker = RealShotTracker(**self._ball_options, **self._club_options)
+        for index, frame, duplicate in observations:
+            tracker.observe_image(frame.image, index, duplicate=duplicate)
+        shot = next((shot for shot in tracker.report()["shots"]
+                     if shot["departure_bracket_indexes"] == bracket), None)
+        pose = shot["contact_pose_2d"] if shot else None
+        estimate = pose["estimate"] if pose else None
+        reason = "Physical contact evidence is not qualified for live measurement."
+        if estimate is None:
+            reason = "There is insufficient marker or ball evidence for a reliable contact pose."
+        evidence = {
+            "session_id": self.metadata["camera_session_id"],
+            "shot_id": uuid4().hex,
+            "player_id": self.metadata["player_id"], "club_id": self.metadata["club_id"],
+            "calibration_id": self.metadata["calibration_id"], "algorithm_version": VERSION,
+            "created_utc": datetime.now(timezone.utc).isoformat(),
+            "evidence_class": "unverified_image_sequence", "physically_validated": False,
+            "departure_bracket_indexes": bracket, "sensor_exposure_timestamp": None,
+            "image_plane_contact_estimate": estimate,
+            "measurement_status": "withheld", "failure_reason": reason,
+            "x_mm": None, "y_mm": None, "confidence": None, "uncertainty_mm": None,
+            "heel_toe_offset_mm": None, "high_low_offset_mm": None,
+        }
+        provenance = {
+            "app_sha": self.metadata["app_sha"], "source": (
+                "media_foundation_live" if self.metadata["source"] == "native_camera_diagnostic"
+                else "synthetic_camera_setup_fixture"
+            ),
+            "mode": self.metadata["mode"], "native_media_retained": False,
+            "analyzed_frame_count": len(observations),
+        }
+        self.latest_shot = self._save_result(evidence, provenance)
+        self.confirmed_count += 1
+
+    def _run(self):
+        try:
+            while not self.stopped.is_set():
+                try:
+                    index, frame = self.queue.get(timeout=0.1)
+                except Empty:
+                    continue
+                self._observe(index, frame)
+        except Exception as error:
+            self.stop(str(error))
+        finally:
+            self._pending = None
+            self._history.clear()
+            self._digests.clear()
+            while not self.queue.empty():
+                self.queue.get_nowait()
+            self.finished.set()

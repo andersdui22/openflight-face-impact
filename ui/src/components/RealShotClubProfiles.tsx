@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { MetricProfile } from '../utils/realShotMetricHistory';
 
 export type ClubMarkerProfile = {
   club: string;
@@ -94,7 +95,7 @@ export function RealShotClubProfiles({
 }: {
   cameraIdentity: string;
   mode: ClubMarkerProfile['mode'];
-  onChange: (profile: ClubMarkerProfile | null) => void;
+  onChange: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
   onDetectReference?: () => Promise<Point[]>;
   onRecognizeProfile?: (profiles: ClubMarkerProfile[]) => Promise<number | null>;
   disabled?: boolean;
@@ -141,8 +142,18 @@ export function RealShotClubProfiles({
     setCalibration(entry?.calibration_json);
     setError('');
     setNotice('');
-    if (entry) onChange(replayProfile(entry));
-    else onChange(null);
+    if (entry) {
+      onChange(replayProfile(entry), {
+        playerId: entry.playerId,
+        playerName:
+          entry.playerId === guestId
+            ? 'Guest'
+            : (bag.players.find((player) => player.id === entry.playerId)?.name ?? defaultPlayer.name),
+        clubId: entry.id,
+        clubName: entry.club,
+        guest: entry.playerId === guestId,
+      });
+    } else onChange(null, null);
   }
 
   function selectPlayer(id: string) {

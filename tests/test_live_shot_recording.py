@@ -1,0 +1,237 @@
+"""Live registration uses the camera consumer without writing media."""
+
+from hashlib import sha256
+from time import monotonic, sleep
+
+import numpy as np
+import pytest
+
+from openflight.camera.live_shot_recording import LiveShotRecording
+from openflight.camera.real_shot_tracking import synthetic_two_shot_sequence
+from openflight.camera.triggered_buffer import CameraFrame
+
+
+def _wait_for(check):
+    deadline = monotonic() + 2
+    while not check() and monotonic() < deadline:
+        sleep(0.001)
+    assert check()
+
+
+def _frame(index, image, *, content_index=None):
+    if content_index is not None:
+        image = image.copy()
+        image[0, 0] = content_index
+    payload = image.tobytes() + bytes(image.size // 2)
+    return CameraFrame(
+        image=image, sensor_timestamp_ns=index, host_timestamp_ns=index, exposure_us=0,
+        analogue_gain=0, sensor_timestamp_is_host_alias=True, native_payload=payload,
+        driver_sample={"delivery_sequence": index + 1, "python_received_sha256": sha256(payload).hexdigest()},
+    )
+
+
+def _live(save=None):
+    return LiveShotRecording({
+        "mode": {"width": 160, "height": 120, "pixel_format": "NV12"},
+        "requested_fps": 30, "camera_session_id": "session", "player_id": "player",
+        "club_id": "iron", "calibration_id": None, "app_sha": "a" * 40,
+        "source": "synthetic_camera_setup_fixture",
+    }, 28_800, observation={"threshold": 140, "minimum_area": 80, "marker_threshold": 200},
+       save_result=save or (lambda evidence, _provenance: evidence))
+
+
+def test_two_live_shots_rearm_and_commit_metadata_without_media(tmp_path):
+    saved = []
+
+    def store(evidence, provenance):
+        saved.append((evidence, provenance))
+        return evidence
+
+    live = _live(store)
+    frames = [_frame(index, image, content_index=index)
+              for index, image in enumerate(synthetic_two_shot_sequence()["frames"])]
+    try:
+        for index, frame in enumerate(frames):
+            live.offer(frame)
+            if index == 18:
+                _wait_for(lambda: live.confirmed_count == 1)
+        _wait_for(lambda: live.confirmed_count == 2)
+        assert live.status()["dropped_frames"] == 0
+        assert live.status()["latest_shot"] == saved[1][0]
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    assert len({evidence["shot_id"] for evidence, _ in saved}) == 2
+    assert [row["departure_bracket_indexes"] for row, _ in saved] == [[9, 10], [36, 37]]
+    for evidence, provenance in saved:
+        assert evidence["session_id"] == "session"
+        assert evidence["player_id"] == "player"
+        assert evidence["club_id"] == "iron"
+        assert evidence["measurement_status"] == "withheld"
+        assert evidence["failure_reason"]
+        assert evidence["x_mm"] is evidence["y_mm"] is None
+        assert not evidence["physically_validated"]
+        assert evidence["sensor_exposure_timestamp"] is None
+        assert provenance["native_media_retained"] is False
+    assert not list(tmp_path.iterdir())
+
+
+def test_failed_write_never_appears_committed():
+    def fail(_evidence, _provenance):
+        raise OSError("database unavailable")
+
+    live = _live(fail)
+    for index, image in enumerate(synthetic_two_shot_sequence()["frames"][:20]):
+        live.offer(_frame(index, image, content_index=index))
+    assert live.finished.wait(2)
+    status = live.status()
+    assert status["state"] == "error"
+    assert status["error"] == "database unavailable"
+    assert status["latest_shot"] is None
+    assert status["confirmed_count"] == 0
+
+
+@pytest.mark.parametrize("gap", ["duplicate", "delivery_gap"])
+def test_insufficient_evidence_does_not_save_shot(tmp_path, gap):
+    live = _live()
+    images = synthetic_two_shot_sequence()["frames"]
+    try:
+        for index in range(17):
+            source = images[3] if gap == "duplicate" and index < 10 else images[index]
+            delivered = index + (gap == "delivery_gap" and index >= 11)
+            live.offer(_frame(delivered, source, content_index=index if gap == "delivery_gap" else None))
+        _wait_for(lambda: live._last_frame == 16)
+        assert live.status()["confirmed_count"] == 0
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+
+
+def test_static_dark_camera_has_no_false_departure(tmp_path):
+    live = _live()
+    image = np.zeros((120, 160), np.uint8)
+    try:
+        for index in range(20):
+            live.offer(_frame(index, image))
+        _wait_for(lambda: live._last_frame == 19)
+        assert live.status()["state"] == "seeking"
+        assert live.status()["confirmed_count"] == 0
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+
+
+def test_live_routes_share_existing_camera_owner(tmp_path, monkeypatch):
+    from openflight import server
+    from openflight.camera import continuous_recording_routes as routes
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    monkeypatch.setattr(routes, "_job", None)
+    monkeypatch.setattr(routes, "_live", None)
+    monkeypatch.setattr(routes, "_producer_sha", lambda: "a" * 40)
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", tmp_path / "session.sqlite3")
+    client = server.app.test_client()
+
+    def post(action, data=None):
+        return client.post("/api/face-impact/camera-setup/" + action, json=data or {},
+                           headers={"X-OpenFlight-Camera-Setup": "1"})
+
+    assert post("start", {"identity": "fixture:camera-setup-v1", "width": 320, "height": 200, "fps": 60}).status_code == 200
+    try:
+        _wait_for(lambda: server.windows_usb_runtime.delivered_size is not None)
+        response = post("continuous-live-start", {"threshold": 140, "minimum_area": 80})
+        assert response.status_code == 200
+        assert response.json["live"]["state"] == "seeking"
+        assert post("continuous-start", {"seconds": 1}).status_code == 422
+        assert post("continuous-live-status").json["live"]["confirmed_count"] == 0
+        assert post("continuous-live-stop").json["live"]["state"] == "stopped"
+        assert routes._live.finished.wait(2)
+        assert post("continuous-start", {"seconds": 1}).status_code == 200
+        assert post("continuous-live-start", {"threshold": 140, "minimum_area": 80}).status_code == 422
+        assert post("continuous-stop").status_code == 200
+        assert routes._job.finished.wait(2)
+    finally:
+        assert post("stop").status_code == 200
+
+
+def test_one_empty_observation_followed_by_repeated_payloads_does_not_prevent_rearming():
+    live = _live()
+    sequence = synthetic_two_shot_sequence()["frames"]
+    try:
+        # Distinct setup + flight, then a camera that supplies the same empty
+        # payload repeatedly until a new ball is placed at the original address.
+        initial = [_frame(index, image, content_index=index) for index, image in enumerate(sequence[:19])]
+        for frame in initial:
+            live.offer(frame)
+        _wait_for(lambda: live.confirmed_count == 1)
+        empty = np.full((120, 160), 12, np.uint8)
+        for index in range(19, 28):
+            live.offer(_frame(index, empty))
+        for index, image in enumerate(sequence[:19], 28):
+            live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 2)
+        assert live.status()["latest_shot"]["departure_bracket_indexes"] == [37, 38]
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+
+
+def test_camera_fixture_trigger_commits_to_existing_archive_without_raw_storage(tmp_path, monkeypatch):
+    from threading import Event
+
+    from openflight import server
+    from openflight.camera import (
+        camera_setup_routes as setup,
+        continuous_recording_routes as routes,
+    )
+    from openflight.camera.offline_session_archive import OfflineSessionArchive
+
+    play = Event()
+    scene = iter(synthetic_two_shot_sequence()["frames"][:25])
+    archive_path = tmp_path / "session.sqlite3"
+
+    class ShotFixture(setup.DiagnosticFixture):
+        def read(self):
+            sleep(1 / 60)
+            if not play.is_set():
+                return True, self.image
+            frame = np.full((200, 320), 12, np.uint8)
+            frame[:120, :160] = next(scene, self.image[:120, :160])
+            frame[0, 0] = self.controls.get("fixture_index", 0)
+            self.controls["fixture_index"] = (int(frame[0, 0]) + 1) % 70
+            return True, frame
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    monkeypatch.setattr(setup, "DiagnosticFixture", ShotFixture)
+    monkeypatch.setattr(routes, "_job", None)
+    monkeypatch.setattr(routes, "_live", None)
+    monkeypatch.setattr(routes, "_producer_sha", lambda: "a" * 40)
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", archive_path)
+    client = server.app.test_client()
+
+    def post(action, data=None):
+        response = client.post("/api/face-impact/camera-setup/" + action, json=data or {},
+                               headers={"X-OpenFlight-Camera-Setup": "1"})
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return response
+
+    post("start", {"identity": "fixture:camera-setup-v1", "width": 320, "height": 200, "fps": 60})
+    try:
+        _wait_for(lambda: server.windows_usb_runtime.delivered_size is not None)
+        post("continuous-live-start", {"threshold": 140, "minimum_area": 80, "player_id": "p", "club_id": "iron"})
+        play.set()
+        archive = OfflineSessionArchive(archive_path)
+        _wait_for(lambda: post("continuous-live-status").json["live"]["confirmed_count"] == 1)
+        latest = post("continuous-live-status").json["live"]["latest_shot"]
+        assert latest["measurement_status"] == "withheld"
+        assert latest["club_id"] == "iron"
+        assert archive.recent_shots(kind="real_live")[0]["evidence"] == latest
+        assert archive.list_sessions() == []
+        assert not archive_path.with_suffix(".recordings").exists()
+        post("continuous-live-stop")
+        assert routes._live.finished.wait(2)
+    finally:
+        post("stop")
