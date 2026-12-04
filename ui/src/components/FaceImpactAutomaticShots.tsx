@@ -92,6 +92,11 @@ export function FaceImpactAutomaticShots({
   return (
     <section aria-label="Automatic shot registration">
       <h3>Automatic shot registration</h3>
+      <p>
+        {club
+          ? `Selected live club: ${club.club}`
+          : 'No compatible live club selected; shots will be registered without a club.'}
+      </p>
       <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
       <button type="button" disabled={busy || running || manualActive} onClick={() => void change(true)}>
         Enable automatic shots

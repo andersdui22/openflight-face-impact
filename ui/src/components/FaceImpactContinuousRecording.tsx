@@ -90,7 +90,11 @@ function recordedDelay(left: Frame, right: Frame): number | null {
   return hostDelta > 0 ? hostDelta / 1e6 : null;
 }
 
-export function FaceImpactContinuousRecording() {
+export function FaceImpactContinuousRecording({
+  liveCamera,
+}: {
+  liveCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
+}) {
   const [expanded, setExpanded] = useState(false);
   const autoOpened = useRef<string | null>(null);
   const openVersion = useRef(0);
@@ -129,6 +133,15 @@ export function FaceImpactContinuousRecording() {
   const id = recording?.id;
   const frame = recording?.frames[index];
   const observation = analysis?.frames[index];
+  const profileCamera = recording?.identity?.opened
+    ? { identity: recording.identity.opened, mode: recording.mode }
+    : liveCamera;
+  const liveClub =
+    clubProfile &&
+    liveCamera?.identity === clubProfile.camera_identity &&
+    JSON.stringify(liveCamera.mode) === JSON.stringify(clubProfile.mode)
+      ? clubProfile
+      : null;
 
   useEffect(() => {
     if (!expanded) return;
@@ -275,8 +288,8 @@ export function FaceImpactContinuousRecording() {
           threshold={threshold}
           minimumArea={minimumArea}
           markerThreshold={markerThreshold}
-          club={clubProfile}
-          profile={metricProfile}
+          club={liveClub}
+          profile={liveClub ? metricProfile : null}
           manualActive={active}
         />
       )}
@@ -415,16 +428,16 @@ export function FaceImpactContinuousRecording() {
           Open recording
         </button>
       </div>
-      {recording?.identity?.opened && (
+      {profileCamera && (
         <RealShotClubProfiles
-          key={`club-${recording.id}`}
-          cameraIdentity={recording.identity.opened}
-          mode={recording.mode}
+          key={recording?.id ?? `club-live-${profileCamera.identity}-${JSON.stringify(profileCamera.mode)}`}
+          cameraIdentity={profileCamera.identity}
+          mode={profileCamera.mode}
           disabled={busy || active}
           onDetectReference={async () => {
             setPlaying(false);
-            const response = await setupRequest('continuous-setup-reference', {
-              id: recording.id,
+            const response = await setupRequest(recording ? 'continuous-setup-reference' : 'live-setup-reference', {
+              id: recording?.id,
               index,
               marker_threshold: markerThreshold,
             });
@@ -432,8 +445,8 @@ export function FaceImpactContinuousRecording() {
           }}
           onRecognizeProfile={async (profiles) => {
             setPlaying(false);
-            const response = await setupRequest('continuous-setup-reference', {
-              id: recording.id,
+            const response = await setupRequest(recording ? 'continuous-setup-reference' : 'live-setup-reference', {
+              id: recording?.id,
               index,
               marker_threshold: markerThreshold,
               profiles: profiles.map(({ reference_px }) => ({ reference_px })),

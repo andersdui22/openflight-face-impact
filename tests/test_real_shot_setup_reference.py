@@ -86,3 +86,43 @@ def test_ball_satellite_is_not_counted_as_a_fifth_club_dot():
         cv.circle(image, (134, 85), 2, 255, -1)
     report = detect_setup_reference(frames, 100)
     assert report["count"] == 4
+
+
+@pytest.mark.parametrize("count", (4, 5))
+def test_live_setup_uses_distinct_buffered_images_without_arming_or_recording(count):
+    from openflight.camera.real_shot_setup_reference import live_setup_reference
+    from openflight.camera.triggered_buffer import CameraFrame, TriggeredFrameBuffer
+
+    points = [(45, 37), (100, 39), (46, 70), (104, 76), (76, 29)][:count]
+    ring = TriggeredFrameBuffer(3, 3, capacity=20)
+    images = _images(points)
+    for index, image in enumerate([*images, images[-1]]):
+        ring.add_frame(CameraFrame(image, index, index, 0, 0))
+    before = ring.session_id
+    expected = [[x, y] for x, y in points]
+    report = live_setup_reference(ring.recent_setup_frames(), {
+        "profiles": [{"reference_px": expected}, {"reference_px": [[x + (3 * i), y] for i, (x, y) in enumerate(points)]}],
+    })
+    assert report["count"] == count
+    assert report["recognition"]["profile_index"] == 0
+    assert not report["physically_validated"]
+    assert ring.session_id == before and not ring.capture_busy and ring.pop_capture() is None
+
+
+def test_repeated_or_discontinuous_live_frames_never_supply_missing_setup_observations():
+    from openflight.camera.real_shot_setup_reference import live_setup_reference
+    from openflight.camera.triggered_buffer import CameraFrame
+
+    points = [(45, 37), (100, 39), (46, 70), (104, 76)]
+    images = _images(points)
+    old = CameraFrame(images[0], 0, 0, 0, 0)
+    cut = CameraFrame(images[1], 1, 1, 0, 0, driver_sample={"discontinuity": True})
+    newest = CameraFrame(images[2], 2, 2, 0, 0)
+    with pytest.raises(ValueError, match="distinct"):
+        live_setup_reference((old, cut, newest), {})
+    with pytest.raises(ValueError, match="distinct"):
+        live_setup_reference((old, old, old), {})
+    no_gap = CameraFrame(images[1], 1, 1, 0, 0, driver_sample={"delivery_sequence": 10})
+    after_gap = CameraFrame(images[2], 2, 2, 0, 0, driver_sample={"delivery_sequence": 13})
+    with pytest.raises(ValueError, match="distinct"):
+        live_setup_reference((old, no_gap, after_gap), {})
