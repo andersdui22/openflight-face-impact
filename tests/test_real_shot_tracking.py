@@ -147,3 +147,36 @@ def test_dim_marker_recovery_keeps_ball_fragments_out_of_the_candidates():
     frame, = tracker.report()["frames"]
     assert sorted(frame["marker_candidates_px"]) == [[30.0, 20.0], [30.0, 42.0], [55.0, 20.0]]
     assert frame["clubhead_center_px"] is None
+
+
+def test_compact_blurred_dot_survives_roundness_filter():
+    tracker = RealShotTracker(marker_threshold=100)
+    raster = np.zeros((96, 128), np.uint8)
+    cv.line(raster, (29, 21), (33, 25), 210, 2)
+    cv.circle(raster, (65, 24), 2, 255, -1)
+    tracker.observe_image(raster, 0)
+    frame, = tracker.report()["frames"]
+    assert len(frame["marker_candidates_px"]) == 2
+
+
+def test_contact_neighborhood_reacquires_partial_geometry_without_promoting_estimates():
+    tracker = RealShotTracker()
+    for index, ball_x in enumerate([20, 20, 20, 20, 30, 45, 59, 73]):
+        raster = np.zeros((160, 160), np.uint8)
+        cv.circle(raster, (ball_x, 35), 8, 180, -1)
+        if index >= 3:
+            for j, (x, y) in enumerate([(55, 59), (95, 73), (52, 86), (92, 83)]):
+                if index in (3, 5) and j == 3 or index == 4 and j >= 2:
+                    continue
+                cv.circle(raster, (x + index, y + 3 * index), 2, 255, -1)
+        tracker.observe_image(raster, index)
+    shot, = tracker.report()["shots"]
+    assert shot["marker_positions_px"] is None
+    local = shot["local_clubhead"]
+    assert local["anchor_index"] == 6
+    pre = next(frame for frame in local["frames"] if frame["index"] == 3)
+    assert pre["status"] == "matched_partial"
+    assert sum(pre["observed"]) == 3
+    assert pre["image_plane_center_px"] is not None
+    contact = next(frame for frame in local["frames"] if frame["index"] == 4)
+    assert contact["image_plane_center_px"] is None

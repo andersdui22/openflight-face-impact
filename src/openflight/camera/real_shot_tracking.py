@@ -10,12 +10,15 @@ from statistics import median
 import cv2 as cv
 import numpy as np
 
-from .experimental_face_markers import extract_unlabelled_bright_markers
+from .experimental_face_markers import (
+    extract_offline_marker_components,
+    extract_unlabelled_bright_markers,
+)
 from .offline_marker_tracking import MarkerTracker, TrackingConfig
 
 # OpenCV's native members are not visible to pylint.
 # pylint: disable=no-member
-VERSION = "real-shot-tracking-i1-ir"
+VERSION = "real-shot-tracking-i1-partial"
 _IR_BALL_LEVELS = (105, 85)
 _IR_BALL_MIN_AREA = 95
 _CLUBHEAD_CONFIG = TrackingConfig(
@@ -80,7 +83,8 @@ class RealShotTracker:
     def observe_image(self, image, index):
         """Update clubhead pose and ball phase from one grayscale frame."""
         ball, ball_source = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
-        points = _shot_marker_points(image, ball, self.marker_threshold)
+        exclusion = ball if ball is not None else self._flight_exclusion(index)
+        points = _shot_marker_points(image, exclusion, self.marker_threshold)
         tracking = self.clubhead.update(points if points is not None else None)
         positions = [
             track["position_px"] for track in tracking["tracks"] if track["position_px"] is not None
@@ -91,6 +95,11 @@ class RealShotTracker:
                 "index": index,
                 "ball": ball,
                 "ball_source": ball_source,
+                "marker_ball_exclusion": "observed"
+                if ball
+                else "projected_mask"
+                if exclusion
+                else None,
                 "marker_candidates_px": points,
                 "marker_positions_observed": [track["observed"] for track in tracking["tracks"]],
                 "clubhead_status": tracking["status"],
@@ -102,6 +111,20 @@ class RealShotTracker:
             }
         )
         self._observe_ball(ball, index)
+
+    def _flight_exclusion(self, index):
+        # Exclude a likely ball fragment for one missing post-departure frame.
+        # This mask is never supplied to the ball observer or emitted as a detection.
+        if self.phase != "cooldown" or len(self.frames) < 2:
+            return None
+        first, second = self.frames[-2], self.frames[-1]
+        a, b = first["ball"], second["ball"]
+        if a is None or b is None or (first["index"], second["index"]) != (index - 2, index - 1):
+            return None
+        radius = max(a["radius"], b["radius"])
+        if not radius <= _distance(a, b) <= 8 * radius:
+            return None
+        return {"x": 2 * b["x"] - a["x"], "y": 2 * b["y"] - a["y"], "radius": radius + 6}
 
     def _observe_ball(self, ball, index):
         if self.phase == "cooldown":
@@ -236,7 +259,15 @@ class RealShotTracker:
             "physically_validated": False,
             "sensor_exposure_known": False,
             "benchmark_v11_unchanged": True,
-            "shots": self.shots,
+            "shots": [
+                {
+                    **shot,
+                    "local_clubhead": _local_clubhead(
+                        self.frames, shot["departure_bracket_indexes"]
+                    ),
+                }
+                for shot in self.shots
+            ],
             "frames": self.frames,
         }
 
@@ -341,21 +372,101 @@ def _shot_ball(image, threshold, minimum_area):
     return None, "not_detected"
 
 
+def _isolated_marker_components(image, ball, level):
+    try:
+        shapes = extract_offline_marker_components(
+            image, threshold=level, min_area_px=4, max_area_px=80
+        )
+    except ValueError:
+        return None
+    points = []
+    for shape in shapes:
+        x, y, width, height = shape.bounds_px
+        if ball is not None:
+            dx = max(x - ball["x"], ball["x"] - (x + width - 1), 0)
+            dy = max(y - ball["y"], ball["y"] - (y + height - 1), 0)
+            if np.hypot(dx, dy) <= ball["radius"] + 2:
+                continue
+        points.append(list(shape.weighted_centroid_px))
+    return points
+
+
 def _shot_marker_points(image, ball, threshold):
     primary = marker_points(image, ball, mask_radius_margin=None, marker_threshold=threshold)
-    if not primary or len(primary) >= 4:
+    if primary is None or len(primary) >= 4:
         return primary
-    weaker = marker_points(
-        image, ball, mask_radius_margin=None, marker_threshold=max(1, round(0.7 * threshold))
+    # Pixel support preserves tiny and elongated spots rejected by contour-roundness.
+    # Include weaker candidates only while the stronger set is still distinguishable.
+    for factor in (1, 0.7, 0.55):
+        weaker = _isolated_marker_components(image, ball, max(1, round(factor * threshold)))
+        if not weaker or not len(primary) < len(weaker) <= 4:
+            continue
+        if not primary:
+            primary = weaker
+            continue
+        distances = np.linalg.norm(np.asarray(primary)[:, None] - np.asarray(weaker), axis=2)
+        matches = distances <= 1.5
+        if np.all(matches.sum(axis=1) == 1) and np.all(matches.sum(axis=0) <= 1):
+            primary += [point for index, point in enumerate(weaker) if not matches[:, index].any()]
+    return primary
+
+
+def _plausible_local_anchor(points):
+    if points is None or len(points) != 4:
+        return False
+    quad = np.asarray(points, np.float32)
+    hull = cv.convexHull(quad)
+    distances = np.linalg.norm(quad[:, None] - quad, axis=2)[np.triu_indices(4, 1)]
+    return (
+        len(hull) == 4
+        and cv.contourArea(hull) >= 64
+        and 5 <= min(distances) <= max(distances) <= 100
     )
-    if not weaker or not len(primary) < len(weaker) <= 4:
-        return primary
-    distances = np.linalg.norm(np.asarray(primary)[:, None] - np.asarray(weaker), axis=2)
-    if not np.all(np.count_nonzero(distances <= 1.5, axis=1) == 1):
-        return primary
-    if np.any(np.count_nonzero(distances <= 1.5, axis=0) > 1):
-        return primary
-    return weaker
+
+
+def _local_observation(frame, result, anchor_points):
+    status = result["status"]
+    positions = [t["position_px"] for t in result["tracks"][:4]]
+    observed = [t["observed"] for t in result["tracks"][:4]]
+    center, angle = None, None
+    if status in {"observed", "reacquired"} and sum(observed) >= 3:
+        # A partial fit is a model-based diagnostic in image coordinates, never a face estimate.
+        target = np.asarray(positions)
+        center = target.mean(axis=0).tolist()
+        u = np.asarray(anchor_points)
+        u = u[:, 0] + 1j * u[:, 1]
+        v = target[:, 0] + 1j * target[:, 1]
+        angle = float(np.angle(np.vdot(u - u.mean(), v - v.mean()), deg=True))
+        status = "matched_full" if all(observed) else "matched_partial"
+    return {
+        "index": frame["index"],
+        "status": status,
+        "positions_px": positions if center is not None else [],
+        "observed": observed if center is not None else [],
+        "image_plane_center_px": center,
+        "angle_relative_to_anchor_deg": angle,
+    }
+
+
+def _local_clubhead(frames, bracket):
+    # Reacquire within a short post-shot neighborhood without transferring setup IDs.
+    before, first_motion = bracket
+    nearby = [f for f in frames if before - 2 <= f["index"] <= first_motion + 5]
+    anchors = [f for f in nearby if _plausible_local_anchor(f["marker_candidates_px"])]
+    if not anchors:
+        return {"anchor_index": None, "frames": []}
+    anchor = min(anchors, key=lambda frame: abs(frame["index"] - before))
+    index, points = anchor["index"], anchor["marker_candidates_px"]
+    result = {}
+    for direction in (-1, 1):
+        tracker = MarkerTracker(
+            config=_CLUBHEAD_CONFIG, reference=(points, {"scope": "shot_local"})
+        )
+        for frame in nearby if direction == 1 else reversed(nearby):
+            if direction * (frame["index"] - index) >= 0:
+                match = tracker.update(frame["marker_candidates_px"])
+                result[frame["index"]] = _local_observation(frame, match, points)
+    return {"anchor_index": index, "frames": [result[key] for key in sorted(result)]}
 
 
 def _detect_ball(image, threshold, minimum_area):

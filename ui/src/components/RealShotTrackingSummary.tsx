@@ -1,9 +1,18 @@
 import type { CSSProperties } from 'react';
 
+type ClubheadFrame = {
+  index: number;
+  status: string;
+  observed: boolean[];
+  image_plane_center_px: [number, number] | null;
+  angle_relative_to_anchor_deg: number | null;
+};
+
 export type RealShotSummary = {
   shot_number: number;
   contact_frame_estimate: number | null;
   departure_bracket_indexes?: [number, number];
+  local_clubhead?: { anchor_index: number | null; frames: ClubheadFrame[] };
   coordinate_status: string;
   face_u: number | null;
   face_v: number | null;
@@ -44,6 +53,23 @@ function contactLabel(shot: RealShotSummary) {
   return bracket ? `contact frame unavailable (departure bracket ${bracket.join('–')})` : 'contact frame unavailable';
 }
 
+function markerSummary(shot: RealShotSummary) {
+  const local = shot.local_clubhead;
+  if (local?.anchor_index == null || !shot.departure_bracket_indexes) return null;
+  const [before, after] = shot.departure_bracket_indexes;
+  const stable = local.frames.find((frame) => frame.index === before);
+  const motion = local.frames.find((frame) => frame.index === after);
+  const estimate = stable?.status === 'matched_partial' ? stable : null;
+  return (
+    <p>
+      Local marker anchor: frame {local.anchor_index}.
+      {estimate &&
+        ` Last stable ball frame ${before}: ${estimate.observed.filter(Boolean).length}/4 observed markers, image-plane estimate only.`}
+      {motion?.image_plane_center_px == null && ` No reliable clubhead orientation in frame ${after}.`}
+    </p>
+  );
+}
+
 export function RealShotTrackingSummary({ report }: { report: RealShotReport }) {
   return (
     <section aria-label="Image-plane shot tracking">
@@ -61,6 +87,7 @@ export function RealShotTrackingSummary({ report }: { report: RealShotReport }) 
               shot.face_v != null &&
               ` · u ${shot.face_u.toFixed(2)} · v ${shot.face_v.toFixed(2)}`}
           </p>
+          {markerSummary(shot)}
           {diagram(shot)}
           {shot.x_mm != null && shot.y_mm != null && (
             <p>

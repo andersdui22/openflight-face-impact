@@ -149,3 +149,19 @@ tærskelkryds er ikke et fysisk kontakttidspunkt.
   benchmarkdata er uændrede. Råoptagelse og billeder er ikke i repoet.
   Resultatet verificerer adfærd på udviklingsklippet, ikke nøjagtighed på
   uafhængige slag eller fysisk Face Impact.
+
+### Opfølgning: svage og delvist synlige køllemarkører
+
+På samme autoriserede klip er boldudfaldet uændret: én afgang 560→561,
+bekræftet ved 562. Lokalt er antallet af adskilte markørkandidater ved
+561/564/565/566 forbedret fra 1/3/1/0 til 2/4/2/1. Kandidater er ikke
+fysiske identiteter. Pixelstøtte bevarer små eller aflange reflekser,
+som konturens rundhed/areal ellers afviser; et konservativt boldundtag
+afviser overlappende fragmenter. Én projiceret boldmaske bruges ved
+kort post-afgangstab og registreres ikke som en boldobservation.
+
+Fire kandidater ved 564 forankrer et kort lokalt match. Ved 560 og 563
+matcher tre observerede dots, og det fjerde punkt estimeres. Ved 561–562
+er der for få dots til en robust pose. Dette er image-plane-diagnostik
+med lokalt referenceframe, ikke fysisk orientering eller Face Impact.
+Det nye resultat kan ikke ændre de rapporterede kontaktkoordinater.

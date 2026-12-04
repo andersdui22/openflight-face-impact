@@ -55,4 +55,32 @@ describe('RealShotTrackingSummary', () => {
     expect(html).toContain('contact frame unavailable (departure bracket 9–13)');
     expect(html).not.toContain('image-plane-impact');
   });
+  it('distinguishes partial image geometry from unavailable contact orientation', () => {
+    const shot = {
+      ...report.shots[0],
+      departure_bracket_indexes: [9, 10] as [number, number],
+      local_clubhead: {
+        anchor_index: 13,
+        frames: [
+          {
+            index: 9,
+            status: 'matched_partial',
+            observed: [true, true, true, false],
+            image_plane_center_px: [80, 60] as [number, number],
+            angle_relative_to_anchor_deg: 7,
+          },
+          {
+            index: 10,
+            status: 'occluded',
+            observed: [],
+            image_plane_center_px: null,
+            angle_relative_to_anchor_deg: null,
+          },
+        ],
+      },
+    };
+    const html = renderToString(<RealShotTrackingSummary report={{ ...report, shots: [shot] }} />);
+    expect(html).toContain('3/4 observed markers, image-plane estimate only');
+    expect(html).toContain('No reliable clubhead orientation in frame 10');
+  });
 });
