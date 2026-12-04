@@ -1478,5 +1478,11 @@ isolated import path, and the shim required `CONFIG_PATH`, preloaded
 `openflight`, and did not pass commit-blob pins into a snapshot
 without `.git`. Round 5 corrects those two contracts and leaves
 tracking, scoring, labels, and the private package untouched. A green
-synthetic fixture is not a private-package score. This gate remains
-**OPEN** awaiting re-audit and explicit approval.
+synthetic fixture is not a private-package score. Audit #5 at
+`54bb2c8e14cd2e83b3ca86e858dba0ba0ad2960c` still failed the original
+adapter: the pin file included every direct camera module, and exact
+equality rejected the extra keys. Round 6 limits that file to the
+seven adapter modules and their commit-blob hashes. The rest of the
+tree is still materialized and verified. A missing module fails
+closed. This gate remains **OPEN** awaiting re-audit and explicit
+approval.

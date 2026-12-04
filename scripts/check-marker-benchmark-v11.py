@@ -106,21 +106,37 @@ if not (isolated / ".git").exists():
         listing = subprocess.check_output(
             ["git", "--no-replace-objects", "-C", sys.argv[3], "ls-tree", "-r", "-z", sys.argv[2]],
         )
+    required = (
+        "ball_contour_extraction.py",
+        "ball_contour_quality.py",
+        "continuous_recording.py",
+        "experimental_face_markers.py",
+        "offline_marker_tracking.py",
+        "recording_observations.py",
+        "windows_media_foundation.py",
+    )
     pins = {}
     prefix = "src/openflight/camera/"
+    saw_tree = worktree.returncode == 0 and worktree.stdout.strip() == "true"
     for record in listing.split(b"\\0"):
         if not record or b"\\t" not in record:
             continue
         meta, path_bytes = record.split(b"\\t", 1)
         path = path_bytes.decode()
-        if not (path.startswith(prefix) and path.endswith(".py") and path.count("/") == 3):
+        name = path.rsplit("/", 1)[-1]
+        if not (path.startswith(prefix) and path.count("/") == 3 and name in required):
             continue
         _mode, _kind, blob = meta.decode().split(" ")
         data = subprocess.check_output(
             ["git", "--no-replace-objects", "-C", sys.argv[3], "cat-file", "blob", blob],
         )
-        pins[path.rsplit("/", 1)[-1]] = {"sha256": hashlib.sha256(data).hexdigest()}
-    if pins:
+        pins[name] = {"sha256": hashlib.sha256(data).hexdigest()}
+    if saw_tree:
+        missing = [name for name in required if name not in pins]
+        if missing:
+            raise SystemExit(
+                "snapshot pins missing required camera modules: " + ", ".join(missing)
+            )
         pins_path = Path(sys.argv[5]).resolve().parent / "snapshot_pins.json"
         pins_path.write_text(json.dumps(pins, sort_keys=True), encoding="utf-8")
 replay.COMMIT = sys.argv[2]

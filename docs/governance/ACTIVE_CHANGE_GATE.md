@@ -96,6 +96,18 @@ the commit's blob bytes. It does not import `openflight` before
 `run`. The separate runtime probe is unchanged. A passing synthetic
 fixture does not approve the private package or close this gate.
 
+Audit #5 at `54bb2c8e14cd2e83b3ca86e858dba0ba0ad2960c` rejected replay
+because `snapshot_pins.json` contained every direct `src/openflight/camera/*.py`
+name. The adapter compares that object for exact equality with its
+seven modules. Round 6 keeps full tree materialization and blob
+verification, and writes pins only for `ball_contour_extraction.py`,
+`ball_contour_quality.py`, `continuous_recording.py`,
+`experimental_face_markers.py`, `offline_marker_tracking.py`,
+`recording_observations.py`, and `windows_media_foundation.py`.
+Each value is the SHA-256 of that commit blob's raw bytes. A missing
+one of those seven fails closed. Extra tracked camera files stay in
+the snapshot and stay out of the pin file.
+
 Trust boundary: the caller-supplied `--commit` and
 `--frozen-config-sha256`, the Git object store, the `git` binary, and
 the Python interpreter with its venv site-packages are trusted inputs.

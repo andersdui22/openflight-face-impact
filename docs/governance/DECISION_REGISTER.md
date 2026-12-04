@@ -44,7 +44,12 @@ and canonical hashes before `run`, and writes commit-blob pins
 `{"<file>.py": {"sha256": "<hex>"}}` when the snapshot has no `.git`.
 The adapter creates the `openflight` namespace itself. The probe stays
 a separate process. A green synthetic fixture is not a private-package
-score.
+score. Audit #5 at `54bb2c8e14cd2e83b3ca86e858dba0ba0ad2960c` showed
+the pin file listed every direct camera `.py` file. The original
+adapter requires exact equality with seven module names. Round 6
+writes only those seven commit-blob hashes. Other tracked camera
+files stay in the verified snapshot and are not pinned. A missing
+member of the seven fails closed.
 
 Trust boundary: the supplied commit, the supplied config digest, the
 Git object store, the `git` binary, and the interpreter plus its venv

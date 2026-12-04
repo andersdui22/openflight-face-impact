@@ -1379,3 +1379,170 @@ def run(args):
     assert rejected.returncode == 1
     assert "SHA-256 mismatch" in rejected.stderr
     assert not (out / "direct" / "predictions.json").exists()
+
+
+PIN_MODULES = (
+    "ball_contour_extraction.py",
+    "ball_contour_quality.py",
+    "continuous_recording.py",
+    "experimental_face_markers.py",
+    "offline_marker_tracking.py",
+    "recording_observations.py",
+    "windows_media_foundation.py",
+)
+
+EXACT_PIN_ADAPTER = """
+import json
+from hashlib import sha256
+from pathlib import Path
+CONFIG_FILE = "PR63_Config.json"
+MODULES = (
+    "ball_contour_extraction", "ball_contour_quality", "continuous_recording",
+    "experimental_face_markers", "offline_marker_tracking", "recording_observations",
+    "windows_media_foundation",
+)
+
+def bind(checkout, pins_path):
+    camera = checkout / "src/openflight/camera"
+    blobs = {
+        name + ".py": sha256((camera / (name + ".py")).read_bytes()).hexdigest()
+        for name in MODULES
+    }
+    verified = json.loads(Path(pins_path).read_text(encoding="utf-8"))
+    supplied = {name: entry["sha256"] for name, entry in verified.items()}
+    if blobs != supplied:
+        extra = sorted(supplied.keys() - blobs.keys())
+        missing = sorted(blobs.keys() - supplied.keys())
+        raise ValueError(f"source snapshot hash mismatch extra={extra} missing={missing}")
+    return sorted(blobs)
+
+def run(args):
+    assert json.loads(Path(__file__).with_name(CONFIG_FILE).read_text())["fixture"] == "synthetic-only"
+    received = bind(args.checkout, args.snapshot_pins)
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "predictions.json").write_text(
+        json.dumps({"fixture": "synthetic-only", "pins": received}, sort_keys=True),
+        encoding="utf-8",
+    )
+"""
+
+EXACT_PIN_VALIDATOR = """import sys
+from pathlib import Path
+assert (Path(sys.argv[1]) / "benchmark_v1.1.zip").is_file()
+print('{"validated": true}')
+"""
+
+EXACT_PIN_SCORER = """import json, sys
+from pathlib import Path
+result = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+assert result["fixture"] == "synthetic-only" and len(result["pins"]) == 7
+print('{"passed": true}')
+"""
+
+EXACT_PIN_COMPARATOR = """import json, sys
+from pathlib import Path
+runs = list(map(Path, sys.argv[2:]))
+assert len(runs) == 3
+assert len({(run / "predictions.json").read_bytes() for run in runs}) == 1
+print('{"deterministic": true, "runs": 3}')
+"""
+
+
+def _pin_checkout(path, *, extra, omit=None):
+    def files(root):
+        package = root / "src" / "openflight"
+        camera = package / "camera"
+        camera.mkdir(parents=True)
+        (package / "__init__.py").write_bytes(b"")
+        for name in PIN_MODULES:
+            if name != omit:
+                (camera / name).write_text("# inert fixture\n", encoding="utf-8")
+        if extra:
+            (camera / "fixture_unrelated.py").write_text(
+                "# unrelated inert fixture\n", encoding="utf-8"
+            )
+
+    return _repo_with(path, files)
+
+
+def _exact_pin_package(path):
+    config = '{"fixture": "synthetic-only"}\n'
+    return _zip(
+        path,
+        {
+            "tools/PR63_Config.json": config,
+            "tools/replay_pr63_transfer.py": EXACT_PIN_ADAPTER,
+            "tools/validate_transfer.py": EXACT_PIN_VALIDATOR,
+            "tools/score.py": EXACT_PIN_SCORER,
+            "tools/compare_runs.py": EXACT_PIN_COMPARATOR,
+            "A_DEVELOPMENT/benchmark_v1.1.zip": b"inert",
+        },
+    )
+
+
+def test_snapshot_pins_are_exactly_the_seven_adapter_modules(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    head = _pin_checkout(checkout, extra=True)
+    package = tmp_path / "package.zip"
+    package_sha = _exact_pin_package(package)
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    out = tmp_path / "out"
+    status = HARNESS.main(
+        [
+            str(package),
+            "--checkout",
+            str(checkout),
+            "--commit",
+            head,
+            "--out",
+            str(out),
+            "--frozen-config-sha256",
+            HARNESS.canonical_config_sha256({"fixture": "synthetic-only"}),
+        ]
+    )
+    assert status == 0
+    pins = json.loads((out / "snapshot_pins.json").read_text(encoding="utf-8"))
+    assert list(pins) == sorted(PIN_MODULES)
+    for name in PIN_MODULES:
+        blob = subprocess.check_output(
+            ["git", "-C", str(checkout), "show", f"{head}:src/openflight/camera/{name}"],
+        )
+        assert pins[name] == {"sha256": sha256(blob).hexdigest()}
+    extra = out / "verified_src" / "src" / "openflight" / "camera" / "fixture_unrelated.py"
+    tracked = subprocess.check_output(
+        ["git", "-C", str(checkout), "show", f"{head}:src/openflight/camera/fixture_unrelated.py"],
+    )
+    assert extra.read_bytes() == tracked
+    assert "fixture_unrelated.py" not in pins
+    assert json.loads((out / "acceptance.json").read_text(encoding="utf-8")) == {
+        "deterministic": True,
+        "runs": 3,
+    }
+
+
+def test_missing_adapter_module_refuses_snapshot_pins(tmp_path, monkeypatch, capfd):
+    checkout = tmp_path / "checkout"
+    head = _pin_checkout(checkout, extra=False, omit="windows_media_foundation.py")
+    package = tmp_path / "package.zip"
+    package_sha = _exact_pin_package(package)
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    out = tmp_path / "out"
+    with pytest.raises(subprocess.CalledProcessError):
+        HARNESS.main(
+            [
+                str(package),
+                "--checkout",
+                str(checkout),
+                "--commit",
+                head,
+                "--out",
+                str(out),
+                "--frozen-config-sha256",
+                HARNESS.canonical_config_sha256({"fixture": "synthetic-only"}),
+            ]
+        )
+    captured = capfd.readouterr()
+    assert "snapshot pins missing required camera modules" in captured.err
+    assert "windows_media_foundation.py" in captured.err
+    assert not list(out.glob("run_*/predictions.json"))
+    assert (out / "verified_src" / "src" / "openflight" / "camera" / "recording_observations.py").is_file()
