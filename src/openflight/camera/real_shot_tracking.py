@@ -5,6 +5,7 @@ not a millimetre measurement unless the caller supplies an explicit face
 model, and not evidence that a physical shot was measured.
 """
 
+from copy import copy
 from statistics import median
 
 import cv2 as cv
@@ -18,7 +19,7 @@ from .offline_marker_tracking import MarkerTracker, TrackingConfig
 
 # OpenCV's native members are not visible to pylint.
 # pylint: disable=no-member
-VERSION = "real-shot-tracking-i1-partial"
+VERSION = "real-shot-tracking-i1-contact"
 _IR_BALL_LEVELS = (105, 85)
 _IR_BALL_MIN_AREA = 95
 _CLUBHEAD_CONFIG = TrackingConfig(
@@ -79,21 +80,28 @@ class RealShotTracker:
         self.frames = []
         self.shots = []
         self._open = None
+        self._previous_distinct_index = None
 
-    def observe_image(self, image, index):
+    def observe_image(self, image, index, *, duplicate=False):
         """Update clubhead pose and ball phase from one grayscale frame."""
-        ball, ball_source = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
-        exclusion = ball if ball is not None else self._flight_exclusion(index)
-        points = _shot_marker_points(image, exclusion, self.marker_threshold)
-        tracking = self.clubhead.update(points if points is not None else None)
+        if duplicate:
+            ball, ball_source, exclusion, points, strong = None, "duplicate", None, None, None
+        else:
+            ball, ball_source = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
+            exclusion = ball if ball is not None else self._flight_exclusion(index)
+            points, strong = _shot_marker_points(image, exclusion, self.marker_threshold)
+        tracking = self.clubhead.update(points, duplicate=duplicate)
         positions = [
             track["position_px"] for track in tracking["tracks"] if track["position_px"] is not None
         ]
-        center = _complex_mean(positions) if len(positions) == 4 else None
+        center = _complex_mean(positions) if len(positions) == 4 and all(
+            track["observed"] for track in tracking["tracks"]
+        ) else None
         self.frames.append(
             {
                 "index": index,
                 "ball": ball,
+                "duplicate": duplicate,
                 "ball_source": ball_source,
                 "marker_ball_exclusion": "observed"
                 if ball
@@ -101,6 +109,7 @@ class RealShotTracker:
                 if exclusion
                 else None,
                 "marker_candidates_px": points,
+                "marker_strong_candidates_px": strong,
                 "marker_positions_observed": [track["observed"] for track in tracking["tracks"]],
                 "clubhead_status": tracking["status"],
                 "clubhead_generation": track_generation(tracking),
@@ -110,7 +119,11 @@ class RealShotTracker:
                 "marker_positions_px": [track["position_px"] for track in tracking["tracks"]],
             }
         )
-        self._observe_ball(ball, index)
+        if len(self.frames) > 1 and self.frames[-2]["index"] != index - 1:
+            self.pending = None
+        if not duplicate:
+            self._observe_ball(ball, index)
+            self._previous_distinct_index = index
 
     def _flight_exclusion(self, index):
         # Exclude a likely ball fragment for one missing post-departure frame.
@@ -157,7 +170,7 @@ class RealShotTracker:
         threshold = max(2.0, self.lock["radius"] * 0.5)
         if distance < threshold:
             return
-        if self.pending is None or index != self.pending["index"] + 1:
+        if self.pending is None or self._previous_distinct_index != self.pending["index"]:
             self.pending = {"index": index, "distance": distance, "ball": ball}
             return
         outward = distance - self.pending["distance"] >= max(2.0, self.lock["radius"] * 0.2)
@@ -394,7 +407,8 @@ def _isolated_marker_components(image, ball, level):
 def _shot_marker_points(image, ball, threshold):
     primary = marker_points(image, ball, mask_radius_margin=None, marker_threshold=threshold)
     if primary is None or len(primary) >= 4:
-        return primary
+        return primary, primary
+    strong = primary
     # Pixel support preserves tiny and elongated spots rejected by contour-roundness.
     # Include weaker candidates only while the stronger set is still distinguishable.
     for factor in (1, 0.7, 0.55):
@@ -403,12 +417,17 @@ def _shot_marker_points(image, ball, threshold):
             continue
         if not primary:
             primary = weaker
+            if factor == 1:
+                strong = primary
             continue
         distances = np.linalg.norm(np.asarray(primary)[:, None] - np.asarray(weaker), axis=2)
         matches = distances <= 1.5
         if np.all(matches.sum(axis=1) == 1) and np.all(matches.sum(axis=0) <= 1):
-            primary += [point for index, point in enumerate(weaker) if not matches[:, index].any()]
-    return primary
+            extra = [point for index, point in enumerate(weaker) if not matches[:, index].any()]
+            primary = primary + extra
+            if factor == 1:
+                strong = primary
+    return primary, strong
 
 
 def _plausible_local_anchor(points):
@@ -424,7 +443,7 @@ def _plausible_local_anchor(points):
     )
 
 
-def _local_observation(frame, result, anchor_points):
+def _local_observation(frame, result, anchor_points, candidate_policy):
     status = result["status"]
     positions = [t["position_px"] for t in result["tracks"][:4]]
     observed = [t["observed"] for t in result["tracks"][:4]]
@@ -432,11 +451,17 @@ def _local_observation(frame, result, anchor_points):
     if status in {"observed", "reacquired"} and sum(observed) >= 3:
         # A partial fit is a model-based diagnostic in image coordinates, never a face estimate.
         target = np.asarray(positions)
-        center = target.mean(axis=0).tolist()
-        u = np.asarray(anchor_points)
-        u = u[:, 0] + 1j * u[:, 1]
-        v = target[:, 0] + 1j * target[:, 1]
-        angle = float(np.angle(np.vdot(u - u.mean(), v - v.mean()), deg=True))
+        u = np.asarray(anchor_points) @ np.array([1, 1j])
+        v = (target @ np.array([1, 1j]))[observed]
+        source = u[observed]
+        centered = source - source.mean()
+        rotation = np.vdot(centered, v - v.mean()) / np.vdot(centered, centered).real
+        fit_center = (u.mean() - source.mean()) * rotation + v.mean()
+        if all(observed):
+            center = target.mean(axis=0).tolist()
+        else:
+            center = [float(fit_center.real), float(fit_center.imag)]
+        angle = float(np.angle(rotation, deg=True))
         status = "matched_full" if all(observed) else "matched_partial"
     return {
         "index": frame["index"],
@@ -445,7 +470,35 @@ def _local_observation(frame, result, anchor_points):
         "observed": observed if center is not None else [],
         "image_plane_center_px": center,
         "angle_relative_to_anchor_deg": angle,
+        "candidate_policy": candidate_policy,
+        "match_residual_px": result.get("residual_px"),
+        "match_margin_px": result.get("margin_px"),
     }
+
+
+
+def _local_match(tracker, frame):
+    points = frame["marker_candidates_px"]
+    if frame.get("duplicate"):
+        return tracker, tracker.update(None, duplicate=True), "duplicate"
+    strong, ball = frame.get("marker_strong_candidates_px"), frame.get("ball")
+    if tracker.last is None or len(points or ()) != 4 or len(strong or ()) != 3 or ball is None:
+        return tracker, tracker.update(points), "all_candidates"
+    full_tracker = copy(tracker)
+    full = full_tracker.update(points)
+    if full["status"] in {"observed", "reacquired"}:
+        return full_tracker, full, "all_candidates"
+    # If exactly one weaker extra spoiled the match, require independent
+    # geometry for the three stronger dots and ball overlap at the missing dot.
+    partial_tracker = copy(tracker)
+    partial = partial_tracker.update(strong)
+    if partial["status"] in {"observed", "reacquired"}:
+        hidden = next((t["position_px"] for t in partial["tracks"] if not t["observed"]), None)
+        if hidden is not None:
+            distance = np.hypot(hidden[0] - ball["x"], hidden[1] - ball["y"])
+            if distance <= ball["radius"] + 2:
+                return partial_tracker, partial, "strong_subset_ball_overlap"
+    return full_tracker, full, "all_candidates"
 
 
 def _local_clubhead(frames, bracket):
@@ -464,8 +517,8 @@ def _local_clubhead(frames, bracket):
         )
         for frame in nearby if direction == 1 else reversed(nearby):
             if direction * (frame["index"] - index) >= 0:
-                match = tracker.update(frame["marker_candidates_px"])
-                result[frame["index"]] = _local_observation(frame, match, points)
+                tracker, match, policy = _local_match(tracker, frame)
+                result[frame["index"]] = _local_observation(frame, match, points, policy)
     return {"anchor_index": index, "frames": [result[key] for key in sorted(result)]}
 
 

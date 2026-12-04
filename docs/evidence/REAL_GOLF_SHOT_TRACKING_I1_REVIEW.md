@@ -165,3 +165,28 @@ matcher tre observerede dots, og det fjerde punkt estimeres. Ved 561–562
 er der for få dots til en robust pose. Dette er image-plane-diagnostik
 med lokalt referenceframe, ikke fysisk orientering eller Face Impact.
 Det nye resultat kan ikke ændre de rapporterede kontaktkoordinater.
+
+## Real ELP follow-up: stronger observations through departure
+
+An owner-authorized development capture from the camera-fixed Windows build
+was replayed through the dashboard analysis on the same bytes before and after.
+Ball acquisition and the adjacent departure bracket were unchanged. In the first
+frame after initial departure with a rejected full pose, three reflections passed
+the configured luminance cutoff and the fourth candidate only appeared at a
+lower cutoff. The weaker reflection was on a streak extending from the upper
+marker. The partial match now uses the three stronger observations only when
+the full fit fails, the partial geometric assignment passes the existing
+residual and ambiguity checks, and its missing marker is predicted in the
+observed ball region. It does not publish that point as observed. The short
+window increased from three to four pose-supported frames, still with only
+three observed markers on each of the two post-departure frames. The ball center
+at the preceding observation is outside the projected marker quadrilateral, not
+a physical impact measurement. No impact in millimetres or exact contact time is
+claimed.
+
+The dark export tail contained a single repeated payload already byte-identical
+at Python receipt. Its cause upstream of that observation cannot be determined
+from this capture. The real-shot path no longer treats repeated payloads as
+independent evidence for ball lock, departure or marker identity; legacy
+benchmark paths, capture, camera launch, and the detector's ball thresholds are
+unchanged. Raw footage and per-frame evidence are kept private.

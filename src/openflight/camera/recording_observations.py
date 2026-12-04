@@ -157,7 +157,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
         repeated = duplicate_of is not None or (sequence_delta is not None and sequence_delta <= 0)
         image = decode_recorded_luma(payload, manifest["mode"])
         if real_shots is not None:
-            real_shots.observe_image(image, entry["index"])
+            real_shots.observe_image(image, entry["index"], duplicate=duplicate_of is not None)
         ball = ball_observation(image, threshold, minimum_area)
         if ball:
             marker_image = image.copy()

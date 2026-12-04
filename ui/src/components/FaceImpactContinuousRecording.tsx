@@ -642,7 +642,11 @@ export function FaceImpactContinuousRecording() {
               · uncalibrated diagnostic
             </p>
           )}
-          {analysis?.real_shot_tracking && <RealShotTrackingSummary report={analysis.real_shot_tracking} />}
+          {analysis?.real_shot_tracking && (
+            <div aria-live="polite">
+              <RealShotTrackingSummary report={analysis.real_shot_tracking} />
+            </div>
+          )}
           {view === 'tracking' && observation?.marker_tracking && (
             <p role="status">
               Marker tracking {observation.marker_tracking.status}

@@ -12,6 +12,7 @@ export type RealShotSummary = {
   shot_number: number;
   contact_frame_estimate: number | null;
   departure_bracket_indexes?: [number, number];
+  departure_confirmed_index?: number;
   local_clubhead?: { anchor_index: number | null; frames: ClubheadFrame[] };
   coordinate_status: string;
   face_u: number | null;
@@ -59,13 +60,21 @@ function markerSummary(shot: RealShotSummary) {
   const [before, after] = shot.departure_bracket_indexes;
   const stable = local.frames.find((frame) => frame.index === before);
   const motion = local.frames.find((frame) => frame.index === after);
+  const confirmation = local.frames.find((frame) => frame.index === shot.departure_confirmed_index);
+  const describePose = (frame: ClubheadFrame | undefined) =>
+    frame?.angle_relative_to_anchor_deg == null
+      ? ''
+      : ` Frame ${frame.index}: ${frame.observed.filter(Boolean).length}/4 observed, ${frame.angle_relative_to_anchor_deg.toFixed(1)}° relative to anchor in the image plane.`;
   const estimate = stable?.status === 'matched_partial' ? stable : null;
   return (
     <p>
       Local marker anchor: frame {local.anchor_index}.
       {estimate &&
         ` Last stable ball frame ${before}: ${estimate.observed.filter(Boolean).length}/4 observed markers, image-plane estimate only.`}
-      {motion?.image_plane_center_px == null && ` No reliable clubhead orientation in frame ${after}.`}
+      {motion?.image_plane_center_px == null
+        ? ` No reliable clubhead orientation in frame ${after}.`
+        : describePose(motion)}
+      {confirmation?.index !== motion?.index && describePose(confirmation)}
     </p>
   );
 }

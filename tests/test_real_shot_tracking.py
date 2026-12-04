@@ -180,3 +180,36 @@ def test_contact_neighborhood_reacquires_partial_geometry_without_promoting_esti
     assert pre["image_plane_center_px"] is not None
     contact = next(frame for frame in local["frames"] if frame["index"] == 4)
     assert contact["image_plane_center_px"] is None
+
+
+def test_repeated_delivery_is_not_independent_ball_evidence():
+    tracker = RealShotTracker()
+    address = np.zeros((96, 128), np.uint8)
+    cv.circle(address, (35, 38), 8, 180, -1)
+    tracker.observe_image(address, 0)
+    tracker.observe_image(address, 1, duplicate=True)
+    tracker.observe_image(address, 2, duplicate=True)
+    assert tracker.lock is None
+    assert tracker.report()["frames"][2]["clubhead_status"] == "duplicate"
+
+
+def test_local_match_drops_only_the_weak_extra_when_ball_hides_a_marker():
+    from openflight.camera.real_shot_tracking import _local_clubhead
+
+    anchor = [[30, 20], [70, 31], [29, 42], [68, 43]]
+    strong = [[34, 50], [74, 61], [72, 73]]
+    ball = {"x": 36, "y": 72, "radius": 9}
+    frames = [
+        {"index": 10, "marker_candidates_px": anchor, "ball": None},
+        {
+            "index": 11, "marker_candidates_px": strong + [[41, 47]],
+            "marker_strong_candidates_px": strong, "ball": ball,
+        },
+    ]
+    match = _local_clubhead(frames, [10, 11])["frames"][1]
+    assert match["status"] == "matched_partial"
+    assert match["observed"] == [True, True, False, True]
+    assert match["candidate_policy"] == "strong_subset_ball_overlap"
+    frames[1]["ball"] = None
+    rejected = _local_clubhead(frames, [10, 11])["frames"][1]
+    assert rejected["status"] not in {"matched_full", "matched_partial"}

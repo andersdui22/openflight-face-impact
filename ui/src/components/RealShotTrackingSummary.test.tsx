@@ -59,6 +59,7 @@ describe('RealShotTrackingSummary', () => {
     const shot = {
       ...report.shots[0],
       departure_bracket_indexes: [9, 10] as [number, number],
+      departure_confirmed_index: 11,
       local_clubhead: {
         anchor_index: 13,
         frames: [
@@ -76,11 +77,19 @@ describe('RealShotTrackingSummary', () => {
             image_plane_center_px: null,
             angle_relative_to_anchor_deg: null,
           },
+          {
+            index: 11,
+            status: 'matched_partial',
+            observed: [true, true, false, true],
+            image_plane_center_px: [86, 62] as [number, number],
+            angle_relative_to_anchor_deg: -2.3,
+          },
         ],
       },
     };
     const html = renderToString(<RealShotTrackingSummary report={{ ...report, shots: [shot] }} />);
     expect(html).toContain('3/4 observed markers, image-plane estimate only');
     expect(html).toContain('No reliable clubhead orientation in frame 10');
+    expect(html).toContain('Frame 11: 3/4 observed, -2.3° relative to anchor in the image plane.');
   });
 });
