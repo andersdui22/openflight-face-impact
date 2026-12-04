@@ -6,6 +6,8 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <dshow.h>
+#include <ks.h>
+#include <ksmedia.h>
 #include <wrl/client.h>
 #include <cwchar>
 #include <memory>
@@ -270,10 +272,14 @@ OFI_API HRESULT ofi_read(Session* session, BYTE* output, DWORD capacity, FrameIn
     return result;
 }
 
+static constexpr UINT32 kAntiFlickerControl = 109;
+static constexpr UINT32 kLowLightCompensationControl = 207;
+
 // Keep legacy gain/exposure IDs. Other bridge IDs are not OpenCV properties.
 static LONG proc_amp_property(UINT32 control) {
     if (control == 14) return VideoProcAmp_Gain;
     if (control >= 100 && control <= 108) return control - 100;
+    if (control == kAntiFlickerControl) return KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY;
     return -1;
 }
 
@@ -281,16 +287,27 @@ static LONG camera_property(UINT32 control) {
     if (control == 15) return CameraControl_Exposure;
     if (control >= 200 && control <= 203) return control - 200;
     if (control == 205 || control == 206) return control - 200;
+    if (control == kLowLightCompensationControl) return KSPROPERTY_CAMERACONTROL_AUTO_EXPOSURE_PRIORITY;
     return -1;
 }
 
 OFI_API HRESULT ofi_control(Session* session, UINT32 control, BOOL set, LONG* value, LONG* flags) {
     ComScope com;
     CHECK(com.result);
+    if (set && ((control == kAntiFlickerControl &&
+                 (*value < 0 || *value > 3 || *flags != VideoProcAmp_Flags_Manual)) ||
+                (control == kLowLightCompensationControl &&
+                 (*value < 0 || *value > 1 || *flags != CameraControl_Flags_Manual))))
+        return E_INVALIDARG;
     const LONG camera_id = camera_property(control);
     if (camera_id >= 0) {
         ComPtr<IAMCameraControl> camera;
         CHECK(session->source.As(&camera));
+        if (set && control == kLowLightCompensationControl) {
+            LONG exposure = 0, exposure_flags = 0;
+            CHECK(camera->Get(CameraControl_Exposure, &exposure, &exposure_flags));
+            if (exposure_flags != CameraControl_Flags_Auto) return MF_E_INVALIDREQUEST;
+        }
         return set ? camera->Set(camera_id, *value, *flags) : camera->Get(camera_id, value, flags);
     }
     const LONG amp_id = proc_amp_property(control);

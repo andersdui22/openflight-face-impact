@@ -63,13 +63,21 @@ def _round_contours(edges):
             yield center, axes, angle
 
 
+def _marker_components(luma, threshold):
+    return extract_offline_marker_components(
+        luma, threshold=threshold, min_area_px=3, max_area_px=160,
+    )
+
+
+def _luma(image):
+    return image if image.ndim == 2 else cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+
+
 def _draw_tracking(luma, options, ball_edges):
     overlay = cv.cvtColor(luma, cv.COLOR_GRAY2BGR)
     for ellipse in _round_contours(ball_edges):
         cv.ellipse(overlay, ellipse, (255, 200, 30), 1, cv.LINE_AA)
-    for shape in extract_offline_marker_components(
-        luma, threshold=options.marker_level, min_area_px=3, max_area_px=160,
-    ):
+    for shape in _marker_components(luma, options.marker_level):
         point = tuple(round(axis) for axis in shape.weighted_centroid_px)
         cv.drawMarker(overlay, point, (0, 255, 255), cv.MARKER_CROSS, 9, 1)
     return overlay
@@ -101,7 +109,7 @@ def render_preview_view(image, options):
     """
     if options.view == "raw":
         return image
-    luma = image if image.ndim == 2 else cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    luma = _luma(image)
     if options.view == "marker":
         return cv.threshold(luma, options.marker_level, 255, cv.THRESH_BINARY)[1]
     if options.view == "calibration":

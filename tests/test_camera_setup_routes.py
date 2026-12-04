@@ -100,3 +100,88 @@ def test_recording_window_changes_without_reopening_or_exceeding_capacity(monkey
         assert owner.is_running
     finally:
         assert client.post(BASE + "stop", json={}, headers=HEADERS).status_code == 200
+
+
+def test_saved_physical_camera_reconnects_only_to_exact_identity(monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from openflight.camera import camera_setup_routes, windows_media_foundation
+    from openflight.camera.windows_usb import WindowsUsbCamera
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    monkeypatch.setattr(camera_setup_routes, "_managed", None)
+    monkeypatch.setattr(camera_setup_routes, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "test-token")
+    real_start = WindowsUsbCamera.start_reconnecting
+
+    def fast_start(camera):
+        real_start(camera, interval_s=.02)
+
+    monkeypatch.setattr(WindowsUsbCamera, "start_reconnecting", fast_start)
+    opens, handles = [], []
+
+    class TestNativeDevice:
+        capture_backend = "media_foundation"
+
+        def __init__(self, identity, mode, _exposure_mode, **_kwargs):
+            opens.append((identity, mode.settings()))
+            if len(opens) == 1:
+                raise RuntimeError("device not connected yet")
+            assert not handles or handles[-1].released
+            self.opened_identity = "another-camera" if len(opens) == 2 else identity
+            self.mode = mode
+            self.released = False
+            self.reads = 0
+            handles.append(self)
+
+        def isOpened(self):
+            return True
+
+        def set(self, _prop, _value):
+            return True
+
+        def get(self, prop):
+            return {3: self.mode.width, 4: self.mode.height, 5: 120}[prop]
+
+        def read(self):
+            self.reads += 1
+            sleep(.002)
+            if self is handles[1] and self.reads > 4:
+                return False, None
+            return True, np.full((2, 4), 80, np.uint8)
+
+        def release(self):
+            self.released = True
+
+    monkeypatch.setattr(windows_media_foundation, "MediaFoundationCamera", TestNativeDevice)
+    client = server.app.test_client()
+    request = {
+        "identity": "saved-exact-link",
+        "mode": {"width": 4, "height": 2, "numerator": 120, "denominator": 1, "format": 2},
+        "activate_physical": True,
+    }
+    installed = {**HEADERS, "X-OpenFlight-Physical-Camera": "test-token"}
+    assert client.post(BASE + "restore-selected", json=request, headers=HEADERS).status_code == 403
+    assert server.windows_usb_runtime is None
+    assert not opens
+    assert client.post(BASE + "restore-selected", json=request, headers=installed).json["auto_reconnect"]
+    owner = server.windows_usb_runtime
+    try:
+        # Reopening the dashboard cannot stop or replace a runtime already in use.
+        response = client.post(BASE + "restore-selected", json=request, headers=installed)
+        assert response.json["already_owned"] and server.windows_usb_runtime is owner
+        deadline = monotonic() + 2
+        while (len(handles) < 3 or owner.frames_received < 6) and monotonic() < deadline:
+            sleep(.01)
+        assert len(opens) == 4 and len(handles) == 3
+        assert handles[0].reads == 0  # identity mismatch never feeds the preview
+        assert handles[1].released
+        assert all(identity == request["identity"] and row["format"] == 2 for identity, row in opens)
+        assert owner.reconnect_enabled and owner.identity_diagnostics["status"] == "handle_match"
+        assert owner.ring.latest_frame.image.tobytes() == b"P" * 8
+    finally:
+        assert client.post(BASE + "stop", json={}, headers=installed).status_code == 200
+    assert handles[-1].released and not owner.reconnect_enabled
