@@ -28,7 +28,7 @@ from .offline_recording_routes import _producer_sha
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
-            "continuous-metric-history", "continuous-outcome-history", "continuous-exclude-outcome",
+            "multiview-marker-calibration", "continuous-metric-history", "continuous-outcome-history", "continuous-exclude-outcome",
             "continuous-live-start", "continuous-live-status", "continuous-live-stop")
 _job = None
 _live = None
@@ -198,6 +198,11 @@ def recording_action(action, camera, data, *, physical_authorized):
                 raise ValueError("Select up to 24 compatible profiles for recognition")
             result["recognition"] = recognize_profile(result["reference_px"], profiles)
         return result
+    if action == "multiview-marker-calibration":
+        from .real_shot_multiview_calibration import fit_recording_multiview_markers
+
+        with (path / "frames.bin").open("rb") as stream:
+            return fit_recording_multiview_markers(stream, manifest, data)
     if action == "continuous-impact-review":
         from .real_shot_metric_review import review_metric_impact
 

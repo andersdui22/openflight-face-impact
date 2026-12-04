@@ -5,6 +5,7 @@ import { RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProf
 import { RealShotMetricReview } from './RealShotMetricReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
+import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
@@ -416,7 +417,7 @@ export function FaceImpactContinuousRecording() {
       </div>
       {recording?.identity?.opened && (
         <RealShotClubProfiles
-          key={recording.id}
+          key={`club-${recording.id}`}
           cameraIdentity={recording.identity.opened}
           mode={recording.mode}
           disabled={busy || active}
@@ -445,14 +446,25 @@ export function FaceImpactContinuousRecording() {
           }}
         />
       )}
-      <RealShotMetricReview key={recording?.id ?? 'history'} recordingId={recording?.id} profile={metricProfile} />
+      <RealShotMetricReview
+        key={recording ? `metric-${recording.id}` : 'history'}
+        recordingId={recording?.id}
+        profile={metricProfile}
+      />
       {recording && (
         <RealShotCalibration
-          key={recording.id}
+          key={`optics-${recording.id}`}
           recordingId={recording.id}
           disabled={busy || active}
           frameIndex={index}
           markerThreshold={markerThreshold}
+        />
+      )}
+      {recording && (
+        <RealShotMultiviewCalibration
+          key={`multiview-${recording.id}`}
+          recordingId={recording.id}
+          disabled={busy || active}
         />
       )}
       {recording && (

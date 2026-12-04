@@ -1,0 +1,232 @@
+"""Synthetic optical checks, not a physical ELP or club measurement."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from openflight.camera.checkerboard_calibration import Checkerboard, CheckerboardCalibration
+from openflight.camera.real_shot_multiview_calibration import (
+    RegisteredMarkerView,
+    calibrate_multiview_markers,
+)
+
+cv = pytest.importorskip("cv2")
+SIZE = (640, 480)
+CAMERA = CheckerboardCalibration(
+    SIZE, np.array([[650.0, 0, 320.0], [0, 640.0, 240.0], [0, 0, 1.0]]),
+    np.array([0.04, -0.07, 0.001, -0.002, 0.002]), 0.1, (0.12, 0.11, 0.13),
+)
+BOARD = Checkerboard(6, 5, 14.0)
+POSES = (
+    ((0.15, 0.1, 0.1), (-90, -70, 430)),
+    ((-0.2, 0.22, 0.0), (-42, -58, 510)),
+    ((0.32, -0.18, 0.05), (-64, -52, 396)),
+    ((-0.04, -0.25, 0.0), (-51, -54, 566)),
+    ((0.1, 0.35, 0.0), (-58, -42, 454)),
+    ((-0.17, 0.11, 0.0), (-70, -44, 475)),
+    ((0.19, -0.27, 0.0), (-80, -49, 452)),
+)
+
+
+def _case(count=5, depth=True, poses=POSES):
+    points = np.array([[11, 10, 0], [55, 11, 0], [75, 38, 0], [27, 56, 0], [42, 41, 0.0]])
+    if depth:
+        points[:, 2] = [8, 20, 3, 10, 8]
+    points = points[:count]
+    views = []
+    for index, (rotation, translation) in enumerate(poses):
+        optics = (
+            np.array(rotation, dtype=float), np.array(translation, dtype=float),
+            CAMERA.camera_matrix, CAMERA.distortion,
+        )
+        corners, _ = cv.projectPoints(BOARD.object_points().astype(float), *optics)
+        dots, _ = cv.projectPoints(points, *optics)
+        views.append(RegisteredMarkerView(
+            f"V{index}", SIZE, corners.reshape(-1, 2),
+            {f"dot-{key}": tuple(dot) for key, dot in enumerate(dots.reshape(-1, 2))},
+        ))
+    return points, views[:4], views[4:]
+
+
+def _solve(fit, validation, **overrides):
+    limits = {"max_board_rms_px": 0.2, "max_marker_error_px": 0.35, "min_ray_angle_deg": 5.0}
+    limits.update(overrides)
+    return calibrate_multiview_markers(CAMERA, BOARD, fit, validation, **limits)
+
+
+@pytest.mark.parametrize(("count", "depth"), [(4, False), (5, True)])
+def test_recovers_arbitrary_metric_marker_geometry(count, depth):
+    points, fit, test = _case(count, depth)
+    result = _solve(fit, test)
+    assert np.allclose(points, result.marker_xyz_board_mm, atol=1e-7)
+    assert result.marker_ids == tuple(f"dot-{key}" for key in range(count))
+    assert max(marker.held_out_max_error_px for marker in result.marker_quality) < 1e-7
+    if depth:
+        assert result.max_distance_from_fit_plane_mm > 1
+    else:
+        assert result.max_distance_from_fit_plane_mm < 1e-7
+    assert not result.physically_validated
+
+
+def _omit(view, label):
+    return replace(view, marker_pixels_px={
+        key: value for key, value in view.marker_pixels_px.items() if key != label
+    })
+
+
+def _corrupt(view, label, shift):
+    markers = dict(view.marker_pixels_px)
+    x, y = markers[label]
+    markers[label] = x + shift, y
+    return replace(view, marker_pixels_px=markers)
+
+
+def test_partial_observations_per_view_are_respected():
+    points, fit, test = _case()
+    fit[0] = _omit(fit[0], "dot-4")
+    test[1] = _omit(test[1], "dot-0")
+    result = _solve(fit, test)
+    assert np.allclose(points, result.marker_xyz_board_mm, atol=1e-7)
+    assert result.marker_quality[-1].fit_view_ids == ("V1", "V2", "V3")
+    assert result.marker_quality[0].held_out_view_ids == ("V4", "V6")
+    assert len(result.board_view_rms_px) == 7
+
+
+def test_rejects_marker_that_is_not_held_out_twice():
+    _, fit, test = _case()
+    test[0] = _omit(test[0], "dot-4")
+    test[1] = _omit(test[1], "dot-4")
+    with pytest.raises(ValueError, match="dot-4.*held-out observations"):
+        _solve(fit, test)
+
+
+def test_held_out_marker_position_does_not_change_fit():
+    _, fit, test = _case()
+    original = _solve(fit, test)
+    test[0] = _corrupt(test[0], "dot-4", 0.3)
+    shifted = _solve(fit, test)
+    assert original.marker_xyz_board_mm == shifted.marker_xyz_board_mm
+    assert shifted.marker_quality[-1].held_out_max_error_px == pytest.approx(0.3)
+    test[0] = _corrupt(test[0], "dot-4", 0.2)
+    with pytest.raises(ValueError, match="dot-4.*held-out marker projection"):
+        _solve(fit, test)
+
+
+def test_wrong_marker_association_fails_even_with_full_board():
+    _, fit, test = _case()
+    fit[0] = _corrupt(fit[0], "dot-4", 7.0)
+    with pytest.raises(ValueError, match="dot-4.*fit marker projection"):
+        _solve(fit, test)
+
+
+def test_rejects_duplicate_geometry_across_splits():
+    _, fit, test = _case()
+    test[0] = replace(fit[0], view_id="not-the-same-id")
+    with pytest.raises(ValueError, match="duplicate checkerboard"):
+        _solve(fit, test)
+
+
+def test_rejects_incorrect_board_corner():
+    _, fit, test = _case()
+    bad_corners = test[1].board_pixels_px.copy()
+    bad_corners[0, 0] += 12
+    test[1] = replace(test[1], board_pixels_px=bad_corners)
+    with pytest.raises(ValueError, match="board RMS"):
+        _solve(fit, test)
+
+
+def test_rotation_only_does_not_provide_metric_depth():
+    origin = np.array([44, 24, -410], dtype=float)
+    poses = []
+    for rotation, _ in POSES:
+        rotation = np.array(rotation) * 0.6
+        matrix, _ = cv.Rodrigues(np.array(rotation))
+        poses.append((rotation, -(matrix @ origin)))
+    _, fit, test = _case(poses=poses)
+    with pytest.raises(ValueError, match="insufficient ray parallax"):
+        _solve(fit, test)
+
+
+def test_rejects_resolution_mismatch():
+    _, fit, test = _case()
+    test[0] = replace(test[0], image_size=(1280, 960))
+    with pytest.raises(ValueError, match="dimensions"):
+        _solve(fit, test)
+
+
+def test_small_synthetic_pixel_error_has_reported_residual_and_reasonable_depth():
+    points, fit, test = _case()
+    rng = np.random.default_rng(2026)
+
+    def simulate_noise(view):
+        return replace(
+            view,
+            board_pixels_px=view.board_pixels_px + rng.normal(0, 0.02, view.board_pixels_px.shape),
+            marker_pixels_px={
+                label: tuple(value + rng.normal(0, 0.04, 2))
+                for label, value in view.marker_pixels_px.items()
+            },
+        )
+
+    result = _solve([simulate_noise(view) for view in fit], [simulate_noise(view) for view in test])
+    assert np.linalg.norm(np.asarray(result.marker_xyz_board_mm) - points, axis=1).max() < 0.6
+    assert 0.02 < max(marker.held_out_max_error_px for marker in result.marker_quality) < 0.35
+    assert not result.physically_validated
+
+
+def _recording_case():
+    import json
+    from hashlib import sha256
+
+    points, fit, held_out = _case()
+    mode = {"width": 640, "height": 480, "format": 2}
+    optical = {
+        "schema": "openflight-real-shot-calibration-candidate-v1",
+        "recording_id": "separate-optics",
+        "camera_identity": "viewer",
+        "mode": mode,
+        "board": {"columns": 6, "rows": 5, "square_size_mm": 14.0},
+        "optics": {"camera_matrix": CAMERA.camera_matrix.tolist(), "distortion": CAMERA.distortion.tolist(),
+                   "fit_rms_px": .1, "held_out_rms_px": [.11, .13, .15]},
+    }
+    frames, observations = [], []
+    payloads = bytes(range(1, 8))
+    for index, view in enumerate((*fit, *held_out)):
+        digest = sha256(payloads[index:index + 1]).hexdigest()
+        frames.append({"index": index, "sha256": digest, "size": 1, "offset": index})
+        observations.append({"index": index, "frame_sha256": digest,
+                             "board_pixels_px": view.board_pixels_px.tolist(),
+                             "marker_pixels_px": view.marker_pixels_px})
+    manifest = {"id": "test-recording", "mode": mode, "identity": {"opened": "viewer"}, "frames": frames}
+    data = {"rigid_board_attachment_confirmed": True, "optics_candidate_json": json.dumps(optical),
+            "annotations": {"fit_views": observations[:4], "validation_views": observations[4:]}}
+    return points, payloads, manifest, data
+
+
+def test_recording_candidate_verifies_original_payloads_and_withholds_impact():
+    from io import BytesIO
+
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    expected, payloads, manifest, data = _recording_case()
+    result = fit_recording_multiview_markers(BytesIO(payloads), manifest, data)
+    assert np.allclose(result["geometry"]["marker_xyz_board_mm"], expected)
+    assert len(result["validation_images"]) == 3
+    assert not result["metric_impact_ready"] and not result["physically_validated"]
+    assert not result["face_surface_known"]
+    with pytest.raises(ValueError, match="SHA-256"):
+        fit_recording_multiview_markers(BytesIO(b"X" + payloads[1:]), manifest, data)
+
+
+def test_refuses_unconfirmed_board_binding_or_duplicates():
+    from io import BytesIO
+
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    _, payloads, manifest, data = _recording_case()
+    with pytest.raises(ValueError, match="rigidly attached"):
+        fit_recording_multiview_markers(BytesIO(payloads), manifest, {**data, "rigid_board_attachment_confirmed": False})
+    data["annotations"]["validation_views"][0] = data["annotations"]["fit_views"][0]
+    with pytest.raises(ValueError, match="different recorded frame payload"):
+        fit_recording_multiview_markers(BytesIO(payloads), manifest, data)

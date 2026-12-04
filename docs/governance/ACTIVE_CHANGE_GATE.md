@@ -498,3 +498,11 @@ tests. Existing camera setup, exact-device recovery, driver discovery, raw-frame
 diagnostics and filter profile UI plus focused tests are in scope. No automatic
 change to camera settings or tracking thresholds based on unqualified imagery.
 No private benchmark tuning and no physical scope or gate closure.
+
+## Software-only continuation: observation-bound multi-view candidate
+
+The owner authorizes quality-controlled multi-view software and explicitly
+postpones physical tests. Scope: a separate checkerboard-registered marker
+candidate, its read-only recording route, UI review/export and synthetic
+tests. The marker layout is not a calibrated face surface. No production
+activation, physical-impact claim, benchmark tuning, or physical gate change.
