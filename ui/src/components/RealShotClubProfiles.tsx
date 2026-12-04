@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 export type ClubMarkerProfile = {
   club: string;
@@ -8,130 +8,359 @@ export type ClubMarkerProfile = {
   mode: Record<string, unknown> & { width: number; height: number };
 };
 
-const key = 'openflight.face-impact.club-marker-profiles.v1';
+type Entry = ClubMarkerProfile & { id: string; playerId: string };
+type Player = { id: string; name: string };
+type Bag = { players: Player[]; profiles: Entry[] };
+type Session = { playerId: string; profiles: Entry[] };
+type Point = ClubMarkerProfile['reference_px'][number];
 
-function storedProfiles(): ClubMarkerProfile[] {
+const oldKey = 'openflight.face-impact.club-marker-profiles.v1';
+const key = 'openflight.face-impact.player-club-profiles.v2';
+const sessionKey = 'openflight.face-impact.active-player.v2';
+const defaultPlayer = { id: 'default', name: 'Default player' };
+const guestId = 'guest';
+
+function storedBag(): Bag {
   try {
-    const data: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-    return Array.isArray(data) ? data : [];
+    const saved: Bag | null = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (saved && Array.isArray(saved.players) && saved.players.length && Array.isArray(saved.profiles)) return saved;
+    const legacy: unknown = JSON.parse(localStorage.getItem(oldKey) ?? '[]');
+    return {
+      players: [defaultPlayer],
+      profiles: Array.isArray(legacy)
+        ? legacy
+            .filter((entry) => entry?.mode && Array.isArray(entry.reference_px))
+            .map((entry, index) => ({ ...entry, id: `legacy-${index}`, playerId: defaultPlayer.id }))
+        : [],
+    };
   } catch {
-    return [];
+    return { players: [defaultPlayer], profiles: [] };
   }
+}
+
+function storedSession(): Session {
+  try {
+    const saved: Session = JSON.parse(sessionStorage.getItem(sessionKey) ?? 'null');
+    if (saved && typeof saved.playerId === 'string' && Array.isArray(saved.profiles)) return saved;
+  } catch {
+    // The local feature can be used without access to previous session data.
+  }
+  return { playerId: defaultPlayer.id, profiles: [] };
+}
+
+function sameMode(a: ClubMarkerProfile['mode'], b: ClubMarkerProfile['mode']) {
+  return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
+}
+
+function replayProfile(entry: Entry): ClubMarkerProfile {
+  return {
+    club: entry.club,
+    reference_px: entry.reference_px,
+    camera_identity: entry.camera_identity,
+    mode: entry.mode,
+    calibration_json: entry.calibration_json,
+  };
+}
+
+function parsePoints(text: string, mode: ClubMarkerProfile['mode']): Point[] {
+  const tuples = text
+    .trim()
+    .split(/\n+/)
+    .map((line) => line.trim().split(/[ ,]+/).map(Number));
+  if (
+    ![4, 5].includes(tuples.length) ||
+    !tuples.every(
+      (p) =>
+        p.length === 2 && p.every(Number.isFinite) && p[0] >= 0 && p[0] < mode.width && p[1] >= 0 && p[1] < mode.height
+    ) ||
+    new Set(tuples.map((p) => p.join(','))).size !== tuples.length
+  ) {
+    throw new Error('Use four or five distinct X Y points inside the image.');
+  }
+  return tuples as Point[];
+}
+
+function formatPoints(points: Point[]) {
+  return points.map((point) => point.join(' ')).join('\n');
 }
 
 export function RealShotClubProfiles({
   cameraIdentity,
   mode,
   onChange,
+  onDetectReference,
+  onRecognizeProfile,
+  disabled = false,
 }: {
   cameraIdentity: string;
   mode: ClubMarkerProfile['mode'];
   onChange: (profile: ClubMarkerProfile | null) => void;
+  onDetectReference?: () => Promise<Point[]>;
+  onRecognizeProfile?: (profiles: ClubMarkerProfile[]) => Promise<number | null>;
+  disabled?: boolean;
 }) {
-  const [profiles, setProfiles] = useState(storedProfiles);
+  const [bag, setBag] = useState(storedBag);
+  const [session, setSession] = useState(storedSession);
   const [selected, setSelected] = useState('');
   const [club, setClub] = useState('');
   const [points, setPoints] = useState('');
+  const [playerName, setPlayerName] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [calibration, setCalibration] = useState<string>();
-  const sameMode = (a: ClubMarkerProfile['mode'], b: ClubMarkerProfile['mode']) =>
-    Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
-  const available = profiles.filter((p) => p?.camera_identity === cameraIdentity && p.mode && sameMode(p.mode, mode));
+  const [busy, setBusy] = useState(false);
+  const draftRevision = useRef(0);
+
+  const playerId =
+    session.playerId === guestId || bag.players.some((player) => player.id === session.playerId)
+      ? session.playerId
+      : bag.players[0].id;
+  const guest = playerId === guestId;
+  const entries = guest ? session.profiles : bag.profiles;
+  const available = entries.filter(
+    (entry) => entry.playerId === playerId && entry.camera_identity === cameraIdentity && sameMode(entry.mode, mode)
+  );
+  const current = available.find((entry) => entry.id === selected);
+  const locked = busy || disabled;
+
+  function persistBag(next: Bag) {
+    localStorage.setItem(key, JSON.stringify(next));
+    setBag(next);
+  }
+
+  function persistSession(next: Session) {
+    sessionStorage.setItem(sessionKey, JSON.stringify(next));
+    setSession(next);
+  }
+
+  function select(entry: Entry | null) {
+    draftRevision.current += 1;
+    setSelected(entry?.id ?? '');
+    setClub(entry?.club ?? '');
+    setPoints(entry ? formatPoints(entry.reference_px) : '');
+    setCalibration(entry?.calibration_json);
+    setError('');
+    setNotice('');
+    if (entry) onChange(replayProfile(entry));
+    else onChange(null);
+  }
+
+  function selectPlayer(id: string) {
+    try {
+      persistSession({ ...session, playerId: id });
+      select(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not switch player');
+    }
+  }
+
+  function addPlayer() {
+    try {
+      const name = playerName.trim();
+      if (!name || name.length > 80) throw new Error('Enter a player name.');
+      if (
+        name.toLowerCase() === 'guest' ||
+        bag.players.some((player) => player.name.toLowerCase() === name.toLowerCase())
+      ) {
+        throw new Error('Choose a different player name.');
+      }
+      const player = { id: crypto.randomUUID(), name };
+      persistBag({ ...bag, players: [...bag.players, player] });
+      setPlayerName('');
+      selectPlayer(player.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not add this player');
+    }
+  }
+
+  function persistProfiles(profiles: Entry[]) {
+    if (guest) persistSession({ ...session, profiles });
+    else persistBag({ ...bag, profiles });
+  }
 
   function save() {
     try {
-      const pairs = points
-        .trim()
-        .split(/\n+/)
-        .map((line) => line.trim().split(/[ ,]+/).map(Number));
-      if (
-        !club.trim() ||
-        club.trim().length > 80 ||
-        ![4, 5].includes(pairs.length) ||
-        !pairs.every(
-          (p) =>
-            p.length === 2 &&
-            p.every(Number.isFinite) &&
-            p[0] >= 0 &&
-            p[0] < mode.width &&
-            p[1] >= 0 &&
-            p[1] < mode.height
-        ) ||
-        new Set(pairs.map((p) => p.join(','))).size !== pairs.length
-      ) {
-        throw new Error('Enter a club name and four or five distinct X Y lines inside the image.');
+      const name = club.trim();
+      if (!name || name.length > 80) throw new Error('Enter a club name.');
+      if (available.some((entry) => entry.id !== selected && entry.club.toLowerCase() === name.toLowerCase())) {
+        throw new Error('This player already has a club with that name for this camera and mode.');
       }
-      const result: ClubMarkerProfile = {
-        club: club.trim(),
-        reference_px: pairs as ClubMarkerProfile['reference_px'],
+      const result: Entry = {
+        club: name,
+        id: current?.id ?? crypto.randomUUID(),
+        playerId,
+        reference_px: parsePoints(points, mode),
         camera_identity: cameraIdentity,
         mode,
         calibration_json: calibration,
       };
-      const next = [...profiles.filter((p) => p?.club !== result.club || !available.includes(p)), result];
-      localStorage.setItem(key, JSON.stringify(next));
-      setProfiles(next);
-      setSelected(result.club);
-      onChange(result);
-      setError('');
+      persistProfiles(
+        current ? entries.map((entry) => (entry.id === current.id ? result : entry)) : [...entries, result]
+      );
+      select(result);
+      setNotice(guest ? 'Club saved for this guest session.' : 'Club saved for this player.');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save this club profile');
+    }
+  }
+
+  function remove() {
+    if (!current || !window.confirm(`Delete “${current.club}” from this player's bag?`)) return;
+    try {
+      persistProfiles(entries.filter((entry) => entry.id !== selected));
+      select(null);
+      setNotice('Club profile deleted.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not delete the club profile');
+    }
+  }
+
+  function replaceReference(reference: string) {
+    if (calibration && reference !== points) {
+      setCalibration(undefined);
+      setNotice('The marker reference changed. Attach matching calibration again before using measured geometry.');
+    }
+    setPoints(reference);
+  }
+
+  async function detect() {
+    if (!onDetectReference) return;
+    const revision = draftRevision.current;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const reference = formatPoints(await onDetectReference());
+      if (revision !== draftRevision.current) return;
+      parsePoints(reference, mode);
+      replaceReference(reference);
+      if (!calibration || reference === points) {
+        setNotice(`${reference.split('\n').length} dots detected. Save the reference to this club.`);
+      }
+    } catch (failure) {
+      if (revision === draftRevision.current)
+        setError(failure instanceof Error ? failure.message : 'Dot detection failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function recognize() {
+    if (!onRecognizeProfile || !available.length) return;
+    const revision = draftRevision.current;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const match = await onRecognizeProfile(available.map(replayProfile));
+      if (revision !== draftRevision.current) return;
+      if (match === null) {
+        setNotice('No unambiguous match. The selected club was not changed.');
+      } else if (Number.isInteger(match) && match >= 0 && match < available.length) {
+        const profile = available[match];
+        select(profile);
+        setNotice(`Recognized ${profile.club} for this player.`);
+      } else {
+        throw new Error('The club match did not identify an available profile.');
+      }
+    } catch (failure) {
+      if (revision === draftRevision.current)
+        setError(failure instanceof Error ? failure.message : 'Club recognition failed');
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <details aria-label="Club marker profiles">
       <summary>Club marker profiles · four or five dots</summary>
-      <p>
-        Use one head-on reference frame per club with all dots visible. Enter X Y pixels in fixed order; put the upper
-        center dot fifth. Replay does not require every dot to be visible.
-      </p>
+      <p>Saved players have separate bags. Guest profiles last until the app window is closed.</p>
+      <label>
+        Player or guest
+        <select value={playerId} disabled={locked} onChange={(event) => selectPlayer(event.target.value)}>
+          {bag.players.map((player) => (
+            <option key={player.id} value={player.id}>
+              {player.name}
+            </option>
+          ))}
+          <option value={guestId}>Guest</option>
+        </select>
+      </label>
+      <label>
+        New player name{' '}
+        <input
+          maxLength={80}
+          disabled={locked}
+          value={playerName}
+          onChange={(event) => setPlayerName(event.target.value)}
+        />
+      </label>
+      <button disabled={locked || !playerName.trim()} onClick={addPlayer}>
+        Add player
+      </button>
       <label>
         Profile for this recording
         <select
           value={selected}
-          onChange={(event) => {
-            const value = event.target.value;
-            const profile = available.find((p) => p.club === value) ?? null;
-            setSelected(value);
-            onChange(profile);
-            setCalibration(profile?.calibration_json);
-            if (profile) {
-              setClub(profile.club);
-              setPoints(profile.reference_px.map((p) => p.join(' ')).join('\n'));
-            }
-          }}
+          disabled={locked}
+          onChange={(event) => select(available.find((entry) => entry.id === event.target.value) ?? null)}
         >
           <option value="">Automatic four-dot tracking</option>
-          {available.map((p) => (
-            <option key={p.club} value={p.club}>
-              {p.club} · {p.reference_px.length} dots
+          {available.map((entry) => (
+            <option key={entry.id} value={entry.id}>
+              {entry.club} · {entry.reference_px.length} dots
             </option>
           ))}
         </select>
       </label>
+      {onRecognizeProfile && (
+        <button disabled={locked || available.length === 0} onClick={() => void recognize()}>
+          Recognize club from reference
+        </button>
+      )}
+      {current && (
+        <>
+          <button disabled={locked} onClick={() => select(null)}>
+            New club profile
+          </button>
+          <button disabled={locked} onClick={remove}>
+            Delete selected club
+          </button>
+        </>
+      )}
       <label>
-        Club name <input maxLength={80} value={club} onChange={(event) => setClub(event.target.value)} />
+        Club name{' '}
+        <input maxLength={80} disabled={locked} value={club} onChange={(event) => setClub(event.target.value)} />
       </label>
+      <p>Show all dots clearly on a head-on reference view. Replay does not require every dot to be visible.</p>
+      {onDetectReference && (
+        <button disabled={locked} onClick={() => void detect()}>
+          {busy ? 'Detecting dots…' : current ? 'Detect dots again for this club' : 'Detect four or five dots'}
+        </button>
+      )}
       <label>
         Reference pixels, one X Y pair per line{' '}
-        <textarea value={points} onChange={(event) => setPoints(event.target.value)} />
+        <textarea disabled={locked} value={points} onChange={(event) => replaceReference(event.target.value)} />
       </label>
       <label>
         Camera and measured club geometry candidate (optional JSON)
         <input
+          disabled={locked}
           type="file"
           accept=".json,application/json"
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
+            const revision = draftRevision.current;
+            setBusy(true);
             void (async () => {
               try {
                 if (file.size > 64 * 1024) throw new Error('Choose a candidate file up to 64 KiB.');
                 const raw = await file.text();
                 const data = JSON.parse(raw);
+                if (revision !== draftRevision.current) return;
                 if (
-                  data.schema !== 'openflight-real-shot-calibration-candidate-v1' ||
+                  data?.schema !== 'openflight-real-shot-calibration-candidate-v1' ||
                   data.camera_identity !== cameraIdentity ||
                   !data.mode ||
                   !sameMode(data.mode, mode)
@@ -141,16 +370,25 @@ export function RealShotClubProfiles({
                 setCalibration(raw);
                 setError('');
               } catch (failure) {
-                setError(failure instanceof Error ? failure.message : 'Could not load calibration candidate');
+                if (revision === draftRevision.current) {
+                  setError(failure instanceof Error ? failure.message : 'Could not load calibration candidate');
+                }
+              } finally {
+                setBusy(false);
               }
             })();
           }}
         />
       </label>
       {calibration && (
-        <button onClick={() => setCalibration(undefined)}>Remove attached candidate from profile draft</button>
+        <button disabled={locked} onClick={() => setCalibration(undefined)}>
+          Remove attached candidate from profile draft
+        </button>
       )}
-      <button onClick={save}>Save and select club profile</button>
+      <button disabled={locked || !club.trim() || !points.trim()} onClick={save}>
+        {current ? 'Save changes to this club' : 'Save and select club profile'}
+      </button>
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       <p>Image reference only. For a metric face model, use separately measured club geometry.</p>
     </details>

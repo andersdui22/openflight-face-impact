@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
+import { RealShotMetricReview } from './RealShotMetricReview';
 import { RealShotCalibration } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
@@ -89,6 +90,7 @@ function recordedDelay(left: Frame, right: Frame): number | null {
 export function FaceImpactContinuousRecording() {
   const [expanded, setExpanded] = useState(false);
   const autoOpened = useRef<string | null>(null);
+  const openVersion = useRef(0);
   const [seconds, setSeconds] = useState(5);
   const [countdown, setCountdown] = useState(3);
   const [status, setStatus] = useState<RecordingStatus | null>(null);
@@ -114,6 +116,11 @@ export function FaceImpactContinuousRecording() {
   const [last, setLast] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [autoAnalyze, setAutoAnalyze] = useState(false);
+  const automatic = useRef({ autoAnalyze, threshold, minimumArea, markerCount, markerThreshold, clubProfile });
+  useEffect(() => {
+    automatic.current = { autoAnalyze, threshold, minimumArea, markerCount, markerThreshold, clubProfile };
+  }, [autoAnalyze, threshold, minimumArea, markerCount, markerThreshold, clubProfile]);
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
   const id = recording?.id;
   const frame = recording?.frames[index];
@@ -141,11 +148,13 @@ export function FaceImpactContinuousRecording() {
   useEffect(() => {
     if (!expanded || status?.state !== 'complete' || !status.id || autoOpened.current === status.id) return;
     const recordingId = status.id;
+    const options = automatic.current;
+    const version = ++openVersion.current;
     let cancelled = false;
     void (async () => {
       try {
         const value: Recording = await (await setupRequest('continuous-open', { id: recordingId })).json();
-        if (cancelled) return;
+        if (cancelled || openVersion.current !== version) return;
         autoOpened.current = recordingId;
         setSelected(recordingId);
         setPlaying(false);
@@ -156,8 +165,32 @@ export function FaceImpactContinuousRecording() {
         setRecording(value);
         setAnalysis(null);
         setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
+        if (options.autoAnalyze && !cancelled && openVersion.current === version) {
+          const profile = options.clubProfile;
+          const compatible =
+            profile?.camera_identity === value.identity?.opened &&
+            JSON.stringify(profile?.mode) === JSON.stringify(value.mode)
+              ? profile
+              : null;
+          const response = await setupRequest('continuous-analyze', {
+            id: recordingId,
+            threshold: options.threshold,
+            minimum_area: options.minimumArea,
+            marker_count: options.markerCount,
+            marker_threshold: options.markerThreshold,
+            club_profile: compatible ?? undefined,
+          });
+          const nextAnalysis = await response.json();
+          if (!cancelled && openVersion.current === version) {
+            setAnalysis(nextAnalysis);
+            setAnalyzedReference(null);
+            setAnalyzedClub(compatible);
+            setView('observations');
+          }
+        }
       } catch (failure) {
-        if (!cancelled) setError(failure instanceof Error ? failure.message : 'Recording could not be opened');
+        if (!cancelled && openVersion.current === version)
+          setError(failure instanceof Error ? failure.message : 'Recording could not be opened');
       }
     })();
     return () => {
@@ -237,6 +270,10 @@ export function FaceImpactContinuousRecording() {
         requested FPS, exposure, gain and host timestamps). Host time is not sensor exposure time, and the file is not a
         face-impact measurement.
       </p>
+      <label>
+        <input type="checkbox" checked={autoAnalyze} onChange={(event) => setAutoAnalyze(event.target.checked)} />
+        Automatically analyze completed recordings for ball departure
+      </label>
       <div className="impact-controls__fields">
         <button
           disabled={busy || active}
@@ -346,7 +383,9 @@ export function FaceImpactContinuousRecording() {
           disabled={busy || !selected}
           onClick={() =>
             void run(async () => {
+              const version = ++openVersion.current;
               const value: Recording = await (await setupRequest('continuous-open', { id: selected })).json();
+              if (openVersion.current !== version) return;
               setPlaying(false);
               setIndex(0);
               setImage(null);
@@ -365,10 +404,39 @@ export function FaceImpactContinuousRecording() {
           key={recording.id}
           cameraIdentity={recording.identity.opened}
           mode={recording.mode}
+          disabled={busy || active}
+          onDetectReference={async () => {
+            setPlaying(false);
+            const response = await setupRequest('continuous-setup-reference', {
+              id: recording.id,
+              index,
+              marker_threshold: markerThreshold,
+            });
+            return (await response.json()).reference_px;
+          }}
+          onRecognizeProfile={async (profiles) => {
+            setPlaying(false);
+            const response = await setupRequest('continuous-setup-reference', {
+              id: recording.id,
+              index,
+              marker_threshold: markerThreshold,
+              profiles: profiles.map(({ reference_px }) => ({ reference_px })),
+            });
+            return (await response.json()).recognition?.profile_index ?? null;
+          }}
           onChange={setClubProfile}
         />
       )}
-      {recording && <RealShotCalibration key={recording.id} recordingId={recording.id} disabled={busy || active} />}
+      {recording && <RealShotMetricReview key={recording.id} recordingId={recording.id} />}
+      {recording && (
+        <RealShotCalibration
+          key={recording.id}
+          recordingId={recording.id}
+          disabled={busy || active}
+          frameIndex={index}
+          markerThreshold={markerThreshold}
+        />
+      )}
       {recording && (
         <p>
           {recording.state} · {recording.frames.length} indexed frames

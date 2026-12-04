@@ -85,6 +85,19 @@ tvetydighed og falske reflekser. Ingen kamerastack-, benchmark- eller
 fysiske gateændringer. Fysisk slagpunkt tilbageholdes, indtil kamera,
 markørbinding, slagflade og uafhængig fysisk kontrol er dokumenteret.
 
+## Fortsættelse autoriseret af ejerens samlede softwareopgave
+
+Godkendt softwarebase for denne fortsættelse: `5b45286725571fb348132918c206983fb0df79d1`.
+Omfang: optagebaseret auto-reference, konservativ køllegenkendelse,
+spiller-/gæsteprofiler, plan referenceprojektion og særskilt metrisk
+review med uafhængigt leveret 3D-evidens. Nye afgrænsede moduler
+`real_shot_setup_reference.py`, `real_shot_profile_recognition.py`,
+`real_shot_planar_scale.py`, `real_shot_metric.py`, `real_shot_metric_review.py`,
+`RealShotMetricReview.tsx` og målrettede tests hører til denne
+fortsættelse. Ingen automatisk konvertering af eksisterende 2D-replay til
+målt fysisk slagpunkt. Ingen ændring af kameraopstart, benchmark eller
+fysiske gates. Gate og draft-PR forbliver åbne.
+
 ## Accept
 
 - Før/efter-tal på den samme syntetiske sekvens for detektionsrate ved

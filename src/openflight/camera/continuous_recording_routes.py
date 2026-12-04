@@ -22,7 +22,7 @@ from .offline_recording_routes import _producer_sha
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
-            "continuous-calibrate")
+            "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review")
 _job = None
 _exports = {}
 _export_lock = Lock()
@@ -100,6 +100,29 @@ def recording_action(action, camera, data, *, physical_authorized):
         return {"error": "Native recording access requires the portable desktop app"}, 403
     if action == "continuous-open":
         return manifest
+    if action == "continuous-setup-reference":
+        from .real_shot_setup_reference import setup_reference_from_recording
+
+        with (path / "frames.bin").open("rb") as stream:
+            result = setup_reference_from_recording(stream, manifest, data)
+        if "profiles" in data:
+            from .real_shot_profile_recognition import recognize_profile
+
+            profiles = data["profiles"]
+            if not isinstance(profiles, list) or len(profiles) > 24:
+                raise ValueError("Select up to 24 compatible profiles for recognition")
+            result["recognition"] = recognize_profile(result["reference_px"], profiles)
+        return result
+    if action == "continuous-impact-review":
+        from .real_shot_metric_review import review_metric_impact
+
+        result = review_metric_impact(manifest, data.get("evidence"))
+        selected = set(result["departure_bracket_indexes"])
+        with (path / "frames.bin").open("rb") as stream:
+            for entry in manifest["frames"]:
+                if entry["index"] in selected:
+                    read_payload(stream, entry)
+        return result
     if action == "continuous-calibrate":
         from .real_shot_calibration import fit_recording_calibration
 
