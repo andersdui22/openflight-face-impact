@@ -4,9 +4,11 @@ These fixtures are generated in memory. They are not golf recordings and
 they do not establish physical face-impact accuracy.
 """
 
+import cv2 as cv
 import numpy as np
 
 from openflight.camera.real_shot_tracking import (
+    RealShotTracker,
     measure_synthetic_sequence,
     synthetic_two_shot_sequence,
 )
@@ -91,8 +93,6 @@ def _sha(payload):
 
 
 def test_ball_departure_across_missing_frames_has_a_bracket_but_no_contact_point():
-    from openflight.camera.real_shot_tracking import RealShotTracker
-
     frames = synthetic_two_shot_sequence()["frames"]
     tracker = RealShotTracker()
     for index, frame in enumerate(frames[:17]):
@@ -105,3 +105,45 @@ def test_ball_departure_across_missing_frames_has_a_bracket_but_no_contact_point
     assert shot["coordinate_frame_index"] is None
     assert shot["coordinate_status"] == "unavailable"
     assert shot["marker_positions_px"] is None
+
+
+def test_dim_fragmented_ball_is_tracked_with_dashboard_defaults():
+    tracker = RealShotTracker(ball_threshold=220, ball_minimum_area=200, marker_threshold=100)
+    for index, x in enumerate([25, 25, 25, 25, 35, 54, 72]):
+        image = np.zeros((96, 128), np.uint8)
+        cv.circle(image, (x, 45), 8, 118, -1)
+        image[38:53, x] = 45
+        tracker.observe_image(image, index)
+
+    shot, = tracker.report()["shots"]
+    assert shot["departure_bracket_indexes"] == [3, 4]
+    assert shot["departure_confirmed_index"] == 5
+    assert shot["coordinate_status"] == "unavailable"
+
+
+def test_repeated_marker_estimates_are_not_used_as_observed_contact_geometry():
+    tracker = RealShotTracker()
+    for index, ball_x in enumerate([40, 40, 40, 40, 48, 56]):
+        image = np.zeros((96, 128), np.uint8)
+        cv.circle(image, (ball_x, 50), 8, 180, -1)
+        if index < 3:
+            for point in [(20, 25), (67, 24), (15, 74), (62, 69)]:
+                cv.circle(image, point, 2, 255, -1)
+        tracker.observe_image(image, index)
+
+    shot, = tracker.report()["shots"]
+    assert shot["departure_bracket_indexes"] == [3, 4]
+    assert shot["marker_positions_px"] is None
+    assert shot["face_u"] is None
+
+def test_dim_marker_recovery_keeps_ball_fragments_out_of_the_candidates():
+    tracker = RealShotTracker(ball_threshold=220, ball_minimum_area=200, marker_threshold=100)
+    image = np.zeros((96, 128), np.uint8)
+    cv.circle(image, (70, 50), 8, 118, -1)
+    cv.circle(image, (30, 20), 2, 255, -1)
+    cv.circle(image, (55, 20), 2, 80, -1)
+    cv.circle(image, (30, 42), 2, 80, -1)
+    tracker.observe_image(image, 0)
+    frame, = tracker.report()["frames"]
+    assert sorted(frame["marker_candidates_px"]) == [[30.0, 20.0], [30.0, 42.0], [55.0, 20.0]]
+    assert frame["clubhead_center_px"] is None

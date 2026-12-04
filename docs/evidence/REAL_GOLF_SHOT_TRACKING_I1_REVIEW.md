@@ -125,3 +125,27 @@ Den er ikke en fysisk målefejl.
   observationer før tuning af højhastighedssporing. Ingen fysisk
   præcisionspåstand eller verificeret sensortiming. Ingen merge, release
   eller ændring af benchmarkharness, graderingsregler eller benchmarkdata.
+
+## Første autoriserede ELP-udviklingsreplay
+
+Én fysisk udviklingsoptagelse (ikke et benchmark) blev gennemgået visuelt
+og afspillet før og efter på samme 1.048 NV12-frames. Med dashboardets
+uændrede analyseindstillinger gik den separate real-shot-sti fra 0 til
+565 boldobservationer og fra 0 til ét bekræftet afgangsforløb. Det sidste
+stillestående og første flyttede boldbillede er 560 og 561. Afgang er
+bekræftet af næste bevægelsesobservation i 562. Det estimerede
+tærskelkryds er ikke et fysisk kontakttidspunkt.
+
+- En begrænset lokal lukning af små huller og lavere IR-grænser håndterer
+  den fragmenterede boldrefleks, når de konfigurerede grænser ikke giver
+  en kandidat. Hvis flere kandidater består samme niveau, afstår stien.
+- Svage separate markørkandidater kan supplere de stærke, hvis de stærke
+  stadig findes entydigt, og der højst er fire kandidater. Ved frame 564
+  går antallet fra én til tre. Den fulde markørgeometri genvindes ikke
+  omkring slaget. Face Impact rapporteres derfor ikke.
+- Kun fire faktisk observerede og matchede markører kan levere
+  kontaktgeometri. Prediktioner og tentative punkter tæller ikke.
+- Ældre optagelsesfelter, benchmarkkode, graderingsregler og
+  benchmarkdata er uændrede. Råoptagelse og billeder er ikke i repoet.
+  Resultatet verificerer adfærd på udviklingsklippet, ikke nøjagtighed på
+  uafhængige slag eller fysisk Face Impact.

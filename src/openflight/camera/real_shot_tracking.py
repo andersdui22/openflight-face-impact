@@ -15,7 +15,9 @@ from .offline_marker_tracking import MarkerTracker, TrackingConfig
 
 # OpenCV's native members are not visible to pylint.
 # pylint: disable=no-member
-VERSION = "real-shot-tracking-i1"
+VERSION = "real-shot-tracking-i1-ir"
+_IR_BALL_LEVELS = (105, 85)
+_IR_BALL_MIN_AREA = 95
 _CLUBHEAD_CONFIG = TrackingConfig(
     residual_px=2.0, ambiguity_margin_px=0.75, step_px=40.0, max_missing=8
 )
@@ -77,13 +79,8 @@ class RealShotTracker:
 
     def observe_image(self, image, index):
         """Update clubhead pose and ball phase from one grayscale frame."""
-        ball = _detect_ball(image, self.ball_threshold, self.ball_minimum_area)
-        points = marker_points(
-            image,
-            ball,
-            mask_radius_margin=None,
-            marker_threshold=self.marker_threshold,
-        )
+        ball, ball_source = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
+        points = _shot_marker_points(image, ball, self.marker_threshold)
         tracking = self.clubhead.update(points if points is not None else None)
         positions = [
             track["position_px"] for track in tracking["tracks"] if track["position_px"] is not None
@@ -92,6 +89,10 @@ class RealShotTracker:
         self.frames.append(
             {
                 "index": index,
+                "ball": ball,
+                "ball_source": ball_source,
+                "marker_candidates_px": points,
+                "marker_positions_observed": [track["observed"] for track in tracking["tracks"]],
                 "clubhead_status": tracking["status"],
                 "clubhead_generation": track_generation(tracking),
                 "clubhead_center_px": None
@@ -217,8 +218,13 @@ class RealShotTracker:
     def _positions(self):
         if not self.frames:
             return None
-        positions = self.frames[-1]["marker_positions_px"]
-        if any(point is None for point in positions) or len(positions) != 4:
+        frame = self.frames[-1]
+        positions = frame["marker_positions_px"]
+        if (
+            frame["clubhead_status"] not in {"observed", "reacquired"}
+            or len(positions) != 4
+            or not all(frame["marker_positions_observed"])
+        ):
             return None
         return positions
 
@@ -314,6 +320,42 @@ def _face_point(ball_xy, positions, corners):
         }
     )
     return result
+
+
+def _shot_ball(image, threshold, minimum_area):
+    from .recording_observations import _ball_candidates
+
+    primary_levels = dict.fromkeys((threshold, round(threshold * 0.8)))
+    for level in primary_levels:
+        candidates = _ball_candidates(image, level, minimum_area)
+        if candidates:
+            return (candidates[0], "configured") if len(candidates) == 1 else (None, "ambiguous")
+    # Restore small gaps in an uneven IR highlight without merging larger structures.
+    closed = cv.morphologyEx(image, cv.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    for level in _IR_BALL_LEVELS:
+        if level > threshold:
+            continue
+        candidates = _ball_candidates(closed, level, min(minimum_area, _IR_BALL_MIN_AREA))
+        if candidates:
+            return (candidates[0], "dim_ir") if len(candidates) == 1 else (None, "ambiguous")
+    return None, "not_detected"
+
+
+def _shot_marker_points(image, ball, threshold):
+    primary = marker_points(image, ball, mask_radius_margin=None, marker_threshold=threshold)
+    if not primary or len(primary) >= 4:
+        return primary
+    weaker = marker_points(
+        image, ball, mask_radius_margin=None, marker_threshold=max(1, round(0.7 * threshold))
+    )
+    if not weaker or not len(primary) < len(weaker) <= 4:
+        return primary
+    distances = np.linalg.norm(np.asarray(primary)[:, None] - np.asarray(weaker), axis=2)
+    if not np.all(np.count_nonzero(distances <= 1.5, axis=1) == 1):
+        return primary
+    if np.any(np.count_nonzero(distances <= 1.5, axis=0) > 1):
+        return primary
+    return weaker
 
 
 def _detect_ball(image, threshold, minimum_area):

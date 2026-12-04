@@ -36,7 +36,9 @@ function diagram(shot: RealShotSummary) {
 
 function contactLabel(shot: RealShotSummary) {
   if (shot.contact_frame_estimate != null) {
-    return `estimated contact frame ${shot.contact_frame_estimate.toFixed(2)}`;
+    const bracket = shot.departure_bracket_indexes;
+    const interval = bracket ? ` (departure bracket ${bracket.join('–')})` : '';
+    return `estimated contact frame ${shot.contact_frame_estimate.toFixed(2)}${interval}`;
   }
   const bracket = shot.departure_bracket_indexes;
   return bracket ? `contact frame unavailable (departure bracket ${bracket.join('–')})` : 'contact frame unavailable';
@@ -47,7 +49,8 @@ export function RealShotTrackingSummary({ report }: { report: RealShotReport }) 
     <section aria-label="Image-plane shot tracking">
       <h3 style={{ margin: '0 0 var(--space-sm)' }}>Repeated shot tracking</h3>
       <p style={caption}>
-        Image plane only · Not millimetres unless an explicit face model was supplied · Not a physical measurement
+        Image plane only · Not millimetres unless an explicit face model was supplied · Not a physical measurement.
+        Fractional frame estimates describe image displacement, not a sensor timestamp.
       </p>
       {report.shots.length === 0 && <p>No confirmed ball departure in this recording.</p>}
       {report.shots.map((shot) => (
