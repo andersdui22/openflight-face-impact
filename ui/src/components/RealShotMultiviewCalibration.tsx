@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+
+type Candidate = {
+  geometry: {
+    marker_ids: string[];
+    marker_xyz_board_mm: [number, number, number][];
+    marker_quality: { marker_id: string; held_out_max_error_px: number; max_ray_angle_deg: number }[];
+    max_distance_from_fit_plane_mm: number;
+  };
+  physically_validated: false;
+};
+
+const fileLimit = 64 * 1024;
+
+export function RealShotMultiviewCalibration({ recordingId, disabled }: { recordingId: string; disabled: boolean }) {
+  const [optics, setOptics] = useState<File | null>(null);
+  const [observations, setObservations] = useState<File | null>(null);
+  const [rigid, setRigid] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [candidate, setCandidate] = useState<Candidate | null>(null);
+
+  async function fit() {
+    if (!optics || !observations || !rigid) return;
+    setCandidate(null);
+    setError('');
+    setBusy(true);
+    try {
+      if (optics.size > fileLimit || observations.size > fileLimit || optics.size + observations.size > 100 * 1024) {
+        throw new Error('Choose JSON files up to 64 KiB each and 100 KiB together.');
+      }
+      const response = await setupRequest('multiview-marker-calibration', {
+        id: recordingId,
+        rigid_board_attachment_confirmed: rigid,
+        optics_candidate_json: await optics.text(),
+        annotations: JSON.parse(await observations.text()),
+      });
+      setCandidate(await response.json());
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Multi-view candidate could not be calculated.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function download() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(candidate, null, 2)], { type: 'application/json' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `face-impact-${recordingId}-multiview-marker-candidate.json`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return (
+    <details aria-label="Multi-view marker calibration">
+      <summary>Review multi-view marker geometry</summary>
+      <p>
+        Use a separate optics candidate fitted in the same camera mode. Record the club and a rigidly attached
+        checkerboard together from several angles, with different viewpoints relative to the board. A board behind a
+        freely moved club will not work.
+      </p>
+      <p>
+        Import an annotations JSON object with <code>fit_views</code> and <code>validation_views</code> arrays. Each
+        view needs <code>index</code> (the original frame index), <code>frame_sha256</code> (payload hash),{' '}
+        <code>board_pixels_px</code> (all inner corners as [x,y] pairs in the same physical row-major order), and{' '}
+        <code>marker_pixels_px</code> (an object mapping stable IDs to observed [x,y] pixels). Use each physical dot
+        consistently across views and omit obscured dots. Each of the four or five dots needs at least three fit and two
+        separate held-out views. Never include estimated dot positions.
+      </p>
+      <div className="impact-controls__fields">
+        <label>
+          Optics candidate JSON
+          <input
+            type="file"
+            accept=".json,application/json"
+            disabled={busy}
+            onChange={(e) => {
+              setCandidate(null);
+              setOptics(e.target.files?.[0] ?? null);
+            }}
+          />
+        </label>
+        <label>
+          View annotations JSON
+          <input
+            type="file"
+            accept=".json,application/json"
+            disabled={busy}
+            onChange={(e) => {
+              setCandidate(null);
+              setObservations(e.target.files?.[0] ?? null);
+            }}
+          />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={rigid}
+            disabled={busy}
+            onChange={(e) => {
+              setCandidate(null);
+              setRigid(e.target.checked);
+            }}
+          />
+          The board was rigidly fixed to the club throughout all views
+        </label>
+      </div>
+      <button disabled={disabled || busy || !optics || !observations || !rigid} onClick={() => void fit()}>
+        {busy ? 'Fitting marker views…' : 'Fit and check multi-view marker candidate'}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {candidate && (
+        <>
+          <p role="status">
+            {candidate.geometry.marker_ids.length} candidate markers in checkerboard XYZ. No face origin, surface,
+            physical impact, or physical precision has been verified.
+          </p>
+          <ul>
+            {candidate.geometry.marker_quality.map((item, index) => (
+              <li key={item.marker_id}>
+                {item.marker_id}: {candidate.geometry.marker_xyz_board_mm[index].map((x) => x.toFixed(2)).join(', ')} mm
+                {' · held-out error at most '}
+                {item.held_out_max_error_px.toFixed(2)} px
+                {' · fit parallax '}
+                {item.max_ray_angle_deg.toFixed(1)}°
+              </li>
+            ))}
+          </ul>
+          <button onClick={download}>Download marker candidate JSON</button>
+        </>
+      )}
+    </details>
+  );
+}
