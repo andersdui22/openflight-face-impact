@@ -10,13 +10,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import cv2 as cv
 import numpy as np
 
-from .ball_contour_extraction import extract_single_bright_contour
 from .continuous_recording import read_payload
-from .experimental_face_markers import extract_unlabelled_bright_markers
+from .experimental_face_markers import extract_offline_marker_components, extract_unlabelled_bright_markers
 from .offline_marker_tracking import MarkerTracker
 from .windows_media_foundation import analysis_raster, validated_mode
 
-VERSION = "offline-observations-4"
+VERSION = "offline-observations-5"
 MAX_OCCLUSION_FRAMES = 5
 
 
@@ -28,20 +27,35 @@ def decode_recorded_luma(payload, mode):
 
 def ball_observation(image, threshold, minimum_area):
     """Return one isolated round component, or leave the observation uncertain."""
-    try:
-        contour = extract_single_bright_contour(
-            image, threshold=threshold, min_area_px=minimum_area,
-            border_margin_px=1, min_circularity=0.55,
-        ).astype(np.float32)
-    except ValueError:
-        return None
-    (x, y), radius = cv.minEnclosingCircle(contour)
-    if radius <= 0 or radius > min(image.shape) / 4:
-        return None
-    fill = cv.contourArea(contour) / (np.pi * radius**2)
-    if fill < 0.45:
-        return None
-    return {"x": x, "y": y, "radius": radius, "shape_score": min(1.0, float(fill))}
+    for level in dict.fromkeys((threshold, round(threshold * 0.8))):
+        candidates = _ball_candidates(image, level, minimum_area)
+        if candidates:
+            return candidates[0] if len(candidates) == 1 else None
+    return None
+
+
+def _ball_candidates(image, threshold, minimum_area):
+    mask = (image >= max(1, threshold)).astype(np.uint8)
+    contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+    height, width = image.shape
+    candidates = []
+    for contour in contours:
+        area = cv.contourArea(contour)
+        x0, y0, w, h = cv.boundingRect(contour)
+        if area < minimum_area or min(w, h) < 7 or max(w, h) > 1.6 * min(w, h):
+            continue
+        if x0 <= 0 or y0 <= 0 or x0 + w >= width or y0 + h >= height:
+            continue
+        (x, y), radius = cv.minEnclosingCircle(contour.astype(np.float32))
+        if radius <= 0 or radius > min(image.shape) / 4:
+            continue
+        fill = area / (np.pi * radius**2)
+        hull = cv.convexHull(contour)
+        perimeter = cv.arcLength(hull, True)
+        circularity = 4 * np.pi * cv.contourArea(hull) / perimeter**2 if perimeter else 0
+        if fill >= 0.40 and circularity >= 0.65:
+            candidates.append({"x": x, "y": y, "radius": radius, "shape_score": min(1.0, float(fill))})
+    return candidates
 
 
 class BallContinuity:
@@ -100,12 +114,18 @@ class BallContinuity:
         return "ball_departure_candidate"
 
 
+def effective_marker_max_area_px(marker_max_area, minimum_area):
+    """Return the marker area cap extraction applies."""
+    return min(marker_max_area, max(32, minimum_area - 1))
+
+
 def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *, marker_tracker=None, marker_min_area=5,
                       marker_max_area=400, weak_threshold=45, marker_threshold=None):
     """Analyze the persisted frame index one payload at a time."""
     tracker = BallContinuity()
     marker_tracker = marker_tracker or MarkerTracker()
     marker_threshold = threshold if marker_threshold is None else marker_threshold
+    marker_area_cap = effective_marker_max_area_px(marker_max_area, minimum_area)
     first_by_hash = {}
     observations = []
     previous_hash = None
@@ -135,13 +155,13 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
             marker_image = image
         shapes = []
         try:
-            observation = extract_unlabelled_bright_markers(
-                marker_image, threshold=marker_threshold, expected_count=None, include_shapes=True,
-                min_area_px=marker_min_area, max_area_px=marker_max_area,
+            components = extract_offline_marker_components(
+                marker_image, threshold=marker_threshold,
+                min_area_px=marker_min_area, max_area_px=marker_area_cap,
             )
-            markers = observation.centres_px.tolist()
+            markers = [list(shape.weighted_centroid_px) for shape in components]
             if len(markers) <= marker_count:
-                shapes = [asdict(shape) for shape in observation.shapes]
+                shapes = [asdict(shape) for shape in components]
         except ValueError:
             markers = None
         tracking_points = ([shape["weighted_centroid_px"] for shape in shapes]
@@ -188,7 +208,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
         "driver_controls": manifest.get("driver_controls"),
         "marker_tracking": {**marker_tracker.metadata(), "threshold": marker_threshold,
                             "weak_threshold": weak_threshold,
-                            "min_area_px": marker_min_area, "max_area_px": marker_max_area},
+                            "min_area_px": marker_min_area, "max_area_px": marker_area_cap},
         "threshold": threshold, "minimum_area": minimum_area, "expected_markers": marker_count,
         "received": manifest["result"].get("received"), "written": manifest["result"].get("written"),
         "indexed": len(observations), "unique_payloads": len(first_by_hash),

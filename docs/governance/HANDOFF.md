@@ -1429,3 +1429,60 @@ tracking and diagnostics. See the marker-tracking evidence document
 for the reference and benchmark contracts. Dot's original recordings
 and independent labelled physical reference remain open dependencies.
 Keep the provisional hardware profile and physical gates open.
+
+## 2026-12-03 — Benchmark Harness Integrity
+
+Baseline `362396ce7ac5454963f7f7a879f473cad11c17e8` on draft PR #65,
+branch `mdp-v1.2/gates20-21-benchmark-v1.1-tracking`. Draft PR #66 at
+`bbf86d349e63941c909b43532068bc742fdfb7c8` failed independent QA.
+Before the fix, regression tests on that SHA showed the runner reading
+root `frozen_config.json` instead of `tools/PR63_Config.json`, and
+`git status --porcelain` hiding untracked files under repo-local
+`status.showUntrackedFiles=no` and under `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_COUNT`, and `GIT_CONFIG_PARAMETERS`.
+
+The runner now verifies the worktree root, strips every `GIT_*`
+variable, forces untracked files and an empty `core.excludesFile`, and
+checks the canonical and raw SHA-256 of `tools/PR63_Config.json`
+against the caller-supplied `--frozen-config-sha256` before replay and
+again inside the replay shim. `manifest.json` records
+`frozen_config_path`, `frozen_config_sha256`, and
+`frozen_config_raw_sha256`. Those regression tests pass after the fix. Audit #2 then failed at
+`aa91e407c0ce9c2c5bdff8a3622fdc28cf96cb1b`. Before Round 3, assume-unchanged
+and skip-worktree edits were accepted, duplicate zip members were
+extracted, a rewritten transfer path changed the extracted config, and
+isolated Python still imported the environment copy of `openflight`.
+Round 3 hashes one read-only archive handle and runs replay with
+`python -I` from a private cwd. Audit #3 failed at
+`d4ade130ddd4c8b281c0d77e77ec8d1c4e3dded3` because `git archive` rejected
+the 16 committed skill symlinks and could apply `export-ignore`,
+`export-subst`, and replace refs. Round 4 reads `git ls-tree` and
+`git cat-file --batch` with `--no-replace-objects`, checks every blob
+id, and keeps a committed relative symlink whose target stays in the
+snapshot. Links on `src/` may not leave `src/` or name a missing path.
+`.claude/skills/react-best-practices` dangles outside `src/` and is
+kept for that reason. The shim checks `CONFIG_PATH` as a path and
+`PR63_CONFIG` as the loaded JSON object.
+The manifest adds the object format, file count, symlink count, and a
+digest of the sorted path, mode, and blob id rows. A three-run synthetic
+package completed the real `analyze_recording` and in-repo scorer
+through the official runner. That does not score the private Benchmark
+V1.1 package, which remains unknown. A tracked `.gitignore` or
+`.git/info/exclude` can still hide untracked paths. The Git object
+store, `git` binary, interpreter, and venv site-packages remain inside
+the trust boundary. The 3 px identity defect stays documented and
+unfixed. Benchmark B is untouched. Audit #4 at
+`1dc7e7f3021af7265d0b622f77998b2a3cfe81bc` still failed the original
+adapter contract: the launcher omitted unpacked `tools/` from the
+isolated import path, and the shim required `CONFIG_PATH`, preloaded
+`openflight`, and did not pass commit-blob pins into a snapshot
+without `.git`. Round 5 corrects those two contracts and leaves
+tracking, scoring, labels, and the private package untouched. A green
+synthetic fixture is not a private-package score. Audit #5 at
+`54bb2c8e14cd2e83b3ca86e858dba0ba0ad2960c` still failed the original
+adapter: the pin file included every direct camera module, and exact
+equality rejected the extra keys. Round 6 limits that file to the
+seven adapter modules and their commit-blob hashes. The rest of the
+tree is still materialized and verified. A missing module fails
+closed. This gate remains **OPEN** awaiting re-audit and explicit
+approval.

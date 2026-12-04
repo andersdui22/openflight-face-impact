@@ -1,5 +1,72 @@
 # Face Impact architecture decisions
 
+## 2026-12-03 — Benchmark Harness Integrity gate opened
+
+Baseline `362396ce7ac5454963f7f7a879f473cad11c17e8` on
+`mdp-v1.2/gates20-21-benchmark-v1.1-tracking` (draft PR #65).
+
+The benchmark runner must fail closed before replay unless the checkout
+is the worktree root and its HEAD equals `--commit`, strict porcelain
+status is empty, the transfer archive matches the pinned package
+SHA-256, and `tools/PR63_Config.json` matches the caller-supplied
+`--frozen-config-sha256`. That expected digest is independent of the
+archive. Verified path, canonical hash, and raw hash are recorded in
+`manifest.json`. Git commands ignore `GIT_*` environment values and
+local or global status/exclude overrides passed on the command. A
+tracked `.gitignore` or `.git/info/exclude` can still hide untracked
+paths, and paths outside the checkout are not inspected.
+
+Independent QA returned **FAIL** at
+`bbf86d349e63941c909b43532068bc742fdfb7c8` because the first
+implementation checked root `frozen_config.json` and a bypassable
+`git status --porcelain`. The corrective tests failed on that SHA and
+pass after the fix. Audit #2 returned **FAIL** at
+`aa91e407c0ce9c2c5bdff8a3622fdc28cf96cb1b` because assume-unchanged and
+skip-worktree edits, a reopened transfer path, and the process
+`PYTHONPATH` could still change what ran. Round 3 hashes and extracts
+one staged archive handle and launches `python -I` against a snapshot.
+Audit #3 returned **FAIL** at
+`d4ade130ddd4c8b281c0d77e77ec8d1c4e3dded3` because that snapshot came
+from `git archive`, which dropped or rewrote committed symlinks and
+honored export attributes and replace refs. Round 4 copies blob bytes
+with `git cat-file` and checks each path, mode, and blob id. The shim
+treats `PR63_CONFIG` as the loaded object, not a path. Dangling links
+outside `src/` stay in the snapshot; a dangling link under `src/` is
+rejected. A synthetic end-to-end run of the real analyzer is not
+evidence about the private benchmark package. Audit #4 at
+`1dc7e7f3021af7265d0b622f77998b2a3cfe81bc` found the isolated launcher
+could not import a packaged sibling such as `transfer_input`, and the
+shim required `CONFIG_PATH`, preloaded `openflight`, and left
+`snapshot_pins` empty on a snapshot with no `.git`. Round 5 puts the
+verified `tools/` directory on the isolated path after snapshot `src/`,
+accepts `CONFIG_FILE` as the sibling filename, checks that file's raw
+and canonical hashes before `run`, and writes commit-blob pins
+`{"<file>.py": {"sha256": "<hex>"}}` when the snapshot has no `.git`.
+The adapter creates the `openflight` namespace itself. The probe stays
+a separate process. A green synthetic fixture is not a private-package
+score. Audit #5 at `54bb2c8e14cd2e83b3ca86e858dba0ba0ad2960c` showed
+the pin file listed every direct camera `.py` file. The original
+adapter requires exact equality with seven module names. Round 6
+writes only those seven commit-blob hashes. Other tracked camera
+files stay in the verified snapshot and are not pinned. A missing
+member of the seven fails closed.
+
+Trust boundary: the supplied commit, the supplied config digest, the
+Git object store, the `git` binary, and the interpreter plus its venv
+site-packages are the trusted base. Working-tree edits, environment
+paths, and the original zip path are not. A tracked `.gitignore` or
+`.git/info/exclude` can still hide untracked paths from status. The
+kernel and root user are outside this control.
+
+Analysis metadata still reports the effective `max_area_px` cap. The
+internal scorer's identity total remains the 3 px association; that
+defect is documented and not fixed. Benchmark B is untouched and
+benchmark results stay unknown.
+
+This gate remains **OPEN** awaiting re-audit and explicit approval.
+Tracking behavior, labels, acceptance criteria, Project Law, and the
+Master Development Plan are unchanged. No merge or release is authorized.
+
 ## 2026-11-25 — Media Foundation diagnostic provider
 
 **Approved by the project owner** after PR #51, baseline

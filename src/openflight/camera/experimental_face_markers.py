@@ -162,3 +162,40 @@ def associate_markers_with_reference(
     matched = np.array(observed[list(best[1])], dtype=np.float64, copy=True)
     matched.setflags(write=False)
     return matched
+
+
+def extract_offline_marker_components(image, *, threshold, min_area_px, max_area_px):
+    """Observe distinct compact reflections using actual bright pixel counts."""
+    binary = (image >= max(1, threshold)).astype(np.uint8)
+    count, labels, stats, centroids = cv.connectedComponentsWithStats(binary, connectivity=8)
+    shapes = []
+    height, width = image.shape
+    for label in range(1, count):
+        x, y, w, h, area = map(int, stats[label])
+        if not min_area_px <= area <= max_area_px or min(w, h) < 2:
+            continue
+        if x == 0 or y == 0 or x + w >= width or y + h >= height:
+            continue
+        if area < 0.4 * w * h or max(w, h) > 4 * min(w, h):
+            continue
+        support = labels[y:y + h, x:x + w] == label
+        roi = image[y:y + h, x:x + w]
+        rows, columns = np.nonzero(support)
+        weights = roi[support].astype(float) - threshold + 1
+        weighted = (float(x + np.average(columns, weights=weights)),
+                    float(y + np.average(rows, weights=weights)))
+        contours, _ = cv.findContours(support.astype(np.uint8), cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+        contour = contours[0]
+        perimeter = cv.arcLength(contour, True)
+        circularity = 4 * np.pi * cv.contourArea(contour) / perimeter**2 if perimeter else 0
+        peak = int(roi[support].max())
+        surround = image[y - 1:y + h + 1, x - 1:x + w + 1]
+        rim = labels[y - 1:y + h + 1, x - 1:x + w + 1] != label
+        contrast = float(peak - np.median(surround[rim]))
+        if contrast >= 12:
+            shapes.append(MarkerShape(area, (x, y, w, h), float(circularity),
+                                      max(w, h) / min(w, h), peak,
+                                      tuple(map(float, centroids[label])), weighted, contrast))
+    if len(shapes) > 32:
+        raise ValueError("marker observation ambiguous: unexpected blob count")
+    return shapes

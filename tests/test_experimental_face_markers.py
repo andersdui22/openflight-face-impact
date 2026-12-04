@@ -99,3 +99,15 @@ def test_unlabelled_shapes_preserve_order_and_brightness():
         assert shape.area_px2 > 0
         assert 220 < shape.peak_luma <= 255
         assert shape.elongation is not None and shape.elongation >= 1
+
+
+def test_offline_markers_count_threshold_inclusive_pixels():
+    from openflight.camera.experimental_face_markers import extract_offline_marker_components
+
+    raster = np.zeros((24, 24), dtype=np.uint8)
+    raster[10:13, 8:11] = 100
+    raster[11, 10] = 110
+    shape, = extract_offline_marker_components(raster, threshold=100, min_area_px=5, max_area_px=32)
+    assert shape.area_px2 == 9
+    assert shape.binary_centroid_px == (9, 11)
+    assert shape.weighted_centroid_px[0] > 9
