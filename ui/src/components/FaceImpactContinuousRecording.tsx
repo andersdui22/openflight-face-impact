@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
+import { RealShotCalibration } from './RealShotCalibration';
+import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
 interface RecordingStatus {
+  id?: string;
   state: string;
   received: number;
   written: number;
@@ -28,7 +32,13 @@ type Frame = {
   } | null;
 };
 
-type Recording = { id: string; frames: Frame[]; state: string; mode: { width: number; height: number } };
+type Recording = {
+  id: string;
+  frames: Frame[];
+  state: string;
+  mode: ClubMarkerProfile['mode'];
+  identity?: { opened?: string };
+};
 type Observation = {
   index: number;
   ball: { x: number; y: number; radius: number; shape_score: number } | null;
@@ -57,6 +67,7 @@ type Analysis = {
   expected_markers: number;
   marker_tracking: { threshold: number; reference: { revision: string; evidence_class: string } | null };
   departure_candidate_index: number | null;
+  real_shot_tracking?: RealShotReport;
 };
 
 function recordedDelay(left: Frame, right: Frame): number | null {
@@ -77,6 +88,7 @@ function recordedDelay(left: Frame, right: Frame): number | null {
 
 export function FaceImpactContinuousRecording() {
   const [expanded, setExpanded] = useState(false);
+  const autoOpened = useRef<string | null>(null);
   const [seconds, setSeconds] = useState(5);
   const [countdown, setCountdown] = useState(3);
   const [status, setStatus] = useState<RecordingStatus | null>(null);
@@ -95,6 +107,8 @@ export function FaceImpactContinuousRecording() {
   const [markerThreshold, setMarkerThreshold] = useState(100);
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
+  const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
+  const [analyzedClub, setAnalyzedClub] = useState<ClubMarkerProfile | null>(null);
   const [markerCount, setMarkerCount] = useState(4);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [last, setLast] = useState(0);
@@ -125,11 +139,38 @@ export function FaceImpactContinuousRecording() {
   }, [expanded]);
 
   useEffect(() => {
-    if (!id || !expanded) return;
+    if (!expanded || status?.state !== 'complete' || !status.id || autoOpened.current === status.id) return;
+    const recordingId = status.id;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const value: Recording = await (await setupRequest('continuous-open', { id: recordingId })).json();
+        if (cancelled) return;
+        autoOpened.current = recordingId;
+        setSelected(recordingId);
+        setPlaying(false);
+        setIndex(0);
+        setImage(null);
+        setLast(Math.max(0, value.frames.length - 1));
+        setClubProfile(null);
+        setRecording(value);
+        setAnalysis(null);
+        setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
+      } catch (failure) {
+        if (!cancelled) setError(failure instanceof Error ? failure.message : 'Recording could not be opened');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [expanded, status?.id, status?.state]);
+
+  useEffect(() => {
+    if (!recording || !expanded) return;
     let disposed = false;
     let url: string | undefined;
     void setupRequest('continuous-frame', {
-      id,
+      id: recording.id,
       index,
       view: ['enhanced', 'observations', 'tracking'].includes(view) ? 'raw' : view,
       threshold,
@@ -156,7 +197,7 @@ export function FaceImpactContinuousRecording() {
       disposed = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [id, index, expanded, view, threshold, markerCount]);
+  }, [recording, index, expanded, view, threshold, markerCount]);
 
   useEffect(() => {
     if (!playing || !recording || !image || image.index !== index) return;
@@ -191,6 +232,31 @@ export function FaceImpactContinuousRecording() {
   return (
     <details className="impact-controls" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>Continuous Recording and Frame Replay</summary>
+      <p>
+        Record uses the running ELP camera. Export writes one ZIP with the frames and shot-metadata.json (mode,
+        requested FPS, exposure, gain and host timestamps). Host time is not sensor exposure time, and the file is not a
+        face-impact measurement.
+      </p>
+      <div className="impact-controls__fields">
+        <button
+          disabled={busy || active}
+          onClick={() =>
+            void run(async () => {
+              setSeconds(5);
+              setCountdown(3);
+              setStatus(await (await setupRequest('continuous-start', { seconds: 5, countdown: 3 })).json());
+            })
+          }
+        >
+          Record shot
+        </button>
+        <button
+          disabled={busy || !recording?.frames.length}
+          onClick={() => void run(() => download(0, recording ? recording.frames.length - 1 : 0))}
+        >
+          Export shot ZIP
+        </button>
+      </div>
       <div className="impact-controls__fields">
         <label>
           Duration (seconds)
@@ -285,6 +351,7 @@ export function FaceImpactContinuousRecording() {
               setIndex(0);
               setImage(null);
               setLast(Math.max(0, value.frames.length - 1));
+              setClubProfile(null);
               setRecording(value);
               setAnalysis(null);
             })
@@ -293,6 +360,15 @@ export function FaceImpactContinuousRecording() {
           Open recording
         </button>
       </div>
+      {recording?.identity?.opened && (
+        <RealShotClubProfiles
+          key={recording.id}
+          cameraIdentity={recording.identity.opened}
+          mode={recording.mode}
+          onChange={setClubProfile}
+        />
+      )}
+      {recording && <RealShotCalibration key={recording.id} recordingId={recording.id} disabled={busy || active} />}
       {recording && (
         <p>
           {recording.state} · {recording.frames.length} indexed frames
@@ -355,10 +431,12 @@ export function FaceImpactContinuousRecording() {
                       marker_count: markerCount,
                       marker_threshold: markerThreshold,
                       marker_reference: markerReference,
+                      club_profile: clubProfile ?? undefined,
                     })
                   ).json()
                 );
                 setAnalyzedReference(markerReference);
+                setAnalyzedClub(clubProfile);
                 setView('observations');
               })
             }
@@ -396,6 +474,7 @@ export function FaceImpactContinuousRecording() {
                       marker_count: analysis.expected_markers,
                       marker_threshold: analysis.marker_tracking.threshold,
                       marker_reference: analyzedReference,
+                      club_profile: analyzedClub ?? undefined,
                       report_zip: true,
                     });
                     const url = URL.createObjectURL(await response.blob());
@@ -586,6 +665,11 @@ export function FaceImpactContinuousRecording() {
                 ' · discontinuous delivery sequence'}{' '}
               · uncalibrated diagnostic
             </p>
+          )}
+          {analysis?.real_shot_tracking && (
+            <div aria-live="polite">
+              <RealShotTrackingSummary report={analysis.real_shot_tracking} />
+            </div>
           )}
           {view === 'tracking' && observation?.marker_tracking && (
             <p role="status">

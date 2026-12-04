@@ -1,5 +1,32 @@
 # Face Impact architecture decisions
 
+## 2026-12-04 — Benchmark Harness Integrity closed
+
+Anders Nørgaard approved, at 11:58 CET on 4 December 2026, the merge of
+PR #66 into its base, formal closure of the gate, and the move to the
+next phase. Audit #6 was PASS at
+`465d381c46fd0f1bc986b664650cba49ef4edc94`. The merge commit on
+`mdp-v1.2/gates20-21-benchmark-v1.1-tracking` is
+`35da419c8ec15d7e3eb7ed8834e9d1a1170932de`. Merge to `main` was not
+approved.
+
+O6-1, O6-2 and O6-3 stay non-blocking. R5-1 through R5-5 stay known
+non-blocking observations, including the unfixed 3 px identity score.
+Benchmark V1.1 scoring, labels and acceptance criteria are unchanged.
+Benchmark B was not used.
+
+## 2026-12-04 — Real Golf Shot Tracking iteration 1 opened
+
+The same owner approval opens one bounded gate on base
+`35da419c8ec15d7e3eb7ed8834e9d1a1170932de`. The work may add an
+image-plane shot tracker beside the existing offline analysis, show that
+result in the current recording view, and ship the existing Windows
+portable build. The private benchmark package stays with the auditor and
+must not be used for tuning. Benchmark B must not be used. Rapsodo
+MLM2PRO and ConnectorNext stay out. Synthetic tests do not prove real
+shots and do not close physical gates. No general refactor is included.
+The gate does not authorize a merge or a release.
+
 ## 2026-12-03 — Benchmark Harness Integrity gate opened
 
 Baseline `362396ce7ac5454963f7f7a879f473cad11c17e8` on
@@ -63,9 +90,10 @@ internal scorer's identity total remains the 3 px association; that
 defect is documented and not fixed. Benchmark B is untouched and
 benchmark results stay unknown.
 
-This gate remains **OPEN** awaiting re-audit and explicit approval.
-Tracking behavior, labels, acceptance criteria, Project Law, and the
-Master Development Plan are unchanged. No merge or release is authorized.
+This gate was closed on 4 December 2026 at 11:58 CET. See the closure
+entry above. Tracking behavior, labels, acceptance criteria, Project Law,
+and the Master Development Plan were unchanged by that gate. Merge to
+`main` and release were not authorized.
 
 ## 2026-11-25 — Media Foundation diagnostic provider
 

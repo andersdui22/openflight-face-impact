@@ -160,6 +160,35 @@ class ContinuousRecording:
             self.finished.set()
 
 
+def shot_metadata(manifest):
+    """Compact export note. Host times are not sensor exposure times."""
+    frames = manifest.get("frames") or []
+    hosts = [
+        frame["host_timestamp_ns"] for frame in frames
+        if type(frame.get("host_timestamp_ns")) is int
+    ]
+    return {
+        "schema": "openflight-shot-export-v1",
+        "evidence_class": "unverified_camera_recording",
+        "physically_validated": False,
+        "sensor_exposure_timestamp": None,
+        "note": "Host timestamps are not sensor exposure times. This ZIP is not a face-impact measurement.",
+        "recording_id": manifest.get("id"),
+        "recording_state": manifest.get("state"),
+        "source": manifest.get("source"),
+        "app_sha": manifest.get("app_sha"),
+        "created_unix_ns": manifest.get("created_unix_ns"),
+        "requested_fps": manifest.get("requested_fps"),
+        "mode": manifest.get("mode"),
+        "driver_controls": manifest.get("driver_controls"),
+        "exposure_mode": manifest.get("exposure_mode"),
+        "frame_count": len(frames),
+        "first_host_timestamp_ns": hosts[0] if hosts else None,
+        "last_host_timestamp_ns": hosts[-1] if hosts else None,
+        "interval": manifest.get("interval"),
+    }
+
+
 def open_recording(path):
     """Recover the indexed prefix. Ignore an interrupted index line or payload tail."""
     metadata = json.loads((path / "recording.json").read_text(encoding="utf-8"))

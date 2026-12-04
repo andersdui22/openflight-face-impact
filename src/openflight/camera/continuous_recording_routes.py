@@ -15,11 +15,14 @@ from zipfile import ZipFile
 
 from flask import Response, current_app, request, send_file
 
-from .continuous_recording import RESERVE_BYTES, ContinuousRecording, open_recording, read_payload
+from .continuous_recording import (
+    RESERVE_BYTES, ContinuousRecording, open_recording, read_payload, shot_metadata,
+)
 from .offline_recording_routes import _producer_sha
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
-            "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze")
+            "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
+            "continuous-calibrate")
 _job = None
 _exports = {}
 _export_lock = Lock()
@@ -82,6 +85,7 @@ def recording_action(action, camera, data, *, physical_authorized):
         _job = ContinuousRecording(root, {
             "mode": mode, "identity": camera.identity_diagnostics, "app_sha": _producer_sha(),
             "camera_session_id": camera.ring.session_id, "driver_controls": camera.reported_controls,
+            "requested_fps": fps, "exposure_mode": getattr(camera, "reported_exposure_mode", None),
             "source": "native_camera_diagnostic" if native else "synthetic_camera_setup_fixture",
         }, seconds, countdown, size, fps)
         camera.continuous_recording = _job
@@ -96,6 +100,16 @@ def recording_action(action, camera, data, *, physical_authorized):
         return {"error": "Native recording access requires the portable desktop app"}, 403
     if action == "continuous-open":
         return manifest
+    if action == "continuous-calibrate":
+        from .real_shot_calibration import fit_recording_calibration
+
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return fit_recording_calibration(stream, manifest, data)
+        finally:
+            _analysis_lock.release()
     if action == "continuous-analyze":
         from .offline_marker_tracking import MarkerTracker, reference_geometry
         from .recording_observations import analyze_recording, compact_report
@@ -116,6 +130,25 @@ def recording_action(action, camera, data, *, physical_authorized):
                 or not 0 <= options["weak_threshold"] <= 254
                 or not 0 < options["marker_min_area"] <= options["marker_max_area"] <= 4000):
             raise ValueError("Invalid marker extraction parameters")
+        club_profile = data.get("club_profile")
+        if club_profile is not None:
+            from .real_shot_marker_profile import marker_profile
+
+            mode = manifest["mode"]
+            identity = manifest.get("identity", {}).get("opened")
+            if (not isinstance(club_profile, dict) or not identity
+                    or identity != club_profile.get("camera_identity")
+                    or mode != club_profile.get("mode")):
+                raise ValueError("Club profile needs the same camera and native mode as the recording")
+            validated_profile = marker_profile(club_profile, (mode["width"], mode["height"]))
+            if club_profile.get("calibration_json") is not None:
+                from .real_shot_calibration import club_candidate_metadata
+
+                validated_profile["calibration"] = club_candidate_metadata(
+                    club_profile["calibration_json"], identity, mode,
+                    len(validated_profile["reference_px"]),
+                )
+            options["club_profile"] = validated_profile
         reference = data.get("marker_reference")
         if reference is not None:
             if not isinstance(reference, dict) or count != 4:
@@ -131,7 +164,10 @@ def recording_action(action, camera, data, *, physical_authorized):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
-                report = analyze_recording(stream, manifest, threshold, minimum_area, count, **options)
+                report = analyze_recording(
+                    stream, manifest, threshold, minimum_area, count,
+                    include_real_shot_tracking=True, **options,
+                )
                 report["analysis_sha"] = _producer_sha()
                 if data.get("report_zip") is True:
                     return send_file(compact_report(stream, manifest, report), mimetype="application/zip",
@@ -219,10 +255,12 @@ def recording_download(token):
             for entry in entries:
                 name = f"frames/{entry['index']:05}.bin"
                 archive.writestr(name, read_payload(stream, entry))
-            archive.writestr("recording.json", json.dumps({
+            exported = {
                 **manifest, "interval": [first, last],
                 "frames": [{**entry, "file": f"frames/{entry['index']:05}.bin"} for entry in entries],
-            }))
+            }
+            archive.writestr("recording.json", json.dumps(exported))
+            archive.writestr("shot-metadata.json", json.dumps(shot_metadata(exported), indent=2))
         size = output.tell()
         output.seek(0)
         response = send_file(output, mimetype="application/zip", as_attachment=True,

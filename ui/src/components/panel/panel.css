@@ -1833,6 +1833,16 @@
   text-align: center;
   padding: 15px;
 }
+.impact-workspace__capture {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.impact-workspace__capture button {
+  min-height: 44px;
+  font-size: 1rem;
+}
 .impact-workspace__empty button {
   border: 1px solid #6c88ac;
   background: #324762;

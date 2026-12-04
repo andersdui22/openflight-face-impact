@@ -6,7 +6,13 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
+import { backendArguments, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
+
+test('ELP launcher keeps the backend in radar-free mode', () => {
+  const ordinaryLaunch = backendArguments({});
+  assert.ok(ordinaryLaunch.includes('--mock'));
+  assert.deepEqual(backendArguments({ OPENFLIGHT_FACE_IMPACT_CAMERA: '1' }), ordinaryLaunch);
+});
 
 test('backend disabled by default', () => {
   assert.equal(resolveBackendExecutable({}), null);

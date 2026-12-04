@@ -1,3 +1,127 @@
+# LUKKET — Active Change Gate: Benchmark Harness Integrity (2026-12-04)
+
+Status: **LUKKET / PASS**.
+
+Uafhængig audit #6 gav PASS på kode-HEAD
+`465d381c46fd0f1bc986b664650cba49ef4edc94`. Alle seks officielle
+benchmarkkørsler matchede baseline. PR #66 er merget med merge-commit
+`35da419c8ec15d7e3eb7ed8834e9d1a1170932de` ind i
+`mdp-v1.2/gates20-21-benchmark-v1.1-tracking` (PR #65). Merge til `main`
+er ikke godkendt.
+
+Ejeren Anders Nørgaard godkendte 4. december 2026 kl. 11:58 CET tre ting:
+merge af PR #66 ind i PR #65-basen, formel lukning af gaten og overgang
+til næste fase.
+
+O6-1 til O6-3 er ikke-blokerende og rettes ikke her:
+
+- O6-1: mode og type for de syv pin-poster tjekkes ikke eksplicit. En
+  symlink eller gitlink giver stadig mismatch eller fejl, så kontrollen
+  er fail-closed.
+- O6-2: manglende `recording_observations.py` afvises i runtime-proben
+  med exit 2, før den nyere pin-kontrol nås.
+- O6-3: den nye pin-fejl afsluttes med exit 1 via `SystemExit`, ikke en
+  kontrolleret exit 2.
+
+R5-1 til R5-5 forbliver kendte, ikke-blokerende observationer fra audit
+runde 5. Audit #6 holdt dem åbne uden at gøre dem blokerende. Den
+tilgængelige audittekst nævner dem samlet: pins skrives ikke i
+`manifest.json`, `python -I` kan efterlade `.pyc`-filer,
+`--package-sha256` kan tilsidesætte pin'en, identitetsscoring ved 3 px
+er urettet, og en ny fejl bruger exit 1 frem for kontrolleret exit 2
+(R5-5, samme forhold som O6-3). Denne lukning retter ingen af dem.
+
+Scoring, labels og acceptkriterier for Benchmark V1.1 er uændrede.
+Benchmark B er ikke brugt. Gates 29–32 er ikke lukket.
+
+---
+
+# Active Change Gate — Real Golf Shot Tracking (iteration 1) (2026-12-04)
+
+Status: **ÅBEN**. Implementering er autoriseret af ejerens faseovergang
+4. december 2026 kl. 11:58 CET og af den efterfølgende opgave, som
+afgrænser netop denne gate. Base-SHA er merge-commit
+`35da419c8ec15d7e3eb7ed8834e9d1a1170932de`.
+
+## Formål
+
+Gøre den eksisterende ét-kamera-pipeline bedre til at følge køllehoved,
+bold, afgang, slagpunkt i billedplanet og gentagne slag, og lægge en
+Windows-testversion klar, så ejeren kan optage rigtige slag. Syntetiske
+tal er ikke fysisk præcision. Fysiske valideringsgates lukkes ikke.
+
+## Autoriserede filer
+
+- `src/openflight/camera/real_shot_tracking.py` (ny)
+- `src/openflight/camera/recording_observations.py` (tilvalg, eksisterende felter urørt)
+- `src/openflight/camera/continuous_recording.py` (kort `shot-metadata.json`)
+- `src/openflight/camera/continuous_recording_routes.py` (analyse og eksport)
+- `scripts/measure-real-shot-tracking.py` (ny)
+- `tests/test_real_shot_tracking.py` (ny)
+- `ui/electron/backendProcess.js` og `ui/electron/backendProcess.test.js`
+  (radarfri `--mock` ved begge startveje; fysisk ELP vælges i desktop-brugerfladen,
+  jf. ejerens fejlretningsopgave 4. december 2026)
+- `scripts/Record-with-ELP-camera.cmd` og `scripts/build-face-impact-windows.ps1`
+  (ELP-launcher i pakken med Python og native kameraunderstøttelse)
+- `tests/test_windows_camera_launcher.py` og `tests/windows_packaged_smoke.ps1`
+  (komplet pakke, start via ELP-launcheren og verificér inventory-ruten)
+- `ui/src/components/RealShotTrackingSummary.tsx` og dens test (nye)
+- `ui/src/components/FaceImpactContinuousRecording.tsx` (viser rapporten)
+- `docs/governance/ACTIVE_CHANGE_GATE.md`, `DECISION_REGISTER.md`, `HANDOFF.md`
+- `docs/evidence/REAL_GOLF_SHOT_TRACKING_I1_REVIEW.md`
+- `docs/evidence/REAL_GOLF_SHOT_TRACKING_I1_WINDOWS_TEST.md`
+- `docs/evidence/REAL_GOLF_SHOT_TRACKING_I1_METRICS.json`
+
+## Autoriseret funktionel fortsættelse: kontaktpose og kalibrering
+
+Ejerens opgave 4. december 2026 autoriserer image-plane kontaktpose og
+kalibreringsfunktion i eksisterende optagelse/replay. Ud over listen ovenfor:
+`real_shot_calibration.py`, den eksisterende `camera_setup_routes.py`-routing,
+`RealShotCalibration.tsx` og målrettede kalibreringstests. Genbrug den
+eksisterende checkerboard-solver. Ejerens efterfølgende 4/5-markøropgave
+autoriserer `real_shot_marker_profile.py` og `RealShotClubProfiles.tsx` med
+profilbinding til kamera og native optagetilstand og tests af maskering,
+tvetydighed og falske reflekser. Ingen kamerastack-, benchmark- eller
+fysiske gateændringer. Fysisk slagpunkt tilbageholdes, indtil kamera,
+markørbinding, slagflade og uafhængig fysisk kontrol er dokumenteret.
+
+## Accept
+
+- Før/efter-tal på den samme syntetiske sekvens for detektionsrate ved
+  boldnære markører, boldjitter, tidsfejl for afgang, kølleidentitet over
+  et hul og antal bekræftede slag.
+- Eksisterende afgangs- og markerfelter er uændrede, når det nye tilvalg
+  er slået fra.
+- Benchmark V1.1-harness og fixture-tests består.
+- UI viser billedplanpunktet og påstår ikke millimetre uden en eksplicit
+  flademodel. `physically_validated` er false.
+- Windows-pakken bygges af det eksisterende workflow
+  `face-impact-windows-backend-prototype.yml`. Workflow-filen ændres ikke.
+
+## Målemetode
+
+`uv run python scripts/measure-real-shot-tracking.py --synthetic --out <fil>`
+kører legacy-stien og den nye tracker på samme genererede sekvens.
+`uv run python scripts/measure-real-shot-tracking.py --recording <mappe>
+--out <fil>` gør det samme på en `openflight-continuous-v1`-optagelse.
+Sekvensen og enhver optagelse uden uafhængig reference mærkes som
+syntetisk eller uverificeret. Sensor-eksponeringstid sættes ikke.
+
+## Stop
+
+- Den private benchmarkpakke ligger hos auditor og må ikke bruges til tuning.
+  Benchmark B må aldrig bruges.
+- Rapsodo MLM2PRO og ConnectorNext indgår ikke.
+- Syntetiske tests er ikke bevis for præcis tracking af virkelige slag.
+  Fysiske valideringsgates lukkes ikke på syntetiske data.
+- Ingen generel hardening og ingen unødige refaktoreringer.
+- Ingen ændring af scoring, labels eller acceptkriterier for Benchmark V1.1.
+- Ingen merge, release eller ændring af `main`.
+- Stop, hvis en nødvendig ændring ville flytte harness-fixtures eller kræve
+  noget uden for filerne ovenfor.
+
+---
+
 # Active Change Gate — Benchmark Harness Integrity (2026-12-03)
 
 The owner authorized this implementation gate on baseline
@@ -130,8 +254,9 @@ A regression test documents that defect. This gate does not fix it.
 Private benchmark inputs were not committed, and benchmark outcomes
 remain unknown.
 
-This gate remains **OPEN** awaiting explicit approval. It does not close
-Gates 20–21 and does not authorize a merge or a release.
+This section is the original open-gate text. The gate was closed on
+4 December 2026 at 11:58 CET. See the closure record at the top of this
+file. It did not close Gates 20–21 or authorize a merge to `main`.
 
 ---
 

@@ -1,3 +1,32 @@
+# Real Golf Shot Tracking iteration 1 (2026-12-04)
+
+- Repository `andersdui22/openflight-face-impact`. Branch
+  `mdp-v1.2/real-golf-shot-tracking-i1`, created from
+  `35da419c8ec15d7e3eb7ed8834e9d1a1170932de` on
+  `mdp-v1.2/gates20-21-benchmark-v1.1-tracking`. Project Law V1.1.
+  Master Development Plan V1.2 ligger på
+  `docs/master-development-plan-v1.2-20261111` som
+  `docs/governance/MASTER_DEVELOPMENT_PLAN.md` (8 faser, 35 gates).
+  Filen er ikke i denne stak. `main` er upstream og er ikke rørt.
+- Startup 4. december 2026: HEAD var merge-commit `35da419c`. 65 draft-PR'er
+  var åbne (#1 baseret på `main`, derefter stakken til #65). PR #66 var
+  merget. CI på `35da419c` havde ved første opslag både grønne checks og
+  checks, der stadig kørte. Se den endelige PR for samme-SHA-status.
+- Benchmark Harness Integrity er lukket: PASS i audit #6 på `465d381c`,
+  godkendt af Anders Nørgaard 4. december 2026 kl. 11:58 CET. O6-1..O6-3
+  og R5-1..R5-5 er ikke-blokerende. Den aktive gate er Real Golf Shot
+  Tracking iteration 1. Ingen Golden Physical baseline.
+- Denne iteration tilføjer billedplan-segmentering ved siden af den
+  uændrede benchmarksti. Målingen er syntetisk. Der blev ikke fundet rå
+  optagelser af virkelige slag i repo, Git LFS, releases eller docs.
+  Kun `session_logs/*.jsonl` fra radaren. Fysiske gates 29–32 er åbne.
+- Næste skridt for ejeren: hent Windows-artefaktet fra draft-PR'en, optag
+  slag efter `docs/evidence/REAL_GOLF_SHOT_TRACKING_I1_WINDOWS_TEST.md`,
+  og kør `scripts/measure-real-shot-tracking.py --recording`. Ingen merge
+  og ingen release.
+
+---
+
 # Triggered camera replay from buffer to Windows export (2026-11-13)
 
 - Startup audit verified [draft PR #45](https://github.com/andersdui22/openflight-face-impact/pull/45), branch `mdp-v1.2/phase5-gates20-24-parallel`, and starting SHA `7624ccdd6ed8a89297fe9ec48dd7e0971c5e4b3a` with nine green workflows. The user has verified Windows software behavior on an earlier build. The starting SHA has no new human desktop test.

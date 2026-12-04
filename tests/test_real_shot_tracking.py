@@ -1,0 +1,321 @@
+"""Synthetic before/after checks for image-plane shot tracking.
+
+These fixtures are generated in memory. They are not golf recordings and
+they do not establish physical face-impact accuracy.
+"""
+
+import cv2 as cv
+import numpy as np
+
+from openflight.camera.real_shot_tracking import (
+    RealShotTracker,
+    measure_synthetic_sequence,
+    synthetic_two_shot_sequence,
+)
+from openflight.camera.recording_observations import analyze_recording
+
+
+def test_synthetic_tracker_improves_legacy_diagnostics_without_physical_claim():
+    sequence = synthetic_two_shot_sequence()
+    report, metrics = measure_synthetic_sequence(sequence)
+
+    assert sequence["evidence_class"] == "synthetic"
+    assert report["physically_validated"] is False
+    assert report["sensor_exposure_known"] is False
+    assert metrics["legacy_confirmed_departures"] == 1
+    assert metrics["candidate_confirmed_departures"] == 2
+    assert metrics["legacy_departure_error_frames"] > 1.5
+    assert metrics["candidate_departure_error_frames"] < 0.5
+    assert metrics["candidate_second_shot_error_frames"] < 0.5
+    assert len(metrics["legacy_clubhead_generations"]) > 1
+    assert metrics["candidate_clubhead_generations"] == [1]
+    assert metrics["candidate_ball_lock_error_px"] < metrics["legacy_ball_jitter_px"]
+    assert metrics["candidate_near_ball_markers"] > metrics["legacy_near_ball_markers"]
+    assert metrics["shot_coordinate_status"][0] == "explicit_face_model_mm"
+    assert metrics["shot_coordinate_status"][1] == "outside_marker_quadrilateral"
+    shot = report["shots"][0]
+    assert shot["x_mm"] is not None and abs(shot["x_mm"]) < 22
+    assert metrics["legacy_face_mm"] is None
+    assert metrics["first_shot_mm_error"] < 1.5
+    assert shot["calibration_id"] is None
+    assert shot["sensor_exposure_timestamp"] is None
+
+
+def test_recording_analysis_keeps_legacy_fields_and_adds_real_shots_on_request():
+    sequence = synthetic_two_shot_sequence()
+    payload = b"".join(frame.tobytes() for frame in sequence["frames"])
+    entries = []
+    offset = 0
+    for index, frame in enumerate(sequence["frames"]):
+        size = frame.nbytes
+        entries.append(
+            {
+                "index": index,
+                "offset": offset,
+                "size": size,
+                "sha256": _sha(frame.tobytes()),
+                "host_timestamp_ns": index * 1_000_000,
+                "driver_sample": {"delivery_sequence": index + 1},
+            }
+        )
+        offset += size
+    from io import BytesIO
+
+    manifest = {
+        "id": "synthetic-i1",
+        "state": "complete",
+        "app_sha": "synthetic",
+        "mode": {"width": 160, "height": 120, "pixel_format": "GRAY8"},
+        "frames": entries,
+        "result": {},
+    }
+    default = analyze_recording(BytesIO(payload), manifest, 140, 80, 4)
+    tracked = analyze_recording(
+        BytesIO(payload),
+        manifest,
+        140,
+        80,
+        4,
+        include_real_shot_tracking=True,
+        face_corners_mm=sequence["face_corners_mm"],
+    )
+    assert "real_shot_tracking" not in default
+    assert default["departure_observed_index"] == tracked["departure_observed_index"]
+    assert len(tracked["real_shot_tracking"]["shots"]) == 2
+    assert tracked["real_shot_tracking"]["evidence_class"] == "unverified_image_sequence"
+    assert np.isfinite(tracked["real_shot_tracking"]["shots"][0]["contact_frame_estimate"])
+
+
+def _sha(payload):
+    from hashlib import sha256
+
+    return sha256(payload).hexdigest()
+
+
+def test_ball_departure_across_missing_frames_has_a_bracket_but_no_contact_point():
+    frames = synthetic_two_shot_sequence()["frames"]
+    tracker = RealShotTracker()
+    for index, frame in enumerate(frames[:17]):
+        tracker.observe_image(np.zeros_like(frame) if 10 <= index <= 12 else frame, index)
+
+    shot, = tracker.report()["shots"]
+    assert shot["departure_confirmed_index"] == 14
+    assert shot["departure_bracket_indexes"] == [9, 13]
+    assert shot["contact_frame_estimate"] is None
+    assert shot["coordinate_frame_index"] is None
+    assert shot["coordinate_status"] == "unavailable"
+    assert shot["marker_positions_px"] is None
+
+
+def test_dim_fragmented_ball_is_tracked_with_dashboard_defaults():
+    tracker = RealShotTracker(ball_threshold=220, ball_minimum_area=200, marker_threshold=100)
+    for index, x in enumerate([25, 25, 25, 25, 35, 54, 72]):
+        image = np.zeros((96, 128), np.uint8)
+        cv.circle(image, (x, 45), 8, 118, -1)
+        image[38:53, x] = 45
+        tracker.observe_image(image, index)
+
+    shot, = tracker.report()["shots"]
+    assert shot["departure_bracket_indexes"] == [3, 4]
+    assert shot["departure_confirmed_index"] == 5
+    assert shot["coordinate_status"] == "unavailable"
+
+
+def test_repeated_marker_estimates_are_not_used_as_observed_contact_geometry():
+    tracker = RealShotTracker()
+    for index, ball_x in enumerate([40, 40, 40, 40, 48, 56]):
+        image = np.zeros((96, 128), np.uint8)
+        cv.circle(image, (ball_x, 50), 8, 180, -1)
+        if index < 3:
+            for point in [(20, 25), (67, 24), (15, 74), (62, 69)]:
+                cv.circle(image, point, 2, 255, -1)
+        tracker.observe_image(image, index)
+
+    shot, = tracker.report()["shots"]
+    assert shot["departure_bracket_indexes"] == [3, 4]
+    assert shot["marker_positions_px"] is None
+    assert shot["face_u"] is None
+
+def test_dim_marker_recovery_keeps_ball_fragments_out_of_the_candidates():
+    tracker = RealShotTracker(ball_threshold=220, ball_minimum_area=200, marker_threshold=100)
+    image = np.zeros((96, 128), np.uint8)
+    cv.circle(image, (70, 50), 8, 118, -1)
+    cv.circle(image, (30, 20), 2, 255, -1)
+    cv.circle(image, (55, 20), 2, 80, -1)
+    cv.circle(image, (30, 42), 2, 80, -1)
+    tracker.observe_image(image, 0)
+    frame, = tracker.report()["frames"]
+    assert sorted(frame["marker_candidates_px"]) == [[30.0, 20.0], [30.0, 42.0], [55.0, 20.0]]
+    assert frame["clubhead_center_px"] is None
+
+
+def test_compact_blurred_dot_survives_roundness_filter():
+    tracker = RealShotTracker(marker_threshold=100)
+    raster = np.zeros((96, 128), np.uint8)
+    cv.line(raster, (29, 21), (33, 25), 210, 2)
+    cv.circle(raster, (65, 24), 2, 255, -1)
+    tracker.observe_image(raster, 0)
+    frame, = tracker.report()["frames"]
+    assert len(frame["marker_candidates_px"]) == 2
+
+
+def test_contact_neighborhood_reacquires_partial_geometry_without_promoting_estimates():
+    tracker = RealShotTracker()
+    for index, ball_x in enumerate([20, 20, 20, 20, 30, 45, 59, 73]):
+        raster = np.zeros((160, 160), np.uint8)
+        cv.circle(raster, (ball_x, 35), 8, 180, -1)
+        if index >= 3:
+            for j, (x, y) in enumerate([(55, 59), (95, 73), (52, 86), (92, 83)]):
+                if index in (3, 5) and j == 3 or index == 4 and j >= 2:
+                    continue
+                cv.circle(raster, (x + index, y + 3 * index), 2, 255, -1)
+        tracker.observe_image(raster, index)
+    shot, = tracker.report()["shots"]
+    assert shot["marker_positions_px"] is None
+    local = shot["local_clubhead"]
+    assert local["anchor_index"] == 6
+    pre = next(frame for frame in local["frames"] if frame["index"] == 3)
+    assert pre["status"] == "matched_partial"
+    assert sum(pre["observed"]) == 3
+    assert pre["image_plane_center_px"] is not None
+    contact = next(frame for frame in local["frames"] if frame["index"] == 4)
+    assert contact["image_plane_center_px"] is None
+
+
+def test_repeated_delivery_is_not_independent_ball_evidence():
+    tracker = RealShotTracker()
+    address = np.zeros((96, 128), np.uint8)
+    cv.circle(address, (35, 38), 8, 180, -1)
+    tracker.observe_image(address, 0)
+    tracker.observe_image(address, 1, duplicate=True)
+    tracker.observe_image(address, 2, duplicate=True)
+    assert tracker.lock is None
+    assert tracker.report()["frames"][2]["clubhead_status"] == "duplicate"
+
+
+def test_local_match_drops_only_the_weak_extra_when_ball_hides_a_marker():
+    from openflight.camera.real_shot_tracking import _local_clubhead
+
+    anchor = [[30, 20], [70, 31], [29, 42], [68, 43]]
+    strong = [[34, 50], [74, 61], [72, 73]]
+    ball = {"x": 36, "y": 72, "radius": 9}
+    frames = [
+        {"index": 10, "marker_candidates_px": anchor, "ball": None},
+        {
+            "index": 11, "marker_candidates_px": strong + [[41, 47]],
+            "marker_strong_candidates_px": strong, "ball": ball,
+        },
+    ]
+    match = _local_clubhead(frames, [10, 11])["frames"][1]
+    assert match["status"] == "matched_partial"
+    assert match["observed"] == [True, True, False, True]
+    assert match["candidate_policy"] == "strong_subset_ball_overlap"
+    frames[1]["ball"] = None
+    rejected = _local_clubhead(frames, [10, 11])["frames"][1]
+    assert rejected["status"] not in {"matched_full", "matched_partial"}
+
+
+def test_contact_pose_estimate_requires_adjacent_cospatial_marker_evidence():
+    from openflight.camera.real_shot_tracking import _contact_pose
+
+    shot = {"departure_bracket_indexes": [9, 10], "contact_frame_estimate": 9.25}
+    local = {"frames": [
+        {"index": 9, "image_plane_center_px": [20, 40], "angle_relative_to_anchor_deg": 179,
+         "observed": [True, True, True, True]},
+        {"index": 10, "image_plane_center_px": [40, 60], "angle_relative_to_anchor_deg": -179,
+         "observed": [True, True, False, True]},
+    ]}
+    pose = _contact_pose(shot, local)
+    assert pose["status"] == "estimated_image_plane"
+    assert pose["estimate"]["center_px"] == [25, 45]
+    assert pose["estimate"]["angle_relative_to_anchor_deg"] == 179.5
+    assert pose["endpoints"][1]["observed"] == [True, True, False, True]
+    assert pose["sensor_contact_time_known"] is False
+    local["frames"][0]["observed"] = [True, False, True, True]
+    assert _contact_pose(shot, local)["estimate"] is None
+    local["frames"][0]["observed"] = [True, True, True, True]
+    local["frames"][1]["index"] = 11
+    shot["departure_bracket_indexes"] = [9, 11]
+    assert _contact_pose(shot, local)["estimate"] is None
+
+
+def test_five_dot_profile_tracks_visible_subset_without_any_complete_frame():
+    from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
+
+    reference = [[20, 45], [64, 46], [18, 68], [67, 70], [42, 34]]
+    profile = marker_profile({"club": "fixture driver", "reference_px": reference}, (160, 160))
+    frames = []
+    observed_slots = [(0, 1, 2, 4), (0, 1, 3, 4), (0, 3, 4)]
+    for i, slots in enumerate(observed_slots):
+        offset = np.array([3 * i, 19 * i])
+        points = [(np.asarray(reference[n]) + offset).tolist() for n in slots]
+        # An unrelated reflection must not be assigned to the remaining slots.
+        points.append([115, 111])
+        frames.append({"index": i, "marker_candidates_px": points})
+    result = match_profile_window(frames, [0, 1], profile)
+    for f, slots in zip(result["frames"], observed_slots):
+        assert f["status"] == "matched_partial"
+        assert [i for i, value in enumerate(f["observed"]) if value] == list(slots)
+        assert [115, 111] not in f["positions_px"]
+
+
+def test_symmetric_missing_key_dot_cannot_create_unverified_identities():
+    from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
+
+    reference = [[20, 30], [80, 30], [20, 50], [80, 50], [50, 20]]
+    profile = marker_profile({"club": "symmetry fixture", "reference_px": reference}, (160, 160))
+    frames = [{"index": 1, "marker_candidates_px": reference[:4]}]
+    result = match_profile_window(frames, [1, 2], profile)
+    assert result["anchor_index"] is None
+    assert result["frames"][0]["status"] == "ambiguous"
+    assert not result["frames"][0]["observed"]
+
+
+def test_existing_four_dot_profile_can_be_selected():
+    from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
+
+    reference = [[22, 30], [77, 34], [17, 58], [71, 62]]
+    reference[-1][1] = 67
+    profile = marker_profile({"club": "fixture iron", "reference_px": reference}, (160, 160))
+    result = match_profile_window([{"index": 3, "marker_candidates_px": reference}], [3, 4], profile)
+    assert result["marker_count"] == 4
+    assert result["frames"][0]["observed"] == [True] * 4
+
+
+def test_five_dot_image_replay_uses_the_center_key_without_requiring_all_five():
+    from openflight.camera.real_shot_marker_profile import marker_profile
+
+    reference = [[18, 30], [65, 30], [17, 47], [65, 51], [42, 20]]
+    profile = marker_profile({"club": "fixture driver", "reference_px": reference}, (180, 160))
+    tracker = RealShotTracker(club_profile=profile)
+    for i, ball_x in enumerate([20, 20, 20, 20, 32, 46, 61]):
+        frame = np.zeros((160, 180), np.uint8)
+        cv.circle(frame, (ball_x, 115), 9, 180, -1)
+        if i >= 2:
+            for n, (x, y) in enumerate(reference):
+                if n != (2 if i < 4 else 3):
+                    cv.circle(frame, (x + 3 * i, y + 3 * i), 2, 255, -1)
+            cv.circle(frame, (140, 50), 2, 230, -1)
+        tracker.observe_image(frame, i)
+    shot, = tracker.report()["shots"]
+    assert shot["departure_bracket_indexes"] == [3, 4]
+    local = shot["local_clubhead"]
+    assert local["marker_ids"] == ["M1", "M2", "M3", "M4", "M5"]
+    before, after = shot["contact_pose_2d"]["endpoints"]
+    assert before["observed"] == [True, True, False, True, True]
+    assert after["observed"] == [True, True, True, False, True]
+    assert shot["contact_pose_2d"]["estimate"] is not None
+    assert shot["x_mm"] is None and shot["y_mm"] is None
+
+
+def test_profile_reports_weak_pixels_separately_and_requires_three_strong_observations():
+    from openflight.camera.real_shot_marker_profile import match_profile_window, marker_profile
+
+    ref = [[22, 30], [77, 34], [17, 58], [71, 67], [47, 21]]
+    profile = marker_profile({"club": "fixture driver", "reference_px": ref}, (160, 160))
+    frame = {"index": 1, "marker_candidates_px": ref, "marker_strong_candidates_px": ref[:3]}
+    match = match_profile_window([frame], [1, 2], profile)["frames"][0]
+    assert match["marker_evidence"] == ["observed"] * 3 + ["weak_observed"] * 2
+    frame["marker_strong_candidates_px"] = ref[:2]
+    no_pose = match_profile_window([frame], [1, 2], profile)["frames"][0]
+    assert no_pose["image_plane_center_px"] is None

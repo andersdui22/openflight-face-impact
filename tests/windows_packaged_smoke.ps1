@@ -36,8 +36,30 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
   $env:OPENFLIGHT_GATE11_CLOSE_MODE = $closeMode
   $env:OPENFLIGHT_GATE11_EXPECT_SAVED_SESSION = if ($launch -gt 1) { '1' } else { '0' }
   $env:OPENFLIGHT_GATE11_EXPECT_REJECTED_SHOT = if ($launch -eq 4) { '1' } else { '0' }
-  $process = Start-Process -FilePath $exe -PassThru
+  $cameraLauncher = $launch -eq 1 -and $WithBackend -and !$UsbFixtureExecutable
+  if ($cameraLauncher) {
+    $process = Start-Process -FilePath $env:ComSpec -WorkingDirectory (Split-Path -Parent $exe) -ArgumentList '/d /c call "Record with ELP camera.cmd"' -PassThru
+  } else {
+    $process = Start-Process -FilePath $exe -PassThru
+  }
   try {
+    if ($cameraLauncher) {
+      $deadline = [DateTime]::UtcNow.AddSeconds(25)
+      while ($true) {
+        try {
+          $inventory = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/api/face-impact/camera-setup/inventory' -Method Post `
+            -Headers @{'X-OpenFlight-Camera-Setup'='1'} -ContentType 'application/json' -Body '{}' -TimeoutSec 2
+          break
+        } catch {
+          if ($process.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw }
+          Start-Sleep -Milliseconds 250
+        }
+      }
+      if ($null -eq $inventory.devices -or $inventory.fixture_identity -ne 'fixture:camera-setup-v1') {
+        throw 'ELP launcher did not expose the real Windows inventory endpoint'
+      }
+      Write-Host "ELP launcher: Media Foundation inventory returned $(@($inventory.devices).Count) devices; none opened."
+    }
     if (!$process.WaitForExit(90000)) { throw 'Packaged Electron smoke timed out' }
     if ($process.ExitCode -ne 0) { throw "Packaged Electron exited with $($process.ExitCode)" }
     $result = Get-Content -LiteralPath $env:OPENFLIGHT_GATE11_RESULT -Raw | ConvertFrom-Json

@@ -42,9 +42,14 @@ if ($backendSource) {
   New-Item -ItemType Directory -Force -Path $backendDir | Out-Null
   Copy-Item -LiteralPath $backendSource -Destination (Join-Path $backendDir 'OpenFlightFaceImpactBackend.exe')
   $dependencies = Join-Path (Split-Path -Parent $backendSource) '_internal'
-  if (Test-Path -LiteralPath $dependencies -PathType Container) {
-    Copy-Item -LiteralPath $dependencies -Destination $backendDir -Recurse
+  foreach ($file in @('face_impact_mf.dll', 'cv2/cv2.pyd')) {
+    if (!(Test-Path -LiteralPath (Join-Path $dependencies $file) -PathType Leaf)) {
+      throw "Incomplete Python camera backend: missing $file"
+    }
   }
+  Copy-Item -LiteralPath $dependencies -Destination $backendDir -Recurse
+  Get-Content (Join-Path $PSScriptRoot 'Record-with-ELP-camera.cmd') |
+    Set-Content (Join-Path $output 'Record with ELP camera.cmd') -Encoding ascii
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'electron') | Out-Null
@@ -56,16 +61,24 @@ Copy-Item (Join-Path $ui 'dist') (Join-Path $appDir 'dist') -Recurse
 @'
 {"name":"openflight-face-impact-portable","version":"0.0.0-gate10","private":true,"type":"module","main":"electron/main.js"}
 '@ | Set-Content -Path (Join-Path $appDir 'package.json') -Encoding utf8
+$readme = if ($backendSource) {
 @'
-Gate 10 development-only Windows portable bundle.
-Double-click OpenFlight Face Impact.exe.
-The UI runs locally. An optional separately-built backend may be staged via
-OPENFLIGHT_BACKEND_BUILD_EXE; no Python backend is included by default.
-Keep any backend _internal folder beside its EXE.
-This bundle does NOT validate real ELP camera
-capture, measurement validation, or an installer. Keep all files in this folder.
-Do not distribute as a validated release.
-'@ | Set-Content -Path (Join-Path $output 'README.txt') -Encoding utf8
+OpenFlight Face Impact development-only Windows test bundle (UI + Python backend).
+Extract all files to one folder. Close any other OpenFlight instance.
+Double-click "Record with ELP camera.cmd". In Camera Setup, scan for and select
+the ELP Media Foundation device, enable physical diagnostics and select a mode.
+The backend runs without radar. The camera is opened only via the desktop UI.
+Keep the resources and backend _internal folders intact.
+Physical camera operation and impact measurements are not validated by this build.
+'@
+} else {
+@'
+Gate 10 development-only Windows portable bundle (UI only).
+Double-click OpenFlight Face Impact.exe. No Python backend or physical camera
+support is included. Use the complete Windows test bundle to connect a camera.
+'@
+}
+$readme | Set-Content -Path (Join-Path $output 'README.txt') -Encoding utf8
 if (!(Test-Path (Join-Path $appDir 'dist/index.html'))) { throw 'Bundled UI missing' }
 if (!(Test-Path (Join-Path $appDir 'electron/backendProcess.js'))) { throw 'Bundled backend process module missing' }
 Write-Host "Portable EXE staged: $output"
