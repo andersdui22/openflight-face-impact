@@ -82,14 +82,14 @@ export function RealShotCalibration({ recordingId, disabled }: { recordingId: st
           <input value={validation} onChange={(e) => setValidation(e.target.value)} />
         </label>
         <label>
-          Measured planar club geometry JSON (optional)
+          Measured club geometry JSON (optional)
           <textarea value={geometry} onChange={(e) => setGeometry(e.target.value)} />
         </label>
       </div>
       <p>
-        Use marker_xy_mm for four or five measured dot centers and face_outline_xy_mm for the measured face perimeter in
-        order. Use one origin on the face, +X toward the toe and +Y toward the crown. Do not enter a curved face as
-        planar.
+        For a planar face, use marker_xy_mm and face_outline_xy_mm. For a curved driver, set surface to curved and
+        provide marker_xyz_mm, face_outline_xy_mm, bulge_radius_mm, roll_radius_mm, model_id and evidence_source. Use
+        one measured origin, +X toward the toe, +Y toward the crown and +Z out of the face.
       </p>
       <button disabled={disabled || busy} onClick={() => void fitCandidate()}>
         {busy ? 'Fitting checkerboard views…' : 'Fit calibration candidate'}
@@ -100,8 +100,8 @@ export function RealShotCalibration({ recordingId, disabled }: { recordingId: st
           <p role="status">
             Fit RMS {candidate.optics.fit_rms_px.toFixed(2)} px · max held-out RMS{' '}
             {Math.max(...candidate.optics.held_out_rms_px).toFixed(2)} px ·{' '}
-            {candidate.geometry ? 'measured planar geometry supplied' : 'club geometry missing'}. Marker-to-image
-            binding and physical impact are not validated.
+            {candidate.geometry ? 'measured club geometry supplied' : 'club geometry missing'}. Marker-to-image binding
+            and physical impact are not validated.
           </p>
           <button
             onClick={() => {

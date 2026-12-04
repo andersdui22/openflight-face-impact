@@ -306,3 +306,16 @@ def test_five_dot_image_replay_uses_the_center_key_without_requiring_all_five():
     assert after["observed"] == [True, True, True, False, True]
     assert shot["contact_pose_2d"]["estimate"] is not None
     assert shot["x_mm"] is None and shot["y_mm"] is None
+
+
+def test_profile_reports_weak_pixels_separately_and_requires_three_strong_observations():
+    from openflight.camera.real_shot_marker_profile import match_profile_window, marker_profile
+
+    ref = [[22, 30], [77, 34], [17, 58], [71, 67], [47, 21]]
+    profile = marker_profile({"club": "fixture driver", "reference_px": ref}, (160, 160))
+    frame = {"index": 1, "marker_candidates_px": ref, "marker_strong_candidates_px": ref[:3]}
+    match = match_profile_window([frame], [1, 2], profile)["frames"][0]
+    assert match["marker_evidence"] == ["observed"] * 3 + ["weak_observed"] * 2
+    frame["marker_strong_candidates_px"] = ref[:2]
+    no_pose = match_profile_window([frame], [1, 2], profile)["frames"][0]
+    assert no_pose["image_plane_center_px"] is None

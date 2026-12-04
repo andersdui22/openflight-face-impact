@@ -4,6 +4,7 @@ type ClubheadFrame = {
   index: number;
   status: string;
   observed: boolean[];
+  marker_evidence?: string[];
   image_plane_center_px: [number, number] | null;
   angle_relative_to_anchor_deg: number | null;
 };
@@ -77,10 +78,12 @@ function markerSummary(shot: RealShotSummary) {
   const stable = local.frames.find((frame) => frame.index === before);
   const motion = local.frames.find((frame) => frame.index === after);
   const confirmation = local.frames.find((frame) => frame.index === shot.departure_confirmed_index);
-  const describePose = (frame: ClubheadFrame | undefined) =>
-    frame?.angle_relative_to_anchor_deg == null
-      ? ''
-      : ` Frame ${frame.index}: ${frame.observed.filter(Boolean).length}/${count} observed, ${frame.angle_relative_to_anchor_deg.toFixed(1)}° relative to anchor in the image plane.`;
+  const describePose = (frame: ClubheadFrame | undefined) => {
+    if (frame?.angle_relative_to_anchor_deg == null) return '';
+    const weak = frame.marker_evidence?.filter((item) => item === 'weak_observed').length ?? 0;
+    const quality = weak ? ` (${weak} weak)` : '';
+    return ` Frame ${frame.index}: ${frame.observed.filter(Boolean).length}/${count} observed${quality}, ${frame.angle_relative_to_anchor_deg.toFixed(1)}° relative to anchor in the image plane.`;
+  };
   const estimate = stable?.status === 'matched_partial' ? stable : null;
   return (
     <p>

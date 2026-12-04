@@ -94,7 +94,9 @@ class RealShotTracker:
             exclusion = ball if ball is not None else self._flight_exclusion(index)
             points, strong = _shot_marker_points(image, exclusion, self.marker_threshold)
             if self.club_profile is not None:
-                points = _profile_candidates(image, exclusion, self.marker_threshold, points)
+                points, strong = _profile_candidates(
+                    image, exclusion, self.marker_threshold, points, strong
+                )
         tracking = self.clubhead.update(
             points if self.club_profile is None else None, duplicate=duplicate
         )
@@ -432,19 +434,27 @@ def _shot_marker_points(image, ball, threshold):
 
 
 
-def _profile_candidates(image, ball, level, primary):
+def _profile_candidates(image, ball, level, primary, strong):
     # A club reference can reject unrelated reflections but cannot create observations.
     if primary is None:
-        return None
+        return None, None
     combined = list(primary)
+    reliable = list(strong or ())
     for factor in (1, 0.7, 0.55):
         candidates = _isolated_marker_components(image, ball, max(1, round(factor * level)))
         for point in candidates or ():
-            if all(np.linalg.norm(np.asarray(point) - other) > 2 for other in combined):
+            xy = np.asarray(point)
+            neighbors = [other for other in combined if np.linalg.norm(xy - other) <= 2]
+            if not neighbors:
                 combined.append(point)
+            if factor == 1 and len(neighbors) <= 1:
+                used = neighbors[0] if neighbors else point
+                if used not in reliable:
+                    reliable.append(used)
             if len(combined) > 8:
-                return None
-    return combined
+                return None, None
+    return combined, reliable
+
 
 def _plausible_local_anchor(points):
     if points is None or len(points) != 4:
@@ -548,6 +558,11 @@ def _with_contact_pose(frames, shot, club_profile):
     return {**shot, "local_clubhead": local, "contact_pose_2d": _contact_pose(shot, local)}
 
 
+def _reliable_observations(frame):
+    evidence = frame.get("marker_evidence")
+    return frame["observed"] if evidence is None else [value == "observed" for value in evidence]
+
+
 def _contact_pose(shot, local):
     before, after = shot["departure_bracket_indexes"]
     endpoints = {f["index"]: f for f in local["frames"] if f["index"] in (before, after)}
@@ -564,7 +579,9 @@ def _contact_pose(shot, local):
     a, b = result["endpoints"]
     if (a is None or b is None or a["image_plane_center_px"] is None
             or b["image_plane_center_px"] is None
-            or sum(left and right for left, right in zip(a["observed"], b["observed"])) < 3):
+            or sum(left and right for left, right in zip(
+                _reliable_observations(a), _reliable_observations(b)
+            )) < 3):
         return result
     fraction = fraction_frame - before
     start = np.asarray(a["image_plane_center_px"])

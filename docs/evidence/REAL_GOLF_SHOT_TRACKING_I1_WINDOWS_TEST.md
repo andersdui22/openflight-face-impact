@@ -131,3 +131,14 @@ En eksporteret kandidat for samme kamera og mode kan tilknyttes den
 enkelte profil. Koplingen ændrer ikke tracking til millimetre og er ikke
 fysisk valideret. Hvis kandidaten indeholder målte dots, skal antallet
 svare til billedreferencens fire eller fem dots.
+
+### Buet driverslagflade
+
+En driver kan have bulge (vandret krumning) og roll (lodret krumning).
+Brug ikke den plane jernmodel. Kandidatfelterne er `surface: "curved"`,
+`model_id`, `evidence_source`, `marker_xyz_mm`, `face_outline_xy_mm`,
+`bulge_radius_mm` og `roll_radius_mm`. Mål alle markører i det samme
+3D-referencesystem med X mod tåen, Y mod toplinjen og Z ud mod bolden.
+Indtast ikke katalogets nominelle værdier som målinger. Kandidaten lagrer
+dybder og krumningsmål separat; den beregner endnu ikke boldkontakt med en
+buet flade. Den lokale 2D-markerprofil kan bruges uden disse fysiske mål.

@@ -36,9 +36,13 @@ def _angle(delta):
     return float((delta + 180) % 360 - 180)
 
 
-def _template_matches(ref, candidates, count, previous):
+def _template_matches(ref, candidates, count, previous, strong):
     # Batch over orders of the observed candidates; dimensions are capped in the caller.
     orders = np.asarray(list(permutations(candidates, count)))
+    if strong is not None:
+        orders = orders[np.count_nonzero(np.isin(orders, strong), axis=1) >= 3]
+        if orders.size == 0:
+            return
     order_mean = orders.mean(axis=1)
     target_centered = orders - order_mean[:, None]
     for indices in combinations(range(len(ref)), count):
@@ -58,13 +62,15 @@ def _template_matches(ref, candidates, count, previous):
             )
 
 
-def _fit_profile(reference, candidates, previous):
+def _fit_profile(reference, candidates, previous, strong=None):
     if candidates is None or len(candidates) < 3 or len(candidates) > 8:
         return None, "occluded" if len(candidates or ()) < 3 else "ambiguous"
     ref = np.asarray(reference) @ np.array([1, 1j])
     points = np.asarray(candidates) @ np.array([1, 1j])
+    strong = None if strong is None else np.asarray(strong).reshape(-1, 2) @ np.array([1, 1j])
     for count in range(min(len(ref), len(points)), 2, -1):
-        solutions = sorted(_template_matches(ref, points, count, previous), key=lambda x: x[0])
+        matches = _template_matches(ref, points, count, previous, strong)
+        solutions = sorted(matches, key=lambda x: x[0])
         if not solutions or solutions[0][0] > 2.0:
             continue
         error, slots, observed_values, factor, center, origin = solutions[0]
@@ -79,6 +85,12 @@ def _fit_profile(reference, candidates, previous):
             "status": "matched_full" if all(observed) else "matched_partial",
             "positions_px": np.column_stack((values.real, values.imag)).tolist(),
             "observed": observed,
+            "marker_evidence": [
+                "estimated" if not flag else
+                "weak_observed" if strong is not None and val not in strong else
+                "observed"
+                for flag, val in zip(observed, values)
+            ],
             "image_plane_center_px": [float(projected.mean().real), float(projected.mean().imag)],
             "angle_relative_to_anchor_deg": _angle(np.angle(factor, deg=True)),
             "match_residual_px": error,
@@ -93,7 +105,9 @@ def match_profile_window(frames, bracket, profile):
     reference = profile["reference_px"]
     nearby = [f for f in frames if bracket[0] - 2 <= f["index"] <= bracket[1] + 5]
     independent = {
-        f["index"]: _fit_profile(reference, f["marker_candidates_px"], None)[0]
+        f["index"]: _fit_profile(
+            reference, f["marker_candidates_px"], None, f.get("marker_strong_candidates_px")
+        )[0]
         for f in nearby if not f.get("duplicate")
     }
     anchors = [index for index, fit in independent.items() if fit is not None]
@@ -112,7 +126,10 @@ def match_profile_window(frames, bracket, profile):
                 fit, status = None, "duplicate"
             else:
                 hint = angle if last_match is not None and abs(index - last_match) <= 2 else None
-                fit, status = _fit_profile(reference, frame["marker_candidates_px"], hint)
+                fit, status = _fit_profile(
+                    reference, frame["marker_candidates_px"], hint,
+                    frame.get("marker_strong_candidates_px"),
+                )
             if fit is not None:
                 angle, last_match = fit["angle_relative_to_anchor_deg"], index
             result[index] = {

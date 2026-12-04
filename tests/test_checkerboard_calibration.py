@@ -201,3 +201,32 @@ def test_club_binds_candidate_to_matching_camera_mode_and_dot_count():
         club_candidate_metadata(raw, "unit-camera", mode, 4)
     with pytest.raises(ValueError, match="same camera and native mode"):
         club_candidate_metadata(raw, "another-camera", mode, 5)
+
+
+def test_curved_driver_keeps_measured_xyz_and_refuses_a_planar_substitute():
+    import json
+
+    from openflight.camera.real_shot_calibration import club_candidate_metadata
+
+    mode = {"width": 640, "height": 480}
+    geometry = {
+        "surface": "curved",
+        "model_id": "synthetic driver", "evidence_source": "synthetic test values",
+        "bulge_radius_mm": 210, "roll_radius_mm": 240,
+        "marker_xyz_mm": [[-18, -9, -1.5], [18, -8, -1.6], [-15, 11, -1.3],
+                          [17, 7, -1.2], [0, 12, -0.5]],
+        "face_outline_xy_mm": [[-25, -12], [25, -12], [25, 13], [-25, 13]],
+    }
+    candidate = {
+        "schema": "openflight-real-shot-calibration-candidate-v1",
+        "camera_identity": "fixture-camera", "mode": mode, "geometry": geometry,
+    }
+    measured = club_candidate_metadata(json.dumps(candidate), "fixture-camera", mode, 5)
+    assert measured["surface"] == "curved"
+    assert not measured["physically_validated"]
+    candidate["geometry"] = {**geometry, "roll_radius_mm": None}
+    with pytest.raises(ValueError, match="both measured bulge and roll"):
+        club_candidate_metadata(json.dumps(candidate), "fixture-camera", mode, 5)
+    candidate["geometry"] = {key: value for key, value in geometry.items() if key != "marker_xyz_mm"}
+    with pytest.raises(ValueError, match="3D dots"):
+        club_candidate_metadata(json.dumps(candidate), "fixture-camera", mode, 5)
