@@ -120,11 +120,20 @@ def effective_marker_max_area_px(marker_max_area, minimum_area):
 
 
 def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *, marker_tracker=None, marker_min_area=5,
-                      marker_max_area=400, weak_threshold=45, marker_threshold=None):
+                      marker_max_area=400, weak_threshold=45, marker_threshold=None,
+                      include_real_shot_tracking=False, face_corners_mm=None):
     """Analyze the persisted frame index one payload at a time."""
     tracker = BallContinuity()
     marker_tracker = marker_tracker or MarkerTracker()
     marker_threshold = threshold if marker_threshold is None else marker_threshold
+    real_shots = None
+    if include_real_shot_tracking:
+        from .real_shot_tracking import RealShotTracker
+
+        real_shots = RealShotTracker(
+            face_corners_mm=face_corners_mm, ball_threshold=threshold,
+            ball_minimum_area=minimum_area, marker_threshold=marker_threshold,
+        )
     marker_area_cap = effective_marker_max_area_px(marker_max_area, minimum_area)
     first_by_hash = {}
     observations = []
@@ -147,6 +156,8 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
             tracker = BallContinuity()
         repeated = duplicate_of is not None or (sequence_delta is not None and sequence_delta <= 0)
         image = decode_recorded_luma(payload, manifest["mode"])
+        if real_shots is not None:
+            real_shots.observe_image(image, entry["index"])
         ball = ball_observation(image, threshold, minimum_area)
         if ball:
             marker_image = image.copy()
@@ -219,6 +230,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
             delta is not None and delta > 1 for delta in (item["delivery_sequence_delta"] for item in observations)
         ),
         "departure_candidate_index": departure, "departure_observed_index": confirmed,
+        **({} if real_shots is None else {"real_shot_tracking": real_shots.report()}),
         "marker_exact_count_rate": sum(item["marker_candidate_count"] == marker_count
                                        for item in observations) / count if count else None,
         "frames": observations,

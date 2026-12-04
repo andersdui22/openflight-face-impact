@@ -1,0 +1,32 @@
+{
+  "note": "Syntetisk sekvens. Ikke et virkeligt golfslag og ikke fysisk nøjagtighed.",
+  "evidence_class": "synthetic",
+  "physically_validated": false,
+  "input": "synthetic_two_shot_sequence",
+  "legacy_confirmed_departures": 1,
+  "candidate_confirmed_departures": 2,
+  "legacy_departure_error_frames": 2.2857142857142865,
+  "candidate_departure_error_frames": 7.152557373046875e-06,
+  "candidate_second_shot_error_frames": 0.04761070296878245,
+  "legacy_clubhead_generations": [
+    1,
+    2
+  ],
+  "candidate_clubhead_generations": [
+    1
+  ],
+  "legacy_ball_jitter_px": 0.8944271909999159,
+  "candidate_ball_lock_error_px": 0.0,
+  "legacy_near_ball_markers": 3,
+  "candidate_near_ball_markers": 4,
+  "shot_coordinate_status": [
+    "explicit_face_model_mm",
+    "outside_marker_quadrilateral"
+  ],
+  "first_shot_mm": [
+    -5.204837322235107,
+    -2.8027210235595703
+  ],
+  "first_shot_mm_error": 0.18526248633861542,
+  "legacy_face_mm": null
+}

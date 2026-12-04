@@ -1,0 +1,44 @@
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
+
+const report: RealShotReport = {
+  evidence_class: 'synthetic',
+  physically_validated: false,
+  sensor_exposure_known: false,
+  shots: [
+    {
+      shot_number: 1,
+      contact_frame_estimate: 9.714,
+      coordinate_status: 'image_plane_normalized',
+      face_u: 0.42,
+      face_v: 0.55,
+      x_mm: null,
+      y_mm: null,
+      physically_validated: false,
+    },
+    {
+      shot_number: 2,
+      contact_frame_estimate: 36.71,
+      coordinate_status: 'outside_marker_quadrilateral',
+      face_u: -0.2,
+      face_v: 1.4,
+      x_mm: null,
+      y_mm: null,
+      physically_validated: false,
+    },
+  ],
+};
+
+describe('RealShotTrackingSummary', () => {
+  it('draws an in-face image-plane point and withholds millimetres', () => {
+    const html = renderToString(<RealShotTrackingSummary report={report} />);
+    expect(html).toContain('Not a physical measurement');
+    expect(html).toContain('Shot 1');
+    expect(html).toContain('9.71');
+    expect(html).toContain('image plane normalized');
+    expect(html).toContain('data-testid="image-plane-impact"');
+    expect(html.match(/data-testid="image-plane-impact"/g)).toHaveLength(1);
+    expect(html).not.toContain(' mm');
+  });
+});

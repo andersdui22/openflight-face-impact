@@ -1,0 +1,516 @@
+"""Image-plane shot segmentation for one offline recording.
+
+The result is a diagnostic estimate. It is not a calibrated contact time,
+not a millimetre measurement unless the caller supplies an explicit face
+model, and not evidence that a physical shot was measured.
+"""
+
+from statistics import median
+
+import cv2 as cv
+import numpy as np
+
+from .experimental_face_markers import extract_unlabelled_bright_markers
+from .offline_marker_tracking import MarkerTracker, TrackingConfig
+
+# OpenCV's native members are not visible to pylint.
+# pylint: disable=no-member
+VERSION = "real-shot-tracking-i1"
+_CLUBHEAD_CONFIG = TrackingConfig(
+    residual_px=2.0, ambiguity_margin_px=0.75, step_px=40.0, max_missing=8
+)
+
+
+def _complex_mean(points):
+    if points is None or len(points) == 0:
+        return None
+    array = np.asarray(points, dtype=float)
+    if not np.isfinite(array).all():
+        return None
+    return array.mean(axis=0)
+
+
+def marker_points(image, ball, *, mask_radius_margin, marker_threshold=200):
+    """Return bright marker centres, optionally after the legacy ball mask."""
+    raster = image
+    if ball is not None and mask_radius_margin is not None:
+        raster = image.copy()
+        radius = round(ball["radius"]) + mask_radius_margin
+        cv.circle(raster, (round(ball["x"]), round(ball["y"])), radius, 0, -1)
+    try:
+        found = extract_unlabelled_bright_markers(
+            raster,
+            threshold=marker_threshold,
+            min_area_px=4,
+            max_area_px=80,
+            expected_count=None,
+        )
+    except ValueError:
+        return None
+    points = found.centres_px
+    if ball is not None and mask_radius_margin is None and len(points):
+        delta = points - np.array([ball["x"], ball["y"]])
+        points = points[np.linalg.norm(delta, axis=1) > ball["radius"]]
+    return [point.tolist() for point in points]
+
+
+class RealShotTracker:
+    """Segment repeated image-plane departures and keep the clubhead pose."""
+
+    def __init__(
+        self, face_corners_mm=None, ball_threshold=140, ball_minimum_area=80, marker_threshold=200
+    ):
+        self.clubhead = MarkerTracker(config=_CLUBHEAD_CONFIG)
+        self.face_corners_mm = _face_corners(face_corners_mm)
+        self.ball_threshold = ball_threshold
+        self.ball_minimum_area = ball_minimum_area
+        self.marker_threshold = marker_threshold
+        self.phase = "seeking"
+        self.samples = []
+        self.lock = None
+        self.pending = None
+        self.last_stable = None
+        self.missing = 0
+        self.frames = []
+        self.shots = []
+        self._open = None
+
+    def observe_image(self, image, index):
+        """Update clubhead pose and ball phase from one grayscale frame."""
+        ball = _detect_ball(image, self.ball_threshold, self.ball_minimum_area)
+        points = marker_points(
+            image,
+            ball,
+            mask_radius_margin=None,
+            marker_threshold=self.marker_threshold,
+        )
+        tracking = self.clubhead.update(points if points is not None else None)
+        positions = [
+            track["position_px"] for track in tracking["tracks"] if track["position_px"] is not None
+        ]
+        center = _complex_mean(positions) if len(positions) == 4 else None
+        self.frames.append(
+            {
+                "index": index,
+                "clubhead_status": tracking["status"],
+                "clubhead_generation": track_generation(tracking),
+                "clubhead_center_px": None
+                if center is None
+                else [float(center[0]), float(center[1])],
+                "marker_positions_px": [track["position_px"] for track in tracking["tracks"]],
+            }
+        )
+        self._observe_ball(ball, index)
+
+    def _observe_ball(self, ball, index):
+        if self.phase == "cooldown":
+            self._cooldown(ball)
+            return
+        if ball is None:
+            self.missing += 1
+            if self.missing > 5 and self.phase != "seeking":
+                self._reset_lock()
+            return
+        self.missing = 0
+        if self.lock is None:
+            self._accumulate(ball, index)
+            return
+        self._follow_locked_ball(ball, index)
+
+    def _follow_locked_ball(self, ball, index):
+        distance = _distance(ball, self.lock)
+        limit = max(2.0, self.lock["radius"] * 0.35)
+        if distance <= limit:
+            self.pending = None
+            self.last_stable = {
+                "index": index,
+                "distance": distance,
+                "positions": self._positions(),
+            }
+            self.samples.append(ball)
+            self.lock = _median_lock(self.samples[-5:])
+            return
+        threshold = max(2.0, self.lock["radius"] * 0.5)
+        if distance < threshold:
+            return
+        if self.pending is None or index != self.pending["index"] + 1:
+            self.pending = {"index": index, "distance": distance, "ball": ball}
+            return
+        outward = distance - self.pending["distance"] >= max(2.0, self.lock["radius"] * 0.2)
+        if outward and _aligned(self.lock, self.pending["ball"], ball):
+            self._confirm(index)
+            return
+        self.pending = {"index": index, "distance": distance, "ball": ball}
+
+    def _accumulate(self, ball, index):
+        self.samples.append(ball)
+        if len(self.samples) < 3:
+            return
+        lock = _median_lock(self.samples[-3:])
+        if all(
+            _distance(sample, lock) <= max(2.0, lock["radius"] * 0.35)
+            for sample in self.samples[-3:]
+        ):
+            self.lock = lock
+            self.phase = "locked"
+            self.last_stable = {"index": index, "distance": 0.0, "positions": self._positions()}
+            self._open = {"lock_frame_index": index, "ball_lock_px": [lock["x"], lock["y"]]}
+
+    def _confirm(self, index):
+        previous = self.last_stable or {
+            "index": self.pending["index"] - 1,
+            "distance": 0.0,
+            "positions": None,
+        }
+        threshold = max(2.0, self.lock["radius"] * 0.5)
+        span = self.pending["distance"] - previous["distance"]
+        fraction = 0.0 if span <= 0 else (threshold - previous["distance"]) / span
+        fraction = min(1.0, max(0.0, fraction))
+        contact = previous["index"] + fraction * (self.pending["index"] - previous["index"])
+        positions = previous["positions"]
+        point = _face_point([self.lock["x"], self.lock["y"]], positions, self.face_corners_mm)
+        self.shots.append(
+            {
+                "shot_number": len(self.shots) + 1,
+                "evidence_class": "unverified_image_sequence",
+                "physically_validated": False,
+                "calibration_id": None,
+                "sensor_exposure_timestamp": None,
+                "timing_basis": "image_plane_departure_interpolation",
+                "lock_frame_index": None if self._open is None else self._open["lock_frame_index"],
+                "coordinate_frame_index": previous["index"],
+                "contact_frame_estimate": contact,
+                "departure_confirmed_index": index,
+                "ball_lock_px": [self.lock["x"], self.lock["y"]],
+                "ball_lock_radius_px": self.lock["radius"],
+                "clubhead_generation": self.frames[-1]["clubhead_generation"]
+                if self.frames
+                else None,
+                "marker_positions_px": positions,
+                **point,
+            }
+        )
+        self.phase = "cooldown"
+        self.missing = 0
+        self._reset_lock()
+
+    def _cooldown(self, ball):
+        if ball is None:
+            self.missing += 1
+            if self.missing >= 6:
+                self.phase = "seeking"
+                self.missing = 0
+            return
+        self.missing = 0
+
+    def _reset_lock(self):
+        self.samples = []
+        self.lock = None
+        self.pending = None
+        self.last_stable = None
+        self._open = None
+
+    def _positions(self):
+        if not self.frames:
+            return None
+        positions = self.frames[-1]["marker_positions_px"]
+        if any(point is None for point in positions) or len(positions) != 4:
+            return None
+        return positions
+
+    def report(self):
+        """Return the unverified image-plane shots accumulated so far."""
+        return {
+            "version": VERSION,
+            "evidence_class": "unverified_image_sequence",
+            "physically_validated": False,
+            "sensor_exposure_known": False,
+            "benchmark_v11_unchanged": True,
+            "shots": self.shots,
+            "frames": self.frames,
+        }
+
+
+def _face_corners(value):
+    if value is None:
+        return None
+    corners = np.asarray(value, dtype=float)
+    if corners.shape != (4, 2) or not np.isfinite(corners).all():
+        raise ValueError("face corners must be four finite points")
+    return corners
+
+
+def track_generation(tracking):
+    """Return the local generation encoded in an unlabelled track id."""
+    for track in tracking["tracks"]:
+        identity = track["id"]
+        if identity.startswith("T") and "." in identity:
+            return int(identity[1:].split(".", 1)[0])
+    return None
+
+
+def _distance(ball, lock):
+    return float(np.hypot(ball["x"] - lock["x"], ball["y"] - lock["y"]))
+
+
+def _aligned(lock, previous, current):
+    first = np.array([previous["x"] - lock["x"], previous["y"] - lock["y"]])
+    second = np.array([current["x"] - lock["x"], current["y"] - lock["y"]])
+    denom = float(np.linalg.norm(first) * np.linalg.norm(second))
+    if denom == 0:
+        return False
+    return float(np.dot(first, second)) >= 0.7 * denom
+
+
+def _median_lock(samples):
+    return {
+        "x": float(median(sample["x"] for sample in samples)),
+        "y": float(median(sample["y"] for sample in samples)),
+        "radius": float(median(sample["radius"] for sample in samples)),
+    }
+
+
+def _face_point(ball_xy, positions, corners):
+    result = {
+        "face_u": None,
+        "face_v": None,
+        "x_mm": None,
+        "y_mm": None,
+        "coordinate_status": "unavailable",
+        "face_model": None,
+    }
+    source = None if positions is None else np.asarray(positions, dtype=np.float32).reshape(4, 2)
+    if source is None or not np.isfinite(source).all():
+        return result
+    square = np.array([[0, 0], [1, 0], [0, 1], [1, 1]], np.float32)
+    try:
+        normalized = cv.getPerspectiveTransform(source, square)
+        mapped = cv.perspectiveTransform(np.array([[ball_xy]], np.float32), normalized)[0, 0]
+        result["face_u"], result["face_v"] = float(mapped[0]), float(mapped[1])
+    except cv.error:
+        return result
+    inside = 0.0 <= result["face_u"] <= 1.0 and 0.0 <= result["face_v"] <= 1.0
+    if not inside:
+        result["coordinate_status"] = "outside_marker_quadrilateral"
+        return result
+    result["coordinate_status"] = "image_plane_normalized"
+    if corners is None:
+        return result
+    try:
+        homography = cv.getPerspectiveTransform(source, corners.astype(np.float32))
+        millimetres = cv.perspectiveTransform(np.array([[ball_xy]], np.float32), homography)[0, 0]
+    except cv.error:
+        return result
+    result.update(
+        {
+            "x_mm": float(millimetres[0]),
+            "y_mm": float(millimetres[1]),
+            "coordinate_status": "explicit_face_model_mm",
+            "face_model": "explicit_unverified",
+        }
+    )
+    return result
+
+
+def _detect_ball(image, threshold, minimum_area):
+    from .recording_observations import ball_observation
+
+    return ball_observation(image, threshold, minimum_area)
+
+
+def legacy_ball_departures(frames):
+    """Count departures the unchanged BallContinuity state machine can confirm."""
+    from .recording_observations import BallContinuity
+
+    tracker = BallContinuity()
+    confirmed = []
+    previous = None
+    for index, image in enumerate(frames):
+        ball = _detect_ball(image, 140, 80)
+        state = tracker.observe(ball, False)
+        if state == "ball_departed" and previous != "ball_departed":
+            confirmed.append(index)
+        previous = state
+    return confirmed
+
+
+def legacy_clubhead_generations(frames):
+    """Return per-frame generations for the default benchmark tracker."""
+    tracker = MarkerTracker()
+    generations = []
+    centers = []
+    for image in frames:
+        ball = _detect_ball(image, 140, 80)
+        points = marker_points(image, ball, mask_radius_margin=2)
+        tracking = tracker.update(points if points is not None else None)
+        generations.append(track_generation(tracking))
+        positions = [
+            track["position_px"] for track in tracking["tracks"] if track["position_px"] is not None
+        ]
+        center = _complex_mean(positions) if len(positions) == 4 else None
+        centers.append(None if center is None else center)
+    return generations, centers
+
+
+def synthetic_two_shot_sequence():
+    """Build a labelled synthetic sequence. It is not a golf recording."""
+    homes = np.array([[60, 45], [100, 45], [56, 75], [104, 75]], dtype=float)
+    order = np.lexsort((homes[:, 0], homes[:, 1]))
+    homes = homes[order]
+    corners = np.array([[-22, 12], [22, 12], [-22, -12], [22, -12]], dtype=float)
+    frames = []
+    quads = []
+    for index in range(46):
+        raster = np.full((120, 160), 12, np.uint8)
+        shift = np.array([0.35 * index, 0.0])
+        truth = homes + shift
+        quads.append(truth.copy())
+        hidden = 10 <= index <= 14
+        for number, point in enumerate(truth):
+            if hidden and number >= 2:
+                continue
+            jitter = 0.0 if index < 2 else ((index * 17 + number * 5) % 7 - 3) * 0.15
+            centre = (int(round(point[0] + jitter)), int(round(point[1])))
+            cv.circle(raster, centre, 2, 255, -1)
+        ball = _synthetic_ball(index)
+        if ball is not None:
+            cv.circle(raster, (int(round(ball[0])), int(round(ball[1]))), 10, 180, -1)
+        frames.append(raster)
+    return {
+        "evidence_class": "synthetic",
+        "frames": frames,
+        "face_corners_mm": corners,
+        "truth": {
+            "first_motion_indexes": (10, 37),
+            "stable_ranges": ((4, 9), (33, 36)),
+            "ball_centers": ((78.0, 62.0), (40.0, 100.0)),
+            "motion_step_px": 7.0,
+            "radius_px": 10.0,
+            "threshold_px": 5.0,
+            "occlusion_indexes": tuple(range(10, 15)),
+            "marker_quads": quads,
+        },
+    }
+
+
+def _synthetic_ball(index):
+    # Alternating segmentation offset. The true address position stays fixed.
+    offset = (1, -1, 1, -1, 1, -1, 0, 1, -1, 0)
+    if index < 10:
+        return (78.0 + offset[index], 62.0)
+    if index < 21:
+        return (78.0 + (index - 9) * 7.0, 62.0)
+    if 29 <= index < 37:
+        return (40.0 + offset[index - 29], 100.0)
+    if 37 <= index < 44:
+        return (40.0 + (index - 36) * 7.0, 100.0)
+    return None
+
+
+def _rms(errors):
+    if not errors:
+        return None
+    return float(np.sqrt(np.mean(np.square(errors))))
+
+
+def measure_synthetic_sequence(sequence=None):
+    """Compare the legacy path and this tracker on one synthetic sequence."""
+    sequence = synthetic_two_shot_sequence() if sequence is None else sequence
+    frames = sequence["frames"]
+    truth = sequence["truth"]
+    legacy_departures = legacy_ball_departures(frames)
+    legacy_generations, _legacy_centers = legacy_clubhead_generations(frames)
+    tracker = RealShotTracker(face_corners_mm=sequence["face_corners_mm"])
+    for index, image in enumerate(frames):
+        tracker.observe_image(image, index)
+    report = tracker.report()
+    report["evidence_class"] = "synthetic"
+    for shot in report["shots"]:
+        shot["evidence_class"] = "synthetic"
+    contact_truth = [
+        start - 1 + truth["threshold_px"] / truth["motion_step_px"]
+        for start in truth["first_motion_indexes"]
+    ]
+    candidate_contacts = [shot["contact_frame_estimate"] for shot in report["shots"]]
+    legacy_errors = [abs(index - contact_truth[0]) for index in legacy_departures[:1]]
+    candidate_errors = [
+        abs(estimate - expected) for estimate, expected in zip(candidate_contacts, contact_truth)
+    ]
+    stable = range(*truth["stable_ranges"][0])
+    raw_ball, locked_ball = _ball_jitter(frames, report, truth, stable)
+    retained = _near_ball_retention()
+    metrics = {
+        "evidence_class": "synthetic",
+        "physically_validated": False,
+        "input": "synthetic_two_shot_sequence",
+        "legacy_confirmed_departures": len(legacy_departures),
+        "candidate_confirmed_departures": len(report["shots"]),
+        "legacy_departure_error_frames": None if not legacy_errors else legacy_errors[0],
+        "candidate_departure_error_frames": None if not candidate_errors else candidate_errors[0],
+        "candidate_second_shot_error_frames": candidate_errors[1]
+        if len(candidate_errors) > 1
+        else None,
+        "legacy_clubhead_generations": sorted(
+            {value for value in legacy_generations if value is not None}
+        ),
+        "candidate_clubhead_generations": sorted(
+            {
+                frame["clubhead_generation"]
+                for frame in report["frames"]
+                if frame["clubhead_generation"] is not None
+            }
+        ),
+        "legacy_ball_jitter_px": raw_ball,
+        "candidate_ball_lock_error_px": locked_ball,
+        "legacy_near_ball_markers": retained["legacy"],
+        "candidate_near_ball_markers": retained["candidate"],
+        "shot_coordinate_status": [shot["coordinate_status"] for shot in report["shots"]],
+        "first_shot_mm": None
+        if not report["shots"]
+        else [report["shots"][0]["x_mm"], report["shots"][0]["y_mm"]],
+        "first_shot_mm_error": _millimetre_error(sequence, report),
+        "legacy_face_mm": None,
+    }
+    return report, metrics
+
+
+def _millimetre_error(sequence, report):
+    shot = report["shots"][0] if report["shots"] else None
+    if shot is None or shot["x_mm"] is None:
+        return None
+    quad = sequence["truth"]["marker_quads"][shot["coordinate_frame_index"]]
+    homography = cv.getPerspectiveTransform(
+        np.asarray(quad, np.float32),
+        sequence["face_corners_mm"].astype(np.float32),
+    )
+    ball = np.asarray(sequence["truth"]["ball_centers"][0], np.float32).reshape(1, 1, 2)
+    expected = cv.perspectiveTransform(ball, homography)[0, 0]
+    return float(np.hypot(shot["x_mm"] - expected[0], shot["y_mm"] - expected[1]))
+
+
+def _ball_jitter(frames, report, truth, indexes):
+    true = np.asarray(truth["ball_centers"][0], dtype=float)
+    errors = []
+    for index in indexes:
+        ball = _detect_ball(frames[index], 140, 80)
+        if ball is None:
+            continue
+        errors.append(float(np.hypot(ball["x"] - true[0], ball["y"] - true[1])))
+    lock = (
+        None if not report["shots"] else np.asarray(report["shots"][0]["ball_lock_px"], dtype=float)
+    )
+    locked = None if lock is None else float(np.linalg.norm(lock - true))
+    return _rms(errors), locked
+
+
+def _near_ball_retention():
+    image = np.full((120, 160), 12, np.uint8)
+    ball = {"x": 80.0, "y": 60.0, "radius": 10.0}
+    cv.circle(image, (80, 60), 10, 180, -1)
+    cv.circle(image, (92, 60), 2, 255, -1)
+    for centre in ((40, 30), (50, 30), (45, 48)):
+        cv.circle(image, centre, 2, 255, -1)
+    return {
+        "legacy": len(marker_points(image, ball, mask_radius_margin=2) or []),
+        "candidate": len(marker_points(image, ball, mask_radius_margin=None) or []),
+    }
