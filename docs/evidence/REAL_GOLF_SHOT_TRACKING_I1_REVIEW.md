@@ -94,3 +94,34 @@ På den syntetiske sekvens, samme input før og efter:
 
 Fejlen på 0,185 mm er afvigelsen fra den samme syntetiske homografi.
 Den er ikke en fysisk målefejl.
+
+## Udviklerhandoff: Real Golf Shot Tracking iteration 1 (2026-12-04)
+
+- Fortsat på draft-PR #67, `mdp-v1.2/real-golf-shot-tracking-i1`, fra
+  Groks HEAD `d50a6a95bfd9c89f8dad465a0b484a3682049c10`. Base er fortsat
+  `35da419c8ec15d7e3eb7ed8834e9d1a1170932de` i PR #65. PR #66 er
+  afsluttet i basen; Real Golf Shot Tracking-gaten er fortsat åben.
+- Bekræftet boldafgang over ikke-sammenhængende observationer beholder
+  afgrænsningen mellem sidste observerede stabile bold og første observerede
+  bevægelse. Der udfyldes ikke et interpoleret kontaktframe eller slagpunkt
+  over mellemrummet. Ved naboframes er den hidtidige estimator bevaret.
+  Den syntetiske regression skjuler frames 10–12 og forventer afgang
+  bekræftet ved 14 med intervallet 9–13, uden kontaktkoordinater.
+- Diagnostikkens oprindelige fold-ud-indgang **Continuous Recording and Frame
+  Replay** er bevaret, så den kan bruges igen. De hurtige optage- og
+  eksportknapper i Shot Replay er stadig til stede. CI på den overtagne SHA
+  byggede Windows-pakken; browserens optagelsesforløb fejlede før
+  optagestart. Tjek den aktuelle PR for resultater på den nye SHA.
+- Udviklertest uden privat benchmarkdata: `uv run --python 3.12 --extra camera
+  --extra ui --with requests pytest tests/test_real_shot_tracking.py
+  tests/test_continuous_recording.py tests/test_benchmark_harness_integrity.py
+  tests/test_windows_camera_launcher.py`. Fra `ui/`: `npm run build`,
+  `npm test`, `npm run test:electron` og `npm run test:e2e -- camera-setup.spec.ts`.
+- Næste databeslutning: brug den komplette Windows-testpakke på samme SHA
+  som CI fra **Face Impact Windows Python backend prototype**. Følg
+  `docs/evidence/REAL_GOLF_SHOT_TRACKING_I1_WINDOWS_TEST.md`, og indhent
+  ejerens særskilt autoriserede udviklingsoptagelse med stabil bold, hele
+  svinget og bolden væk efter slaget. Mål så frames og fejl mod synlige
+  observationer før tuning af højhastighedssporing. Ingen fysisk
+  præcisionspåstand eller verificeret sensortiming. Ingen merge, release
+  eller ændring af benchmarkharness, graderingsregler eller benchmarkdata.

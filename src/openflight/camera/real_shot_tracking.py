@@ -157,17 +157,18 @@ class RealShotTracker:
             self._open = {"lock_frame_index": index, "ball_lock_px": [lock["x"], lock["y"]]}
 
     def _confirm(self, index):
-        previous = self.last_stable or {
-            "index": self.pending["index"] - 1,
-            "distance": 0.0,
-            "positions": None,
-        }
-        threshold = max(2.0, self.lock["radius"] * 0.5)
-        span = self.pending["distance"] - previous["distance"]
-        fraction = 0.0 if span <= 0 else (threshold - previous["distance"]) / span
-        fraction = min(1.0, max(0.0, fraction))
-        contact = previous["index"] + fraction * (self.pending["index"] - previous["index"])
-        positions = previous["positions"]
+        previous = self.last_stable
+        first_motion_index = self.pending["index"]
+        bracket = [previous["index"], first_motion_index]
+        contact = None
+        positions = None
+        if first_motion_index == previous["index"] + 1:
+            threshold = max(2.0, self.lock["radius"] * 0.5)
+            fraction = (threshold - previous["distance"]) / (
+                self.pending["distance"] - previous["distance"]
+            )
+            contact = previous["index"] + fraction
+            positions = previous["positions"]
         point = _face_point([self.lock["x"], self.lock["y"]], positions, self.face_corners_mm)
         self.shots.append(
             {
@@ -176,9 +177,12 @@ class RealShotTracker:
                 "physically_validated": False,
                 "calibration_id": None,
                 "sensor_exposure_timestamp": None,
-                "timing_basis": "image_plane_departure_interpolation",
+                "timing_basis": "image_plane_departure_interpolation"
+                if contact is not None
+                else "image_plane_departure_bracket",
+                "departure_bracket_indexes": bracket,
                 "lock_frame_index": None if self._open is None else self._open["lock_frame_index"],
-                "coordinate_frame_index": previous["index"],
+                "coordinate_frame_index": previous["index"] if positions is not None else None,
                 "contact_frame_estimate": contact,
                 "departure_confirmed_index": index,
                 "ball_lock_px": [self.lock["x"], self.lock["y"]],
@@ -434,7 +438,8 @@ def measure_synthetic_sequence(sequence=None):
     candidate_contacts = [shot["contact_frame_estimate"] for shot in report["shots"]]
     legacy_errors = [abs(index - contact_truth[0]) for index in legacy_departures[:1]]
     candidate_errors = [
-        abs(estimate - expected) for estimate, expected in zip(candidate_contacts, contact_truth)
+        None if estimate is None else abs(estimate - expected)
+        for estimate, expected in zip(candidate_contacts, contact_truth)
     ]
     stable = range(*truth["stable_ranges"][0])
     raw_ball, locked_ball = _ball_jitter(frames, report, truth, stable)

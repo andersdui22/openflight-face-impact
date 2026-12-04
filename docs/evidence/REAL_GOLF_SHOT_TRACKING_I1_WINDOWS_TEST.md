@@ -30,7 +30,7 @@ Filen sætter `OPENFLIGHT_FACE_IMPACT_CAMERA=1` og starter
 ## Optag
 
 1. Åbn kameravisningen og vent, til preview kommer fra ELP-kameraet.
-2. I panelet **Record a shot and export it** tryk **Record shot**.
+2. I **Shot Replay** tryk **Record shot**. Åbn **Continuous Recording and Frame Replay** for avancerede optageindstillinger og analyse.
    Det starter 5 sekunder med 3 sekunders nedtælling via den eksisterende
    optager. Slå, når nedtællingen er slut. Varighed og nedtælling kan
    ændres, før du trykker Start Recording.
@@ -39,7 +39,7 @@ Filen sætter `OPENFLIGHT_FACE_IMPACT_CAMERA=1` og starter
    anmodet FPS, eksponering, gain og host-tidsstempler. Host-tid er ikke
    sensoreksponering, og filen er ikke en træfpunktsmåling.
 4. Kør Analyze Recording, hvis du vil se billedplan-diagrammet.
-   Under Repeated shot tracking står estimeret kontaktframe. Teksten siger,
+   Under Repeated shot tracking står estimeret kontaktframe, når der er tilstødende observationer. Ved et hul vises kun intervallet for boldafgang. Teksten siger,
    at det ikke er millimetre og ikke en fysisk måling.
 
 ## Måling bagefter

@@ -88,3 +88,20 @@ def _sha(payload):
     from hashlib import sha256
 
     return sha256(payload).hexdigest()
+
+
+def test_ball_departure_across_missing_frames_has_a_bracket_but_no_contact_point():
+    from openflight.camera.real_shot_tracking import RealShotTracker
+
+    frames = synthetic_two_shot_sequence()["frames"]
+    tracker = RealShotTracker()
+    for index, frame in enumerate(frames[:17]):
+        tracker.observe_image(np.zeros_like(frame) if 10 <= index <= 12 else frame, index)
+
+    shot, = tracker.report()["shots"]
+    assert shot["departure_confirmed_index"] == 14
+    assert shot["departure_bracket_indexes"] == [9, 13]
+    assert shot["contact_frame_estimate"] is None
+    assert shot["coordinate_frame_index"] is None
+    assert shot["coordinate_status"] == "unavailable"
+    assert shot["marker_positions_px"] is None

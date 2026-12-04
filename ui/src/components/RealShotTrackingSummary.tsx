@@ -2,7 +2,8 @@ import type { CSSProperties } from 'react';
 
 export type RealShotSummary = {
   shot_number: number;
-  contact_frame_estimate: number;
+  contact_frame_estimate: number | null;
+  departure_bracket_indexes?: [number, number];
   coordinate_status: string;
   face_u: number | null;
   face_v: number | null;
@@ -33,6 +34,14 @@ function diagram(shot: RealShotSummary) {
   );
 }
 
+function contactLabel(shot: RealShotSummary) {
+  if (shot.contact_frame_estimate != null) {
+    return `estimated contact frame ${shot.contact_frame_estimate.toFixed(2)}`;
+  }
+  const bracket = shot.departure_bracket_indexes;
+  return bracket ? `contact frame unavailable (departure bracket ${bracket.join('–')})` : 'contact frame unavailable';
+}
+
 export function RealShotTrackingSummary({ report }: { report: RealShotReport }) {
   return (
     <section aria-label="Image-plane shot tracking">
@@ -44,8 +53,7 @@ export function RealShotTrackingSummary({ report }: { report: RealShotReport }) 
       {report.shots.map((shot) => (
         <article key={shot.shot_number}>
           <p>
-            Shot {shot.shot_number} · estimated contact frame {shot.contact_frame_estimate.toFixed(2)} ·{' '}
-            {shot.coordinate_status.replaceAll('_', ' ')}
+            Shot {shot.shot_number} · {contactLabel(shot)} · {shot.coordinate_status.replaceAll('_', ' ')}
             {shot.face_u != null &&
               shot.face_v != null &&
               ` · u ${shot.face_u.toFixed(2)} · v ${shot.face_v.toFixed(2)}`}

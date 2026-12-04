@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
@@ -79,7 +79,8 @@ function recordedDelay(left: Frame, right: Frame): number | null {
 }
 
 export function FaceImpactContinuousRecording() {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const autoOpened = useRef<string | null>(null);
   const [seconds, setSeconds] = useState(5);
   const [countdown, setCountdown] = useState(3);
   const [status, setStatus] = useState<RecordingStatus | null>(null);
@@ -128,13 +129,14 @@ export function FaceImpactContinuousRecording() {
   }, [expanded]);
 
   useEffect(() => {
-    if (!expanded || status?.state !== 'complete' || !status.id || recording?.id === status.id) return;
+    if (!expanded || status?.state !== 'complete' || !status.id || autoOpened.current === status.id) return;
     const recordingId = status.id;
     let cancelled = false;
     void (async () => {
       try {
         const value: Recording = await (await setupRequest('continuous-open', { id: recordingId })).json();
         if (cancelled) return;
+        autoOpened.current = recordingId;
         setSelected(recordingId);
         setPlaying(false);
         setIndex(0);
@@ -150,14 +152,14 @@ export function FaceImpactContinuousRecording() {
     return () => {
       cancelled = true;
     };
-  }, [expanded, recording?.id, status?.id, status?.state]);
+  }, [expanded, status?.id, status?.state]);
 
   useEffect(() => {
-    if (!id || !expanded) return;
+    if (!recording || !expanded) return;
     let disposed = false;
     let url: string | undefined;
     void setupRequest('continuous-frame', {
-      id,
+      id: recording.id,
       index,
       view: ['enhanced', 'observations', 'tracking'].includes(view) ? 'raw' : view,
       threshold,
@@ -184,7 +186,7 @@ export function FaceImpactContinuousRecording() {
       disposed = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [id, index, expanded, view, threshold, markerCount]);
+  }, [recording, index, expanded, view, threshold, markerCount]);
 
   useEffect(() => {
     if (!playing || !recording || !image || image.index !== index) return;
@@ -217,8 +219,8 @@ export function FaceImpactContinuousRecording() {
   }
 
   return (
-    <details className="impact-controls" open onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>Record a shot and export it</summary>
+    <details className="impact-controls" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>Continuous Recording and Frame Replay</summary>
       <p>
         Record uses the running ELP camera. Export writes one ZIP with the frames and shot-metadata.json (mode,
         requested FPS, exposure, gain and host timestamps). Host time is not sensor exposure time, and the file is not a

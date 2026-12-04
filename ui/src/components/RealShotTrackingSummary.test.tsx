@@ -41,4 +41,18 @@ describe('RealShotTrackingSummary', () => {
     expect(html.match(/data-testid="image-plane-impact"/g)).toHaveLength(1);
     expect(html).not.toContain(' mm');
   });
+
+  it('shows a departure bracket without drawing a contact point when observations are missing', () => {
+    const shot = {
+      ...report.shots[0],
+      contact_frame_estimate: null,
+      departure_bracket_indexes: [9, 13] as [number, number],
+      coordinate_status: 'unavailable',
+      face_u: null,
+      face_v: null,
+    };
+    const html = renderToString(<RealShotTrackingSummary report={{ ...report, shots: [shot] }} />);
+    expect(html).toContain('contact frame unavailable (departure bracket 9–13)');
+    expect(html).not.toContain('image-plane-impact');
+  });
 });
