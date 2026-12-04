@@ -82,6 +82,20 @@ through `tools/replay_pr63_transfer.py` and the runner shim. That
 synthetic result is not a score of the private Benchmark V1.1 package.
 The original package outcome remains unknown.
 
+Audit #4 returned the two remaining integration failures at
+`1dc7e7f3021af7265d0b622f77998b2a3cfe81bc`. Before Round 5, validator,
+scorer, and comparator stopped with `No module named 'transfer_input'`,
+and replay stopped with `replay config path mismatch` for an adapter
+that only sets `CONFIG_FILE`. Round 5 keeps `python -I`. The launcher
+inserts the verified snapshot `src/` first and the unpacked `tools/`
+directory second, so sibling imports resolve from the verified package
+and project modules still come from the snapshot. The shim accepts
+`CONFIG_FILE` when `CONFIG_PATH` is absent, hashes the file it actually
+reads, and, when the snapshot has no `.git`, passes pins built from
+the commit's blob bytes. It does not import `openflight` before
+`run`. The separate runtime probe is unchanged. A passing synthetic
+fixture does not approve the private package or close this gate.
+
 Trust boundary: the caller-supplied `--commit` and
 `--frozen-config-sha256`, the Git object store, the `git` binary, and
 the Python interpreter with its venv site-packages are trusted inputs.

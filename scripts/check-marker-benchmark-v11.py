@@ -61,19 +61,29 @@ sys.path[:] = [
     entry for entry in sys.path
     if entry not in blocked and str(Path(entry).resolve()) not in blocked
 ]
-sys.path.insert(0, str(source))
-import openflight
-import openflight.camera.recording_observations as _observations
-_origin = Path(openflight.__file__).resolve()
-_observed = Path(_observations.__file__).resolve()
-if not _origin.is_relative_to(source / "openflight") or not _observed.is_relative_to(source / "openflight"):
-    raise SystemExit("openflight import escaped the verified snapshot")
 sys.path.insert(0, str(tools))
+sys.path.insert(0, str(source))
 import replay_pr63_transfer as replay
-expected = config_path.resolve()
+module_dir = Path(replay.__file__).resolve().parent
 located = getattr(replay, "CONFIG_PATH", None)
-if located is None or Path(located).resolve() != expected:
+if located is None and getattr(replay, "CONFIG_FILE", None):
+    located = module_dir / str(replay.CONFIG_FILE)
+if located is None:
     raise SystemExit("replay config path mismatch")
+actual = Path(located).resolve()
+if actual != config_path.resolve() or module_dir != tools:
+    raise SystemExit("replay config path mismatch")
+used = actual.read_bytes()
+if hashlib.sha256(used).hexdigest() != sys.argv[8]:
+    raise SystemExit("frozen configuration raw SHA-256 mismatch")
+used_document = json.loads(used.decode("utf-8"))
+if not isinstance(used_document, dict):
+    raise SystemExit("frozen configuration must be a JSON object")
+used_canonical = json.dumps(
+    used_document, sort_keys=True, separators=(",", ":"), allow_nan=False,
+).encode("utf-8")
+if hashlib.sha256(used_canonical).hexdigest() != sys.argv[7]:
+    raise SystemExit("frozen configuration SHA-256 mismatch")
 loaded = getattr(replay, "PR63_CONFIG", None)
 if isinstance(loaded, dict):
     loaded_bytes = json.dumps(
@@ -81,18 +91,48 @@ if isinstance(loaded, dict):
     ).encode("utf-8")
     if hashlib.sha256(loaded_bytes).hexdigest() != sys.argv[7]:
         raise SystemExit("replay loaded configuration mismatch")
-elif loaded is not None and Path(loaded).resolve() != expected:
+elif loaded is not None and Path(loaded).resolve() != actual:
     raise SystemExit("replay config path mismatch")
-implied = Path(replay.__file__).resolve().parent / "PR63_Config.json"
-if implied.is_symlink() or implied.resolve() != expected:
-    raise SystemExit("replay config path mismatch")
-if hashlib.sha256(config_path.read_bytes()).hexdigest() != sys.argv[8]:
-    raise SystemExit("frozen configuration tampered before replay")
+pins_path = None
+if not (isolated / ".git").exists():
+    import subprocess
+    worktree = subprocess.run(
+        ["git", "--no-replace-objects", "-C", sys.argv[3], "rev-parse", "--is-inside-work-tree"],
+        capture_output=True, text=True,
+    )
+    if worktree.returncode != 0 or worktree.stdout.strip() != "true":
+        listing = b""
+    else:
+        listing = subprocess.check_output(
+            ["git", "--no-replace-objects", "-C", sys.argv[3], "ls-tree", "-r", "-z", sys.argv[2]],
+        )
+    pins = {}
+    prefix = "src/openflight/camera/"
+    for record in listing.split(b"\\0"):
+        if not record or b"\\t" not in record:
+            continue
+        meta, path_bytes = record.split(b"\\t", 1)
+        path = path_bytes.decode()
+        if not (path.startswith(prefix) and path.endswith(".py") and path.count("/") == 3):
+            continue
+        _mode, _kind, blob = meta.decode().split(" ")
+        data = subprocess.check_output(
+            ["git", "--no-replace-objects", "-C", sys.argv[3], "cat-file", "blob", blob],
+        )
+        pins[path.rsplit("/", 1)[-1]] = {"sha256": hashlib.sha256(data).hexdigest()}
+    if pins:
+        pins_path = Path(sys.argv[5]).resolve().parent / "snapshot_pins.json"
+        pins_path.write_text(json.dumps(pins, sort_keys=True), encoding="utf-8")
 replay.COMMIT = sys.argv[2]
 replay.run(__import__("argparse").Namespace(
     checkout=isolated, split=Path(sys.argv[4]), out=Path(sys.argv[5]),
-    stress_test=sys.argv[6] == "B", snapshot_pins=None,
+    stress_test=sys.argv[6] == "B", snapshot_pins=pins_path,
 ))
+observed = sys.modules.get("openflight.camera.recording_observations")
+if observed is not None:
+    observed_path = Path(observed.__file__).resolve()
+    if not observed_path.is_relative_to(source / "openflight"):
+        raise SystemExit("openflight import escaped the verified snapshot")
 """
 
 
@@ -672,10 +712,16 @@ def _run_snapshot_tool(script, script_args, isolated, cwd, env, **kwargs):
     """Run a package tool with the verified snapshot ahead of site-packages."""
     launcher = (
         "import runpy, sys\n"
-        "sys.path.insert(0, sys.argv[1])\n"
-        "script = sys.argv[2]\n"
-        "sys.argv = sys.argv[2:]\n"
-        "runpy.run_path(script, run_name='__main__')\n"
+        "from pathlib import Path\n"
+        "snapshot_src = str(Path(sys.argv[1]).resolve())\n"
+        "script = Path(sys.argv[2]).resolve()\n"
+        "tools = str(script.parent)\n"
+        "cwd = str(Path.cwd().resolve())\n"
+        "sys.path[:] = [entry for entry in sys.path if entry not in {'', cwd}]\n"
+        "sys.path.insert(0, tools)\n"
+        "sys.path.insert(0, snapshot_src)\n"
+        "sys.argv = [str(script), *sys.argv[3:]]\n"
+        "runpy.run_path(str(script), run_name='__main__')\n"
     )
     return subprocess.run(
         [

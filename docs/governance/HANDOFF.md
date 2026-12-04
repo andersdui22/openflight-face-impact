@@ -1471,5 +1471,12 @@ V1.1 package, which remains unknown. A tracked `.gitignore` or
 `.git/info/exclude` can still hide untracked paths. The Git object
 store, `git` binary, interpreter, and venv site-packages remain inside
 the trust boundary. The 3 px identity defect stays documented and
-unfixed. Benchmark B is untouched. This gate remains **OPEN** awaiting
-re-audit and explicit approval.
+unfixed. Benchmark B is untouched. Audit #4 at
+`1dc7e7f3021af7265d0b622f77998b2a3cfe81bc` still failed the original
+adapter contract: the launcher omitted unpacked `tools/` from the
+isolated import path, and the shim required `CONFIG_PATH`, preloaded
+`openflight`, and did not pass commit-blob pins into a snapshot
+without `.git`. Round 5 corrects those two contracts and leaves
+tracking, scoring, labels, and the private package untouched. A green
+synthetic fixture is not a private-package score. This gate remains
+**OPEN** awaiting re-audit and explicit approval.

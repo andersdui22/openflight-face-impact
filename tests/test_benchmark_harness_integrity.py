@@ -1036,7 +1036,7 @@ def test_replay_adapter_config_dict_runs_real_analyzer_from_snapshot(tmp_path):
     result = subprocess.run(
         [
             sys.executable, "-I", "-c", HARNESS.REPLAY,
-            str(tools), "c" * 40, str(repo), str(tmp_path), str(out), "A",
+            str(tools), head, str(repo), str(tmp_path), str(out), "A",
             HARNESS.canonical_config_sha256(config), sha256(raw.encode()).hexdigest(),
             str(snapshot),
         ],
@@ -1188,3 +1188,194 @@ def test_real_adapter_completes_three_deterministic_synthetic_runs(tmp_path, mon
         acceptance = sha256((out / "acceptance.json").read_bytes()).hexdigest()
         digests.append((prediction, scored, acceptance, manifest["snapshot_manifest_sha256"]))
     assert len(set(digests)) == 1
+
+
+def test_packaged_tools_import_siblings_and_config_file_binds_without_git(tmp_path, monkeypatch):
+    modules = (
+        "ball_contour_extraction",
+        "ball_contour_quality",
+        "continuous_recording",
+        "experimental_face_markers",
+        "offline_marker_tracking",
+        "windows_media_foundation",
+    )
+
+    def files(path):
+        package = path / "src" / "openflight"
+        camera = package / "camera"
+        camera.mkdir(parents=True)
+        (package / "__init__.py").write_bytes(b"")
+        (camera / "__init__.py").write_bytes(b"")
+        for name in modules:
+            (camera / f"{name}.py").write_bytes(b"")
+        (camera / "recording_observations.py").write_text(
+            'FIXTURE = "synthetic-only"\n', encoding="utf-8"
+        )
+
+    checkout = tmp_path / "checkout"
+    head = _repo_with(checkout, files)
+    config = b'{"fixture":"synthetic-only"}\n'
+    canonical = HARNESS.canonical_config_sha256({"fixture": "synthetic-only"})
+    raw = sha256(config).hexdigest()
+    sibling = 'FIXTURE_TOKEN = "synthetic-only"\n'
+    validator = (
+        "import json, sys\nfrom pathlib import Path\nfrom transfer_input import FIXTURE_TOKEN\n"
+        "assert Path(sys.argv[1]).is_dir()\n"
+        "print(json.dumps({'validated': FIXTURE_TOKEN == 'synthetic-only'}))\n"
+    )
+    scorer = (
+        "import json, sys\nfrom pathlib import Path\nfrom transfer_input import FIXTURE_TOKEN\n"
+        "assert Path(sys.argv[1]).is_file()\n"
+        "assert json.loads(Path(sys.argv[2]).read_text())['fixture'] == FIXTURE_TOKEN\n"
+        "print(json.dumps({'passed': True}))\n"
+    )
+    comparator = (
+        "import json, sys\nfrom pathlib import Path\nfrom transfer_input import FIXTURE_TOKEN\n"
+        "runs = [Path(item) for item in sys.argv[2:]]\n"
+        "raw_runs = [(item / 'predictions.json').read_bytes() for item in runs]\n"
+        "assert len(set(raw_runs)) == 1 and json.loads(raw_runs[0])['fixture'] == FIXTURE_TOKEN\n"
+        "print(json.dumps({'deterministic': True, 'runs': 3}))\n"
+    )
+    adapter = """
+import json, sys
+from hashlib import sha256
+from pathlib import Path
+from types import ModuleType
+CONFIG_FILE = "PR63_Config.json"
+COMMIT = None
+MODULES = ("ball_contour_extraction", "ball_contour_quality", "continuous_recording",
+           "experimental_face_markers", "offline_marker_tracking", "recording_observations",
+           "windows_media_foundation")
+
+def bind(checkout, pins_path):
+    if "openflight" in sys.modules:
+        raise ValueError("unexpected preloaded module: openflight")
+    pins = json.loads(Path(pins_path).read_text())
+    camera = checkout / "src" / "openflight" / "camera"
+    for name in MODULES:
+        file = name + ".py"
+        if pins[file]["sha256"] != sha256((camera / file).read_bytes()).hexdigest():
+            raise ValueError("pin mismatch")
+    for name, directory in (("openflight", checkout / "src" / "openflight"), ("openflight.camera", camera)):
+        package = ModuleType(name)
+        package.__path__ = [str(directory)]
+        sys.modules[name] = package
+    from openflight.camera import recording_observations as observations
+    if Path(observations.__file__).resolve() != camera / "recording_observations.py":
+        raise ValueError("analyzer escaped the snapshot")
+    return observations.FIXTURE
+
+def run(args):
+    assert json.loads(Path(__file__).with_name(CONFIG_FILE).read_text()) == {"fixture": "synthetic-only"}
+    result = bind(args.checkout, args.snapshot_pins)
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "predictions.json").write_text(json.dumps(
+        {"fixture": result, "snapshot_bound": args.snapshot_pins is not None}))
+"""
+    package = tmp_path / "package.zip"
+    package_sha = _zip(
+        package,
+        {
+            "tools/PR63_Config.json": config,
+            "tools/transfer_input.py": sibling,
+            "tools/validate_transfer.py": validator,
+            "tools/score.py": scorer,
+            "tools/compare_runs.py": comparator,
+            "tools/replay_pr63_transfer.py": adapter,
+            "A_DEVELOPMENT/benchmark_v1.1.zip": b"not-a-real-benchmark",
+        },
+    )
+    snapshot = tmp_path / "snapshot"
+    HARNESS.export_verified_source(checkout, head, snapshot)
+    extracted = tmp_path / "extracted"
+    HARNESS.extract_archive(package, extracted)
+    env = HARNESS.replay_environment()
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    tools = extracted / "tools"
+    launch = {"capture_output": True, "text": True, "check": False}
+    validated = HARNESS._run_snapshot_tool(
+        tools / "validate_transfer.py",
+        [extracted / "A_DEVELOPMENT"],
+        snapshot,
+        cwd,
+        env,
+        **launch,
+    )
+    prediction = tmp_path / "one.json"
+    prediction.write_text('{"fixture": "synthetic-only"}\n', encoding="utf-8")
+    scored = HARNESS._run_snapshot_tool(
+        tools / "score.py", [prediction, prediction], snapshot, cwd, env, **launch
+    )
+    runs = []
+    for number in range(3):
+        run = tmp_path / f"cmp{number}"
+        run.mkdir()
+        (run / "predictions.json").write_text(
+            '{"fixture": "synthetic-only"}', encoding="utf-8"
+        )
+        runs.append(run)
+    compared = HARNESS._run_snapshot_tool(
+        tools / "compare_runs.py", [prediction, *runs], snapshot, cwd, env, **launch
+    )
+    assert validated.returncode == 0, validated.stderr
+    assert scored.returncode == 0, scored.stderr
+    assert compared.returncode == 0, compared.stderr
+    assert json.loads(validated.stdout) == {"validated": True}
+    assert json.loads(scored.stdout) == {"passed": True}
+    assert json.loads(compared.stdout) == {"deterministic": True, "runs": 3}
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    out = tmp_path / "out"
+    status = HARNESS.main(
+        [
+            str(package),
+            "--checkout",
+            str(checkout),
+            "--commit",
+            head,
+            "--out",
+            str(out),
+            "--frozen-config-sha256",
+            canonical,
+        ]
+    )
+    assert status == 0
+    acceptance = json.loads((out / "acceptance.json").read_text(encoding="utf-8"))
+    assert acceptance == {"deterministic": True, "runs": 3}
+    pins = json.loads((out / "snapshot_pins.json").read_text(encoding="utf-8"))
+    blob = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(checkout),
+            "show",
+            f"{head}:src/openflight/camera/recording_observations.py",
+        ],
+    )
+    assert pins["recording_observations.py"]["sha256"] == sha256(blob).hexdigest()
+    assert not (out / "verified_src" / ".git").exists()
+    rejected = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            HARNESS.REPLAY,
+            str(tools),
+            head,
+            str(checkout),
+            str(extracted / "A_DEVELOPMENT"),
+            str(out / "direct"),
+            "A",
+            "0" * 64,
+            raw,
+            str(snapshot),
+        ],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rejected.returncode == 1
+    assert "SHA-256 mismatch" in rejected.stderr
+    assert not (out / "direct" / "predictions.json").exists()

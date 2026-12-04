@@ -33,7 +33,18 @@ with `git cat-file` and checks each path, mode, and blob id. The shim
 treats `PR63_CONFIG` as the loaded object, not a path. Dangling links
 outside `src/` stay in the snapshot; a dangling link under `src/` is
 rejected. A synthetic end-to-end run of the real analyzer is not
-evidence about the private benchmark package.
+evidence about the private benchmark package. Audit #4 at
+`1dc7e7f3021af7265d0b622f77998b2a3cfe81bc` found the isolated launcher
+could not import a packaged sibling such as `transfer_input`, and the
+shim required `CONFIG_PATH`, preloaded `openflight`, and left
+`snapshot_pins` empty on a snapshot with no `.git`. Round 5 puts the
+verified `tools/` directory on the isolated path after snapshot `src/`,
+accepts `CONFIG_FILE` as the sibling filename, checks that file's raw
+and canonical hashes before `run`, and writes commit-blob pins
+`{"<file>.py": {"sha256": "<hex>"}}` when the snapshot has no `.git`.
+The adapter creates the `openflight` namespace itself. The probe stays
+a separate process. A green synthetic fixture is not a private-package
+score.
 
 Trust boundary: the supplied commit, the supplied config digest, the
 Git object store, the `git` binary, and the interpreter plus its venv
