@@ -23,9 +23,15 @@ implementation checked root `frozen_config.json` and a bypassable
 pass after the fix. Audit #2 returned **FAIL** at
 `aa91e407c0ce9c2c5bdff8a3622fdc28cf96cb1b` because assume-unchanged and
 skip-worktree edits, a reopened transfer path, and the process
-`PYTHONPATH` could still change what ran. Round 3 exports the verified
-commit with `git archive`, hashes and extracts one staged archive
-handle, and launches `python -I` against that snapshot only.
+`PYTHONPATH` could still change what ran. Round 3 hashes and extracts
+one staged archive handle and launches `python -I` against a snapshot.
+Audit #3 returned **FAIL** at
+`d4ade130ddd4c8b281c0d77e77ec8d1c4e3dded3` because that snapshot came
+from `git archive`, which dropped or rewrote committed symlinks and
+honored export attributes and replace refs. Round 4 copies blob bytes
+with `git cat-file` and checks each path, mode, and blob id. A synthetic
+end-to-end run of the real analyzer is not evidence about the private
+benchmark package.
 
 Trust boundary: the supplied commit, the supplied config digest, the
 Git object store, the `git` binary, and the interpreter plus its venv

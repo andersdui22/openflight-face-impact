@@ -9,14 +9,13 @@ reads, ``tools/PR63_Config.json``, against ``--frozen-config-sha256``.
 
 import argparse
 import hashlib
-import io
 import json
 import os
+import posixpath
 import shutil
 import stat
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -98,6 +97,7 @@ def _git_env():
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
     return env
 
 
@@ -356,53 +356,138 @@ def open_verified_archive(source, expected, stage_dir):
     return handle, digest.hexdigest()
 
 
-def export_verified_source(checkout, commit, dest):
-    """Export ``commit`` from the object store into a fresh snapshot."""
-    proc = subprocess.run(
-        ["git", "-C", str(checkout), "archive", "--format=tar", commit],
-        check=False,
-        capture_output=True,
-        env=_git_env(),
-    )
-    if proc.returncode != 0 or not proc.stdout:
+def _object_format(checkout):
+    try:
+        return _git(checkout, "rev-parse", "--show-object-format").strip() or "sha1"
+    except HarnessIntegrityError:
+        return "sha1"
+
+
+def _blob_id(data, object_format):
+    header = f"blob {len(data)}\0".encode()
+    digest = hashlib.sha256 if object_format == "sha256" else hashlib.sha1
+    return digest(header + data).hexdigest()
+
+
+def _git_bytes(checkout, *args, input_bytes=None):
+    try:
+        result = subprocess.run(
+            ["git", "--no-replace-objects", "-C", str(checkout), *args],
+            input=input_bytes,
+            check=False,
+            capture_output=True,
+            env=_git_env(),
+        )
+    except OSError as error:
+        raise HarnessIntegrityError("verified source archive failed") from error
+    if result.returncode != 0:
         raise HarnessIntegrityError("verified source archive failed")
+    return result.stdout
+
+
+def _tree_entries(checkout, commit):
+    payload = _git_bytes(checkout, "ls-tree", "-r", "-z", "--full-tree", commit)
+    entries = []
+    for record in payload.split(b"\0"):
+        if not record:
+            continue
+        meta, path = record.split(b"\t", 1)
+        mode, kind, sha = meta.decode().split(" ")
+        entries.append((mode, kind, sha, path.decode()))
+    return entries
+
+
+def _cat_blobs(checkout, shas):
+    payload = "".join(f"{sha}\n" for sha in shas).encode()
+    data = _git_bytes(checkout, "cat-file", "--batch", input_bytes=payload)
+    blobs = {}
+    offset = 0
+    for sha in shas:
+        line_end = data.index(b"\n", offset)
+        header = data[offset:line_end].decode().split()
+        offset = line_end + 1
+        if header[0] != sha or header[1] != "blob":
+            raise HarnessIntegrityError("verified source blob cannot be read")
+        size = int(header[2])
+        blob = data[offset : offset + size]
+        offset += size + 1
+        if len(blob) != size:
+            raise HarnessIntegrityError("verified source blob cannot be read")
+        blobs[sha] = blob
+    return blobs
+
+
+def _symlink_destination(path, target, tree_paths):
+    if not target or "\n" in target or "\x00" in target or "\\" in target:
+        raise HarnessIntegrityError("committed symlink target is invalid")
+    if target.startswith("/") or (len(target) >= 2 and target[1] == ":"):
+        raise HarnessIntegrityError("committed symlink target is absolute")
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    if joined.startswith("..") or joined.startswith("/") or joined in {"", "."}:
+        raise HarnessIntegrityError("committed symlink target escapes the snapshot")
+    on_import_path = path == "src" or path.startswith("src/")
+    if on_import_path and joined != "src" and not joined.startswith("src/"):
+        raise HarnessIntegrityError("symlink on the import path escapes src")
+    present = joined in tree_paths or any(item.startswith(joined + "/") for item in tree_paths)
+    if on_import_path and not present:
+        raise HarnessIntegrityError("committed symlink target is not in the commit")
+    return joined
+
+
+def export_verified_source(checkout, commit, dest):
+    """Materialize ``commit`` from blob bytes and bind every path to that tree."""
+    dest = Path(dest).resolve()
     dest.mkdir(mode=0o700)
-    _extract_verified_tar(proc.stdout, dest)
+    object_format = _object_format(checkout)
+    entries = _tree_entries(checkout, commit)
+    paths = [path for _, _, _, path in entries]
+    if len(paths) != len(set(paths)):
+        raise HarnessIntegrityError("verified source archive has a duplicate path")
+    blobs = _cat_blobs(checkout, [sha for _, _, sha, _ in entries])
+    records = []
+    links = []
+    tree_paths = set(paths)
+    for mode, kind, sha, path in entries:
+        if kind != "blob" or mode not in {"100644", "100755", "120000"}:
+            raise HarnessIntegrityError("verified source member is not a regular file")
+        data = blobs[sha]
+        if _blob_id(data, object_format) != sha:
+            raise HarnessIntegrityError("verified source blob does not match the tree")
+        target = dest.joinpath(*Path(path).parts)
+        if not target.resolve().is_relative_to(dest):
+            raise HarnessIntegrityError("verified source path escapes the snapshot")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if mode == "120000":
+            text = data.decode("utf-8")
+            _symlink_destination(path, text, tree_paths)
+            os.symlink(text, target)
+            links.append(path)
+        else:
+            target.write_bytes(data)
+            os.chmod(target, 0o755 if mode == "100755" else 0o644)
+        records.append((path, mode, sha))
+    found = set()
+    for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
+        base = Path(dirpath)
+        for name in list(dirnames):
+            entry = base / name
+            if entry.is_symlink():
+                found.add(entry.relative_to(dest).as_posix())
+                dirnames.remove(name)
+        for name in filenames:
+            found.add((base / name).relative_to(dest).as_posix())
+    if found != tree_paths:
+        raise HarnessIntegrityError("verified snapshot does not match the commit tree")
+    rows = [f"{mode} {sha} {path}" for path, mode, sha in sorted(records)]
+    digest = hashlib.sha256(("\n".join(rows) + "\n").encode()).hexdigest()
     os.chmod(dest, 0o700)
-    return dest
-
-
-def _extract_verified_tar(payload, dest):
-    dest = dest.resolve()
-    seen = set()
-    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
-        for member in archive.getmembers():
-            raw = member.name.replace("\\", "/")
-            if raw.startswith("/") or (len(raw) >= 2 and raw[1] == ":"):
-                raise HarnessIntegrityError("verified source path escapes the snapshot")
-            parts = [part for part in Path(raw).parts if part not in {"", "."}]
-            if ".." in parts or not parts:
-                raise HarnessIntegrityError("verified source path escapes the snapshot")
-            if member.issym() or member.islnk() or not (member.isdir() or member.isfile()):
-                raise HarnessIntegrityError("verified source member is not a regular file")
-            relative = "/".join(parts)
-            if relative in seen:
-                raise HarnessIntegrityError("verified source archive has a duplicate path")
-            seen.add(relative)
-            target = dest.joinpath(*parts)
-            if not target.resolve().is_relative_to(dest):
-                raise HarnessIntegrityError("verified source path escapes the snapshot")
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            stream = archive.extractfile(member)
-            if stream is None:
-                raise HarnessIntegrityError("verified source member cannot be read")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("wb") as handle:
-                handle.write(stream.read())
-            os.chmod(target, 0o600)
-    os.chmod(dest, 0o700)
+    return {
+        "path": dest,
+        "snapshot_object_format": object_format,
+        "snapshot_file_count": len(records),
+        "snapshot_symlink_count": len(links),
+        "snapshot_manifest_sha256": digest,
+    }
 
 
 def replay_environment():
@@ -558,6 +643,10 @@ def write_run_manifest(output, *, commit, package_digest, config_identity, sourc
         "isolated_source_root": source["isolated_source_root"],
         "source_snapshot_mode": source["source_snapshot_mode"],
         "isolated_cwd": source["isolated_cwd"],
+        "snapshot_object_format": source["snapshot_object_format"],
+        "snapshot_file_count": source["snapshot_file_count"],
+        "snapshot_symlink_count": source["snapshot_symlink_count"],
+        "snapshot_manifest_sha256": source["snapshot_manifest_sha256"],
         "python_executable": runtime["python_executable"],
         "python_version": runtime["python_version"],
         "sys_prefix": runtime["sys_prefix"],
@@ -568,6 +657,31 @@ def write_run_manifest(output, *, commit, package_digest, config_identity, sourc
     (output / "manifest.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
+    )
+
+
+def _run_snapshot_tool(script, script_args, isolated, cwd, env, **kwargs):
+    """Run a package tool with the verified snapshot ahead of site-packages."""
+    launcher = (
+        "import runpy, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "script = sys.argv[2]\n"
+        "sys.argv = sys.argv[2:]\n"
+        "runpy.run_path(script, run_name='__main__')\n"
+    )
+    return subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            launcher,
+            str(isolated / "src"),
+            str(script),
+            *map(str, script_args),
+        ],
+        cwd=cwd,
+        env=env,
+        **kwargs,
     )
 
 
@@ -582,11 +696,14 @@ def run_benchmark(args, output, root, env):
     benchmark = split / "benchmark_v1.1.zip"
     run_paths = [output / f"run_{number}" for number in range(1, 4)]
     with (output / "integrity.json").open("wb") as stream:
-        subprocess.run(
-            [sys.executable, tools / "validate_transfer.py", split],
+        _run_snapshot_tool(
+            tools / "validate_transfer.py",
+            [split],
+            isolated,
+            cwd,
+            env,
             check=True,
             stdout=stream,
-            env=env,
         )
     score_status = []
     for run_path in run_paths:
@@ -612,18 +729,24 @@ def run_benchmark(args, output, root, env):
             env=replay_environment(),
         )
         with (run_path / "score.json").open("wb") as stream:
-            result = subprocess.run(
-                [sys.executable, tools / "score.py", benchmark, run_path / "predictions.json"],
+            result = _run_snapshot_tool(
+                tools / "score.py",
+                [benchmark, run_path / "predictions.json"],
+                isolated,
+                cwd,
+                env,
                 stdout=stream,
-                env=env,
                 check=False,
             )
         score_status.append(result.returncode)
     with (output / "acceptance.json").open("wb") as stream:
-        result = subprocess.run(
-            [sys.executable, tools / "compare_runs.py", benchmark, *run_paths],
+        result = _run_snapshot_tool(
+            tools / "compare_runs.py",
+            [benchmark, *run_paths],
+            isolated,
+            cwd,
+            env,
             stdout=stream,
-            env=env,
             check=False,
         )
     return 0 if result.returncode == 0 and not any(score_status) else 1
@@ -667,14 +790,14 @@ def main(argv=None):
         kept = output / "package-stage"
         kept.mkdir(mode=0o700)
         os.rename(stage / "transfer.zip", kept / "transfer.zip")
-        isolated = export_verified_source(checkout, head, output / "verified_src")
+        snapshot = export_verified_source(checkout, head, output / "verified_src")
         extracted = output / "extracted_package"
         extracted.mkdir(mode=0o700)
         extract_archive(handle, extracted)
         config_identity = verify_pr63_config(extracted, args.frozen_config_sha256)
         cwd = output / "replay_cwd"
         cwd.mkdir(mode=0o700)
-        runtime = probe_runtime(isolated, cwd)
+        runtime = probe_runtime(snapshot["path"], cwd)
         write_run_manifest(
             output,
             commit=head,
@@ -684,8 +807,12 @@ def main(argv=None):
                 "verified_commit": head,
                 "verified_tree_sha": tree,
                 "isolated_source_root": "verified_src",
-                "source_snapshot_mode": "git-archive",
+                "source_snapshot_mode": "git-tree-blobs",
                 "isolated_cwd": "replay_cwd",
+                "snapshot_object_format": snapshot["snapshot_object_format"],
+                "snapshot_file_count": snapshot["snapshot_file_count"],
+                "snapshot_symlink_count": snapshot["snapshot_symlink_count"],
+                "snapshot_manifest_sha256": snapshot["snapshot_manifest_sha256"],
             },
             runtime=runtime,
         )

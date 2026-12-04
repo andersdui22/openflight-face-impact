@@ -210,7 +210,9 @@ def test_runner_records_verified_digests_before_replay(tmp_path, monkeypatch):
     assert manifest["package_sha256"] == package_sha
     assert manifest["worktree"] == "clean"
     assert manifest["isolated_source_root"] == "verified_src"
-    assert manifest["source_snapshot_mode"] == "git-archive"
+    assert manifest["source_snapshot_mode"] == "git-tree-blobs"
+    assert manifest["snapshot_symlink_count"] == 0
+    assert len(manifest["snapshot_manifest_sha256"]) == 64
     assert manifest["isolated_cwd"] == "replay_cwd"
     assert manifest["verified_openflight_file"].endswith("verified_src/src/openflight/__init__.py")
     assert manifest["python_executable"]
@@ -867,3 +869,236 @@ def test_pythonpath_cwd_and_checkout_cannot_shadow_verified_openflight(tmp_path)
     origin = (out / "origin").read_text(encoding="utf-8")
     assert origin.startswith(str((snapshot / "src" / "openflight").resolve()))
     assert (out / "marker").read_text(encoding="utf-8") == "verified"
+
+
+def _repo_with(path, writer):
+    path.mkdir()
+    _git(path, "init")
+    _git(path, "config", "user.email", "gate@example.com")
+    _git(path, "config", "user.name", "Gate Test")
+    _git(path, "config", "commit.gpgsign", "false")
+    writer(path)
+    _git(path, "add", "-A")
+    _git(path, "commit", "-m", "init")
+    return _git_stdout(path, "rev-parse", "HEAD")
+
+
+def test_real_repository_commit_symlinks_materialize(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    head = _git_stdout(root, "rev-parse", "HEAD")
+    dest = tmp_path / "snap"
+    info = HARNESS.export_verified_source(root, head, dest)
+    link = dest / ".claude" / "skills" / "changelog-generator"
+    assert link.is_symlink()
+    assert os.readlink(link) == "../../.agents/skills/changelog-generator"
+    assert info["snapshot_symlink_count"] >= 16
+    assert (dest / ".agents" / "skills" / "changelog-generator" / "SKILL.md").is_file()
+
+
+def test_rejects_absolute_and_escaping_and_src_symlinks(tmp_path):
+    def absolute(path):
+        (path / "keep.txt").write_text("ok\n", encoding="utf-8")
+        (path / "abs").symlink_to("/tmp/outside")
+
+    repo = tmp_path / "absolute"
+    head = _repo_with(repo, absolute)
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="absolute"):
+        HARNESS.export_verified_source(repo, head, tmp_path / "absolute-snap")
+
+    def escaping(path):
+        (path / "keep.txt").write_text("ok\n", encoding="utf-8")
+        (path / "out").symlink_to("../../../../../../tmp/outside")
+
+    repo = tmp_path / "escape"
+    head = _repo_with(repo, escaping)
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="escapes"):
+        HARNESS.export_verified_source(repo, head, tmp_path / "escape-snap")
+
+    def import_path(path):
+        package = path / "src" / "openflight"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (path / "outside.py").write_text("MARKER = 'x'\n", encoding="utf-8")
+        (package / "alias.py").symlink_to("../../outside.py")
+
+    repo = tmp_path / "src-link"
+    head = _repo_with(repo, import_path)
+    with pytest.raises(HARNESS.HarnessIntegrityError, match="import path"):
+        HARNESS.export_verified_source(repo, head, tmp_path / "src-snap")
+
+
+def test_snapshot_ignores_export_attributes_and_replace_refs(tmp_path):
+    def files(path):
+        (path / ".gitattributes").write_text(
+            "note.txt export-subst\nsecret.txt export-ignore\n", encoding="utf-8"
+        )
+        (path / "note.txt").write_text("id=$Format:%H$\n", encoding="utf-8")
+        (path / "secret.txt").write_text("keep\n", encoding="utf-8")
+
+    repo = tmp_path / "attrs"
+    head = _repo_with(repo, files)
+    blob = _git_stdout(repo, "rev-parse", "HEAD:secret.txt")
+    replaced = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=b"replaced\n",
+        check=True,
+        capture_output=True,
+    ).stdout.decode().strip()
+    _git(repo, "replace", blob, replaced)
+    info_dir = repo / ".git" / "info"
+    info_dir.mkdir(exist_ok=True)
+    (info_dir / "attributes").write_text("secret.txt export-ignore\n", encoding="utf-8")
+    _git(repo, "config", "core.autocrlf", "true")
+    dest = tmp_path / "attrs-snap"
+    HARNESS.export_verified_source(repo, head, dest)
+    assert (dest / "secret.txt").read_bytes() == b"keep\n"
+    assert b"$Format:%H$" in (dest / "note.txt").read_bytes()
+
+
+def test_positive_in_tree_relative_symlink(tmp_path):
+    def files(path):
+        (path / "docs").mkdir()
+        (path / "docs" / "readme.txt").write_text("hello\n", encoding="utf-8")
+        (path / "link-readme").symlink_to("docs/readme.txt")
+
+    repo = tmp_path / "links"
+    head = _repo_with(repo, files)
+    dest = tmp_path / "links-snap"
+    info = HARNESS.export_verified_source(repo, head, dest)
+    assert os.readlink(dest / "link-readme") == "docs/readme.txt"
+    assert info["snapshot_symlink_count"] == 1
+    assert (dest / "link-readme").resolve() == (dest / "docs" / "readme.txt").resolve()
+
+
+REPLAY_TOOL = """
+import json
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+
+import numpy as np
+
+from openflight.camera.recording_observations import analyze_recording
+
+
+def run(args):
+    config = json.loads((Path(__file__).resolve().parent / "PR63_Config.json").read_text())
+    raster = np.zeros((120, 160), np.uint8)
+    raster[20:34, 20:34] = 255
+    payload = raster.tobytes()
+    stream = BytesIO(payload)
+    manifest = {
+        "id": "synthetic-benchmark",
+        "state": "complete",
+        "app_sha": "synthetic",
+        "mode": {"width": 160, "height": 120, "pixel_format": "GRAY8"},
+        "frames": [{
+            "index": 0, "offset": 0, "size": len(payload),
+            "sha256": sha256(payload).hexdigest(), "host_timestamp_ns": 0,
+            "driver_sample": {"delivery_sequence": 1},
+        }],
+        "result": {},
+    }
+    report = analyze_recording(
+        stream, manifest, int(config["threshold"]), int(config["minimum_area"]),
+        int(config["marker_count"]),
+    )
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    slim = {
+        "recording_id": report["recording_id"],
+        "marker_tracking": report["marker_tracking"],
+        "departure_candidate_index": report["departure_candidate_index"],
+        "frames": [
+            {"index": frame["index"], "marker_tracking": frame["marker_tracking"]}
+            for frame in report["frames"]
+        ],
+    }
+    (out / "predictions.json").write_text(
+        json.dumps(slim, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+    )
+"""
+
+VALIDATE_TOOL = """
+import json
+import sys
+from pathlib import Path
+split = Path(sys.argv[1])
+if not (split / "benchmark_v1.1.zip").is_file():
+    raise SystemExit("benchmark package missing")
+print(json.dumps({"validated": True}))
+"""
+
+SCORE_TOOL = """
+import json
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+from openflight.camera.marker_tracking_benchmark import score
+with ZipFile(sys.argv[1]) as bundle:
+    benchmark = json.loads(bundle.read("benchmark.json"))
+analysis = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+print(json.dumps(score(benchmark, analysis), sort_keys=True, allow_nan=False))
+"""
+
+COMPARE_TOOL = """
+import json
+import sys
+from pathlib import Path
+bodies = [(Path(path) / "predictions.json").read_bytes() for path in sys.argv[2:]]
+if len(set(bodies)) != 1:
+    raise SystemExit("nondeterministic predictions")
+print(json.dumps({"deterministic": True, "runs": len(bodies)}))
+"""
+
+
+def _synthetic_package(path, config):
+    benchmark = {
+        "schema_version": 1,
+        "evidence_class": "synthetic",
+        "recording_id": "synthetic-benchmark",
+        "frames": [{"index": 0, "markers": []}],
+    }
+    labels = BytesIO()
+    with ZipFile(labels, "w") as nested:
+        nested.writestr("benchmark.json", json.dumps(benchmark))
+    with ZipFile(path, "w") as archive:
+        archive.writestr("tools/PR63_Config.json", json.dumps(config))
+        archive.writestr("tools/replay_pr63_transfer.py", REPLAY_TOOL)
+        archive.writestr("tools/validate_transfer.py", VALIDATE_TOOL)
+        archive.writestr("tools/score.py", SCORE_TOOL)
+        archive.writestr("tools/compare_runs.py", COMPARE_TOOL)
+        archive.writestr("A_DEVELOPMENT/benchmark_v1.1.zip", labels.getvalue())
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def test_real_adapter_completes_three_deterministic_synthetic_runs(tmp_path, monkeypatch):
+    repo = Path(__file__).resolve().parents[1]
+    head = _git_stdout(repo, "rev-parse", "HEAD")
+    checkout = tmp_path / "checkout"
+    subprocess.run(
+        ["git", "clone", "--shared", "--no-checkout", str(repo), str(checkout)],
+        check=True, capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(checkout), "checkout", "--detach", head], check=True, capture_output=True)
+    config = {"threshold": 100, "minimum_area": 200, "marker_count": 4}
+    archive = tmp_path / "synthetic.zip"
+    package_sha = _synthetic_package(archive, config)
+    monkeypatch.setattr(HARNESS, "PACKAGE_SHA", package_sha)
+    config_sha = HARNESS.canonical_config_sha256(config)
+    digests = []
+    for number in range(3):
+        out = tmp_path / f"run-{number}"
+        status = HARNESS.main([
+            str(archive), "--checkout", str(checkout), "--commit", head,
+            "--out", str(out), "--frozen-config-sha256", config_sha,
+        ])
+        assert status == 0
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["verified_openflight_file"].startswith(str(out / "verified_src"))
+        assert manifest["snapshot_symlink_count"] >= 16
+        prediction = sha256((out / "run_1" / "predictions.json").read_bytes()).hexdigest()
+        scored = sha256((out / "run_1" / "score.json").read_bytes()).hexdigest()
+        acceptance = sha256((out / "acceptance.json").read_bytes()).hexdigest()
+        digests.append((prediction, scored, acceptance, manifest["snapshot_manifest_sha256"]))
+    assert len(set(digests)) == 1

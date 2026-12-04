@@ -1452,15 +1452,21 @@ again inside the replay shim. `manifest.json` records
 and skip-worktree edits were accepted, duplicate zip members were
 extracted, a rewritten transfer path changed the extracted config, and
 isolated Python still imported the environment copy of `openflight`.
-Round 3 exports the verified tree with `git archive` into `verified_src`,
-hashes one read-only archive handle and extracts that handle, and runs
-replay with `python -I` from a private cwd so `openflight.__file__`
-must stay inside the snapshot. The manifest records the commit, tree,
-interpreter, and resolved package file. A tracked `.gitignore` or
+Round 3 hashes one read-only archive handle and runs replay with
+`python -I` from a private cwd. Audit #3 failed at
+`d4ade130ddd4c8b281c0d77e77ec8d1c4e3dded3` because `git archive` rejected
+the 16 committed skill symlinks and could apply `export-ignore`,
+`export-subst`, and replace refs. Round 4 reads `git ls-tree` and
+`git cat-file --batch` with `--no-replace-objects`, checks every blob
+id, and keeps a committed relative symlink whose target stays in the
+snapshot. Links on `src/` may not leave `src/` or name a missing path.
+The manifest adds the object format, file count, symlink count, and a
+digest of the sorted path, mode, and blob id rows. A three-run synthetic
+package completed the real `analyze_recording` and in-repo scorer
+through the official runner. That does not score the private Benchmark
+V1.1 package, which remains unknown. A tracked `.gitignore` or
 `.git/info/exclude` can still hide untracked paths. The Git object
 store, `git` binary, interpreter, and venv site-packages remain inside
-the trust boundary. Analysis metadata reports the effective marker area
-cap. The internal scorer still scores identity at 3 px; the regression
-test documents that defect and does not fix it. Benchmark B is
-untouched and benchmark outcomes remain unknown. This gate remains
-**OPEN** awaiting re-audit and explicit approval.
+the trust boundary. The 3 px identity defect stays documented and
+unfixed. Benchmark B is untouched. This gate remains **OPEN** awaiting
+re-audit and explicit approval.

@@ -54,15 +54,25 @@ instead of a verified snapshot. Those tests pass after this change.
 Round 3 keeps the earlier checks and adds a chain of custody. The
 runner resolves `<commit>^{tree}`, rejects assume-unchanged and
 skip-worktree index tags from `git ls-files -v`, and rejects a symlink
-in the checkout path. It exports that commit with `git archive` into
-`verified_src` and runs replay only against `verified_src/src`. The
-transfer zip is copied into a private stage, hashed through one
-read-only file handle, and extracted from that same handle. Duplicate
-members, symlink members, path escapes, and `frozen_config.json` are
-rejected. Replay uses `python -I` with `PYTHON*` and `GIT_*` removed,
-a private cwd, and a post-import check that `openflight.__file__`
-stays inside the snapshot. `manifest.json` records the verified commit,
-tree, snapshot mode, interpreter, and resolved `openflight` path.
+in the checkout path. Replay uses `python -I` with `PYTHON*` and `GIT_*`
+removed, a private cwd, and a post-import check that `openflight.__file__`
+stays inside the snapshot.
+
+Audit #3 returned **FAIL** at
+`d4ade130ddd4c8b281c0d77e77ec8d1c4e3dded3` because `git archive` rejected
+the repository's 16 committed symlinks and could apply export attributes
+or replace refs. Round 4 materializes the tree with
+`git ls-tree` and `git cat-file --batch` under `--no-replace-objects`.
+Every path, mode, and blob id is checked against the commit. A committed
+symlink is kept only when its blob is the relative target, the target
+stays inside the snapshot, and a link on `src/` cannot point outside
+`src/` or at a path absent from the commit. `manifest.json` records
+`snapshot_object_format`, `snapshot_file_count`, `snapshot_symlink_count`,
+and `snapshot_manifest_sha256` over the sorted path, mode, and blob id
+list. A synthetic package exercised the real `analyze_recording` and
+`marker_tracking_benchmark.score` through the runner for three separate
+output directories. That synthetic result is not a score of the private
+Benchmark V1.1 package. The original package outcome remains unknown.
 
 Trust boundary: the caller-supplied `--commit` and
 `--frozen-config-sha256`, the Git object store, the `git` binary, and
