@@ -21,15 +21,10 @@ bekræft at billedet bliver mørkt.
 
 ## Start
 
-I PowerShell, fra mappen med `OpenFlight Face Impact.exe`:
-
-```powershell
-$env:OPENFLIGHT_FACE_IMPACT_CAMERA = "1"
-& ".\OpenFlight Face Impact.exe"
-```
-
-Uden variablen starter backend med `--mock`, og optagelsen er ikke fra
-ELP-kameraet. Variablen `1` udelader `--mock`. Backend lytter kun på
+Dobbeltklik **Record with ELP camera.cmd** i den udpakkede mappe.
+Filen sætter `OPENFLIGHT_FACE_IMPACT_CAMERA=1` og starter
+`OpenFlight Face Impact.exe`. Uden den fil starter exe-filen med
+`--mock`, og optagelsen er ikke fra ELP-kameraet. Backend lytter kun på
 `127.0.0.1:8080`.
 
 ## Optag

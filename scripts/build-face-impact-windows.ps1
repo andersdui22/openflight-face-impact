@@ -26,6 +26,8 @@ if (Test-Path $output) { Remove-Item $output -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 Copy-Item (Join-Path $electron '*') $output -Recurse -Force
 Rename-Item (Join-Path $output 'electron.exe') 'OpenFlight Face Impact.exe'
+Copy-Item (Join-Path $PSScriptRoot 'Record-with-ELP-camera.cmd') (Join-Path $output 'Record with ELP camera.cmd')
+if (!(Test-Path (Join-Path $output 'Record with ELP camera.cmd'))) { throw 'ELP camera launcher missing' }
 $appDir = Join-Path $output 'resources/app'
 # A separately built Python backend can be staged for a development-only bundle.
 # Never claim hardware validation or silently include an arbitrary executable.
@@ -58,7 +60,8 @@ Copy-Item (Join-Path $ui 'dist') (Join-Path $appDir 'dist') -Recurse
 '@ | Set-Content -Path (Join-Path $appDir 'package.json') -Encoding utf8
 @'
 Gate 10 development-only Windows portable bundle.
-Double-click OpenFlight Face Impact.exe.
+Double-click OpenFlight Face Impact.exe for the mock backend.
+Double-click "Record with ELP camera.cmd" to start the same app with the ELP camera.
 The UI runs locally. An optional separately-built backend may be staged via
 OPENFLIGHT_BACKEND_BUILD_EXE; no Python backend is included by default.
 Keep any backend _internal folder beside its EXE.

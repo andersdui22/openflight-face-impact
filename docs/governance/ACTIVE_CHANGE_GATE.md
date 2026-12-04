@@ -60,6 +60,8 @@ tal er ikke fysisk præcision. Fysiske valideringsgates lukkes ikke.
 - `tests/test_real_shot_tracking.py` (ny)
 - `ui/electron/backendProcess.js` og `ui/electron/backendProcess.test.js`
   (kamera kun når `OPENFLIGHT_FACE_IMPACT_CAMERA=1`; standard forbliver `--mock`)
+- `scripts/Record-with-ELP-camera.cmd` og `scripts/build-face-impact-windows.ps1`
+  (launcheren lægges i den portable mappe)
 - `ui/src/components/RealShotTrackingSummary.tsx` og dens test (nye)
 - `ui/src/components/FaceImpactContinuousRecording.tsx` (viser rapporten)
 - `docs/governance/ACTIVE_CHANGE_GATE.md`, `DECISION_REGISTER.md`, `HANDOFF.md`
