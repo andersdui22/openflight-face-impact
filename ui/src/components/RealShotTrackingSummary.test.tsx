@@ -92,4 +92,16 @@ describe('RealShotTrackingSummary', () => {
     expect(html).toContain('No reliable clubhead orientation in frame 10');
     expect(html).toContain('Frame 11: 3/4 observed, -2.3° relative to anchor in the image plane.');
   });
+  it('labels interpolated contact pose as image-plane only', () => {
+    const shot = {
+      ...report.shots[0],
+      contact_pose_2d: {
+        estimate: { center_px: [80, 60] as [number, number], angle_relative_to_anchor_deg: 2 },
+      },
+    };
+    const html = renderToString(<RealShotTrackingSummary report={{ ...report, shots: [shot] }} />);
+    expect(html).toContain('Estimated clubhead pose within the departure interval');
+    expect(html).toContain('not the measured pose at contact');
+    expect(html).not.toContain(' mm');
+  });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { RealShotCalibration } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
 interface RecordingStatus {
@@ -348,6 +349,7 @@ export function FaceImpactContinuousRecording() {
           Open recording
         </button>
       </div>
+      {recording && <RealShotCalibration key={recording.id} recordingId={recording.id} disabled={busy || active} />}
       {recording && (
         <p>
           {recording.state} · {recording.frames.length} indexed frames

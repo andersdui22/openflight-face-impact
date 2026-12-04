@@ -76,3 +76,35 @@ uverificeret.
 - Hvad diagrammet viste, og om andet slag blev et nyt shot-nummer.
 
 Send ikke Benchmark B og ikke den private benchmarkpakke.
+
+## Kontaktinterval og kalibreringskandidat
+
+Under **Repeated shot tracking** vises en særskilt 2D-estimeret køllepose
+inden for boldens afgangsinterval, når begge naboframes har en position
+og mindst tre fælles observerede markører. Interpolationen bruger boldens
+billedforskydning som indikator i frameintervallet, ikke fysisk tid.
+JSON viser begge endepunkter med deres observationsflag og adskilt estimat.
+Et hul eller tvetydigt markerfit giver ingen interpoleret pose.
+
+Under **Continuous Recording and Frame Replay → Prepare camera and
+clubface calibration** kan en separat checkerboard-optagelse tilpasses.
+Behold ELP'ens placering, fokus og native mode. Brug et plant,
+målt checkerboard, og flyt det til forskellige billedområder, afstande og
+hældninger. Vælg mindst ti forskellige skarpe frames til fit og mindst tre
+andre til validering. Indtast antallet af indvendige hjørner pr. akse og
+mål den faktiske kvadratbredde. Vælg ikke flere frames af samme brætpose.
+Programmet kontrollerer billedhashes og beregner en separat testfejl.
+
+Tilføj, hvis målt, fire dot-centre i `marker_xy_mm` og slagfladens omrids
+i perimeterorden i `face_outline_xy_mm`. Brug millimetre med ét fælles
+nulpunkt på slagfladen, X mod tåen og Y op mod toplinjen. Brug kun dette
+til en plan flade; krumninger eller forskudte markørplaner skal måles
+særskilt. En dokumenterende referenceoptagelse med alle fire dots synlige,
+entydigt nummereret i samme orden som målingen, er nødvendig for at knytte
+fysisk markøridentitet til billederne.
+
+Eksporten er en kandidat med kameraidentitet, native mode,
+optagelsesproveniens, fit/holdout-fejl og målte koordinater, hvis de blev
+indtastet. Den aktiverer ikke fysisk slagpunkt. Den senere fysiske
+evaluering skal bruge kendt markørbinding, observerbar 3D-pose og
+uafhængige træfmærker. Ingen kamera- eller benchmarkændringer følger med.

@@ -113,3 +113,69 @@ def test_calibration_to_synthetic_ball_and_face_rays(board_views):
     rays = calibrated_pixel_rays(fit, pixels.reshape(-1, 2), image_size=SIZE)
     expected = scene / np.linalg.norm(scene, axis=1, keepdims=True)
     np.testing.assert_allclose(rays, expected, atol=0.021)
+
+
+def test_recording_candidate_fits_held_out_board_and_keeps_physical_impact_disabled(
+    board_views, monkeypatch, tmp_path,
+):
+    from hashlib import sha256
+    from io import BytesIO
+
+    from openflight.camera.real_shot_calibration import fit_recording_calibration
+
+    width, height = SIZE
+    uv = bytes([128]) * (width * height // 2)
+    raw = [image.tobytes() + uv for image in board_views]
+    entries = [
+        {"index": number, "offset": number * len(payload), "size": len(payload),
+         "sha256": sha256(payload).hexdigest()}
+        for number, payload in enumerate(raw)
+    ]
+    manifest = {
+        "id": "test-board",
+        "source": "native_camera_diagnostic",
+        "identity": {"status": "handle_match", "backend": "media_foundation",
+                     "selected": "synthetic camera", "opened": "synthetic camera"},
+        "mode": {"width": width, "height": height, "pixel_format": "NV12",
+                 "format": 2, "numerator": 30, "denominator": 1},
+        "frames": entries,
+    }
+    parameters = {
+        "columns": BOARD.columns, "rows": BOARD.rows, "square_size_mm": BOARD.square_size_mm,
+        "fit_frames": list(range(10)), "validation_frames": [10, 11, 12],
+        "geometry": {"marker_xy_mm": [[-18, -9], [18, -8], [-15, 11], [17, 7]],
+                     "face_outline_xy_mm": [[-25, -12], [25, -12], [25, 13], [-25, 13]]},
+    }
+    from openflight import server
+    from openflight.camera import continuous_recording_routes as routes
+
+    recording_id = "1" * 32
+    disk = tmp_path / "session.recordings" / recording_id
+    disk.mkdir(parents=True)
+    (disk / "recording.json").touch()
+    (disk / "frames.bin").write_bytes(b"".join(raw))
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", tmp_path / "session.sqlite3")
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(routes, "_load_index", lambda _: manifest)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "test-token")
+    client = server.app.test_client()
+    route = "/api/face-impact/camera-setup/continuous-calibrate"
+    headers = {"X-OpenFlight-Camera-Setup": "1"}
+    request = {**parameters, "id": recording_id}
+    assert client.post(route, json=request, headers=headers).status_code == 403
+    response = client.post(route, json=request, headers={**headers, "X-OpenFlight-Physical-Camera": "test-token"})
+    assert response.status_code == 200, response.json
+    result = response.json
+    assert max(result["optics"]["held_out_rms_px"]) < 0.6
+    assert result["validation_images"][0]["sha256"] == entries[10]["sha256"]
+    assert result["mode"] == manifest["mode"]
+    assert not result["geometry"]["image_marker_binding_verified"]
+    assert not result["physically_validated"]
+    assert not result["metric_impact_ready"]
+    with pytest.raises(ValueError, match="must not repeat"):
+        fit_recording_calibration(BytesIO(), manifest, {**parameters, "validation_frames": [9, 11, 12]})
+    with pytest.raises(ValueError, match="physical Media Foundation"):
+        fit_recording_calibration(BytesIO(), {**manifest, "identity": {}}, parameters)
+    geometry = {**parameters["geometry"], "marker_xy_mm": [[0, 0], [1, 0], [2, 0], [3, 0]]}
+    with pytest.raises(ValueError, match="nondegenerate convex pattern"):
+        fit_recording_calibration(BytesIO(), manifest, {**parameters, "geometry": geometry})

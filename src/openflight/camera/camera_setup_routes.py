@@ -241,7 +241,7 @@ def _camera_action(action, server):
         return {"error": "Expected camera setup JSON"}, 400
     if action == "inventory":
         return {"devices": scan_devices() if sys.platform == "win32" else [], "fixture_identity": FIXTURE_ID}
-    if action == "continuous-analyze":
+    if action in ("continuous-analyze", "continuous-calibrate"):
         return recording_action(action, None, data, physical_authorized=physical_camera_authorized())
     with _lock:
         if server.shutdown_cleanup_started or server.camera_capture_runtime is not None:

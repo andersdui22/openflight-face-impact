@@ -14,6 +14,12 @@ export type RealShotSummary = {
   departure_bracket_indexes?: [number, number];
   departure_confirmed_index?: number;
   local_clubhead?: { anchor_index: number | null; frames: ClubheadFrame[] };
+  contact_pose_2d?: {
+    estimate: {
+      center_px: [number, number];
+      angle_relative_to_anchor_deg: number;
+    } | null;
+  };
   coordinate_status: string;
   face_u: number | null;
   face_v: number | null;
@@ -97,6 +103,14 @@ export function RealShotTrackingSummary({ report }: { report: RealShotReport }) 
               ` · u ${shot.face_u.toFixed(2)} · v ${shot.face_v.toFixed(2)}`}
           </p>
           {markerSummary(shot)}
+          {shot.contact_pose_2d?.estimate && (
+            <p>
+              Estimated clubhead pose within the departure interval: center{' '}
+              {shot.contact_pose_2d.estimate.center_px.map((value) => value.toFixed(1)).join(', ')} px ·{' '}
+              {shot.contact_pose_2d.estimate.angle_relative_to_anchor_deg.toFixed(1)}° relative to the image anchor.
+              Interpolated from image evidence; not the measured pose at contact.
+            </p>
+          )}
           {diagram(shot)}
           {shot.x_mm != null && shot.y_mm != null && (
             <p>

@@ -72,6 +72,16 @@ tal er ikke fysisk præcision. Fysiske valideringsgates lukkes ikke.
 - `docs/evidence/REAL_GOLF_SHOT_TRACKING_I1_WINDOWS_TEST.md`
 - `docs/evidence/REAL_GOLF_SHOT_TRACKING_I1_METRICS.json`
 
+## Autoriseret funktionel fortsættelse: kontaktpose og kalibrering
+
+Ejerens opgave 4. december 2026 autoriserer image-plane kontaktpose og
+kalibreringsfunktion i eksisterende optagelse/replay. Ud over listen ovenfor:
+`real_shot_calibration.py`, den eksisterende `camera_setup_routes.py`-routing,
+`RealShotCalibration.tsx` og målrettede kalibreringstests. Genbrug den
+eksisterende checkerboard-solver. Ingen kamerastack-, benchmark- eller
+fysiske gateændringer. Fysisk slagpunkt tilbageholdes, indtil kamera,
+markørbinding, slagflade og uafhængig fysisk kontrol er dokumenteret.
+
 ## Accept
 
 - Før/efter-tal på den samme syntetiske sekvens for detektionsrate ved

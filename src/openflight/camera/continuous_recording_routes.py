@@ -21,7 +21,8 @@ from .continuous_recording import (
 from .offline_recording_routes import _producer_sha
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
-            "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze")
+            "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
+            "continuous-calibrate")
 _job = None
 _exports = {}
 _export_lock = Lock()
@@ -99,6 +100,16 @@ def recording_action(action, camera, data, *, physical_authorized):
         return {"error": "Native recording access requires the portable desktop app"}, 403
     if action == "continuous-open":
         return manifest
+    if action == "continuous-calibrate":
+        from .real_shot_calibration import fit_recording_calibration
+
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return fit_recording_calibration(stream, manifest, data)
+        finally:
+            _analysis_lock.release()
     if action == "continuous-analyze":
         from .offline_marker_tracking import MarkerTracker, reference_geometry
         from .recording_observations import analyze_recording, compact_report

@@ -19,7 +19,7 @@ from .offline_marker_tracking import MarkerTracker, TrackingConfig
 
 # OpenCV's native members are not visible to pylint.
 # pylint: disable=no-member
-VERSION = "real-shot-tracking-i1-contact"
+VERSION = "real-shot-tracking-i1-contact-pose"
 _IR_BALL_LEVELS = (105, 85)
 _IR_BALL_MIN_AREA = 95
 _CLUBHEAD_CONFIG = TrackingConfig(
@@ -272,15 +272,7 @@ class RealShotTracker:
             "physically_validated": False,
             "sensor_exposure_known": False,
             "benchmark_v11_unchanged": True,
-            "shots": [
-                {
-                    **shot,
-                    "local_clubhead": _local_clubhead(
-                        self.frames, shot["departure_bracket_indexes"]
-                    ),
-                }
-                for shot in self.shots
-            ],
+            "shots": [_with_contact_pose(self.frames, shot) for shot in self.shots],
             "frames": self.frames,
         }
 
@@ -520,6 +512,51 @@ def _local_clubhead(frames, bracket):
                 tracker, match, policy = _local_match(tracker, frame)
                 result[frame["index"]] = _local_observation(frame, match, points, policy)
     return {"anchor_index": index, "frames": [result[key] for key in sorted(result)]}
+
+
+
+def _with_contact_pose(frames, shot):
+    local = _local_clubhead(frames, shot["departure_bracket_indexes"])
+    return {**shot, "local_clubhead": local, "contact_pose_2d": _contact_pose(shot, local)}
+
+
+def _contact_pose(shot, local):
+    before, after = shot["departure_bracket_indexes"]
+    endpoints = {f["index"]: f for f in local["frames"] if f["index"] in (before, after)}
+    result = {
+        "bracket_indexes": [before, after],
+        "endpoints": [endpoints.get(index) for index in (before, after)],
+        "status": "unavailable",
+        "estimate": None,
+        "sensor_contact_time_known": False,
+    }
+    fraction_frame = shot["contact_frame_estimate"]
+    if after != before + 1 or fraction_frame is None or not before < fraction_frame < after:
+        return result
+    a, b = result["endpoints"]
+    if (a is None or b is None or a["image_plane_center_px"] is None
+            or b["image_plane_center_px"] is None
+            or sum(left and right for left, right in zip(a["observed"], b["observed"])) < 3):
+        return result
+    fraction = fraction_frame - before
+    start = np.asarray(a["image_plane_center_px"])
+    displacement = np.asarray(b["image_plane_center_px"]) - start
+    center = start + fraction * displacement
+    first = a["angle_relative_to_anchor_deg"]
+    delta = (b["angle_relative_to_anchor_deg"] - first + 180) % 360 - 180
+    return {
+        **result,
+        "status": "estimated_image_plane",
+        "estimate": {
+            "method": "linear_image_pose_at_ball_displacement_proxy",
+            "fraction_of_frame_index_interval": fraction,
+            "center_px": center.tolist(),
+            "bracket_displacement_px": displacement.tolist(),
+            "bracket_rotation_delta_deg": float(delta),
+            "angle_relative_to_anchor_deg": float(first + fraction * delta),
+            "physically_validated": False,
+        },
+    }
 
 
 def _detect_ball(image, threshold, minimum_area):

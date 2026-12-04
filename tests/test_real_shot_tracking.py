@@ -213,3 +213,27 @@ def test_local_match_drops_only_the_weak_extra_when_ball_hides_a_marker():
     frames[1]["ball"] = None
     rejected = _local_clubhead(frames, [10, 11])["frames"][1]
     assert rejected["status"] not in {"matched_full", "matched_partial"}
+
+
+def test_contact_pose_estimate_requires_adjacent_cospatial_marker_evidence():
+    from openflight.camera.real_shot_tracking import _contact_pose
+
+    shot = {"departure_bracket_indexes": [9, 10], "contact_frame_estimate": 9.25}
+    local = {"frames": [
+        {"index": 9, "image_plane_center_px": [20, 40], "angle_relative_to_anchor_deg": 179,
+         "observed": [True, True, True, True]},
+        {"index": 10, "image_plane_center_px": [40, 60], "angle_relative_to_anchor_deg": -179,
+         "observed": [True, True, False, True]},
+    ]}
+    pose = _contact_pose(shot, local)
+    assert pose["status"] == "estimated_image_plane"
+    assert pose["estimate"]["center_px"] == [25, 45]
+    assert pose["estimate"]["angle_relative_to_anchor_deg"] == 179.5
+    assert pose["endpoints"][1]["observed"] == [True, True, False, True]
+    assert pose["sensor_contact_time_known"] is False
+    local["frames"][0]["observed"] = [True, False, True, True]
+    assert _contact_pose(shot, local)["estimate"] is None
+    local["frames"][0]["observed"] = [True, True, True, True]
+    local["frames"][1]["index"] = 11
+    shot["departure_bracket_indexes"] = [9, 11]
+    assert _contact_pose(shot, local)["estimate"] is None
