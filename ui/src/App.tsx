@@ -222,7 +222,18 @@ function FaceImpactDashboard({
           setShots={setDemoShots}
         />
         <FaceImpactCameraSetup diagnostics={cameraDiagnostics} previewState={previewState} />
-        <FaceImpactContinuousRecording />
+        <FaceImpactContinuousRecording
+          liveCamera={
+            cameraDiagnostics?.identity?.status === 'handle_match' &&
+            cameraDiagnostics.identity.opened &&
+            cameraDiagnostics.native_mode
+              ? {
+                  identity: cameraDiagnostics.identity.opened,
+                  mode: cameraDiagnostics.native_mode,
+                }
+              : undefined
+          }
+        />
         <OfflineImpactReview />
         <FaceImpactControls />
         <details className="impact-controls" aria-label="Advanced synthetic motion diagnostics">

@@ -506,3 +506,11 @@ postpones physical tests. Scope: a separate checkerboard-registered marker
 candidate, its read-only recording route, UI review/export and synthetic
 tests. The marker layout is not a calibrated face surface. No production
 activation, physical-impact claim, benchmark tuning, or physical gate change.
+
+## Software-only continuation: select a club before capture
+
+The owner requests live recognition and profile selection without replay.
+Scope: snapshot the existing capture ring without media retention, reuse the
+existing conservative setup/reference matcher, expose a compatible bag in
+the current UI, and software-test stale, repeated and ambiguous evidence.
+No threshold, physical gate or benchmark changes.

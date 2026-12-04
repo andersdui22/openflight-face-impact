@@ -118,6 +118,11 @@ class TriggeredFrameBuffer:
                 return self._ready.frames[-1]
             return None
 
+    def recent_setup_frames(self) -> tuple[CameraFrame, ...]:
+        """Borrow a short snapshot without triggering or retaining any capture."""
+        with self._condition:
+            return tuple(self._pre)[-13:] if not self._capturing else ()
+
     def add_frame(self, frame: CameraFrame) -> None:
         """Add one frame from the camera callback."""
         with self._condition:

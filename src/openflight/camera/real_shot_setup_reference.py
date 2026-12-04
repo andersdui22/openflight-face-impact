@@ -97,6 +97,39 @@ def detect_setup_reference(images, threshold):
     }
 
 
+def live_setup_reference(frames, data):
+    """Use only the newest short window, measuring distinct delivered images."""
+    from hashlib import sha256
+
+    from .real_shot_profile_recognition import recognize_profile
+
+    threshold = data.get("marker_threshold", 100)
+    if not _is_int(threshold) or not 1 <= threshold <= 254:
+        raise ValueError("Marker threshold must be between 1 and 254")
+    pixels, seen = [], set()
+    newer_sequence = None
+    for frame in reversed(frames):
+        sample = frame.driver_sample or {}
+        sequence = sample.get("delivery_sequence")
+        if (sample.get("discontinuity") or (sequence is not None and newer_sequence is not None
+                                            and newer_sequence != sequence + 1)):
+            break
+        newer_sequence = sequence
+        digest = sha256(frame.image.tobytes()).digest()
+        if digest not in seen:
+            pixels.append(frame.image)
+            seen.add(digest)
+        if len(pixels) == 3:
+            break
+    result = detect_setup_reference(pixels, threshold)
+    if "profiles" in data:
+        profiles = data["profiles"]
+        if not isinstance(profiles, list) or not 1 <= len(profiles) <= 24:
+            raise ValueError("Select up to 24 compatible profiles for recognition")
+        result["recognition"] = recognize_profile(result["reference_px"], profiles)
+    return result
+
+
 def setup_reference_from_recording(stream, manifest, data):
     """Read the selected frame and its two closest distinct neighbors."""
     index, threshold = data.get("index"), data.get("marker_threshold", 100)
