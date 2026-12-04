@@ -470,3 +470,13 @@ until a revisioned, verifiable labelled reference exists. This authority
 covers offline software and fixture tests. No gate is closed. Metric pose,
 physical contact, measurement publication and production activation remain
 separate decisions.
+
+## Live camera control continuation
+
+Owner task 2026-12-04 authorizes extending the existing Media Foundation
+owner with driver-discovered controls, live adjustment and readback,
+preview-only image analysis, and continuous shot triggering. The reader,
+native mode selector and ELP desktop launch path remain in place. Allowed
+scope: native camera bridge, Windows USB reader, existing local setup and
+preview routes, camera setup and preview UI, and their targeted tests.
+No benchmark, independent tracking thresholds, or physical-gate changes.

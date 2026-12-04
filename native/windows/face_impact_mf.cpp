@@ -270,20 +270,34 @@ OFI_API HRESULT ofi_read(Session* session, BYTE* output, DWORD capacity, FrameIn
     return result;
 }
 
+// Keep legacy gain/exposure IDs. Other bridge IDs are not OpenCV properties.
+static LONG proc_amp_property(UINT32 control) {
+    if (control == 14) return VideoProcAmp_Gain;
+    if (control >= 100 && control <= 108) return control - 100;
+    return -1;
+}
+
+static LONG camera_property(UINT32 control) {
+    if (control == 15) return CameraControl_Exposure;
+    if (control >= 200 && control <= 203) return control - 200;
+    if (control == 205 || control == 206) return control - 200;
+    return -1;
+}
+
 OFI_API HRESULT ofi_control(Session* session, UINT32 control, BOOL set, LONG* value, LONG* flags) {
     ComScope com;
     CHECK(com.result);
-    if (control == 15) {
+    const LONG camera_id = camera_property(control);
+    if (camera_id >= 0) {
         ComPtr<IAMCameraControl> camera;
         CHECK(session->source.As(&camera));
-        return set ? camera->Set(CameraControl_Exposure, *value, *flags)
-                   : camera->Get(CameraControl_Exposure, value, flags);
+        return set ? camera->Set(camera_id, *value, *flags) : camera->Get(camera_id, value, flags);
     }
-    if (control == 14) {
+    const LONG amp_id = proc_amp_property(control);
+    if (amp_id >= 0) {
         ComPtr<IAMVideoProcAmp> camera;
         CHECK(session->source.As(&camera));
-        return set ? camera->Set(VideoProcAmp_Gain, *value, *flags)
-                   : camera->Get(VideoProcAmp_Gain, value, flags);
+        return set ? camera->Set(amp_id, *value, *flags) : camera->Get(amp_id, value, flags);
     }
     return E_INVALIDARG;
 }
@@ -291,15 +305,17 @@ OFI_API HRESULT ofi_control_range(Session* session, UINT32 control, LONG* minimu
                                   LONG* step, LONG* default_value, LONG* flags) {
     ComScope com;
     CHECK(com.result);
-    if (control == 15) {
+    const LONG camera_id = camera_property(control);
+    if (camera_id >= 0) {
         ComPtr<IAMCameraControl> camera;
         CHECK(session->source.As(&camera));
-        return camera->GetRange(CameraControl_Exposure, minimum, maximum, step, default_value, flags);
+        return camera->GetRange(camera_id, minimum, maximum, step, default_value, flags);
     }
-    if (control == 14) {
+    const LONG amp_id = proc_amp_property(control);
+    if (amp_id >= 0) {
         ComPtr<IAMVideoProcAmp> camera;
         CHECK(session->source.As(&camera));
-        return camera->GetRange(VideoProcAmp_Gain, minimum, maximum, step, default_value, flags);
+        return camera->GetRange(amp_id, minimum, maximum, step, default_value, flags);
     }
     return E_INVALIDARG;
 }

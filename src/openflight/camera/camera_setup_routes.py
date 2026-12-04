@@ -279,6 +279,12 @@ def _camera_action(action, server):
                 _physical_identity(data)
             if not physical_camera_authorized():
                 return {"error": "Physical camera controls require the portable desktop app"}, 403
+        if action == "native-controls":
+            if not physical_camera_authorized():
+                return {"error": "Physical camera controls require the portable desktop app"}, 403
+            if not physical_owner:
+                raise ValueError("Start a physical Media Foundation camera first")
+            return current.change_native_controls(data)
         if action in _ALLOWED:
             if physical_owner and not physical_camera_authorized():
                 return {"error": "Physical camera controls require the portable desktop app"}, 403

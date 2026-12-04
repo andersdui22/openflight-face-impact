@@ -1,4 +1,5 @@
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { FaceImpactNativeControls } from './FaceImpactNativeControls';
 import { useState } from 'react';
 import type { PreviewState } from './FaceImpactCameraPreview';
 
@@ -116,6 +117,7 @@ export interface CameraDiagnostics {
     preview: { encodes: number; encode_wall_ms: number };
     processed_frames: number;
     received_frames: number | null;
+    payload_window?: { frames: number; unique: number; repeated: number } | null;
   } | null;
 }
 
@@ -367,7 +369,7 @@ export function FaceImpactCameraSetup({
                   setApplyProposedProfile(false);
                 }}
               >
-                <option value="unchanged">Driver default</option>
+                <option value="unchanged">Leave driver unchanged</option>
                 <option value="auto">Auto</option>
                 <option value="manual">Manual</option>
               </select>
@@ -386,7 +388,7 @@ export function FaceImpactCameraSetup({
                 checked={tracePayload}
                 onChange={(event) => setTracePayload(event.target.checked)}
               />
-              Trace payload checksums on next start
+              Track unique and repeated native payloads on next start
             </label>
           </>
         ) : (
@@ -561,6 +563,12 @@ export function FaceImpactCameraSetup({
             ? 'Diagnostic fixture'
             : 'Camera inactive'}
       </p>
+      {physicalRunning && (
+        <FaceImpactNativeControls
+          key={diagnostics?.identity?.opened ?? identity}
+          identity={diagnostics?.identity?.opened ?? identity}
+        />
+      )}
       <dl>
         <dt>Capture backend / identity status</dt>
         <dd>
@@ -666,6 +674,14 @@ export function FaceImpactCameraSetup({
             </div>
           );
         })}
+        <dt>Native payloads in rolling window (sampled / unique / repeated)</dt>
+        <dd>
+          {capture?.payload_window
+            ? [capture.payload_window.frames, capture.payload_window.unique, capture.payload_window.repeated].join(
+                ' / '
+              )
+            : 'Checksum tracing off or awaiting frames'}
+        </dd>
         <dt>Timing quality</dt>
         <dd>
           {diagnostics?.timestamp_source ? 'Host arrival only · independent exposure timing unavailable' : 'Unknown'}
