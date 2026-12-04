@@ -52,7 +52,7 @@ def _geometry(data):
     if not isinstance(data, dict) or set(data) != {"marker_xy_mm", "face_outline_xy_mm"}:
         raise ValueError("Use measured marker_xy_mm and face_outline_xy_mm coordinate arrays")
     result = {}
-    for key, low, high in (("marker_xy_mm", 4, 4), ("face_outline_xy_mm", 3, 32)):
+    for key, low, high in (("marker_xy_mm", 4, 5), ("face_outline_xy_mm", 3, 32)):
         rows = data[key]
         if (not isinstance(rows, list) or not low <= len(rows) <= high or any(
             not isinstance(row, list) or len(row) != 2 or any(
@@ -63,7 +63,8 @@ def _geometry(data):
             raise ValueError(f"{key} requires {low}–{high} finite XY pairs in measured millimetres")
         pixels = np.asarray(rows, np.float32)
         hull = cv.convexHull(pixels)
-        if len(hull) != len(pixels) or cv.contourArea(hull) < 1:
+        if (len(np.unique(pixels, axis=0)) != len(pixels) or cv.contourArea(hull) < 1
+                or key == "marker_xy_mm" and len(hull) < 4):
             raise ValueError(f"{key} must form a nondegenerate convex pattern")
         if key == "face_outline_xy_mm" and not cv.isContourConvex(pixels):
             raise ValueError("List face outline points in perimeter order")

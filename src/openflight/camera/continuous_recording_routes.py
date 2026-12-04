@@ -130,6 +130,17 @@ def recording_action(action, camera, data, *, physical_authorized):
                 or not 0 <= options["weak_threshold"] <= 254
                 or not 0 < options["marker_min_area"] <= options["marker_max_area"] <= 4000):
             raise ValueError("Invalid marker extraction parameters")
+        club_profile = data.get("club_profile")
+        if club_profile is not None:
+            from .real_shot_marker_profile import marker_profile
+
+            mode = manifest["mode"]
+            identity = manifest.get("identity", {}).get("opened")
+            if (not isinstance(club_profile, dict) or not identity
+                    or identity != club_profile.get("camera_identity")
+                    or mode != club_profile.get("mode")):
+                raise ValueError("Club profile needs the same camera and native mode as the recording")
+            options["club_profile"] = marker_profile(club_profile, (mode["width"], mode["height"]))
         reference = data.get("marker_reference")
         if reference is not None:
             if not isinstance(reference, dict) or count != 4:

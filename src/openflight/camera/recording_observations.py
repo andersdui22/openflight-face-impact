@@ -121,7 +121,7 @@ def effective_marker_max_area_px(marker_max_area, minimum_area):
 
 def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *, marker_tracker=None, marker_min_area=5,
                       marker_max_area=400, weak_threshold=45, marker_threshold=None,
-                      include_real_shot_tracking=False, face_corners_mm=None):
+                      include_real_shot_tracking=False, face_corners_mm=None, club_profile=None):
     """Analyze the persisted frame index one payload at a time."""
     tracker = BallContinuity()
     marker_tracker = marker_tracker or MarkerTracker()
@@ -132,7 +132,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
 
         real_shots = RealShotTracker(
             face_corners_mm=face_corners_mm, ball_threshold=threshold,
-            ball_minimum_area=minimum_area, marker_threshold=marker_threshold,
+            ball_minimum_area=minimum_area, marker_threshold=marker_threshold, club_profile=club_profile,
         )
     marker_area_cap = effective_marker_max_area_px(marker_max_area, minimum_area)
     first_by_hash = {}

@@ -87,8 +87,9 @@ export function RealShotCalibration({ recordingId, disabled }: { recordingId: st
         </label>
       </div>
       <p>
-        Use marker_xy_mm for four measured dot centers and face_outline_xy_mm for the measured face perimeter in order.
-        Use one origin on the face, +X toward the toe and +Y toward the crown. Do not enter a curved face as planar.
+        Use marker_xy_mm for four or five measured dot centers and face_outline_xy_mm for the measured face perimeter in
+        order. Use one origin on the face, +X toward the toe and +Y toward the crown. Do not enter a curved face as
+        planar.
       </p>
       <button disabled={disabled || busy} onClick={() => void fitCandidate()}>
         {busy ? 'Fitting checkerboard views…' : 'Fit calibration candidate'}

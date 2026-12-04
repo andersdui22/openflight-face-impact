@@ -1,0 +1,132 @@
+"""Profile-based four/five dot association, confined to the real-shot replay."""
+
+from itertools import combinations, permutations
+
+import cv2 as cv
+import numpy as np
+
+# pylint: disable=no-member
+
+
+def marker_profile(data, image_size):
+    """Validate an operator-labelled image reference without claiming physical calibration."""
+    if not isinstance(data, dict):
+        raise ValueError("Choose a club marker profile")
+    club, ref = data.get("club"), data.get("reference_px")
+    if not isinstance(club, str) or not club.strip() or len(club) > 80:
+        raise ValueError("Enter a club name or ID")
+    if not isinstance(ref, list) or len(ref) not in (4, 5):
+        raise ValueError("Enter four or five ordered marker reference pixels")
+    points = np.asarray(ref)
+    if (points.shape != (len(ref), 2) or points.dtype.kind not in "iuf"
+            or not np.isfinite(points).all() or np.any(points < 0)
+            or np.any(points >= np.asarray(image_size))):
+        raise ValueError("Reference pixels must be finite XY pairs inside the recording image")
+    hull = cv.convexHull(points.astype(np.float32))
+    distances = np.linalg.norm(points[:, None] - points, axis=2)[np.triu_indices(len(points), 1)]
+    if min(distances) < 4 or cv.contourArea(hull) < 64 or len(hull) < 4:
+        raise ValueError("Reference dots must be distinct and span a four-corner pattern")
+    return {
+        "club": club.strip(), "reference_px": points.tolist(),
+        "identity_basis": "operator_2d_reference",
+    }
+
+
+def _angle(delta):
+    return float((delta + 180) % 360 - 180)
+
+
+def _template_matches(ref, candidates, count, previous):
+    # Batch over orders of the observed candidates; dimensions are capped in the caller.
+    orders = np.asarray(list(permutations(candidates, count)))
+    order_mean = orders.mean(axis=1)
+    target_centered = orders - order_mean[:, None]
+    for indices in combinations(range(len(ref)), count):
+        source = ref[list(indices)]
+        centered = source - source.mean()
+        scaling = target_centered @ centered.conj() / np.vdot(centered, centered).real
+        angular = np.angle(scaling, deg=True)
+        allowed = (np.abs(scaling) >= 0.4) & (np.abs(scaling) <= 2.5)
+        if previous is not None:
+            allowed &= np.abs((angular - previous + 180) % 360 - 180) <= 45
+        mapped = centered[None, :] * scaling[:, None] + order_mean[:, None]
+        residuals = np.sqrt(np.mean(np.abs(orders - mapped) ** 2, axis=1))
+        ranked = np.flatnonzero(allowed)[np.argsort(residuals[allowed], kind="stable")[:2]]
+        for k in ranked:
+            yield (
+                float(residuals[k]), indices, orders[k], scaling[k], order_mean[k], source.mean()
+            )
+
+
+def _fit_profile(reference, candidates, previous):
+    if candidates is None or len(candidates) < 3 or len(candidates) > 8:
+        return None, "occluded" if len(candidates or ()) < 3 else "ambiguous"
+    ref = np.asarray(reference) @ np.array([1, 1j])
+    points = np.asarray(candidates) @ np.array([1, 1j])
+    for count in range(min(len(ref), len(points)), 2, -1):
+        solutions = sorted(_template_matches(ref, points, count, previous), key=lambda x: x[0])
+        if not solutions or solutions[0][0] > 2.0:
+            continue
+        error, slots, observed_values, factor, center, origin = solutions[0]
+        margin = solutions[1][0] - error if len(solutions) > 1 else None
+        if margin is not None and margin < 0.75:
+            return None, "ambiguous"
+        projected = (ref - origin) * factor + center
+        values = projected.copy()
+        values[list(slots)] = observed_values
+        observed = [i in slots for i in range(len(ref))]
+        return {
+            "status": "matched_full" if all(observed) else "matched_partial",
+            "positions_px": np.column_stack((values.real, values.imag)).tolist(),
+            "observed": observed,
+            "image_plane_center_px": [float(projected.mean().real), float(projected.mean().imag)],
+            "angle_relative_to_anchor_deg": _angle(np.angle(factor, deg=True)),
+            "match_residual_px": error,
+            "match_margin_px": margin,
+            "candidate_policy": "club_profile",
+        }, None
+    return None, "rejected"
+
+
+def match_profile_window(frames, bracket, profile):
+    """Find a bounded contact window; acquire from even a partial unique match."""
+    reference = profile["reference_px"]
+    nearby = [f for f in frames if bracket[0] - 2 <= f["index"] <= bracket[1] + 5]
+    independent = {
+        f["index"]: _fit_profile(reference, f["marker_candidates_px"], None)[0]
+        for f in nearby if not f.get("duplicate")
+    }
+    anchors = [index for index, fit in independent.items() if fit is not None]
+    anchor = None
+    if anchors:
+        anchor = min(anchors, key=lambda i: (-sum(independent[i]["observed"]), abs(i - bracket[0])))
+    result = {}
+    for direction in (-1, 1):
+        angle = None
+        last_match = None
+        for frame in nearby if direction == 1 else reversed(nearby):
+            index = frame["index"]
+            if anchor is not None and direction * (index - anchor) < 0:
+                continue
+            if frame.get("duplicate"):
+                fit, status = None, "duplicate"
+            else:
+                hint = angle if last_match is not None and abs(index - last_match) <= 2 else None
+                fit, status = _fit_profile(reference, frame["marker_candidates_px"], hint)
+            if fit is not None:
+                angle, last_match = fit["angle_relative_to_anchor_deg"], index
+            result[index] = {
+                "index": index,
+                **(fit if fit is not None else {
+                    "status": status, "positions_px": [], "observed": [],
+                    "image_plane_center_px": None, "angle_relative_to_anchor_deg": None,
+                }),
+            }
+    return {
+        "anchor_index": anchor,
+        "angle_reference": "club_profile",
+        "marker_count": len(reference),
+        "marker_ids": [f"M{i+1}" for i in range(len(reference))],
+        "club": profile["club"],
+        "frames": [result[index] for index in sorted(result)],
+    }

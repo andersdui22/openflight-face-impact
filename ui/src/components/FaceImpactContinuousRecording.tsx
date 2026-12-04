@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
 import { RealShotCalibration } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
@@ -31,7 +32,13 @@ type Frame = {
   } | null;
 };
 
-type Recording = { id: string; frames: Frame[]; state: string; mode: { width: number; height: number } };
+type Recording = {
+  id: string;
+  frames: Frame[];
+  state: string;
+  mode: ClubMarkerProfile['mode'];
+  identity?: { opened?: string };
+};
 type Observation = {
   index: number;
   ball: { x: number; y: number; radius: number; shape_score: number } | null;
@@ -100,6 +107,8 @@ export function FaceImpactContinuousRecording() {
   const [markerThreshold, setMarkerThreshold] = useState(100);
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
+  const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
+  const [analyzedClub, setAnalyzedClub] = useState<ClubMarkerProfile | null>(null);
   const [markerCount, setMarkerCount] = useState(4);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [last, setLast] = useState(0);
@@ -143,6 +152,7 @@ export function FaceImpactContinuousRecording() {
         setIndex(0);
         setImage(null);
         setLast(Math.max(0, value.frames.length - 1));
+        setClubProfile(null);
         setRecording(value);
         setAnalysis(null);
         setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
@@ -341,6 +351,7 @@ export function FaceImpactContinuousRecording() {
               setIndex(0);
               setImage(null);
               setLast(Math.max(0, value.frames.length - 1));
+              setClubProfile(null);
               setRecording(value);
               setAnalysis(null);
             })
@@ -349,6 +360,14 @@ export function FaceImpactContinuousRecording() {
           Open recording
         </button>
       </div>
+      {recording?.identity?.opened && (
+        <RealShotClubProfiles
+          key={recording.id}
+          cameraIdentity={recording.identity.opened}
+          mode={recording.mode}
+          onChange={setClubProfile}
+        />
+      )}
       {recording && <RealShotCalibration key={recording.id} recordingId={recording.id} disabled={busy || active} />}
       {recording && (
         <p>
@@ -412,10 +431,12 @@ export function FaceImpactContinuousRecording() {
                       marker_count: markerCount,
                       marker_threshold: markerThreshold,
                       marker_reference: markerReference,
+                      club_profile: clubProfile ?? undefined,
                     })
                   ).json()
                 );
                 setAnalyzedReference(markerReference);
+                setAnalyzedClub(clubProfile);
                 setView('observations');
               })
             }
@@ -453,6 +474,7 @@ export function FaceImpactContinuousRecording() {
                       marker_count: analysis.expected_markers,
                       marker_threshold: analysis.marker_tracking.threshold,
                       marker_reference: analyzedReference,
+                      club_profile: analyzedClub ?? undefined,
                       report_zip: true,
                     });
                     const url = URL.createObjectURL(await response.blob());

@@ -13,7 +13,7 @@ export type RealShotSummary = {
   contact_frame_estimate: number | null;
   departure_bracket_indexes?: [number, number];
   departure_confirmed_index?: number;
-  local_clubhead?: { anchor_index: number | null; frames: ClubheadFrame[] };
+  local_clubhead?: { anchor_index: number | null; frames: ClubheadFrame[]; marker_count?: number; club?: string };
   contact_pose_2d?: {
     estimate: {
       center_px: [number, number];
@@ -62,21 +62,25 @@ function contactLabel(shot: RealShotSummary) {
 
 function markerSummary(shot: RealShotSummary) {
   const local = shot.local_clubhead;
-  if (local?.anchor_index == null || !shot.departure_bracket_indexes) return null;
+  if (!local || !shot.departure_bracket_indexes) return null;
+  if (local.anchor_index == null) {
+    return local.club ? <p>Club profile {local.club}: no unambiguous marker pose near departure.</p> : null;
+  }
   const [before, after] = shot.departure_bracket_indexes;
+  const count = local.marker_count ?? 4;
   const stable = local.frames.find((frame) => frame.index === before);
   const motion = local.frames.find((frame) => frame.index === after);
   const confirmation = local.frames.find((frame) => frame.index === shot.departure_confirmed_index);
   const describePose = (frame: ClubheadFrame | undefined) =>
     frame?.angle_relative_to_anchor_deg == null
       ? ''
-      : ` Frame ${frame.index}: ${frame.observed.filter(Boolean).length}/4 observed, ${frame.angle_relative_to_anchor_deg.toFixed(1)}° relative to anchor in the image plane.`;
+      : ` Frame ${frame.index}: ${frame.observed.filter(Boolean).length}/${count} observed, ${frame.angle_relative_to_anchor_deg.toFixed(1)}° relative to anchor in the image plane.`;
   const estimate = stable?.status === 'matched_partial' ? stable : null;
   return (
     <p>
-      Local marker anchor: frame {local.anchor_index}.
+      {local.club ? `Club profile: ${local.club}. ` : ''}Local marker anchor: frame {local.anchor_index}.
       {estimate &&
-        ` Last stable ball frame ${before}: ${estimate.observed.filter(Boolean).length}/4 observed markers, image-plane estimate only.`}
+        ` Last stable ball frame ${before}: ${estimate.observed.filter(Boolean).length}/${count} observed markers, image-plane estimate only.`}
       {motion?.image_plane_center_px == null
         ? ` No reliable clubhead orientation in frame ${after}.`
         : describePose(motion)}
@@ -107,7 +111,7 @@ export function RealShotTrackingSummary({ report }: { report: RealShotReport }) 
             <p>
               Estimated clubhead pose within the departure interval: center{' '}
               {shot.contact_pose_2d.estimate.center_px.map((value) => value.toFixed(1)).join(', ')} px ·{' '}
-              {shot.contact_pose_2d.estimate.angle_relative_to_anchor_deg.toFixed(1)}° relative to the image anchor.
+              {shot.contact_pose_2d.estimate.angle_relative_to_anchor_deg.toFixed(1)}° relative to the image reference.
               Interpolated from image evidence; not the measured pose at contact.
             </p>
           )}

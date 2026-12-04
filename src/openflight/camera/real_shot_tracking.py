@@ -16,10 +16,11 @@ from .experimental_face_markers import (
     extract_unlabelled_bright_markers,
 )
 from .offline_marker_tracking import MarkerTracker, TrackingConfig
+from .real_shot_marker_profile import match_profile_window
 
 # OpenCV's native members are not visible to pylint.
 # pylint: disable=no-member
-VERSION = "real-shot-tracking-i1-contact-pose"
+VERSION = "real-shot-tracking-i1-club-profiles"
 _IR_BALL_LEVELS = (105, 85)
 _IR_BALL_MIN_AREA = 95
 _CLUBHEAD_CONFIG = TrackingConfig(
@@ -64,10 +65,12 @@ class RealShotTracker:
     """Segment repeated image-plane departures and keep the clubhead pose."""
 
     def __init__(
-        self, face_corners_mm=None, ball_threshold=140, ball_minimum_area=80, marker_threshold=200
+        self, face_corners_mm=None, ball_threshold=140, ball_minimum_area=80, marker_threshold=200,
+        club_profile=None
     ):
         self.clubhead = MarkerTracker(config=_CLUBHEAD_CONFIG)
         self.face_corners_mm = _face_corners(face_corners_mm)
+        self.club_profile = club_profile
         self.ball_threshold = ball_threshold
         self.ball_minimum_area = ball_minimum_area
         self.marker_threshold = marker_threshold
@@ -90,7 +93,11 @@ class RealShotTracker:
             ball, ball_source = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
             exclusion = ball if ball is not None else self._flight_exclusion(index)
             points, strong = _shot_marker_points(image, exclusion, self.marker_threshold)
-        tracking = self.clubhead.update(points, duplicate=duplicate)
+            if self.club_profile is not None:
+                points = _profile_candidates(image, exclusion, self.marker_threshold, points)
+        tracking = self.clubhead.update(
+            points if self.club_profile is None else None, duplicate=duplicate
+        )
         positions = [
             track["position_px"] for track in tracking["tracks"] if track["position_px"] is not None
         ]
@@ -272,7 +279,9 @@ class RealShotTracker:
             "physically_validated": False,
             "sensor_exposure_known": False,
             "benchmark_v11_unchanged": True,
-            "shots": [_with_contact_pose(self.frames, shot) for shot in self.shots],
+            "shots": [
+                _with_contact_pose(self.frames, shot, self.club_profile) for shot in self.shots
+            ],
             "frames": self.frames,
         }
 
@@ -422,6 +431,21 @@ def _shot_marker_points(image, ball, threshold):
     return primary, strong
 
 
+
+def _profile_candidates(image, ball, level, primary):
+    # A club reference can reject unrelated reflections but cannot create observations.
+    if primary is None:
+        return None
+    combined = list(primary)
+    for factor in (1, 0.7, 0.55):
+        candidates = _isolated_marker_components(image, ball, max(1, round(factor * level)))
+        for point in candidates or ():
+            if all(np.linalg.norm(np.asarray(point) - other) > 2 for other in combined):
+                combined.append(point)
+            if len(combined) > 8:
+                return None
+    return combined
+
 def _plausible_local_anchor(points):
     if points is None or len(points) != 4:
         return False
@@ -515,8 +539,12 @@ def _local_clubhead(frames, bracket):
 
 
 
-def _with_contact_pose(frames, shot):
-    local = _local_clubhead(frames, shot["departure_bracket_indexes"])
+def _with_contact_pose(frames, shot, club_profile):
+    bracket = shot["departure_bracket_indexes"]
+    local = (
+        _local_clubhead(frames, bracket) if club_profile is None
+        else match_profile_window(frames, bracket, club_profile)
+    )
     return {**shot, "local_clubhead": local, "contact_pose_2d": _contact_pose(shot, local)}
 
 

@@ -108,3 +108,22 @@ optagelsesproveniens, fit/holdout-fejl og målte koordinater, hvis de blev
 indtastet. Den aktiverer ikke fysisk slagpunkt. Den senere fysiske
 evaluering skal bruge kendt markørbinding, observerbar 3D-pose og
 uafhængige træfmærker. Ingen kamera- eller benchmarkændringer følger med.
+
+## Gem fire- eller femmarkørprofil pr. kølle
+
+Åbn en referenceoptagelse i **Continuous Recording and Frame Replay**.
+Vælg et skarpt billede ligefrem mod slagfladen, hvor alle monterede dots
+kan skelnes. Notér deres billedkoordinater (X mod højre, Y nedad).
+Vælg **Club marker profiles**, giv køllen et navn, og indtast en X Y-linje
+pr. dot i samme faste rækkefølge. Sæt den øverste midterdot som nr. 5.
+Gem profilen, vælg den til slagets optagelse og kør **Analyze Recording**.
+Profiler gemmes lokalt i Windows-appen og tilbydes kun til samme
+kameraidentitet og native optagetilstand. En profil kan være fire eller
+fem dots; standardvalget uden profil er den tidligere firemarkørsporing.
+
+Replay kræver ikke alle dots på én gang. En delmængde på mindst tre skal
+passe entydigt til billedreferencen. Hvis to mulige identiteter er for
+tætte, vises ingen pose; den seneste sikre vinkel bruges kun ved korte
+huller. En dot bag bolden kan estimeres geometrisk i rapporten, men er
+ikke observeret. Dette er en billedplan-reference, ikke fysisk kalibrering
+af en krum driverslagflade.

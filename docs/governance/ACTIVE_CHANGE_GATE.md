@@ -78,7 +78,10 @@ Ejerens opgave 4. december 2026 autoriserer image-plane kontaktpose og
 kalibreringsfunktion i eksisterende optagelse/replay. Ud over listen ovenfor:
 `real_shot_calibration.py`, den eksisterende `camera_setup_routes.py`-routing,
 `RealShotCalibration.tsx` og målrettede kalibreringstests. Genbrug den
-eksisterende checkerboard-solver. Ingen kamerastack-, benchmark- eller
+eksisterende checkerboard-solver. Ejerens efterfølgende 4/5-markøropgave
+autoriserer `real_shot_marker_profile.py` og `RealShotClubProfiles.tsx` med
+profilbinding til kamera og native optagetilstand og tests af maskering,
+tvetydighed og falske reflekser. Ingen kamerastack-, benchmark- eller
 fysiske gateændringer. Fysisk slagpunkt tilbageholdes, indtil kamera,
 markørbinding, slagflade og uafhængig fysisk kontrol er dokumenteret.
 

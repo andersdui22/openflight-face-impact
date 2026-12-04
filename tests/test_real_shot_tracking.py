@@ -237,3 +237,72 @@ def test_contact_pose_estimate_requires_adjacent_cospatial_marker_evidence():
     local["frames"][1]["index"] = 11
     shot["departure_bracket_indexes"] = [9, 11]
     assert _contact_pose(shot, local)["estimate"] is None
+
+
+def test_five_dot_profile_tracks_visible_subset_without_any_complete_frame():
+    from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
+
+    reference = [[20, 45], [64, 46], [18, 68], [67, 70], [42, 34]]
+    profile = marker_profile({"club": "fixture driver", "reference_px": reference}, (160, 160))
+    frames = []
+    observed_slots = [(0, 1, 2, 4), (0, 1, 3, 4), (0, 3, 4)]
+    for i, slots in enumerate(observed_slots):
+        offset = np.array([3 * i, 19 * i])
+        points = [(np.asarray(reference[n]) + offset).tolist() for n in slots]
+        # An unrelated reflection must not be assigned to the remaining slots.
+        points.append([115, 111])
+        frames.append({"index": i, "marker_candidates_px": points})
+    result = match_profile_window(frames, [0, 1], profile)
+    for f, slots in zip(result["frames"], observed_slots):
+        assert f["status"] == "matched_partial"
+        assert [i for i, value in enumerate(f["observed"]) if value] == list(slots)
+        assert [115, 111] not in f["positions_px"]
+
+
+def test_symmetric_missing_key_dot_cannot_create_unverified_identities():
+    from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
+
+    reference = [[20, 30], [80, 30], [20, 50], [80, 50], [50, 20]]
+    profile = marker_profile({"club": "symmetry fixture", "reference_px": reference}, (160, 160))
+    frames = [{"index": 1, "marker_candidates_px": reference[:4]}]
+    result = match_profile_window(frames, [1, 2], profile)
+    assert result["anchor_index"] is None
+    assert result["frames"][0]["status"] == "ambiguous"
+    assert not result["frames"][0]["observed"]
+
+
+def test_existing_four_dot_profile_can_be_selected():
+    from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
+
+    reference = [[22, 30], [77, 34], [17, 58], [71, 62]]
+    reference[-1][1] = 67
+    profile = marker_profile({"club": "fixture iron", "reference_px": reference}, (160, 160))
+    result = match_profile_window([{"index": 3, "marker_candidates_px": reference}], [3, 4], profile)
+    assert result["marker_count"] == 4
+    assert result["frames"][0]["observed"] == [True] * 4
+
+
+def test_five_dot_image_replay_uses_the_center_key_without_requiring_all_five():
+    from openflight.camera.real_shot_marker_profile import marker_profile
+
+    reference = [[18, 30], [65, 30], [17, 47], [65, 51], [42, 20]]
+    profile = marker_profile({"club": "fixture driver", "reference_px": reference}, (180, 160))
+    tracker = RealShotTracker(club_profile=profile)
+    for i, ball_x in enumerate([20, 20, 20, 20, 32, 46, 61]):
+        frame = np.zeros((160, 180), np.uint8)
+        cv.circle(frame, (ball_x, 115), 9, 180, -1)
+        if i >= 2:
+            for n, (x, y) in enumerate(reference):
+                if n != (2 if i < 4 else 3):
+                    cv.circle(frame, (x + 3 * i, y + 3 * i), 2, 255, -1)
+            cv.circle(frame, (140, 50), 2, 230, -1)
+        tracker.observe_image(frame, i)
+    shot, = tracker.report()["shots"]
+    assert shot["departure_bracket_indexes"] == [3, 4]
+    local = shot["local_clubhead"]
+    assert local["marker_ids"] == ["M1", "M2", "M3", "M4", "M5"]
+    before, after = shot["contact_pose_2d"]["endpoints"]
+    assert before["observed"] == [True, True, False, True, True]
+    assert after["observed"] == [True, True, True, False, True]
+    assert shot["contact_pose_2d"]["estimate"] is not None
+    assert shot["x_mm"] is None and shot["y_mm"] is None
