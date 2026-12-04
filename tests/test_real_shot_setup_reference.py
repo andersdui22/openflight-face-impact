@@ -77,3 +77,12 @@ def test_scale_projects_steady_dots_within_measured_checkerboard_footprint():
     assert scale["validation_rms_mm"] < 0.2
     assert scale["marker_distances_mm"]
     assert not scale["face_origin_known"] and not scale["physically_validated"]
+
+
+def test_ball_satellite_is_not_counted_as_a_fifth_club_dot():
+    frames = _images([(45, 37), (100, 39), (46, 70), (104, 76)])
+    for image in frames:
+        cv.circle(image, (122, 85), 9, 255, -1)
+        cv.circle(image, (134, 85), 2, 255, -1)
+    report = detect_setup_reference(frames, 100)
+    assert report["count"] == 4

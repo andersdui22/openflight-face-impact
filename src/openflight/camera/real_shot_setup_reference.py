@@ -14,6 +14,7 @@ from .experimental_face_markers import (
     extract_offline_marker_components,
 )
 from .real_shot_marker_profile import marker_profile
+from .real_shot_tracking import _shot_ball
 from .recording_observations import decode_recorded_luma
 
 # OpenCV members are supplied by the native extension.
@@ -31,6 +32,13 @@ def _detect(image, threshold):
     shapes = extract_offline_marker_components(
         crop, threshold=threshold, min_area_px=4, max_area_px=80
     )
+    ball, _ = _shot_ball(image, 220, 200)
+    if ball is not None:
+        shapes = [
+            shape for shape in shapes
+            if np.hypot(shape.weighted_centroid_px[0] + x - ball["x"],
+                        shape.weighted_centroid_px[1] + y - ball["y"]) > ball["radius"] + 4
+        ]
     if len(shapes) not in (4, 5):
         raise ValueError(f"Expected 4 or 5 isolated dots in the guide area; found {len(shapes)}")
     if any(max(shape.bounds_px[2:]) > 15 or shape.local_contrast < 25 for shape in shapes):

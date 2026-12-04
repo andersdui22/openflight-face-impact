@@ -33,15 +33,26 @@ def review_metric_impact(manifest, document):
             raise ValueError(f"Supply independent calibrated contact evidence: {key}")
     bracket = document.get("departure_bracket_indexes")
     if (not isinstance(bracket, list) or len(bracket) != 2
-            or any(not isinstance(i, int) or isinstance(i, bool) for i in bracket) or bracket[1] != bracket[0] + 1):
+            or any(not isinstance(i, int) or isinstance(i, bool) for i in bracket)
+            or bracket[1] != bracket[0] + 1):
         raise ValueError("Contact review requires an adjacent departure bracket")
     entries = {entry["index"]: entry["sha256"] for entry in manifest["frames"]}
     hashes = [entries.get(i) for i in bracket]
     if None in hashes or len(set(hashes)) != 2 or hashes != document.get("frame_sha256"):
         raise ValueError("Contact evidence frame hashes do not match distinct recording frames")
-    hypotheses = document.get("hypotheses")
-    if not isinstance(hypotheses, list) or not 3 <= len(hypotheses) <= 24:
-        raise ValueError("Provide one nominal and at least two calibrated contact alternatives")
+    if "bound_image_evidence" in document:
+        from .real_shot_contact_geometry import bound_image_contact_hypotheses
+
+        if "hypotheses" in document:
+            raise ValueError("Choose either bound image evidence or explicit 3D hypotheses")
+        poses = bound_image_contact_hypotheses(manifest, document)
+        method = "bound_marker_and_silhouette_interpolation"
+    else:
+        hypotheses = document.get("hypotheses")
+        if not isinstance(hypotheses, list) or not 3 <= len(hypotheses) <= 24:
+            raise ValueError("Provide one nominal and at least two calibrated contact alternatives")
+        poses = [_hypothesis(data) for data in hypotheses]
+        method = "independent_3d_hypotheses"
     face_data = dict(document["face"])
     face_data["family"] = ClubFamily(face_data["family"])
     face_data["surface"] = FaceSurface(face_data["surface"])
@@ -51,13 +62,15 @@ def review_metric_impact(manifest, document):
     outline = np.asarray(document["outline_xy_mm"])
     result = estimate_face_impact(
         face, outline, document["ball_radius_mm"],
-        _hypothesis(hypotheses[0]), [_hypothesis(data) for data in hypotheses[1:]],
+        poses[0], poses[1:],
         tangency_tolerance_mm=document["tangency_tolerance_mm"],
         max_spread_mm=document["max_spread_mm"],
     )
     status = "calibrated_input_estimate" if result is not None else "insufficient_contact_evidence"
     return {
         "status": status,
+        "hypothesis_method": method,
+        "sensor_contact_time_known": False,
         "recording_id": manifest["id"], "departure_bracket_indexes": bracket,
         "calibration_id": document["calibration_id"], "club_model_id": face.model_id,
         "physically_validated": False,
