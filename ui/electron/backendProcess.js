@@ -16,16 +16,15 @@ export function resolveBackendExecutable(env = process.env, resourcesPath = null
   return candidate;
 }
 
-export function backendArguments(env = process.env) {
-  const camera = env.OPENFLIGHT_FACE_IMPACT_CAMERA === '1';
-  const mode = camera ? [] : ['--mock'];
-  return [...mode, '--host', '127.0.0.1', '--web-port', '8080', '--no-logging'];
+export function backendArguments() {
+  // --mock disables the inherited radar, not the desktop Media Foundation camera.
+  return ['--mock', '--host', '127.0.0.1', '--web-port', '8080', '--no-logging'];
 }
 
 export function startBackend(executable, options = {}) {
   if (!executable) return null;
   const instance = randomUUID();
-  const child = spawn(executable, backendArguments(process.env), {
+  const child = spawn(executable, backendArguments(), {
     cwd: options.cwd,
     windowsHide: true,
     shell: false,

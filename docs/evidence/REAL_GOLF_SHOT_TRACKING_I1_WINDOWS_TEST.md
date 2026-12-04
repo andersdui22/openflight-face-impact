@@ -4,11 +4,12 @@ Dato: 4. december 2026, CET. Dette er en testpakke fra draft-PR'en, ikke en
 release og ikke en installeret V1.0. Pakken bygges af det eksisterende
 workflow `Face Impact Windows Python backend prototype`. Hent artefaktet
 `face-impact-windows-portable-with-mock-backend`, når checket er grønt.
-Pak den udpakkede mappe `OpenFlight-Face-Impact-Windows` ud. Notér
+Pak hele ZIP-filen ud i en ny mappe. Notér
 commit-SHA fra PR'en og artefaktets SHA-256.
 
-Standardstarten bruger mock-backend og åbner ikke kameraet. Rigtige slag
-kræver tilvalget nedenfor. Syntetiske tal i
+Kun artefaktet fra backend-workflowet indeholder Python, OpenCV og
+Media Foundation. Gate 10-artefaktet (`gate10-windows-portable-development-only`)
+indeholder kun brugerfladen og kan ikke bruge kameraet. Syntetiske tal i
 `REAL_GOLF_SHOT_TRACKING_I1_METRICS.json` er ikke præcision på de slag,
 du optager.
 
@@ -22,10 +23,16 @@ bekræft at billedet bliver mørkt.
 ## Start
 
 Dobbeltklik **Record with ELP camera.cmd** i den udpakkede mappe.
-Filen sætter `OPENFLIGHT_FACE_IMPACT_CAMERA=1` og starter
-`OpenFlight Face Impact.exe`. Uden den fil starter exe-filen med
-`--mock`, og optagelsen er ikke fra ELP-kameraet. Backend lytter kun på
-`127.0.0.1:8080`.
+Luk den tidligere OpenFlight-version først. Vælg **Scan Windows cameras**,
+vælg ELP-enheden og slå **Enable physical diagnostics** til. Vælg derefter
+den ønskede Media Foundation-tilstand, og start preview.
+
+Backend lytter kun på `127.0.0.1:8080`. Både EXE og CMD bruger
+`--mock` til at fravælge den nedarvede OPS-radar. Det simulerer ikke ELP:
+kameraet vælges særskilt fra desktop-appen. I `f4e07e0` fjernede
+CMD-starten dette flag, så backend startede radarmonitoren, og
+kameraruten afviste opsætning uden softwaretesttilstand. OpenCV-indeks
+bruges ikke til dette native kameravalg.
 
 ## Optag
 

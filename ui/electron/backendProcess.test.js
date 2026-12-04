@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { backendArguments, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
 
-test('packaged backend stays on the mock camera unless the operator opts in', () => {
-  assert.equal(backendArguments({}).includes('--mock'), true);
-  assert.equal(backendArguments({ OPENFLIGHT_FACE_IMPACT_CAMERA: '1' }).includes('--mock'), false);
+test('ELP launcher keeps the backend in radar-free mode', () => {
+  const ordinaryLaunch = backendArguments({});
+  assert.ok(ordinaryLaunch.includes('--mock'));
+  assert.deepEqual(backendArguments({ OPENFLIGHT_FACE_IMPACT_CAMERA: '1' }), ordinaryLaunch);
 });
 
 test('backend disabled by default', () => {

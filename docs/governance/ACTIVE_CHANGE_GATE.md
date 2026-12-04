@@ -59,9 +59,11 @@ tal er ikke fysisk præcision. Fysiske valideringsgates lukkes ikke.
 - `scripts/measure-real-shot-tracking.py` (ny)
 - `tests/test_real_shot_tracking.py` (ny)
 - `ui/electron/backendProcess.js` og `ui/electron/backendProcess.test.js`
-  (kamera kun når `OPENFLIGHT_FACE_IMPACT_CAMERA=1`; standard forbliver `--mock`)
+  (radarfri `--mock` ved begge startveje; fysisk ELP vælges i desktop-brugerfladen,
+  jf. ejerens fejlretningsopgave 4. december 2026)
 - `scripts/Record-with-ELP-camera.cmd` og `scripts/build-face-impact-windows.ps1`
-  (launcheren lægges i den portable mappe)
+  (ELP-launcher i pakken med Python og native kameraunderstøttelse)
+- `tests/windows_packaged_smoke.ps1` (start via den pakkede ELP-launcher og verificér inventory-ruten)
 - `ui/src/components/RealShotTrackingSummary.tsx` og dens test (nye)
 - `ui/src/components/FaceImpactContinuousRecording.tsx` (viser rapporten)
 - `docs/governance/ACTIVE_CHANGE_GATE.md`, `DECISION_REGISTER.md`, `HANDOFF.md`

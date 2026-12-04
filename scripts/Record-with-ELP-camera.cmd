@@ -1,4 +1,9 @@
 @echo off
-rem Portable launcher. Sets the camera opt-in and starts the bundled app.
-set OPENFLIGHT_FACE_IMPACT_CAMERA=1
-start "" "%~dp0OpenFlight Face Impact.exe"
+setlocal
+if not exist "%~dp0resources\backend\OpenFlightFaceImpactBackend.exe" (
+  echo Python backend missing. Extract the complete Windows bundle before starting.
+  pause
+  exit /b 1
+)
+start "" /d "%~dp0." /wait "%~dp0OpenFlight Face Impact.exe"
+exit /b %errorlevel%
