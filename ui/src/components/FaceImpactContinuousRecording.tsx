@@ -546,6 +546,33 @@ export function FaceImpactContinuousRecording({
     await downloadRecordingZip(id, { first, last: end });
   }
 
+  async function exportCompactAnalysis(originalCenterFrame?: number) {
+    if (!analysis || !id) throw new Error('Analyze the selected recording before exporting.');
+    const response = await setupRequest('continuous-analyze', {
+      id,
+      threshold: analysis.threshold,
+      minimum_area: analysis.minimum_area,
+      marker_count: analysis.expected_markers,
+      marker_threshold: analysis.marker_tracking.threshold,
+      marker_reference: analyzedReference,
+      club_profile: analyzedClub ?? undefined,
+      report_zip: true,
+      original_center_frame: originalCenterFrame,
+    });
+    if (!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/zip')) {
+      throw new Error('The local analysis export did not return a ZIP.');
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download =
+      originalCenterFrame === undefined
+        ? `face-impact-${id}-analysis.zip`
+        : `face-impact-${id}-analysis-originals-${originalCenterFrame}.zip`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   return (
     <details
       className="impact-controls"
@@ -1078,31 +1105,13 @@ export function FaceImpactContinuousRecording({
               >
                 Export analysis JSON
               </button>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    const response = await setupRequest('continuous-analyze', {
-                      id,
-                      threshold: analysis.threshold,
-                      minimum_area: analysis.minimum_area,
-                      marker_count: analysis.expected_markers,
-                      marker_threshold: analysis.marker_tracking.threshold,
-                      marker_reference: analyzedReference,
-                      club_profile: analyzedClub ?? undefined,
-                      report_zip: true,
-                    });
-                    const url = URL.createObjectURL(await response.blob());
-                    const anchor = document.createElement('a');
-                    anchor.href = url;
-                    anchor.download = `face-impact-${id}-analysis.zip`;
-                    anchor.click();
-                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                  })
-                }
-              >
+              <button disabled={busy} onClick={() => void run(() => exportCompactAnalysis())}>
                 Export compact analysis ZIP
               </button>
+              <button disabled={busy || !frame} onClick={() => void run(() => exportCompactAnalysis(index))}>
+                Export analysis with originals around frame {index}
+              </button>
+              <small>Includes up to nine byte-identical frames. It is not the complete original recording.</small>
               {analysis.departure_candidate_index !== null && (
                 <button
                   onClick={() => {

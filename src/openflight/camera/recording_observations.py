@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import cv2 as cv
 import numpy as np
 
-from .continuous_recording import read_payload
+from .continuous_recording import read_payload, shot_metadata
 from .experimental_face_markers import (
     extract_offline_marker_components,
     extract_unlabelled_bright_markers,
@@ -21,6 +21,7 @@ from .windows_media_foundation import analysis_raster, validated_mode
 
 VERSION = "offline-observations-5"
 MAX_OCCLUSION_FRAMES = 5
+MAX_COMPACT_ORIGINAL_BYTES = 36 * 1024**2
 
 
 def decode_recorded_luma(payload, mode):
@@ -297,8 +298,8 @@ def _intervals(frames, field, units_per_ms):
             "zero_count": values.count(0), "negative_count": sum(value < 0 for value in values)}
 
 
-def compact_report(stream, manifest, report):
-    """Build a bounded contact sheet and lossless diagnostic report."""
+def compact_report(stream, manifest, report, *, original_center_frame=None):
+    """Build a bounded contact sheet and optionally include exact local payloads."""
     table = io.StringIO()
     writer = csv.writer(table)
     writer.writerow(("index", "state", "adjacent_duplicate", "duplicate_of_index", "payload_sha256",
@@ -312,22 +313,33 @@ def compact_report(stream, manifest, report):
                          item["host_timestamp_ns"], item["driver_sample_time_100ns"],
                          item["native_callback_qpc_ticks"], ball.get("x"), ball.get("y"),
                          ball.get("radius"), item["marker_candidate_count"], json.dumps(item["marker_tracking"])))
-    anchor = report["departure_candidate_index"]
+    anchor = original_center_frame if original_center_frame is not None else report["departure_candidate_index"]
     if anchor is None:
         anchor = len(report["frames"]) // 2
     sample_indices = list(range(max(0, anchor - 4), min(len(report["frames"]), anchor + 5)))
+    if original_center_frame is not None and (
+        sum(manifest["frames"][index]["size"] for index in sample_indices) > MAX_COMPACT_ORIGINAL_BYTES
+    ):
+        raise ValueError("Selected original window exceeds 36 MiB; use the original frame interval export instead")
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("analysis.json", json.dumps(report, separators=(",", ":"), allow_nan=False))
         archive.writestr("observations.csv", table.getvalue())
         archive.writestr("contact-sheet-index.json", json.dumps({
             "frames": sample_indices,
-            "selection": "departure_candidate_neighborhood" if report["departure_candidate_index"] is not None
+            "selection": "selected_frame_neighborhood" if original_center_frame is not None
+            else "departure_candidate_neighborhood" if report["departure_candidate_index"] is not None
             else "recording_midpoint_no_departure_candidate",
         }))
         thumbnails = []
+        originals = []
         for number in sample_indices:
-            payload = read_payload(stream, manifest["frames"][number])
+            entry = manifest["frames"][number]
+            payload = read_payload(stream, entry)
+            if original_center_frame is not None:
+                filename = f"original/{number:05}.bin"
+                archive.writestr(filename, payload)
+                originals.append({key: value for key, value in entry.items() if key != "offset"} | {"file": filename})
             raster = decode_recorded_luma(payload, manifest["mode"])
             image = cv.cvtColor(raster, cv.COLOR_GRAY2BGR)
             observation = report["frames"][number]
@@ -352,5 +364,13 @@ def compact_report(stream, manifest, report):
             ok, png = cv.imencode(".png", sheet)
             if ok:
                 archive.writestr("contact-sheet.png", png.tobytes())
+        if original_center_frame is not None:
+            archive.writestr("original-window.json", json.dumps({
+                "schema": "openflight-original-analysis-window-v1",
+                "source_recording": shot_metadata(manifest),
+                "selected_frame_index": original_center_frame,
+                "complete_original_recording": False,
+                "frames": originals,
+            }, separators=(",", ":"), allow_nan=False))
     buffer.seek(0)
     return buffer
