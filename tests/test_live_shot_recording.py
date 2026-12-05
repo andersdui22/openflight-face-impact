@@ -211,6 +211,29 @@ def test_missing_metric_binding_has_distinct_live_reasons():
     assert _metric_blockers(None, None, [8, 10])[0] == ["non_adjacent_departure_frames"]
 
 
+@pytest.mark.parametrize(("centers", "radii", "missing", "expected"), (
+    ([(0, 0), (12, 8), (26, 17), (41, 28)], [10, 10, 11, 12], None, True),
+    ([(0, 0), (12, 8), (26, 17), (41, 28)], [10, 22, 23, 24], None, False),
+    ([(0, 0), (30, 0), (32, 0), (34, 0)], [10, 10, 10, 10], None, False),
+    ([(0, 0), (12, 0), (12, 14), (26, 20)], [10, 10, 10, 10], None, False),
+    ([(0, 0), (3, 0), (13, 0), (23, 0)], [10, 10, 10, 10], None, False),
+    ([(0, 0), (12, 8), (26, 17), (41, 28)], [10, 10, 11, 12], 13, False),
+))
+def test_gapped_departure_requires_three_distinct_direct_ball_sightings(centers, radii, missing, expected):
+    from openflight.camera.live_shot_recording import _continued_gapped_ball_motion
+
+    frames = [
+        {"index": index, "ball": {"x": x, "y": y, "radius": radius}, "duplicate": index == missing,
+         "ball_source": "configured"}
+        for index, (x, y), radius in zip((10, 12, 13, 14), centers, radii, strict=True)
+    ]
+    report = {"frames": frames}
+    shot = {"ball_lock_radius_px": 10}
+    assert _continued_gapped_ball_motion(report, shot, [10, 12]) is expected
+    assert _continued_gapped_ball_motion(report, None, [10, 11]) is True
+    assert _continued_gapped_ball_motion(report, None, [10, 12]) is False
+
+
 def test_failed_write_never_appears_committed():
     def fail(_evidence, _provenance):
         raise OSError("database unavailable")
