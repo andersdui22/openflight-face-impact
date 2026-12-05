@@ -236,3 +236,30 @@ def test_exact_point_cap_preserves_full_selected_cohort_and_heatmap(tmp_path):
     assert report["counts"]["repeat_evidence"] == 1
     assert report["counts"]["withheld"] == 1
     assert report["physical_statistics"] is None
+
+
+def test_session_maps_share_group_grid_and_deduplicate_across_sessions(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    # The older duplicate is in a different session and must not enter either map.
+    _save(archive, _row("repeat", session="third"), _pair("shot-259"))
+    for ordinal in range(260):
+        point = (-25.0, -10.0) if ordinal < 200 else (25.0, 10.0)
+        _save(archive, _row(ordinal, point=point, session="first" if ordinal < 200 else "second"))
+    _save(archive, _row("reject", session="third", point=(1000, 1000)))
+    report = metric_archive_analytics(archive)
+    group, = report["estimate_groups"]
+    assert report["counts"]["repeat_evidence"] == 1
+    assert report["counts"]["ineligible"] == 1
+    assert group["plotted_estimates"]["truncated"]
+    sessions = {row["session_id"]: row for row in group["sessions"]}
+    assert set(sessions) == {"first", "second"}
+    first, second = [sessions[label]["counts_low_to_high_y"] for label in ("first", "second")]
+    assert first[1][1] == sum(map(sum, first)) == 200
+    assert second[4][6] == sum(map(sum, second)) == 60
+    assert group["heatmap"]["origin_xy_mm"] == [-40, -25]
+    assert group["heatmap"]["cell_size_xy_mm"] == [10, pytest.approx(50 / 6)]
+    assert group["heatmap"]["counts_low_to_high_y"] == [
+        [left + right for left, right in zip(row_a, row_b, strict=True)]
+        for row_a, row_b in zip(first, second, strict=True)
+    ]
+    assert report["physical_statistics"] is None

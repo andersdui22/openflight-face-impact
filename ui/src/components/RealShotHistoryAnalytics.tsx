@@ -14,6 +14,11 @@ type Estimates = {
   axis_population_std_mm?: Point | null;
   spread_ellipse?: { semi_axes_mm: Point; major_angle_deg: number } | null;
 };
+type SessionEstimates = Estimates & {
+  session_id: string;
+  counts_low_to_high_y?: number[][];
+};
+
 type ArchiveEstimateGroup = Estimates & {
   group_id: string;
   player_name: string;
@@ -25,7 +30,7 @@ type ArchiveEstimateGroup = Estimates & {
   hypothesis_method: string;
   evidence_class: 'calibrated_input_estimate';
   physically_validated: false;
-  sessions: (Estimates & { session_id: string })[];
+  sessions: SessionEstimates[];
   session_count: number;
   sessions_truncated: boolean;
   outline_xy_mm: Point[];
@@ -55,22 +60,49 @@ function groupLabel(group: ArchiveEstimateGroup) {
 
 type PlotMode = 'heatmap' | 'points';
 
-function ArchiveImpactPlot({ group, mode }: { group: ArchiveEstimateGroup; mode: PlotMode }) {
+function ArchiveImpactPlot({
+  group,
+  mode,
+  session,
+  panel,
+}: {
+  group: ArchiveEstimateGroup;
+  mode: PlotMode;
+  session?: SessionEstimates;
+  panel?: 'A' | 'B';
+}) {
   const clipId = useId();
   const outline = group.outline_xy_mm;
   const scale = 45 / Math.max(1, ...outline.flat().map(Math.abs));
-  const viewport = outline.map(([x, y]) => `${64 + x * scale},${52 - y * scale}`).join(' ');
+  const outlinePixels = outline.map(([x, y]) => [64 + x * scale, 52 - y * scale]);
+  const viewport = outlinePixels.map((point) => point.join(',')).join(' ');
+  const xs = outlinePixels.map(([x]) => x);
+  const ys = outlinePixels.map(([, y]) => y);
+  const tightViewBox = [
+    Math.min(...xs) - 5,
+    Math.min(...ys) - 5,
+    Math.max(...xs) - Math.min(...xs) + 10,
+    Math.max(...ys) - Math.min(...ys) + 10,
+  ].join(' ');
   const {
     origin_xy_mm: [minX, minY],
     cell_size_xy_mm: [width, height],
-    counts_low_to_high_y: counts,
+    counts_low_to_high_y: groupCounts,
   } = group.heatmap;
-  const bins = counts.flat();
+  const result = session ?? group;
+  const counts = session ? session.counts_low_to_high_y : groupCounts;
+  const rows = Array.isArray(counts) ? counts : [];
+  const bins = rows.flat();
+  const validSessionShape =
+    !session ||
+    (rows.length === groupCounts.length &&
+      rows.every((row, i) => Array.isArray(row) && row.length === groupCounts[i].length));
   const validCounts =
-    Number.isSafeInteger(group.count) &&
-    group.count > 0 &&
+    Number.isSafeInteger(result.count) &&
+    result.count > 0 &&
+    validSessionShape &&
     bins.every((count) => Number.isSafeInteger(count) && count >= 0) &&
-    bins.reduce((total, count) => total + count, 0) === group.count;
+    bins.reduce((total, count) => total + count, 0) === result.count;
   const source = group.plotted_estimates;
   const points = source?.points_xy_mm_newest_saved_first;
   const validPoints =
@@ -78,26 +110,34 @@ function ArchiveImpactPlot({ group, mode }: { group: ArchiveEstimateGroup; mode:
     Number.isSafeInteger(source.limit) &&
     source.limit > 0 &&
     source.limit <= 256 &&
-    Number.isSafeInteger(group.count) &&
-    group.count > 0 &&
-    source.truncated === group.count > source.limit &&
+    Number.isSafeInteger(result.count) &&
+    result.count > 0 &&
+    source.truncated === result.count > source.limit &&
     Array.isArray(points) &&
-    points.length === Math.min(group.count, source.limit) &&
+    points.length === Math.min(result.count, source.limit) &&
     points.every((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite));
-  const [meanX, meanY] = [64 + group.mean_xy_mm[0] * scale, 52 - group.mean_xy_mm[1] * scale];
-  const ellipse = group.spread_ellipse;
+  const [meanX, meanY] = [64 + result.mean_xy_mm[0] * scale, 52 - result.mean_xy_mm[1] * scale];
+  const ellipse = result.spread_ellipse;
   if (mode === 'heatmap' && !validCounts)
-    return <p>Heatmap unavailable: bin counts do not match the selected estimate group.</p>;
+    return (
+      <p>
+        {session
+          ? 'Heatmap unavailable: bin counts do not match the selected session.'
+          : 'Heatmap unavailable: bin counts do not match the selected estimate group.'}
+      </p>
+    );
   if (mode === 'points' && !validPoints) return <p>Exact point details are unavailable for this estimate group.</p>;
   return (
     <figure style={{ marginInline: 0, maxWidth: '21rem' }}>
       <svg
         width="100%"
-        viewBox="0 0 128 104"
+        viewBox={session ? tightViewBox : '0 0 128 104'}
         role="img"
         aria-label={
           mode === 'heatmap'
-            ? 'Full archive heatmap for selected estimate group'
+            ? session
+              ? `Heatmap for comparison session ${panel}`
+              : 'Full archive heatmap for selected estimate group'
             : 'Exact archived conditional impact positions'
         }
       >
@@ -109,7 +149,7 @@ function ArchiveImpactPlot({ group, mode }: { group: ArchiveEstimateGroup; mode:
         <polygon points={viewport} fill="#edf1f3" />
         <g clipPath={`url(#${clipId})`}>
           {mode === 'heatmap' &&
-            counts.flatMap((row, y) =>
+            rows.flatMap((row, y) =>
               row.map(
                 (count, x) =>
                   count > 0 && (
@@ -119,12 +159,13 @@ function ArchiveImpactPlot({ group, mode }: { group: ArchiveEstimateGroup; mode:
                       y={52 - (minY + (y + 1) * height) * scale}
                       width={width * scale}
                       height={height * scale}
-                      fill={impactDensityBand(count, group.count)?.color}
+                      fill={impactDensityBand(count, result.count)?.color}
                       stroke="#f8fafc"
                       strokeWidth="0.22"
                     >
                       <title>
-                        {count} estimate(s) in this bin · {((100 * count) / group.count).toFixed(1)}% of group
+                        {count} estimate(s) in this bin · {((100 * count) / result.count).toFixed(1)}% of{' '}
+                        {session ? 'session' : 'group'}
                       </title>
                     </rect>
                   )
@@ -155,7 +196,7 @@ function ArchiveImpactPlot({ group, mode }: { group: ArchiveEstimateGroup; mode:
               })}
         </g>
         <polygon points={viewport} fill="none" stroke="#435161" />
-        {ellipse && (
+        {ellipse && !session && (
           <ellipse
             cx={meanX}
             cy={meanY}
@@ -173,29 +214,30 @@ function ArchiveImpactPlot({ group, mode }: { group: ArchiveEstimateGroup; mode:
           <title>Mean estimated impact</title>
         </circle>
       </svg>
-      {mode === 'heatmap' ? (
-        <figcaption>
-          Concentration per bin as a share of the selected group. Red means more estimates, not a poor strike.
-          <ul aria-label="Heatmap concentration scale" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {impactDensityScale.map(({ color, label }) => (
-              <li key={color}>
-                <span aria-hidden="true" style={{ color, marginInlineEnd: '0.35em' }}>
-                  ■
-                </span>
-                {label}
-              </li>
-            ))}
-          </ul>
-        </figcaption>
-      ) : (
-        <figcaption>
-          {source?.truncated
-            ? `Showing ${points?.length} newest saved positions of ${group.count}; summary and heatmap include the full group.`
-            : `Showing all ${group.count} saved positions in this group.`}{' '}
-          Blue dot with a white ring: newest saved estimate, not the latest camera exposure. Overlapping positions may
-          share a dot.
-        </figcaption>
-      )}
+      {!session &&
+        (mode === 'heatmap' ? (
+          <figcaption>
+            Concentration per bin as a share of the selected group. Red means more estimates, not a poor strike.
+            <ul aria-label="Heatmap concentration scale" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {impactDensityScale.map(({ color, label }) => (
+                <li key={color}>
+                  <span aria-hidden="true" style={{ color, marginInlineEnd: '0.35em' }}>
+                    ■
+                  </span>
+                  {label}
+                </li>
+              ))}
+            </ul>
+          </figcaption>
+        ) : (
+          <figcaption>
+            {source?.truncated
+              ? `Showing ${points?.length} newest saved positions of ${result.count}; summary and heatmap include the full group.`
+              : `Showing all ${result.count} saved positions in this group.`}{' '}
+            Blue dot with a white ring: newest saved estimate, not the latest camera exposure. Overlapping positions may
+            share a dot.
+          </figcaption>
+        ))}
     </figure>
   );
 }
@@ -243,6 +285,42 @@ function EstimateOriginBands({ result }: { result: Estimates }) {
   );
 }
 
+function SessionPlots({
+  group,
+  first,
+  second,
+}: {
+  group: ArchiveEstimateGroup;
+  first: SessionEstimates;
+  second: SessionEstimates;
+}) {
+  if (first.session_id === second.session_id) return null;
+  return (
+    <section aria-label="Comparable session heatmaps">
+      <h4>Session concentration comparison</h4>
+      <p>
+        Same face outline, bin size and colour scale. Each colour represents a share of its own session. Red means
+        higher concentration, not a poor strike.
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+        {(
+          [
+            ['A', first],
+            ['B', second],
+          ] as const
+        ).map(([panel, session]) => (
+          <div key={panel} style={{ flex: '1 1 255px', maxWidth: '22rem' }}>
+            <h5>
+              Session {panel} · {session.count} {session.count === 1 ? 'estimate' : 'estimates'}
+            </h5>
+            <ArchiveImpactPlot group={group} mode="heatmap" session={session} panel={panel} />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function ArchiveGroupDetails({ group }: { group: ArchiveEstimateGroup }) {
   const [plot, setPlot] = useState<PlotMode>('heatmap');
   const [first, setFirst] = useState('');
@@ -280,13 +358,14 @@ function ArchiveGroupDetails({ group }: { group: ArchiveEstimateGroup }) {
               <select value={value} onChange={(event) => setValue(event.target.value)}>
                 <option value="">Choose one</option>
                 {group.sessions.map(({ session_id: id }) => (
-                  <option key={id} value={id}>
+                  <option key={id} value={id} disabled={id === (label === 'A' ? second : first)}>
                     {id}
                   </option>
                 ))}
               </select>
             </label>
           ))}
+          {selected[0] && selected[1] && <SessionPlots group={group} first={selected[0]} second={selected[1]} />}
           {selected.map(
             (row, index) =>
               row && (

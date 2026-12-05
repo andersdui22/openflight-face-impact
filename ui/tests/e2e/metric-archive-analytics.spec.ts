@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { ArchiveAnalytics } from '../../src/components/RealShotHistoryAnalytics';
 import { gotoApp, KIOSK_VIEWPORTS } from './helpers';
+import { impactDensityScale } from '../../src/utils/realShotMetricHistory';
 
 test.use({ hasTouch: true });
 const summary: ArchiveAnalytics = {
@@ -37,10 +38,27 @@ const summary: ArchiveAnalytics = {
       session_count: 2,
       sessions_truncated: false,
       sessions: [
-        { session_id: 'fixture-a', count: 1, mean_xy_mm: [3, 1], population_covariance_mm2: null, rms_spread_mm: null },
+        {
+          session_id: 'fixture-a',
+          count: 1,
+          mean_xy_mm: [3, 1],
+          population_covariance_mm2: null,
+          rms_spread_mm: null,
+          counts_low_to_high_y: Array.from({ length: 6 }, (_, row) =>
+            Array.from({ length: 8 }, (_, col) => Number(row === 3 && col === 4))
+          ),
+        },
         {
           session_id: 'fixture-b',
           count: 202,
+          counts_low_to_high_y: [
+            [0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 2, 4, 8, 2, 0, 0],
+            [0, 0, 7, 32, 60, 18, 3, 0],
+            [0, 0, 2, 16, 33, 12, 1, 0],
+            [0, 0, 0, 0, 2, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0],
+          ],
           mean_xy_mm: [3, -1.5],
           population_covariance_mm2: [
             [4, 0.3],
@@ -151,6 +169,27 @@ for (const viewport of KIOSK_VIEWPORTS) {
     }
     await page.getByRole('combobox', { name: /Compare archived session A/ }).selectOption('fixture-a');
     await expect(page.getByText(/too few estimates for spread/)).toBeVisible();
+    const compare = page.getByRole('region', { name: 'Comparable session heatmaps' });
+    await expect(compare).toHaveCount(0);
+    const selectB = page.getByRole('combobox', { name: /Compare archived session B/ });
+    await expect(selectB.locator('option[value="fixture-a"]')).toHaveJSProperty('disabled', true);
+    await selectB.selectOption('fixture-b');
+    const plotA = compare.getByRole('img', { name: 'Heatmap for comparison session A' });
+    const plotB = compare.getByRole('img', { name: 'Heatmap for comparison session B' });
+    await expect(plotA).toBeVisible();
+    await expect(plotB).toBeVisible();
+    await expect(plotA.locator('rect')).toHaveCount(1);
+    await expect(plotA.locator('rect')).toHaveAttribute('fill', impactDensityScale[3].color);
+    await expect(plotA.locator('rect title')).toContainText('100.0% of session');
+    const corresponding = plotB.locator('rect').filter({ hasText: '33 estimate(s)' });
+    await expect(corresponding.locator('title')).toContainText('16.3% of session');
+    for (const attr of ['x', 'y', 'width', 'height']) {
+      expect(await corresponding.getAttribute(attr)).toBe(await plotA.locator('rect').getAttribute(attr));
+    }
+    await expect(compare.getByText('Same face outline, bin size and colour scale.', { exact: false })).toBeVisible();
+    if (process.env.OPENFLIGHT_ARCHIVE_SESSION_SCREENSHOT && viewport.width === 1024) {
+      await compare.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_SESSION_SCREENSHOT, type: 'jpeg' });
+    }
     await page.getByRole('combobox', { name: /Review club/ }).selectOption('fixture-iron');
     await page.getByRole('button', { name: 'Apply review filters' }).tap();
     await expect(page.getByText(/207 matching archive reviews across all pages/)).toHaveCount(0);
