@@ -279,3 +279,70 @@ def test_reported_club_is_the_registration_snapshot_not_a_changed_selection():
     finally:
         live.stop()
         assert live.finished.wait(2)
+
+
+def _reflection_sequence(gap, radius, level, *, add_markers=False):
+    import cv2 as cv
+
+    after = 6 + gap
+    for index in range(after + 6):
+        image = np.full((120, 160), 12, np.uint8)
+        center_x = 55 if index < 6 else (None if index < after else 73 + 12 * (index - after))
+        if center_x is not None:
+            cv.circle(image, (center_x, 72), radius, level, -1)  # pylint: disable=no-member
+        if add_markers:
+            for center in ((25, 30), (59, 35), (27, 44), (61, 52)):
+                cv.circle(image, center, 2, 245, -1)  # pylint: disable=no-member
+        yield _frame(index, image, content_index=index)
+
+
+@pytest.mark.parametrize(("gap", "radius", "level", "markers", "saved"), (
+    (2, 8, 132, False, False), (0, 8, 132, False, True),
+    (2, 12, 132, False, True), (2, 8, 218, False, True), (2, 8, 132, True, True),
+))
+def test_tiny_dim_gapped_events_need_other_evidence_to_save(gap, radius, level, markers, saved):
+    # A small stationary-looking highlight can be followed by two moving
+    # reflections without a distinctly observed transition.
+    committed = []
+    club = {"club": "fixture", "reference_px": [[25, 30], [59, 35], [27, 44], [61, 52]]}
+    live = _live(lambda evidence, _provenance: committed.append(evidence) or evidence,
+                 club_profile=club if markers else None)
+    live._ball_options.update(ball_threshold=220, ball_minimum_area=120)
+    live._tracker.ball_threshold = 220
+    live._tracker.ball_minimum_area = 120
+    try:
+        # Keep the actual observer/replay logic but use deterministic frame delivery.
+        for index, frame in enumerate(_reflection_sequence(gap, radius, level, add_markers=markers)):
+            live._observe(index, frame)
+        status = live.status()
+        assert bool(committed) is saved
+        assert status["confirmed_count"] == int(saved)
+        assert status["unconfirmed_ir_count"] == int(not saved)
+        if saved:
+            assert committed[0]["departure_bracket_indexes"] == [5, 6 + gap]
+            assert not committed[0]["physically_validated"]
+        else:
+            assert status["latest_shot"] is None
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+
+
+def test_unconfirmed_faint_event_does_not_prevent_a_later_automatic_registration():
+    live = _live()
+    live._ball_options.update(ball_threshold=220, ball_minimum_area=120)
+    live._tracker.ball_threshold = 220
+    live._tracker.ball_minimum_area = 120
+    images = [frame.image for frame in _reflection_sequence(2, 8, 132)]
+    images += [np.full((120, 160), 12, np.uint8) for _ in range(10)]
+    images += [frame.image for frame in _reflection_sequence(0, 8, 218)]
+    try:
+        for index, image in enumerate(images):
+            live._observe(index, _frame(index, image, content_index=index))
+        status = live.status()
+        assert status["unconfirmed_ir_count"] == 1
+        assert status["confirmed_count"] == 1
+        assert status["latest_shot"]["departure_bracket_indexes"] == [29, 30]
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
