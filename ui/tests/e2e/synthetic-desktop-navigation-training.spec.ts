@@ -318,6 +318,14 @@ test('explicitly retains original shot clips and opens one directly in desktop r
   await options.getByLabel('Clip storage limit per run (MiB)').fill('16');
   await options.getByRole('button', { name: 'Keep clips on next start' }).click();
   await expect(options.getByText('Next start: keep original clips, up to 16 MiB in this run.')).toBeVisible();
+  const liveDetection = page.getByText('Advanced live detection', { exact: true });
+  if (!(await liveDetection.evaluate((element) => (element.parentElement as HTMLDetailsElement).open))) {
+    await liveDetection.click();
+  }
+  await page.getByLabel('Live ball luminance threshold').fill('217');
+  await page.getByLabel('Live minimum ball area').fill('190');
+  await page.getByLabel('Live marker luminance threshold').fill('96');
+  await page.getByRole('button', { name: 'Save live detection settings' }).click();
   if (process.env.OPENFLIGHT_RETAIN_CLIPS_SCREENSHOT) {
     await page.screenshot({ path: process.env.OPENFLIGHT_RETAIN_CLIPS_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
@@ -379,7 +387,10 @@ test('explicitly retains original shot clips and opens one directly in desktop r
       physically_validated: false,
       capture_purpose: 'automatic_shot_window',
       state: 'complete',
-      automatic_shot: { measurement_status: 'withheld' },
+      automatic_shot: {
+        measurement_status: 'withheld',
+        detection_settings: { threshold: 217, minimum_area: 190, marker_threshold: 96 },
+      },
     });
     expect(manifest.frames).toHaveLength(41);
     const start = manifest.frames[0].live_frame_index;
@@ -391,6 +402,27 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(page.getByRole('heading', { name: 'Replay & recordings', level: 1 })).toBeVisible();
     await expect(page.getByLabel('Saved recording')).toHaveValue(manifest.id);
     await expect(page.getByRole('button', { name: 'Export complete ZIP' })).toBeVisible();
+    const recorded = page.getByLabel('Original live detection settings', { exact: true });
+    await expect(recorded).toContainText('Ball luminance 217 · minimum ball area 190 px² · marker luminance 96');
+    await expect(page.getByLabel('Analysis threshold')).toHaveValue('220');
+    await recorded.getByRole('button', { name: 'Copy recorded settings to Replay' }).click();
+    await expect(page.getByLabel('Analysis threshold')).toHaveValue('217');
+    await expect(page.getByLabel('Minimum ball area (px²)')).toHaveValue('190');
+    await expect(page.getByLabel('Marker luminance threshold', { exact: true })).toHaveValue('96');
+    if (process.env.OPENFLIGHT_REPLAY_SETTINGS_SCREENSHOT) {
+      await recorded.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_REPLAY_SETTINGS_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    const replayAnalysis = page.waitForResponse('**/api/face-impact/camera-setup/continuous-analyze');
+    await page.getByRole('button', { name: 'Analyze Recording', exact: true }).click();
+    const analyzed = await replayAnalysis;
+    expect(analyzed.request().postDataJSON()).toMatchObject({
+      id: manifest.id,
+      threshold: 217,
+      minimum_area: 190,
+      marker_threshold: 96,
+    });
+    expect(analyzed.ok(), await analyzed.text()).toBe(true);
     await page.reload();
     await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
     const history = page.getByLabel('Automatic shot history', { exact: true });
