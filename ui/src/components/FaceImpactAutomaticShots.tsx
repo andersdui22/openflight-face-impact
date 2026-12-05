@@ -4,7 +4,7 @@ import { useLiveImpactCohort, type LiveImpactCohortEvidence } from '../hooks/use
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
-import type { ClubMarkerProfile } from './RealShotClubProfiles';
+import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfiles';
 
 type LiveState = {
   state: string;
@@ -44,6 +44,7 @@ export function FaceImpactAutomaticShots({
   desktop = false,
   artworkSide,
   onQuickClubTarget,
+  resolveStartClub,
 }: {
   threshold: number;
   minimumArea: number;
@@ -54,6 +55,7 @@ export function FaceImpactAutomaticShots({
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
   onQuickClubTarget?: (element: HTMLDivElement | null) => void;
+  resolveStartClub?: () => Promise<LiveClubCandidate | null>;
 }) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [error, setError] = useState('');
@@ -106,6 +108,9 @@ export function FaceImpactAutomaticShots({
     setBusy(true);
     setError('');
     try {
+      const resolved = start && club === null ? await resolveStartClub?.() : null;
+      const chosenClub = resolved?.club ?? club;
+      const chosenProfile = resolved?.profile ?? profile;
       const response = await setupRequest(
         `continuous-live-${start ? 'start' : 'stop'}`,
         start
@@ -113,10 +118,11 @@ export function FaceImpactAutomaticShots({
               threshold,
               minimum_area: minimumArea,
               marker_threshold: markerThreshold,
-              player_id: profile?.guest === false ? profile.playerId : undefined,
-              player_label: profile?.guest === false && club?.live_metric_setup ? profile.playerName : undefined,
-              club_id: profile?.clubId,
-              club_profile: club ?? undefined,
+              player_id: chosenProfile?.guest === false ? chosenProfile.playerId : undefined,
+              player_label:
+                chosenProfile?.guest === false && chosenClub?.live_metric_setup ? chosenProfile.playerName : undefined,
+              club_id: chosenProfile?.clubId,
+              club_profile: chosenClub ?? undefined,
             }
           : {}
       );

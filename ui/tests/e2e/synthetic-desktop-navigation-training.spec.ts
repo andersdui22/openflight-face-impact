@@ -84,7 +84,31 @@ test('desktop navigation retains a real synthetic capture, active player and clu
   await expect(quickClub).toHaveValue(chosenProfile);
   await page.unroute('**/api/face-impact/camera-setup/live-setup-reference');
 
+  // A camera response already on its way cannot override a new manual choice at startup.
+  const delayedMatch = Promise.withResolvers<void>();
+  const receivedCheck = Promise.withResolvers<void>();
+  await page.route('**/api/face-impact/camera-setup/live-setup-reference', async (route) => {
+    receivedCheck.resolve();
+    await delayedMatch.promise;
+    await route.fulfill({ json: { recognition: { profile_index: 0 } } });
+  });
+  await quickClub.selectOption('');
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  await receivedCheck.promise;
+  await quickClub.selectOption(chosenProfile);
+  delayedMatch.resolve();
+  await expect(live.getByText('The active player, camera or club selection changed.', { exact: false })).toBeVisible();
+  expect(captureActions).toEqual([]);
+  await page.unroute('**/api/face-impact/camera-setup/live-setup-reference');
+
+  // Starting without a manual choice should try the same live recognizer once.
+  await quickClub.selectOption('');
+  const startRequest = page.waitForRequest('**/api/face-impact/camera-setup/continuous-live-start');
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  expect((await startRequest).postDataJSON()).toMatchObject({
+    club_id: chosenProfile,
+    club_profile: { club: 'Desktop seven iron' },
+  });
   try {
     await expect(live.getByRole('status')).toContainText('0 saved');
     const before = await camera();

@@ -2,7 +2,12 @@ import { savedContactOptics } from '../utils/savedContactOptics';
 import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
-import { OfflineRealShotProfileBackup, RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
+import {
+  OfflineRealShotProfileBackup,
+  RealShotClubProfiles,
+  type ClubMarkerProfile,
+  type LiveClubCandidates,
+} from './RealShotClubProfiles';
 import { RealShotOutcomeHistory } from './RealShotOutcomeHistory';
 import { RealShotMetricReview } from './RealShotMetricReview';
 import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
@@ -113,6 +118,8 @@ export function FaceImpactContinuousRecording({
 }) {
   const [legacyExpanded, setExpanded] = useState(false);
   const [quickClubTarget, setQuickClubTarget] = useState<HTMLDivElement | null>(null);
+  const liveCandidates = useRef<LiveClubCandidates | null>(null);
+  const liveSelectionRevision = useRef(0);
   const desktop = page !== undefined;
   const expanded = desktop || legacyExpanded;
   const replayHidden = desktop && page !== 'replay';
@@ -358,6 +365,45 @@ export function FaceImpactContinuousRecording({
     }
   }
 
+  async function recognizeLiveClub(profiles: ClubMarkerProfile[], signal: AbortSignal) {
+    const response = await setupRequest(
+      'live-setup-reference',
+      {
+        marker_threshold: markerThreshold,
+        profiles: profiles.map(({ reference_px }) => ({ reference_px })),
+      },
+      signal
+    );
+    return (await response.json()).recognition?.profile_index ?? null;
+  }
+
+  async function resolveStartClub() {
+    const snapshot = liveCandidates.current;
+    if (!snapshot?.choices.length || snapshot.choices.length > 24) return null;
+    const revision = liveSelectionRevision.current;
+    let match = null;
+    try {
+      match = await recognizeLiveClub(
+        snapshot.choices.map(({ club }) => club),
+        AbortSignal.timeout(1000)
+      );
+    } catch {
+      // The unprofiled automatic registration still works without a recognizable club.
+    }
+    const current = liveCandidates.current;
+    if (
+      revision !== liveSelectionRevision.current ||
+      snapshot.cameraKey !== current?.cameraKey ||
+      JSON.stringify(snapshot.choices) !== JSON.stringify(current?.choices)
+    )
+      throw new Error('The active player, camera or club selection changed. Start shots again.');
+    if (!Number.isInteger(match) || !snapshot.choices[match]) return null;
+    const selected = snapshot.choices[match];
+    liveSelectionRevision.current += 1;
+    setSelectedLiveProfile({ club: selected.club, identity: selected.profile });
+    return selected;
+  }
+
   async function download(first: number, end: number) {
     const result = await (await setupRequest('continuous-export', { id, first, last: end })).json();
     const anchor = document.createElement('a');
@@ -385,6 +431,7 @@ export function FaceImpactContinuousRecording({
             desktop={desktop}
             artworkSide={artworkSide}
             onQuickClubTarget={setQuickClubTarget}
+            resolveStartClub={desktop && liveCamera ? resolveStartClub : undefined}
           />
         )}
       </FaceImpactDesktopArea>
@@ -529,22 +576,14 @@ export function FaceImpactContinuousRecording({
           quickClubTarget={quickClubTarget}
           quickClubCamera={liveCamera}
           quickClubId={liveIdentity?.clubId}
-          onQuickClubChange={(club, identity) => setSelectedLiveProfile({ club, identity })}
-          onQuickClubRecognize={
-            liveCamera
-              ? async (profiles, signal) => {
-                  const response = await setupRequest(
-                    'live-setup-reference',
-                    {
-                      marker_threshold: markerThreshold,
-                      profiles: profiles.map(({ reference_px }) => ({ reference_px })),
-                    },
-                    signal
-                  );
-                  return (await response.json()).recognition?.profile_index ?? null;
-                }
-              : undefined
-          }
+          onQuickClubCandidates={(snapshot) => {
+            liveCandidates.current = snapshot;
+          }}
+          onQuickClubChange={(club, identity) => {
+            liveSelectionRevision.current += 1;
+            setSelectedLiveProfile({ club, identity });
+          }}
+          onQuickClubRecognize={liveCamera ? recognizeLiveClub : undefined}
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={
@@ -595,6 +634,7 @@ export function FaceImpactContinuousRecording({
             setClubProfile(profile);
             setMetricProfile(identity);
             if (desktop && (matchesLive(profile) || (!profile && !recording))) {
+              liveSelectionRevision.current += 1;
               setSelectedLiveProfile({ club: profile, identity });
             }
           }}

@@ -29,6 +29,9 @@ export type ClubMarkerProfile = {
 };
 
 type Session = { playerId: string; profiles: Entry[] };
+export type LiveClubCandidate = { club: ClubMarkerProfile; profile: MetricProfile };
+export type LiveClubCandidates = { cameraKey: string; choices: LiveClubCandidate[] };
+
 type Point = ClubMarkerProfile['reference_px'][number];
 const sessionKey = 'openflight.face-impact.active-player.v2';
 
@@ -121,6 +124,7 @@ export function RealShotClubProfiles({
   quickClubId,
   onQuickClubChange,
   onQuickClubRecognize,
+  onQuickClubCandidates,
   disabled = false,
 }: {
   page?: FaceImpactPage;
@@ -136,6 +140,7 @@ export function RealShotClubProfiles({
   quickClubId?: string;
   onQuickClubChange?: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
   onQuickClubRecognize?: (profiles: ClubMarkerProfile[], signal: AbortSignal) => Promise<number | null>;
+  onQuickClubCandidates?: (snapshot: LiveClubCandidates | null) => void;
   disabled?: boolean;
 }) {
   const [bag, setBag] = useState(readClubBag);
@@ -169,6 +174,17 @@ export function RealShotClubProfiles({
           sameMode(entry.mode, quickClubCamera.mode)
       )
     : [];
+  useEffect(() => {
+    onQuickClubCandidates?.(
+      page === 'live' && quickClubCamera
+        ? {
+            cameraKey: JSON.stringify([quickClubCamera, playerId]),
+            choices: quickAvailable.map((entry) => ({ club: replayProfile(entry), profile: identityFor(entry) })),
+          }
+        : null
+    );
+  });
+
   const current = available.find((entry) => entry.id === selected);
   const locked = busy || disabled;
   const desktop = page !== undefined;
