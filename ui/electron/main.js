@@ -224,9 +224,16 @@ async function runDashboardSmoke(win) {
           throw new Error('Desktop must start in Live training with exactly six primary menu groups');
         }
         await waitFor(pageHeading, 'Live training heading unavailable');
+        if (dashboard.querySelector('[aria-label="Club Studio"]')) {
+          throw new Error('Optional Club Studio mounted before it was opened');
+        }
         const titles = [pageHeading().textContent.trim()];
         for (const page of pages.slice(1)) {
           titles.push(await navigate(page, titles.at(-1)));
+          if (page === 'studio') {
+            await waitFor(() => visible(dashboard.querySelector('[aria-label="Club Studio"]')),
+              'Packaged optional Club Studio did not load when opened');
+          }
         }
         if (new Set(titles).size !== pages.length) throw new Error('Desktop page headings were not unique');
         if (expectsBackend) {
