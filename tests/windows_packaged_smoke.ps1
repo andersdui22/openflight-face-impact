@@ -80,6 +80,9 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
     if ($exerciseExitFallback -and !$result.desktop_exit_fallback) {
       throw 'Expected bounded desktop exit after confirmed backend release'
     }
+    if ($exerciseExitFallback -and !(Select-String -LiteralPath $env:OPENFLIGHT_GATE11_STARTUP_LOG -Pattern 'desktop-exit-watchdog-enforced' -Quiet)) {
+      throw 'Expected independent Windows process guard to exit a blocked Electron loop'
+    }
     $expectedExitMode = if ($exerciseExitFallback) { 'fallback' } else { 'explicit' }
     if ($WithBackend -and $result.desktop_exit_mode -ne $expectedExitMode) {
       throw "Expected a verified terminal exit after owned backend release; got $($result.desktop_exit_mode)"
