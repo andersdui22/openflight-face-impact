@@ -19,6 +19,7 @@ import { SyntheticMotionDiagnostics } from './components/SyntheticMotionDiagnost
 import { useSyntheticMotionStore } from './stores/useSyntheticMotionStore';
 import { FaceImpactCameraSetup, type CameraDiagnostics } from './components/FaceImpactCameraSetup';
 import { FaceImpactContinuousRecording } from './components/FaceImpactContinuousRecording';
+import RealShotClubStudio from './components/RealShotClubStudio';
 import { FaceImpactShotCapture } from './components/FaceImpactShotCapture';
 import { FaceImpactCameraPreview, type PreviewState } from './components/FaceImpactCameraPreview';
 import { DisplayMode } from './components/DisplayMode';
@@ -234,6 +235,7 @@ function FaceImpactDashboard({
               : undefined
           }
         />
+        <RealShotClubStudio />
         <OfflineImpactReview />
         <FaceImpactControls />
         <details className="impact-controls" aria-label="Advanced synthetic motion diagnostics">

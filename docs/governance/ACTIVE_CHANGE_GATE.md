@@ -569,3 +569,15 @@ matching rows counted, ineligible/withheld/repeated evidence distinguished,
 incompatible calibrations and geometry separate, no archive writes, and
 conditional estimates never passed off as physical measurements. No changes
 to capture, tracking, benchmark infrastructure, stored data or physical gates.
+
+## Autonomous full software: optional local Club Studio preview
+
+The owner authorizes an optional workspace for synthetic and local club
+models. Scope: static mesh upload inside existing local setup controls,
+read-only in-memory inspection, native-scale metadata, visual point
+selection, synthetic evidence and UI tests. Acceptance: supported local
+geometry opens with its exact source digest, unsupported input leaves
+no prior mesh shown as the replacement, the collapsed Studio leaves
+camera-only operation unchanged, and picks never enter metric evidence.
+No camera changes, mesh registration, automatic loading, data persistence,
+physical measurement, benchmark change, merge or release.

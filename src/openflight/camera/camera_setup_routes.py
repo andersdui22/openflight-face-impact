@@ -216,6 +216,10 @@ def camera_setup(action):
         return {"error": "Local camera origin required"}, 403
     if not server.mock_mode:
         return {"error": "Camera setup is available in software test mode"}, 409
+    if action == "club-mesh-preview":
+        from .club_mesh_preview_route import club_mesh_preview
+
+        return club_mesh_preview()
     if request.content_length and request.content_length > 128 * 1024:
         return {"error": "Camera setup request too large"}, 413
     try:
