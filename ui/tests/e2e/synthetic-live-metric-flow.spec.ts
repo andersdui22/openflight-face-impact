@@ -1,13 +1,10 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 async function openDetails(summary: Locator) {
   if (!(await summary.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
 }
 
-test('saves and shows a conditional live wood result and includes it in archive heatmaps', async ({
-  page,
-  request,
-}) => {
+async function checkMeasuredProfile(page: Page, request: APIRequestContext, family: 'wood' | 'hybrid-curved') {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 800, height: 480 });
   const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
@@ -55,7 +52,7 @@ test('saves and shows a conditional live wood result and includes it in archive 
 
   const ready = page.getByLabel('Live Face Impact setup');
   await openDetails(ready.getByText('Live Face Impact setup for this club', { exact: true }));
-  await ready.getByLabel('Live face type').selectOption('wood');
+  await ready.getByLabel('Live face type').selectOption(family);
   const labels = ['A', 'B', 'C', 'D', 'E'];
   const { face_reference: face } = setup;
   const inputs = {
@@ -89,6 +86,11 @@ test('saves and shows a conditional live wood result and includes it in archive 
   if (process.env.OPENFLIGHT_VISUAL_BINDING_SCREENSHOT) {
     await ready.getByRole('img', { name: 'Saved image-plane marker slots' }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.OPENFLIGHT_VISUAL_BINDING_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  if (family === 'hybrid-curved' && process.env.OPENFLIGHT_HYBRID_SETUP_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready.getByLabel('Live face type').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_HYBRID_SETUP_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
   await saveSetup.click();
   await expect(ready.getByRole('status')).toContainText('Saved live reference');
@@ -127,6 +129,17 @@ test('saves and shows a conditional live wood result and includes it in archive 
     await history.getByLabel('Conditional live Face Impact').scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_METRIC_SCREENSHOT });
   }
+}
+
+test('saves and shows a conditional live wood result and includes it in archive heatmaps', async ({
+  page,
+  request,
+}) => {
+  await checkMeasuredProfile(page, request, 'wood');
+});
+
+test('saves an explicitly curved hybrid without assuming its geometry', async ({ page, request }) => {
+  await checkMeasuredProfile(page, request, 'hybrid-curved');
 });
 
 test('desktop replay reloads the exact club calibration and rejects a later edit', async ({ page, request }) => {

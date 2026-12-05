@@ -14,6 +14,7 @@ from enum import Enum
 class ClubFamily(str, Enum):
     DRIVER = "driver"
     WOOD = "wood"
+    HYBRID = "hybrid"
     IRON = "iron"
     WEDGE = "wedge"
 

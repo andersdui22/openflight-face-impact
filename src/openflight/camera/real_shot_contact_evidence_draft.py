@@ -62,7 +62,7 @@ def _face_reference(data):
         raise ValueError("Supply independently measured, face-local planar or curved geometry")
     curved = face["surface"] == "curved"
     family = face.get("family", None if curved else "iron")
-    if family not in (("driver", "wood") if curved else ("iron", "wedge")):
+    if family not in (("driver", "wood", "hybrid") if curved else ("iron", "wedge", "hybrid")):
         raise ValueError("Choose a club family matching the measured planar or curved face")
     common = {"surface", "family", "model_id", "evidence_source", "face_outline_xy_mm"}
     markers_key = "marker_xyz_mm" if curved else "marker_xy_mm"
