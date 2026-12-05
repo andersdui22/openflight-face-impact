@@ -28,7 +28,7 @@ from .offline_recording_routes import _producer_sha
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
-            "continuous-rim-review", "continuous-impact-draft-review",
+            "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
@@ -306,6 +306,16 @@ def recording_action(action, camera, data, *, physical_authorized):
 
         with (path / "frames.bin").open("rb") as stream:
             return review_recorded_rim_pair(stream, manifest, data)
+    if action == "continuous-optical-edge-review":
+        from .recorded_optical_edge_review import review_recorded_optical_edges
+
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return review_recorded_optical_edges(stream, manifest, data)
+        finally:
+            _analysis_lock.release()
     if action == "continuous-impact-draft-review":
         from .real_shot_contact_evidence_draft import review_recorded_contact_draft
 
