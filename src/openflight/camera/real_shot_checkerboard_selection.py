@@ -1,0 +1,197 @@
+"""Suggest independent checkerboard splits from a bounded recording sample.
+
+The selection measures image-space coverage and perspective proxies only;
+the existing calibration fitter must still validate pose diversity and
+held-out residuals. Selection does not establish physical precision.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from hashlib import sha256
+
+import cv2 as cv
+import numpy as np
+
+from .checkerboard_calibration import (
+    MIN_FIT_VIEWS,
+    MIN_VALIDATION_VIEWS,
+    Checkerboard,
+)
+from .continuous_recording import read_payload
+from .recording_observations import decode_recorded_luma
+
+# OpenCV members are supplied by the native extension.
+# pylint: disable=no-member
+
+_MIN_VIEWS = MIN_FIT_VIEWS + MIN_VALIDATION_VIEWS
+_MIN_GRID_SHIFT = 0.015
+
+
+@dataclass(frozen=True)
+class CheckerboardViewSelection:
+    """Frame indexes to fit/check, and image-space diagnostics, not a calibration."""
+
+    fit_frame_indexes: tuple[int, ...]
+    validation_frame_indexes: tuple[int, ...]
+    sampled_frame_count: int
+    distinct_raster_count: int
+    complete_board_count: int
+    distinct_projection_count: int
+    fit_centre_span_fraction: tuple[float, float]
+    fit_scale_ratio: float
+    fit_perspective_span: float
+    physically_validated: bool = False
+
+
+@dataclass(frozen=True)
+class _View:
+    index: int
+    quadrilateral: np.ndarray
+    centre: np.ndarray
+    scale: float
+    perspective: np.ndarray
+
+    @property
+    def features(self) -> np.ndarray:
+        """Project the observable diversity features into ranking space."""
+        # Comparable terms for spatial coverage, size, and perspective variation.
+        return np.r_[self.centre * 1.5, math.log(self.scale) * 0.45, self.perspective * 0.65]
+
+
+def _projection(index, points, board, image_size) -> _View | None:
+    if (
+        points.shape != (board.rows * board.columns, 2)
+        or not np.isfinite(points).all()
+        or np.any(points < 0)
+        or np.any(points >= image_size)
+        or len(np.unique(points, axis=0)) != len(points)
+    ):
+        return None
+    scaled = points / np.array(image_size)
+    # The four outermost inner corners, in perimeter order.
+    grid = scaled.reshape(board.rows, board.columns, 2)
+    quad = grid[[0, 0, -1, -1], [0, -1, -1, 0]]
+    cross = quad[:, 0] * np.roll(quad[:, 1], -1) - quad[:, 1] * np.roll(quad[:, 0], -1)
+    scale = math.sqrt(abs(float(cross.sum())) / 2)
+    if not cv.isContourConvex(quad.astype(np.float32)) or scale < 0.075:
+        return None
+    sides = np.linalg.norm(np.roll(quad, -1, axis=0) - quad, axis=1)
+    # Unsigned opposite-edge foreshortening, independent of corner order.
+    opposing = np.sort(np.abs(np.log(sides[:2] / sides[2:])))
+    return _View(index, quad, quad.mean(axis=0), scale, opposing)
+
+
+def _near_projection(left: _View, right: _View) -> bool:
+    # Ignore lattice orientation flips, not just identical image bytes.
+    for ordering in (right.quadrilateral, right.quadrilateral[::-1]):
+        for shift in range(4):
+            residual = left.quadrilateral - np.roll(ordering, shift, axis=0)
+            if np.sqrt(np.mean(np.sum(residual**2, axis=1))) < _MIN_GRID_SHIFT:
+                return True
+    return False
+
+
+def _sample_geometry(stream, manifest, board, indices):
+    mode = manifest["mode"]
+    size = (mode["width"], mode["height"])
+    hashes, luminance, projections = set(), set(), []
+    complete_count = 0
+    for entry in indices:
+        payload = read_payload(stream, entry)
+        digest = entry["sha256"]
+        if digest in hashes:
+            continue
+        hashes.add(digest)
+        image = decode_recorded_luma(payload, mode)
+        luma = sha256(image.tobytes()).digest()
+        if luma in luminance:
+            continue
+        luminance.add(luma)
+        found, corners = cv.findChessboardCornersSB(image, (board.columns, board.rows))
+        if not found or corners is None:
+            continue
+        complete_count += 1
+        view = _projection(entry["index"], corners.reshape(-1, 2), board, size)
+        if view is not None and not any(_near_projection(view, prior) for prior in projections):
+            projections.append(view)
+    return projections, len(luminance), complete_count
+
+
+def _rank_candidates(candidates: list[_View], count: int) -> list[_View]:
+    # The initial anchor has the largest board, with candidates sorted by original
+    # index for deterministic ties. Then greedily choose diverse projections.
+    available = sorted(candidates, key=lambda view: view.index)
+    ranked = [available.pop(max(range(len(available)), key=lambda i: available[i].scale))]
+    while len(ranked) < count:
+        features = np.array([view.features for view in ranked])
+        index = max(
+            range(len(available)),
+            key=lambda i: np.linalg.norm(features - available[i].features, axis=1).min(),
+        )
+        ranked.append(available.pop(index))
+    return ranked
+
+
+def _fit_diagnostics(views: list[_View]) -> tuple[tuple[float, float], float, float]:
+    centres = np.array([view.centre for view in views])
+    span = tuple(map(float, np.ptp(centres, axis=0)))
+    scales = [view.scale for view in views]
+    scale_ratio = max(scales) / min(scales)
+    perspective = float(np.ptp([view.perspective for view in views], axis=0).max())
+    if scale_ratio < 1.15 or perspective < 0.035:
+        raise ValueError(
+            "Sampled checkerboard fit views need more variation in size and perspective; "
+            "move the board nearer/farther and tilt it in different directions"
+        )
+    return span, scale_ratio, perspective
+
+
+def suggest_recording_checkerboard_views(
+    stream, manifest, board: Checkerboard, *, max_samples: int = 36
+) -> CheckerboardViewSelection:
+    """Choose one deterministic 10/3 split without fitting any intrinsics.
+
+    Only sampled payloads are read and hash verified, on a uniformly spaced
+    set of original frame indexes. No failed held-out fit should be retried
+    by silently swapping its views. A separate fitting step is required.
+    """
+    if not isinstance(board, Checkerboard) or not (
+        3 <= board.columns <= 20 and 3 <= board.rows <= 20
+    ):
+        raise ValueError("Checkerboard selection needs 3–20 inner corners per axis")
+    board.object_points()
+    if not isinstance(max_samples, int) or isinstance(max_samples, bool) or not (
+        _MIN_VIEWS <= max_samples <= 48
+    ):
+        raise ValueError("Choose a sampling budget of 13 to 48 frames")
+    mode = manifest["mode"]
+    if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
+        raise ValueError("Checkerboard selection requires frames between 80×80 and 1920×1200")
+    entries = sorted(manifest["frames"], key=lambda entry: entry["index"])
+    count = min(max_samples, len(entries))
+    if count < _MIN_VIEWS:
+        raise ValueError("Recording contains fewer than 13 frames")
+    sampled = [entries[index] for index in np.linspace(0, len(entries) - 1, count, dtype=int)]
+    try:
+        projections, rasters, complete = _sample_geometry(stream, manifest, board, sampled)
+    except cv.error as error:
+        raise ValueError("OpenCV could not inspect the sampled checkerboard frames") from error
+    if len(projections) < _MIN_VIEWS:
+        raise ValueError(
+            f"Only {len(projections)} geometrically distinct usable checkerboard views "
+            f"in {count} sampled frames; need at least {_MIN_VIEWS} (10 fit and 3 held out)"
+        )
+    ranked = _rank_candidates(projections, _MIN_VIEWS)
+    # Reserve diverse early/middle/later coverage from the geometry ranking
+    # before any optimizer sees the split.
+    reserved = {2, 6, 10}
+    fit = [view for index, view in enumerate(ranked) if index not in reserved]
+    validation = [view for index, view in enumerate(ranked) if index in reserved]
+    span, scale_ratio, perspective = _fit_diagnostics(fit)
+    return CheckerboardViewSelection(
+        tuple(sorted(view.index for view in fit)),
+        tuple(sorted(view.index for view in validation)),
+        count, rasters, complete, len(projections), span, scale_ratio, perspective,
+    )

@@ -6,7 +6,7 @@ import { RealShotMetricReview } from './RealShotMetricReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
-import { RealShotCalibration } from './RealShotCalibration';
+import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 
 interface RecordingStatus {
@@ -105,6 +105,7 @@ export function FaceImpactContinuousRecording({
   const [selected, setSelected] = useState('');
   const [recording, setRecording] = useState<Recording | null>(null);
   const [index, setIndex] = useState(0);
+  const [lastOptics, setLastOptics] = useState<OpticsCandidate | null>(null);
   const [image, setImage] = useState<{ index: number; url: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -132,6 +133,14 @@ export function FaceImpactContinuousRecording({
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
   const id = recording?.id;
   const frame = recording?.frames[index];
+  const matchingOptics =
+    lastOptics &&
+    recording?.identity?.opened === lastOptics.camera_identity &&
+    recording.id !== lastOptics.recording_id &&
+    Object.keys(recording.mode).length === Object.keys(lastOptics.mode).length &&
+    Object.entries(recording.mode).every(([key, value]) => lastOptics.mode[key] === value)
+      ? lastOptics
+      : null;
   const observation = analysis?.frames[index];
   const profileCamera = recording?.identity?.opened
     ? { identity: recording.identity.opened, mode: recording.mode }
@@ -471,12 +480,14 @@ export function FaceImpactContinuousRecording({
           disabled={busy || active}
           frameIndex={index}
           markerThreshold={markerThreshold}
+          onCandidate={setLastOptics}
         />
       )}
       {recording && (
         <RealShotMultiviewCalibration
           key={`multiview-${recording.id}`}
           recordingId={recording.id}
+          sessionOptics={matchingOptics}
           frameIndex={index}
           disabled={busy || active}
         />

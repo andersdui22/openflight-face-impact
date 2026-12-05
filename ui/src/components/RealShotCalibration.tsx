@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
-type Candidate = {
+export type OpticsCandidate = {
+  recording_id: string;
+  camera_identity: string;
+  mode: Record<string, unknown>;
+  view_selection?: { fit_frame_indexes: number[]; validation_frame_indexes: number[]; sampled_frame_count: number };
   optics: { fit_rms_px: number; held_out_rms_px: number[] };
   geometry: object | null;
   candidate_sha256: string;
@@ -18,11 +22,13 @@ export function RealShotCalibration({
   disabled,
   frameIndex,
   markerThreshold,
+  onCandidate,
 }: {
   recordingId: string;
   disabled: boolean;
   frameIndex: number;
   markerThreshold: number;
+  onCandidate: (value: OpticsCandidate) => void;
 }) {
   const [columns, setColumns] = useState('');
   const [rows, setRows] = useState('');
@@ -30,7 +36,7 @@ export function RealShotCalibration({
   const [fit, setFit] = useState('');
   const [validation, setValidation] = useState('');
   const [geometry, setGeometry] = useState('');
-  const [candidate, setCandidate] = useState<Candidate | null>(null);
+  const [candidate, setCandidate] = useState<OpticsCandidate | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [optics, setOptics] = useState<File | null>(null);
@@ -72,7 +78,7 @@ export function RealShotCalibration({
     }
   }
 
-  async function fitCandidate() {
+  async function fitCandidate(automatic = false) {
     setCandidate(null);
     setError('');
     setBusy(true);
@@ -82,11 +88,14 @@ export function RealShotCalibration({
         columns: Number(columns),
         rows: Number(rows),
         square_size_mm: Number(square),
-        fit_frames: frameList(fit),
-        validation_frames: frameList(validation),
+        ...(automatic
+          ? { auto_select_views: true }
+          : { fit_frames: frameList(fit), validation_frames: frameList(validation) }),
         geometry: geometry.trim() ? JSON.parse(geometry) : undefined,
       });
-      setCandidate(await response.json());
+      const result = (await response.json()) as OpticsCandidate;
+      setCandidate(result);
+      onCandidate(result);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Calibration fit failed');
     } finally {
@@ -139,6 +148,9 @@ export function RealShotCalibration({
         provide marker_xyz_mm, face_outline_xy_mm, bulge_radius_mm, roll_radius_mm, model_id and evidence_source. Use
         one measured origin, +X toward the toe, +Y toward the crown and +Z out of the face.
       </p>
+      <button disabled={disabled || busy || !columns || !rows || !square} onClick={() => void fitCandidate(true)}>
+        Find suitable frames and fit optics
+      </button>
       <button disabled={disabled || busy} onClick={() => void fitCandidate()}>
         {busy ? 'Fitting checkerboard views…' : 'Fit calibration candidate'}
       </button>
@@ -151,6 +163,13 @@ export function RealShotCalibration({
             {candidate.geometry ? 'measured club geometry supplied' : 'club geometry missing'}. Marker-to-image binding
             and physical impact are not validated.
           </p>
+          {candidate.view_selection && (
+            <p>
+              Sampled {candidate.view_selection.sampled_frame_count} views. Fit frames:{' '}
+              {candidate.view_selection.fit_frame_indexes.join(', ')}. Held-out frames:{' '}
+              {candidate.view_selection.validation_frame_indexes.join(', ')}.
+            </p>
+          )}
           <button onClick={() => download(candidate, 'calibration-candidate')}>
             Export calibration candidate JSON
           </button>

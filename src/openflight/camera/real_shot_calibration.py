@@ -1,5 +1,6 @@
 """Build an unvalidated, recording-bound calibration candidate for the real-shot workflow."""
 
+from dataclasses import asdict
 from hashlib import sha256
 import json
 
@@ -11,6 +12,7 @@ from .checkerboard_calibration import (
 )
 from .club_face_model import ClubFaceModel, ClubFamily, FaceSurface
 from .continuous_recording import read_payload
+from .real_shot_checkerboard_selection import suggest_recording_checkerboard_views
 from .recording_observations import decode_recorded_luma
 
 # OpenCV functions are supplied by the native extension.
@@ -130,10 +132,20 @@ def fit_recording_calibration(stream, manifest, data):
         raise ValueError("Select a physical Media Foundation checkerboard recording")
     board = _board(data)
     geometry = _geometry(data.get("geometry"))
-    entries = _selected_frames(data, manifest)
     mode = manifest["mode"]
     if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
         raise ValueError("Checkerboard calibration requires images between 80×80 and 1920×1200")
+    selection = None
+    automatic = data.get("auto_select_views", False)
+    if type(automatic) is not bool:
+        raise ValueError("Invalid automatic views option")
+    if automatic:
+        if "fit_frames" in data or "validation_frames" in data:
+            raise ValueError("Use automatic or manually selected views, not both")
+        selection = suggest_recording_checkerboard_views(stream, manifest, board)
+        data = {**data, "fit_frames": list(selection.fit_frame_indexes),
+                "validation_frames": list(selection.validation_frame_indexes)}
+    entries = _selected_frames(data, manifest)
     fit, validation = [
         [decode_recorded_luma(read_payload(stream, entry), mode) for entry in group]
         for group in entries
@@ -158,6 +170,8 @@ def fit_recording_calibration(stream, manifest, data):
         "geometry": geometry,
         "metric_impact_ready": False,
     }
+    if selection is not None:
+        candidate["view_selection"] = asdict(selection)
     serialized = json.dumps(candidate, sort_keys=True, allow_nan=False, separators=(",", ":"))
     return {**candidate, "candidate_sha256": sha256(serialized.encode()).hexdigest()}
 
