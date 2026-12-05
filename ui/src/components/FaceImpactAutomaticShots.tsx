@@ -6,7 +6,10 @@ import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfiles';
 
+export type LiveCaptureWindow = { pre_frames: number; post_frames: number };
+
 type LiveState = {
+  capture_window?: LiveCaptureWindow;
   state: string;
   confirmed_count: number;
   dropped_frames: number;
@@ -49,6 +52,7 @@ export function FaceImpactAutomaticShots({
   club,
   profile,
   manualActive,
+  captureWindow,
   desktop = false,
   artworkSide,
   onQuickClubTarget,
@@ -61,6 +65,7 @@ export function FaceImpactAutomaticShots({
   club: ClubMarkerProfile | null;
   profile: MetricProfile | null;
   manualActive: boolean;
+  captureWindow?: LiveCaptureWindow;
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
   onQuickClubTarget?: (element: HTMLDivElement | null) => void;
@@ -152,6 +157,7 @@ export function FaceImpactAutomaticShots({
               threshold,
               minimum_area: minimumArea,
               marker_threshold: markerThreshold,
+              capture_window: captureWindow,
               player_id: chosenProfile?.guest === false ? chosenProfile.playerId : undefined,
               player_label:
                 chosenProfile?.guest === false && chosenClub?.live_metric_setup ? chosenProfile.playerName : undefined,
@@ -301,6 +307,11 @@ export function FaceImpactAutomaticShots({
               Stop automatic shots
             </button>
           </>
+        )}
+        {running && live?.capture_window && (
+          <p aria-label="Active recording window">
+            Window: {live.capture_window.pre_frames} before and {live.capture_window.post_frames} after confirmation.
+          </p>
         )}
         {live && (
           <p role="status">

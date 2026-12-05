@@ -31,7 +31,7 @@ def _frame(index, image, *, content_index=None):
     )
 
 
-def _live(save=None, *, club_profile=None):
+def _live(save=None, *, club_profile=None, window=(7, 3)):
     return LiveShotRecording({
         "mode": {"width": 160, "height": 120, "pixel_format": "NV12"},
         "requested_fps": 30, "camera_session_id": "session", "player_id": "player",
@@ -40,6 +40,7 @@ def _live(save=None, *, club_profile=None):
     }, 28_800, observation={
         "threshold": 140, "minimum_area": 80, "marker_threshold": 200, "club_profile": club_profile,
     },
+       capture_window=dict(zip(("pre_frames", "post_frames"), window, strict=True)) if window else None,
        save_result=save or (lambda evidence, _provenance: evidence))
 
 
@@ -509,3 +510,70 @@ def test_unconfirmed_faint_event_does_not_prevent_a_later_automatic_registration
     finally:
         live.stop()
         assert live.finished.wait(2)
+
+
+def test_default_capture_keeps_twenty_original_frames_on_each_side_of_confirmation():
+    captured = []
+    live = _live(lambda evidence, provenance: captured.append(provenance) or evidence, window=None)
+    scene = synthetic_two_shot_sequence()["frames"]
+    # Arm well before the first swing, then leave enough frames for the complete tail.
+    images = [np.zeros_like(scene[0])] * 20 + list(scene[:25]) + [np.zeros_like(scene[0])] * 12
+    try:
+        for index, image in enumerate(images):
+            live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 1)
+        assert live.status()["capture_window"] == {"pre_frames": 20, "post_frames": 20}
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    [provenance] = captured
+    window = provenance["analysis_window"]
+    assert window["actual_pre_frames"] == window["actual_post_frames"] == 20
+    assert window["confirmation_frame_index"] - window["first_frame_index"] == 20
+    assert window["last_frame_index"] - window["confirmation_frame_index"] == 20
+    assert provenance["analyzed_frame_count"] == 41
+    assert not provenance["native_media_retained"]
+
+
+@pytest.mark.parametrize("window", [
+    (True, 20), (20, 2), (6, 20), (121, 3), (10.5, 3), (20, 121),
+])
+def test_invalid_advanced_capture_window_is_rejected(window):
+    with pytest.raises(ValueError, match="before and"):
+        _live(window=window)
+
+
+def test_large_mode_uses_a_bounded_default_and_rejects_an_explicit_oversized_window():
+    from openflight.camera.live_shot_recording import _capture_window
+
+    assert _capture_window(None, 11) == (7, 3)
+    assert _capture_window(None, 32) == (16, 15)
+    with pytest.raises(ValueError, match="camera mode's memory budget"):
+        _capture_window({"pre_frames": 20, "post_frames": 20}, 32)
+    with pytest.raises(ValueError, match="requires pre_frames and post_frames"):
+        _capture_window({"pre_frames": 8}, 48)
+
+
+def test_twenty_frame_tail_keeps_first_shot_club_when_next_address_changes_early():
+    rows = []
+    markers = [[60, 45], [100, 45], [56, 75], [104, 75]]
+    live = _live(lambda evidence, provenance: rows.append((evidence, provenance)) or evidence,
+                 window=None, club_profile={"club": "Iron", "reference_px": markers})
+    scene = synthetic_two_shot_sequence()["frames"]
+    try:
+        # Keep the new club queued while the first ball is locked and its shot is pending.
+        for index, image in enumerate(scene[:10]):
+            live._observe(index, _frame(index, image, content_index=index))
+        live._offered = 10
+        live.queue_club_change(LiveClubChange(
+            "wedge", None, {"club": "Wedge", "reference_px": markers}, None, None,
+        ))
+        for index, image in enumerate([*scene[10:], *[np.zeros_like(scene[0])] * 20], 10):
+            live._observe(index, _frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 2)
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    assert [row["club_id"] for row, _ in rows] == ["iron", "wedge"]
+    assert [row["departure_bracket_indexes"] for row, _ in rows] == [[9, 10], [36, 37]]
+    assert [p["analysis_window"]["actual_post_frames"] for _, p in rows] == [20, 20]

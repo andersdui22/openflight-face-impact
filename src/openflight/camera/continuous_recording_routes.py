@@ -168,6 +168,7 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         live_metadata = {**metadata, **ids, "player_label": player_label}
         _live = LiveShotRecording(
             live_metadata, size, observation=observation,
+            capture_window=data.get("capture_window"),
             save_result=lambda evidence, provenance: archive.save(evidence, provenance, kind="real_live"),
         )
         camera.continuous_recording = _live

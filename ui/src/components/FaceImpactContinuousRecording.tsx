@@ -24,7 +24,7 @@ import { RealShotGroundReplayReview } from './RealShotGroundReplayReview';
 import { RecordedLumaWindowReview } from './RecordedLumaWindowReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
-import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
+import { FaceImpactAutomaticShots, type LiveCaptureWindow } from './FaceImpactAutomaticShots';
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
@@ -106,12 +106,14 @@ export function FaceImpactContinuousRecording({
   page,
   artworkSide,
   studioSole,
+  captureWindow,
   onRemoveStudioSole,
 }: {
   liveCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
   page?: FaceImpactPage;
   artworkSide?: 'left' | 'right';
   studioSole?: BoundStudioSole;
+  captureWindow?: LiveCaptureWindow;
   onRemoveStudioSole?: () => void;
 }) {
   const [legacyExpanded, setExpanded] = useState(false);
@@ -477,6 +479,7 @@ export function FaceImpactContinuousRecording({
             club={liveClub}
             profile={liveClub ? liveIdentity : null}
             manualActive={active}
+            captureWindow={captureWindow}
             desktop={desktop}
             artworkSide={artworkSide}
             onQuickClubTarget={setQuickClubTarget}
