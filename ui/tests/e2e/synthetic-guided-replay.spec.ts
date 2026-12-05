@@ -135,7 +135,8 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
       });
     }
   }
-  await review.getByRole('checkbox').check();
+  await review.getByLabel('I verified the transition', { exact: false }).check();
+  if (family === 'wood') await review.getByLabel('Check sensitivity to one-pixel annotation shifts').check();
   const impactResponse = page.waitForResponse('**/api/face-impact/camera-setup/continuous-impact-draft-review');
   await review.getByRole('button', { name: 'Review annotated contact without saving' }).click();
   const impact = await impactResponse;
@@ -165,9 +166,24 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
   expect(result.impact.x_bounds_mm[0]).toBeLessThan(result.impact.x_bounds_mm[1]);
   await expect(review.getByRole('status')).toContainText('not saved or physically validated');
   await expect(review.getByRole('img', { name: 'Estimated clubface impact and uncertainty bounds' })).toBeVisible();
-  if (family === 'wood' && process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT) {
-    await review.getByRole('status').scrollIntoViewIfNeeded();
-    await page.screenshot({ path: process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT, type: 'jpeg' });
+  const sensitivity = review.getByLabel('One-pixel sensitivity', { exact: true });
+  if (family === 'wood') {
+    expect(result.pixel_sensitivity).toMatchObject({
+      step_px: 1,
+      physically_validated: false,
+      groups: {
+        single_marker_shift: { attempted: 36 },
+        ball_rim_translation: { attempted: 8 },
+      },
+    });
+    expect(result.pixel_sensitivity.groups.ball_rim_translation.supported).toBeGreaterThan(0);
+    await expect(sensitivity).toContainText('Whole ball rim shifted');
+    await expect(sensitivity).toContainText('not a physical uncertainty bound');
+    if (process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT)
+      await sensitivity.screenshot({ path: process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT, type: 'jpeg' });
+  } else {
+    expect(result.pixel_sensitivity).toBeUndefined();
+    await expect(sensitivity).toHaveCount(0);
   }
 
   const stale = await request.post(`${backend}/api/face-impact/camera-setup/continuous-impact-draft-review`, {

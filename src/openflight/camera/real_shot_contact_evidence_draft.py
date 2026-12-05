@@ -6,6 +6,7 @@ from hashlib import sha256
 import cv2 as cv
 import numpy as np
 
+from .contact_pixel_sensitivity import review_contact_pixel_sensitivity
 from .continuous_recording import read_payload
 from .real_shot_calibration import _geometry
 from .real_shot_metric_review import review_metric_impact
@@ -30,6 +31,7 @@ _FIELDS = {
     "phase_model_evidence",
     "tangency_tolerance_mm",
     "max_spread_mm",
+    "check_pixel_sensitivity",
 }
 
 
@@ -203,6 +205,9 @@ def review_recorded_contact_draft(stream, manifest, data):
         raise ValueError("A guided draft accepts only non-saving evidence for this recording")
     if data.get("departure_confirmed") is not True:
         raise ValueError("Confirm the last stationary and first departed ball frames")
+    stress = data.get("check_pixel_sensitivity", False)
+    if not isinstance(stress, bool):
+        raise ValueError("Pixel sensitivity must be explicitly enabled or disabled")
     annotations = data.get("annotations")
     if not isinstance(annotations, list) or len(annotations) != 2:
         raise ValueError("Supply manual observations for both endpoints")
@@ -212,36 +217,47 @@ def review_recorded_contact_draft(stream, manifest, data):
     ball_source = _text(data, "ball_radius_source")
     raw_optics = data.get("optics_candidate_json")
     candidate = _candidate(raw_optics, manifest)
+    document = {
+        "schema": "openflight-contact-evidence-v1",
+        "recording_id": manifest["id"],
+        "calibration_id": _text(data, "calibration_id"),
+        "pose_evidence": _SOURCE,
+        "ball_evidence": f"{_SOURCE}; radius: {ball_source}",
+        "departure_bracket_indexes": indexes,
+        "frame_sha256": hashes,
+        "face": model,
+        "outline_xy_mm": outline,
+        "ball_radius_mm": _positive(data, "ball_radius_mm"),
+        "tangency_tolerance_mm": _positive(data, "tangency_tolerance_mm"),
+        "max_spread_mm": _positive(data, "max_spread_mm"),
+        "bound_image_evidence": {
+            "optics_candidate": candidate,
+            "measured_marker_xyz_mm": marker_xyz,
+            "marker_binding_source": _text(data, "marker_binding_source"),
+            "endpoints": endpoints,
+            "phase_hypotheses": data.get("phase_hypotheses"),
+            "phase_model_evidence": _text(data, "phase_model_evidence"),
+        },
+    }
     try:
-        result = review_metric_impact(
-            manifest,
-            {
-                "schema": "openflight-contact-evidence-v1",
-                "recording_id": manifest["id"],
-                "calibration_id": _text(data, "calibration_id"),
-                "pose_evidence": _SOURCE,
-                "ball_evidence": f"{_SOURCE}; radius: {ball_source}",
-                "departure_bracket_indexes": indexes,
-                "frame_sha256": hashes,
-                "face": model,
-                "outline_xy_mm": outline,
-                "ball_radius_mm": _positive(data, "ball_radius_mm"),
-                "tangency_tolerance_mm": _positive(data, "tangency_tolerance_mm"),
-                "max_spread_mm": _positive(data, "max_spread_mm"),
-                "bound_image_evidence": {
-                    "optics_candidate": candidate,
-                    "measured_marker_xyz_mm": marker_xyz,
-                    "marker_binding_source": _text(data, "marker_binding_source"),
-                    "endpoints": endpoints,
-                    "phase_hypotheses": data.get("phase_hypotheses"),
-                    "phase_model_evidence": _text(data, "phase_model_evidence"),
-                },
-            },
-        )
+        result = review_metric_impact(manifest, document)
     except cv.error as error:
         raise ValueError(
             "The supplied observations cannot support the calibrated pose or optical sphere"
         ) from error
+    if stress and result["impact"] is not None:
+        bound = document["bound_image_evidence"]
+
+        def _scenario(shifted):
+            candidate_document = {
+                **document, "bound_image_evidence": {**bound, "endpoints": shifted},
+            }
+            return review_metric_impact(manifest, candidate_document)["impact"]
+
+        mode = manifest["mode"]
+        result["pixel_sensitivity"] = review_contact_pixel_sensitivity(
+            endpoints, (mode["width"], mode["height"]), result["impact"], _scenario,
+        )
     return {
         **result,
         "archived": False,
