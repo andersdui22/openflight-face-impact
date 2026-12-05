@@ -100,6 +100,16 @@ def test_automatic_live_contact_uses_raw_optical_rim_and_measured_front_face(cur
     assert result["impact"]["y_mm"] == pytest.approx(-9, abs=2.0)
     assert not result["physically_validated"]
     assert not result["sensor_contact_time_known"]
+    fits = result["fit_diagnostics"]
+    assert fits["schema"] == "openflight-live-face-fit-diagnostics-v1"
+    assert [row["frame_index"] for row in fits["endpoints"]] == [8, 9]
+    for row in fits["endpoints"]:
+        assert row["strong_observed_dots"] >= 4
+        assert row["pose_method"] == ("nonplanar_ap3p_lm" if curved else "planar_ippe")
+        assert 0 <= row["pose_rms_px"] <= 1.5
+        assert row["optical_rim_samples"] > 4
+        assert row["optical_rim_threshold_shift_px"] >= 0
+        assert 0 <= row["sphere_max_residual_rad"] <= 0.003
 
 
 @pytest.mark.parametrize(
@@ -159,6 +169,7 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
         contact_evidence = result["contact_evidence"]
         [history] = recent_live_outcomes(archive, 0)["shots"]
         assert history["contact_evidence"] == contact_evidence
+        assert history["live_metric"]["fit_diagnostics"] == result["live_metric"]["fit_diagnostics"]
         assert contact_evidence["metric_profile_ready"]
         for index, row in zip((8, 9), contact_evidence["endpoints"], strict=True):
             assert row["frame_index"] == index
@@ -204,7 +215,9 @@ def _low_light_scene(curved):
     assert source == "dim_ir"
     lock = shot["lock_frame_index"]
     observations.insert(0, (lock, SimpleNamespace(image=address), False))
-    report["frames"].insert(0, {"index": lock, "ball": ball, "ball_source": source, "duplicate": False})
+    report["frames"].insert(
+        0, {"index": lock, "ball": ball, "ball_source": source, "duplicate": False}
+    )
     return profile, observations, report, shot
 
 

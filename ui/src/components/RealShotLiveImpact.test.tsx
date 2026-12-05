@@ -43,3 +43,39 @@ describe('Live metric visual rendering', () => {
     expect(renderToStaticMarkup(<RealShotLiveImpact result={{ ...result, status: 'withheld' }} enhanced />)).toBe('');
   });
 });
+
+describe('Archived original endpoint fit diagnostics', () => {
+  const row = {
+    frame_index: 41,
+    strong_observed_dots: 5,
+    pose_method: 'nonplanar_ap3p_lm',
+    pose_rms_px: 0.23,
+    optical_rim_samples: 24,
+    optical_rim_threshold_shift_px: 0.4,
+    sphere_max_residual_rad: 0.0012,
+  };
+  const reviewed: LiveImpact = {
+    ...result,
+    departure_bracket_indexes: [41, 42],
+    fit_diagnostics: {
+      schema: 'openflight-live-face-fit-diagnostics-v1',
+      endpoints: [row, { ...row, frame_index: 42, strong_observed_dots: 4 }],
+    },
+  };
+  it('displays actual fit quantities as diagnostics, not impact accuracy', () => {
+    const html = renderToStaticMarkup(<RealShotLiveImpact result={reviewed} />);
+    expect(html).toContain('Inspect Face Impact fit checks');
+    expect(html).toContain('5 observed dots');
+    expect(html).toContain('4 observed dots');
+    expect(html).toContain('0.23 px fit residual');
+    expect(html).toContain('1.20 mrad');
+    expect(html).toContain('not impact accuracy or physical validation');
+  });
+  it('keeps the normal Live layout unchanged and ignores diagnostics of a different window', () => {
+    expect(renderToStaticMarkup(<RealShotLiveImpact result={reviewed} enhanced />)).not.toContain(
+      'Face Impact fit checks'
+    );
+    const unrelated = { ...reviewed, departure_bracket_indexes: [45, 46] };
+    expect(renderToStaticMarkup(<RealShotLiveImpact result={unrelated} />)).not.toContain('Face Impact fit checks');
+  });
+});
