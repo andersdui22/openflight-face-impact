@@ -94,7 +94,7 @@ async function seedPreviouslyMeasuredWood(page: Page, fixture: GeneratedReplay) 
         reference_marker_ids: markers,
         marker_binding_source: 'Generated dot identity',
         reference_confirmed: true,
-        ball_radius_mm: 21.3,
+        ball_radius_mm: fixture.ball_radius_mm,
         ball_radius_source: 'Generated sphere radius',
       },
     }
@@ -160,7 +160,7 @@ async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
   await original.click({ position: await position(x, y) });
   await original.click({ position: await position(x + fixture.ground_address_radius_px, y) });
   const button = panel.getByRole('button', { name: 'Review stationary ball without saving' });
-  await panel.getByLabel('Measured ball diameter (mm)').fill('42.6');
+  await panel.getByLabel('Measured ball diameter (mm)').fill(String(fixture.ball_radius_mm * 2));
   await panel.getByLabel('I checked that the ball was stationary').check();
   await expect(button).toBeDisabled();
   await panel.getByLabel('The camera position and optics were unchanged').check();
@@ -262,26 +262,30 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
   const review = page.getByLabel('Guided contact review');
   await openDetails(review.getByText('Build a contact review from original frames', { exact: true }));
   await expect(review).toContainText('Saved optics from Synthetic calibrated ' + family);
-  await review.getByLabel('Club and face type').selectOption(family);
   if (family === 'wood') {
-    await review.getByLabel('Number of physical markers').selectOption('5');
-    await review.getByLabel('Measured bulge radius in mm').fill(String(fixture.face.bulge_radius_mm));
-    await review.getByLabel('Measured roll radius in mm').fill(String(fixture.face.roll_radius_mm));
+    await expect(review.getByLabel('Geometry source')).toHaveValue('saved');
+    await expect(review.getByLabel('Saved geometry used for this review')).toContainText('5 measured markers');
+    await expect(review.getByLabel('Measured marker centers')).toHaveCount(0);
+  } else {
+    await expect(review.getByLabel('Geometry source')).toHaveCount(0);
+    await review.getByLabel('Club and face type').selectOption(family);
   }
   await review.getByLabel('Last stationary ball frame').fill('0');
   await review.getByRole('button', { name: 'Load original contact frames' }).click();
 
   const fields = {
-    'Calibration ID': 'generated-checkerboard',
-    'Face model ID': 'generated-' + family,
-    'Independent face measurement source': 'Independent virtual face geometry',
-    'Measured marker centers': (fixture.face.marker_xyz_mm ?? fixture.face.marker_xy_mm!)
-      .map((point) => point.join(','))
-      .join('; '),
-    'Measured face outline': fixture.face.face_outline_xy_mm.map((point) => point.join(',')).join('; '),
-    'Marker identity evidence': 'Synthetic renderer dot identity',
-    'Ball radius in mm': String(fixture.ball_radius_mm),
-    'Independent ball radius source': 'Virtual sphere radius',
+    ...(family === 'iron'
+      ? {
+          'Calibration ID': 'generated-checkerboard',
+          'Face model ID': 'generated-iron',
+          'Independent face measurement source': 'Independent virtual face geometry',
+          'Measured marker centers': fixture.face.marker_xy_mm!.map((point) => point.join(',')).join('; '),
+          'Measured face outline': fixture.face.face_outline_xy_mm.map((point) => point.join(',')).join('; '),
+          'Marker identity evidence': 'Synthetic renderer dot identity',
+          'Ball radius in mm': String(fixture.ball_radius_mm),
+          'Independent ball radius source': 'Virtual sphere radius',
+        }
+      : {}),
     'Contact fractions (nominal first, then alternatives from 0 to 1)': fixture.phase_hypotheses.join(', '),
     'Independent basis': 'Generated phase hypotheses',
     'Tangency tolerance in mm': '1',
@@ -311,6 +315,10 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
   expect(JSON.parse(submitted.optics_candidate_json)).toEqual(fitted);
   expect(submitted.face_reference).toMatchObject({ family, surface: family === 'wood' ? 'curved' : 'planar' });
   if (family === 'wood') {
+    expect(submitted.face_reference).toEqual(fixture.face);
+    expect(submitted.calibration_id).toEqual('optics-' + fitted.candidate_sha256);
+    expect(submitted.ball_radius_mm).toEqual(fixture.ball_radius_mm);
+    expect(submitted.marker_binding_source).toEqual('Generated dot identity');
     expect(submitted.face_reference.marker_xyz_mm).toEqual(fixture.face.marker_xyz_mm);
     expect(submitted.face_reference.bulge_radius_mm).toBe(fixture.face.bulge_radius_mm);
     expect(submitted.face_reference.roll_radius_mm).toBe(fixture.face.roll_radius_mm);
@@ -346,6 +354,12 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
     await expect(sensitivity).toContainText('not a physical uncertainty bound');
     if (process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT)
       await sensitivity.screenshot({ path: process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT, type: 'jpeg' });
+    await review.getByLabel('Geometry source').selectOption('manual');
+    await expect(review.getByLabel('Measured marker centers')).toBeVisible();
+    await expect(review.getByRole('status')).toHaveCount(0);
+    await expect(review.getByRole('button', { name: 'Review annotated contact without saving' })).toBeDisabled();
+    await review.getByLabel('Geometry source').selectOption('saved');
+    await expect(review.getByText('0 markers · 0 rim points', { exact: false })).toHaveCount(2);
   } else {
     expect(result.pixel_sensitivity).toBeUndefined();
     await expect(sensitivity).toHaveCount(0);

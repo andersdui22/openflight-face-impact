@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { gotoApp } from './helpers';
+import { clubBagKey, defaultPlayer } from '../../src/utils/realShotNamedClubStore';
 
 test('compares two saved frames without promoting a rim candidate to physical evidence', async ({ page }) => {
   const id = 'd'.repeat(32);
@@ -13,6 +14,33 @@ test('compares two saved frames without promoting a rim candidate to physical ev
     'iVBORw0KGgoAAAANSUhEUgAAALQAAAB4CAAAAAB+jIchAAAA7klEQVR42u3cwQmDQBAFUJWUkcJSypQwpaTMnAIhJniQ2eyENxdRBJ+fWcVdcL0u/WpboKGhoaGhoaGhoaeoy0+uej8846Y9oKGhoaGhoaGhoaGhoaFPV/aaQsjXTbRA5/tuTI/OT4di7p7Okvbeugy+Yegicym6ylyJLjMXouvMXuOjgpb0qKAlDQ39x+jsiA7tAQ0NPeHjQ9Kjopb0qKgLk46W7REtezpaDsToiP6iPnsv1ZPqsf8emH8lYMfusebydGZ06emaQek1Dg0NDQ0NDQ0NDQ0NXVKrn5JAQ0NDQ0NDQ0NDQ0NDQ0Mf1wP+vRY1P6x0owAAAABJRU5ErkJggg==',
     'iVBORw0KGgoAAAANSUhEUgAAALQAAAB4CAAAAAB+jIchAAAA50lEQVR42u3bwQ3DIAwFUMIcGdQjMHZvvbRJI0qDUZ/PCD19GYiC2PayXtUCDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDf37akNm2fYZ3FgC/ZJwpEe/bYrI3dNtdHvXeYuvJUa38VtJnWfuV9eJ5m51nWnuVTvGO4Jskr7r86hJGhoaum9jaLnQMXCU9oCG/it0DBoj6QExhp6+J+rIiP6gipRJn7uiJEWfyKKkRR/aoiRGH+i++D/tJuAye407lyc9RsyyeXAGDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDX29Hsm9GlGupX+HAAAAAElFTkSuQmCC',
   ];
+  const camera = 'synthetic optical replay';
+  const club = {
+    id: 'synthetic-iron',
+    playerId: defaultPlayer.id,
+    club: 'Synthetic optical iron',
+    camera_identity: camera,
+    mode,
+    calibration_json: JSON.stringify({
+      schema: 'openflight-real-shot-calibration-candidate-v1',
+      camera_identity: camera,
+      mode,
+      recording_id: 'independent-optics',
+      candidate_sha256: 'f'.repeat(64),
+    }),
+    reference_px: [
+      [20, 20],
+      [70, 20],
+      [30, 60],
+      [65, 75],
+    ],
+  };
+  await page.addInitScript(
+    ({ key, player, entry }) => {
+      localStorage.setItem(key, JSON.stringify({ players: [player], profiles: [entry] }));
+    },
+    { key: clubBagKey, player: defaultPlayer, entry: club }
+  );
   await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
     route.fulfill({ json: { recordings: [id] } })
   );
@@ -22,7 +50,8 @@ test('compares two saved frames without promoting a rim candidate to physical ev
         id,
         mode,
         state: 'complete',
-        frames: hashes.map((sha256, index) => ({ index, sha256, driver_sample: null })),
+        identity: { opened: camera },
+        frames: [...hashes, 'c'.repeat(64)].map((sha256, index) => ({ index, sha256, driver_sample: null })),
       },
     })
   );
@@ -31,7 +60,7 @@ test('compares two saved frames without promoting a rim candidate to physical ev
     previewRequests.push(route.request().postDataJSON());
     return route.fulfill({
       contentType: 'image/png',
-      body: Buffer.from(png[route.request().postDataJSON().index], 'base64'),
+      body: Buffer.from(png[route.request().postDataJSON().index === 0 ? 0 : 1], 'base64'),
     });
   });
   let usePartial = false;
@@ -123,6 +152,35 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await review.getByRole('button', { name: 'Inspect saved pair' }).click();
   await expect(review.getByText(/2 visible partial rim samples/)).toBeVisible();
   await expect(original.locator('rect[stroke-dasharray]')).toHaveCount(1);
+  await review.getByRole('button', { name: 'Show diagnostic hints in contact review' }).click();
+  const profiles = page.getByLabel('Club marker profiles');
+  await profiles.getByText('Club marker profiles · four or five dots', { exact: true }).click();
+  await profiles.getByLabel('Profile for this recording').selectOption({ label: 'Synthetic optical iron · 4 dots' });
+  const contact = page.getByLabel('Guided contact review');
+  await contact.getByText('Build a contact review from original frames', { exact: true }).click();
+  const loadContact = contact.getByRole('button', { name: 'Load original contact frames' });
+  await contact.getByLabel('Last stationary ball frame').fill('0');
+  await loadContact.click();
+  const hints = contact.getByLabel('Diagnostic rim hints, not annotations');
+  await expect(hints.locator('circle')).toHaveCount(2);
+  await expect(contact.getByText('0 markers · 0 rim points', { exact: false })).toHaveCount(2);
+  await expect(contact.getByRole('button', { name: 'Review annotated contact without saving' })).toBeDisabled();
+  const toggle = contact.getByLabel('Show diagnostic rim hints in green', { exact: false });
+  await toggle.uncheck();
+  await expect(hints).toHaveCount(0);
+  await toggle.check();
+  await expect(hints.locator('circle')).toHaveCount(2);
+  if (process.env.OPENFLIGHT_FACE_RIM_HINT_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await contact
+      .getByRole('img', { name: 'Annotate original frame 0' })
+      .evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_FACE_RIM_HINT_SCREENSHOT, type: 'jpeg' });
+  }
+  await contact.getByLabel('Last stationary ball frame').fill('1');
+  await loadContact.click();
+  await expect(contact.getByRole('img', { name: 'Annotate original frame 2' })).toBeVisible();
+  await expect(hints).toHaveCount(0);
   await original.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('partial-rim-browser.jpg'), type: 'jpeg', quality: 72 });
   await expect(

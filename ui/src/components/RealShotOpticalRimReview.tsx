@@ -33,6 +33,10 @@ function numbers(raw: FormDataEntryValue | null, length: number) {
 }
 
 type Point = [number, number];
+export type OpticalRimGuide = {
+  recordingId: string;
+  frames: { index: number; sha256: string; hints: Point[] }[];
+};
 type Roi = [number, number, number, number];
 type Preview = { index: number; sha256: string; uri: string };
 
@@ -216,14 +220,37 @@ function pngData(blob: Blob): Promise<string> {
   });
 }
 
-export function RealShotOpticalRimReview({ recording }: { recording: { id: string; mode: Mode; frames: Frame[] } }) {
+export function RealShotOpticalRimReview({
+  recording,
+  onGuide,
+}: {
+  recording: { id: string; mode: Mode; frames: Frame[] };
+  onGuide?: (guide: OpticalRimGuide) => void;
+}) {
   const [first, setFirst] = useState('');
   const [boxes, setBoxes] = useState<[string, string]>(['', '']);
   const [previews, setPreviews] = useState<Preview[]>([]);
   const [result, setResult] = useState<Review | null>(null);
+  const [sentGuide, setSentGuide] = useState<Review | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const { width, height } = recording.mode;
+
+  const hintFrames =
+    result?.endpoints
+      .filter(
+        (row) =>
+          row.status === 'candidate_requires_optical_review' ||
+          row.status === 'partial_candidate_requires_optical_review'
+      )
+      .map((row) => ({
+        index: row.index,
+        sha256: row.sha256,
+        hints: row.samples_xy_px
+          .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < width && y >= 0 && y < height)
+          .slice(0, 256),
+      }))
+      .filter((row) => row.hints.length > 0) ?? [];
 
   function chosenFrames() {
     const [left] = numbers(first, 1);
@@ -385,6 +412,24 @@ export function RealShotOpticalRimReview({ recording }: { recording: { id: strin
             ? 'Two review-only candidates. Optical ball identity is not confirmed.'
             : 'Pair withheld. Inspect the reason for each saved frame.'}
         </p>
+      )}
+      {onGuide && hintFrames.length > 0 && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onGuide({ recordingId: recording.id, frames: hintFrames });
+              setSentGuide(result);
+            }}
+          >
+            Show diagnostic hints in contact review
+          </button>
+          {sentGuide === result && (
+            <p>
+              Hints are ready in “Build a contact review from original frames” when you open the matching originals.
+            </p>
+          )}
+        </>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
         {(result

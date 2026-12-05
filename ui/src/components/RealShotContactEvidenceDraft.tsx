@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from 'react';
+import './RealShotContactEvidenceDraft.css';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { makeMetricShot, type MetricPoint as Point, type MetricShot } from '../utils/realShotMetricHistory';
 import { RealShotImpactDiagram } from './RealShotImpactDiagram';
+import type { LiveMetricSetup } from './RealShotLiveMetricSetup';
+import type { OpticalRimGuide } from './RealShotOpticalRimReview';
 
 export type ContactRecording = {
   id: string;
@@ -79,20 +82,22 @@ function EndpointEditor({
   endpoint,
   dimensions,
   markerIds,
+  hints,
   disabled,
   onEdit,
 }: {
   endpoint: Endpoint;
   dimensions: ContactRecording['mode'];
   markerIds: string[];
+  hints?: Point[];
   disabled: boolean;
   onEdit: (endpoint: Endpoint) => void;
 }) {
-  const [tool, setTool] = useState('A');
+  const [tool, setTool] = useState(markerIds[0]);
   const { width, height } = dimensions;
   const markers = Object.entries(endpoint.markers);
   return (
-    <fieldset disabled={disabled} style={{ minWidth: 0 }}>
+    <fieldset disabled={disabled} className="contact-review__frame">
       <legend>Original frame {endpoint.index}</legend>
       <label>
         Point type for frame {endpoint.index}
@@ -130,6 +135,13 @@ function EndpointEditor({
         }}
       >
         <image href={endpoint.uri} width={width} height={height} />
+        {hints && (
+          <g aria-label="Diagnostic rim hints, not annotations" fill="none" stroke="#62e6c6" strokeWidth="0.6">
+            {hints.map(([x, y], i) => (
+              <circle key={i} cx={x} cy={y} r={2.2} />
+            ))}
+          </g>
+        )}
         {markers.map(([id, [x, y]]) => (
           <g key={id}>
             <circle cx={x} cy={y} r="2" fill="#54acf8" />
@@ -145,16 +157,18 @@ function EndpointEditor({
       <p>
         SHA-256 {endpoint.frame_sha256.slice(0, 12)} · {markers.length} markers · {endpoint.rim.length} rim points
       </p>
-      <button
-        type="button"
-        disabled={endpoint.rim.length === 0}
-        onClick={() => onEdit({ ...endpoint, rim: endpoint.rim.slice(0, -1) })}
-      >
-        Undo last rim point
-      </button>
-      <button type="button" onClick={() => onEdit({ ...endpoint, markers: {}, rim: [] })}>
-        Clear frame points
-      </button>
+      <div className="contact-review__actions">
+        <button
+          type="button"
+          disabled={endpoint.rim.length === 0}
+          onClick={() => onEdit({ ...endpoint, rim: endpoint.rim.slice(0, -1) })}
+        >
+          Undo last rim point
+        </button>
+        <button type="button" onClick={() => onEdit({ ...endpoint, markers: {}, rim: [] })}>
+          Clear frame points
+        </button>
+      </div>
     </fieldset>
   );
 }
@@ -172,14 +186,21 @@ function originalPng(blob: Blob) {
 export function RealShotContactEvidenceDraft({
   recording,
   optics,
+  savedGeometry,
+  rimGuide,
 }: {
   recording: ContactRecording;
   optics: { raw: string; digest: string; source: string } | null;
+  savedGeometry?: { setup: LiveMetricSetup; clubName: string };
+  rimGuide?: OpticalRimGuide;
 }) {
   const [first, setFirst] = useState('');
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [count, setCount] = useState(4);
   const [family, setFamily] = useState('iron');
+  const [useSavedGeometry, setUseSavedGeometry] = useState(true);
+  const [showHints, setShowHints] = useState(true);
+  const savedSetup = useSavedGeometry ? savedGeometry?.setup : undefined;
   const curved = family === 'driver' || family === 'wood';
   const [estimate, setEstimate] = useState<MetricShot | null>(null);
   const [error, setError] = useState('');
@@ -187,10 +208,16 @@ export function RealShotContactEvidenceDraft({
   const [withheld, setWithheld] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const markerIds = ids.slice(0, count);
+  const markerIds = savedSetup?.marker_ids_in_face_order ?? ids.slice(0, count);
   const ready =
     endpoints.length === 2 &&
     endpoints.every((endpoint) => Object.keys(endpoint.markers).length >= 4 && endpoint.rim.length >= 8);
+
+  const frameHints = endpoints.map((endpoint) =>
+    rimGuide?.recordingId === recording.id
+      ? rimGuide.frames.find((row) => row.index === endpoint.index && row.sha256 === endpoint.frame_sha256)?.hints
+      : undefined
+  );
 
   function invalidate() {
     setEstimate(null);
@@ -233,6 +260,39 @@ export function RealShotContactEvidenceDraft({
     }
   }
 
+  function manualFaceEvidence(value: (key: string) => string) {
+    const markerCoordinates = measuredPoints(value('coordinates'), curved ? 3 : 2);
+    if (markerCoordinates.length !== count)
+      throw new Error(`Enter ${count} measured marker centers in A–${markerIds.at(-1)} order.`);
+    return {
+      calibration_id: value('calibration'),
+      face_reference: {
+        surface: curved ? 'curved' : 'planar',
+        family,
+        model_id: value('model'),
+        evidence_source: value('faceSource'),
+        face_outline_xy_mm: measuredPoints(value('outline')),
+        ...(curved
+          ? {
+              marker_xyz_mm: markerCoordinates,
+              bulge_radius_mm: Number(value('bulge')),
+              roll_radius_mm: Number(value('roll')),
+            }
+          : { marker_xy_mm: markerCoordinates }),
+      },
+      marker_ids_in_face_order: markerIds,
+      marker_binding_source: value('binding'),
+      ball_radius_mm: Number(value('radius')),
+      ball_radius_source: value('radiusSource'),
+    };
+  }
+
+  function resetFrameAnnotations() {
+    setEndpoints((rows) => rows.map((row) => ({ ...row, markers: {}, rim: [] })));
+    setConfirmed(false);
+    invalidate();
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!optics || !ready || !confirmed || busy) return;
@@ -241,29 +301,20 @@ export function RealShotContactEvidenceDraft({
     const value = (key: string) => String(form.get(key) ?? '').trim();
     setBusy(true);
     try {
-      const markerCoordinates = measuredPoints(value('coordinates'), curved ? 3 : 2);
-      if (markerCoordinates.length !== count)
-        throw new Error(`Enter ${count} measured marker centers in A–${markerIds.at(-1)} order.`);
+      const faceEvidence = savedSetup
+        ? {
+            calibration_id: 'optics-' + optics.digest,
+            face_reference: savedSetup.face_reference,
+            marker_ids_in_face_order: savedSetup.marker_ids_in_face_order,
+            marker_binding_source: savedSetup.marker_binding_source,
+            ball_radius_mm: savedSetup.ball_radius_mm,
+            ball_radius_source: savedSetup.ball_radius_source,
+          }
+        : manualFaceEvidence(value);
       const response = await setupRequest('continuous-impact-draft-review', {
         id: recording.id,
         optics_candidate_json: optics.raw,
-        calibration_id: value('calibration'),
-        face_reference: {
-          surface: curved ? 'curved' : 'planar',
-          family,
-          model_id: value('model'),
-          evidence_source: value('faceSource'),
-          face_outline_xy_mm: measuredPoints(value('outline')),
-          ...(curved
-            ? {
-                marker_xyz_mm: markerCoordinates,
-                bulge_radius_mm: Number(value('bulge')),
-                roll_radius_mm: Number(value('roll')),
-              }
-            : { marker_xy_mm: markerCoordinates }),
-        },
-        marker_ids_in_face_order: markerIds,
-        marker_binding_source: value('binding'),
+        ...faceEvidence,
         departure_confirmed: form.has('confirmed'),
         check_pixel_sensitivity: form.has('pixelSensitivity'),
         annotations: endpoints.map(({ index, frame_sha256, markers, rim }) => ({
@@ -273,8 +324,6 @@ export function RealShotContactEvidenceDraft({
           rim_xy_px: rim,
           source: 'operator_manual_visual_annotation',
         })),
-        ball_radius_mm: Number(value('radius')),
-        ball_radius_source: value('radiusSource'),
         phase_hypotheses: arrayOfNumbers(value('phase')),
         phase_model_evidence: value('phaseSource'),
         tangency_tolerance_mm: Number(value('tolerance')),
@@ -307,7 +356,7 @@ export function RealShotContactEvidenceDraft({
   }
 
   return (
-    <details aria-label="Guided contact review">
+    <details className="contact-review" aria-label="Guided contact review">
       <summary>Build a contact review from original frames</summary>
       <p>
         For a planar or curved face with independently measured geometry. This review does not save a shot or validate
@@ -342,70 +391,99 @@ export function RealShotContactEvidenceDraft({
             Load original contact frames
           </button>
           <form onSubmit={(event) => void submit(event)} onChange={invalidate}>
-            <fieldset disabled={busy}>
+            <fieldset disabled={busy} className="contact-review__fields">
               <legend>Measured face and evidence</legend>
-              <label>
-                Club and face type
-                <select value={family} onChange={({ target }) => setFamily(target.value)}>
-                  <option value="iron">Iron · planar</option>
-                  <option value="wedge">Wedge · planar</option>
-                  <option value="driver">Driver · curved</option>
-                  <option value="wood">Wood · curved</option>
-                </select>
-              </label>
-              {curved && (
+              {savedGeometry && (
+                <label>
+                  Geometry source{' '}
+                  <select
+                    value={savedSetup ? 'saved' : 'manual'}
+                    onChange={(event) => {
+                      setUseSavedGeometry(event.target.value === 'saved');
+                      resetFrameAnnotations();
+                    }}
+                  >
+                    <option value="saved">Saved measured geometry from {savedGeometry.clubName}</option>
+                    <option value="manual">Enter independent measurements for this review</option>
+                  </select>
+                </label>
+              )}
+              {savedSetup ? (
+                <div aria-label="Saved geometry used for this review">
+                  <p>
+                    {savedSetup.face_reference.model_id} · {savedSetup.face_reference.surface} face · {markerIds.length}{' '}
+                    measured markers ({markerIds.join(', ')}) · ball radius {savedSetup.ball_radius_mm} mm
+                  </p>
+                  <p>
+                    Use the club’s physical marker labels. Saved geometry does not identify any dot in these frames.
+                  </p>
+                </div>
+              ) : (
                 <>
                   <label>
-                    Measured bulge radius in mm <input name="bulge" type="number" min="0.01" step="any" required />
+                    Club and face type
+                    <select value={family} onChange={({ target }) => setFamily(target.value)}>
+                      <option value="iron">Iron · planar</option>
+                      <option value="wedge">Wedge · planar</option>
+                      <option value="driver">Driver · curved</option>
+                      <option value="wood">Wood · curved</option>
+                    </select>
+                  </label>
+                  {curved && (
+                    <>
+                      <label>
+                        Measured bulge radius in mm <input name="bulge" type="number" min="0.01" step="any" required />
+                      </label>
+                      <label>
+                        Measured roll radius in mm <input name="roll" type="number" min="0.01" step="any" required />
+                      </label>
+                    </>
+                  )}
+                  <label>
+                    Number of physical markers{' '}
+                    <select
+                      value={count}
+                      onChange={({ target }) => {
+                        setCount(Number(target.value));
+                        resetFrameAnnotations();
+                      }}
+                    >
+                      <option value="4">Four</option>
+                      <option value="5">Five</option>
+                    </select>
+                  </label>
+                  <p>
+                    Enter {curved ? 'X,Y,Z' : 'X,Y'} marker coordinates and an X,Y outline in mm from the measured face
+                    center (+X toe, +Y crown{curved ? ', +Z outward from the face tangent' : ''}). Use one point per
+                    line and keep the same marker order in both images.
+                  </p>
+                  <label>
+                    Calibration ID <input name="calibration" required />
                   </label>
                   <label>
-                    Measured roll radius in mm <input name="roll" type="number" min="0.01" step="any" required />
+                    Face model ID <input name="model" required />
+                  </label>
+                  <label>
+                    Independent face measurement source <input name="faceSource" required />
+                  </label>
+                  <label>
+                    Measured marker centers in A to {markerIds.at(-1)} order{' '}
+                    <textarea key={curved ? 'xyz' : 'xy'} name="coordinates" required />
+                  </label>
+                  <label>
+                    Measured face outline in perimeter order <textarea name="outline" required />
+                  </label>
+                  <label>
+                    Marker identity evidence <input name="binding" required />
+                  </label>
+                  <label>
+                    Ball radius in mm <input name="radius" type="number" min="0.01" step="any" required />
+                  </label>
+                  <label>
+                    Independent ball radius source <input name="radiusSource" required />
                   </label>
                 </>
               )}
-              <label>
-                Number of physical markers{' '}
-                <select
-                  value={count}
-                  onChange={({ target }) => {
-                    setCount(Number(target.value));
-                    setEndpoints((rows) => rows.map((row) => ({ ...row, markers: {}, rim: [] })));
-                  }}
-                >
-                  <option value="4">Four</option>
-                  <option value="5">Five</option>
-                </select>
-              </label>
-              <p>
-                Enter {curved ? 'X,Y,Z' : 'X,Y'} marker coordinates and an X,Y outline in mm from the measured face
-                center (+X toe, +Y crown{curved ? ', +Z outward from the face tangent' : ''}). Use one point per line
-                and keep the same marker order in both images.
-              </p>
-              <label>
-                Calibration ID <input name="calibration" required />
-              </label>
-              <label>
-                Face model ID <input name="model" required />
-              </label>
-              <label>
-                Independent face measurement source <input name="faceSource" required />
-              </label>
-              <label>
-                Measured marker centers in A to {markerIds.at(-1)} order{' '}
-                <textarea key={curved ? 'xyz' : 'xy'} name="coordinates" required />
-              </label>
-              <label>
-                Measured face outline in perimeter order <textarea name="outline" required />
-              </label>
-              <label>
-                Marker identity evidence <input name="binding" required />
-              </label>
-              <label>
-                Ball radius in mm <input name="radius" type="number" min="0.01" step="any" required />
-              </label>
-              <label>
-                Independent ball radius source <input name="radiusSource" required />
-              </label>
               <label>
                 Contact fractions (nominal first, then alternatives from 0 to 1) <input name="phase" required />
               </label>
@@ -424,19 +502,35 @@ export function RealShotContactEvidenceDraft({
               rim on each original image. Do not mark inferred points or use an IR mask as the ball rim. Leave the
               review incomplete if the rim is not visible.
             </p>
-            {endpoints.map((endpoint) => (
-              <EndpointEditor
-                key={`${endpoint.index}-${count}`}
-                endpoint={endpoint}
-                dimensions={recording.mode}
-                markerIds={markerIds}
-                disabled={busy}
-                onEdit={(updated) => {
-                  invalidate();
-                  setEndpoints((rows) => rows.map((row) => (row.index === updated.index ? updated : row)));
-                }}
-              />
-            ))}
+            {frameHints.some(Boolean) && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={showHints}
+                  onChange={(event) => {
+                    event.stopPropagation();
+                    setShowHints(event.target.checked);
+                  }}
+                />{' '}
+                Show diagnostic rim hints in green. Only your yellow rim annotations count as observations.
+              </label>
+            )}
+            <div className="contact-review__frames">
+              {endpoints.map((endpoint, i) => (
+                <EndpointEditor
+                  key={`${endpoint.index}-${savedSetup ? 'saved' : 'manual'}-${markerIds.join(',')}`}
+                  endpoint={endpoint}
+                  dimensions={recording.mode}
+                  markerIds={markerIds}
+                  hints={showHints ? frameHints[i] : undefined}
+                  disabled={busy}
+                  onEdit={(updated) => {
+                    invalidate();
+                    setEndpoints((rows) => rows.map((row) => (row.index === updated.index ? updated : row)));
+                  }}
+                />
+              ))}
+            </div>
             <label>
               <input
                 type="checkbox"
