@@ -34,6 +34,7 @@ import {
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
+import type { LiveSetupArea } from './LiveImpactWithheldNotice';
 import { replayProfileDots } from '../utils/replayProfileDots';
 import { replayPlaybackStep, type ReplayPacing } from '../utils/replayPlaybackTiming';
 
@@ -138,6 +139,7 @@ export function FaceImpactContinuousRecording({
   retentionLimit,
   onRetentionStarted,
   onOpenSavedReplay,
+  onOpenSetup,
   onInputDiagnostics,
   onRemoveStudioSole,
 }: {
@@ -150,6 +152,7 @@ export function FaceImpactContinuousRecording({
   retentionLimit?: number;
   onRetentionStarted?: () => void;
   onOpenSavedReplay?: () => void;
+  onOpenSetup?: (area: LiveSetupArea) => void;
   onInputDiagnostics?: (value: LiveInputDiagnostics | undefined) => void;
   onRemoveStudioSole?: () => void;
 }) {
@@ -598,6 +601,7 @@ export function FaceImpactContinuousRecording({
             retentionLimit={retentionLimit}
             onRetentionStarted={onRetentionStarted}
             onOpenReplay={openHistoryReplay}
+            onOpenSetup={onOpenSetup}
             onInputDiagnostics={onInputDiagnostics}
             desktop={desktop}
             artworkSide={artworkSide}

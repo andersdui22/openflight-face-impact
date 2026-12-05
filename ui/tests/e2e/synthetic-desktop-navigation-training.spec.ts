@@ -365,6 +365,19 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(live.getByRole('status')).toContainText('Ball locked');
     expect((await log('play')).ok()).toBeTruthy();
     await expect(live.getByRole('status')).toContainText('2 saved', { timeout: 15_000 });
+    const withheld = live.getByLabel('Saved shot without a measured impact point');
+    await expect(withheld).toContainText('Select a club before your next shot');
+    await withheld.getByText('Why no impact point?', { exact: true }).click();
+    await expect(withheld.getByText(/This is not a measured contact time/)).toBeVisible();
+    if (process.env.OPENFLIGHT_WITHHELD_GUIDANCE_SCREENSHOT) {
+      await withheld.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_WITHHELD_GUIDANCE_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    await withheld.getByRole('button', { name: 'Open club library' }).click();
+    await expect(page.getByRole('heading', { name: 'Club library', level: 1 })).toBeVisible();
+    await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+    await expect(live.getByRole('status')).toContainText('2 saved');
+    await expect(live.getByRole('button', { name: 'Stop automatic shots' })).toBeEnabled();
     const data = live.getByLabel('Export latest shot');
     await data.getByText('Export data', { exact: true }).click();
     const metadataDownload = page.waitForEvent('download');
