@@ -1,5 +1,6 @@
 """Full-archive summaries of separately labelled calibrated-input estimates."""
 
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import chain, islice
 from math import atan2, degrees, hypot, isfinite, sqrt
@@ -133,6 +134,7 @@ class _Group:
     points: list[list[float]] | None
     moments: _Moments = field(default_factory=_Moments)
     sessions: dict = field(default_factory=dict)
+    session_bins: dict = field(default_factory=dict)
     frames: set = field(default_factory=set)
     histogram: np.ndarray = field(default_factory=lambda: np.zeros((_ROWS, _COLS), dtype=np.int64))
 
@@ -151,6 +153,10 @@ class _Group:
         row = min(_ROWS - 1, int(v * _ROWS))
         col = min(_COLS - 1, int(u * _COLS))
         self.histogram[row, col] += 1
+        if session not in self.session_bins and len(self.session_bins) < _MAX_REPORTED_SESSIONS:
+            self.session_bins[session] = Counter()
+        if session in self.session_bins:
+            self.session_bins[session][row, col] += 1
         return True
 
     def report(self):
@@ -165,8 +171,14 @@ class _Group:
             "evidence_class": "calibrated_input_estimate",
             "physically_validated": False,
             "sessions": [
-                {"session_id": session, **moments.report()}
-                for session, moments in islice(self.sessions.items(), _MAX_REPORTED_SESSIONS)
+                {
+                    "session_id": session,
+                    **self.sessions[session].report(),
+                    "counts_low_to_high_y": [
+                        [bins[row, col] for col in range(_COLS)] for row in range(_ROWS)
+                    ],
+                }
+                for session, bins in self.session_bins.items()
             ],
             "session_count": len(self.sessions),
             "sessions_truncated": len(self.sessions) > _MAX_REPORTED_SESSIONS,
