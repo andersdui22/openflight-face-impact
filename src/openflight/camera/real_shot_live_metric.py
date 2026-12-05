@@ -104,36 +104,62 @@ def _endpoint(profile, image, ball, stationary_radius, matched):
     return pose.camera_from_face, sphere.center_camera_mm
 
 
+def _address_rim(images, tracks, lock, bracket, radius):
+    image = images.get(lock)
+    address = tracks.get(lock)
+    if image is None or address is None or any(
+        np.array_equal(image, images[index]) for index in bracket
+    ):
+        raise ValueError("Low-light localization needs a distinct independent raw address image")
+    stable = tracks[bracket[0]]
+    displacement = np.hypot(
+        address["ball"]["x"] - stable["ball"]["x"],
+        address["ball"]["y"] - stable["ball"]["y"],
+    )
+    if not displacement <= max(2.0, radius * 0.35):
+        raise ValueError("Low-light localization does not match the independently locked address ball")
+    return live_optical_rim(image, address["ball"], radius)
+
+
 def estimate_live_metric(profile, observations, report, shot):
     """Use only the distinct adjacent departure images retained by the worker."""
     before, after = bracket = shot["departure_bracket_indexes"]
     if after != before + 1:
         raise ValueError("Departure endpoints must be adjacent distinct frames")
-    if shot.get("lock_frame_index") is None or shot["lock_frame_index"] >= before:
+    lock = shot.get("lock_frame_index")
+    if lock is None or lock >= before:
         raise ValueError("A prior stationary ball lock is required")
+    indices = {*bracket, lock}
     images = {
         index: frame.image
         for index, frame, duplicate in observations
-        if not duplicate and index in bracket
+        if not duplicate and index in indices
     }
-    ball = {
-        row["index"]: row["ball"]
+    tracks = {
+        row["index"]: row
         for row in report["frames"]
-        if row["index"] in bracket and not row["duplicate"] and row["ball_source"] == "configured"
+        if row["index"] in indices and not row["duplicate"]
+        and row["ball"] is not None and row["ball_source"] in ("configured", "dim_ir")
     }
     markers = {
         row["index"]: row for row in shot["local_clubhead"]["frames"] if row["index"] in bracket
     }
     if not all(
-        index in images and ball.get(index) is not None and index in markers for index in bracket
+        all(index in lookup for lookup in (images, tracks, markers)) for index in bracket
     ):
         raise ValueError(
             "Both original frames need a directly localized ball and bound marker observations"
         )
+    sources = [tracks[index]["ball_source"] for index in bracket]
+    dim_localization = "dim_ir" in sources
     try:
+        radius = shot["ball_lock_radius_px"]
+        if dim_localization:
+            # Fallback detection localizes search only; it is not raw contour evidence.
+            radius = _address_rim(images, tracks, lock, bracket, radius).fitted_radius_px
         endpoints = [
             _endpoint(
-                profile, images[index], ball[index], shot["ball_lock_radius_px"], markers[index]
+                profile, images[index], tracks[index]["ball"], radius, markers[index]
             )
             for index in bracket
         ]
@@ -153,4 +179,6 @@ def estimate_live_metric(profile, observations, report, shot):
         "club_model_id": profile.face.model_id,
         "geometry_revision": profile.revision,
         "impact": asdict(outcome),
+        **({"address_rim_frame_index": lock, "ball_localization_sources": sources}
+           if dim_localization else {}),
     }

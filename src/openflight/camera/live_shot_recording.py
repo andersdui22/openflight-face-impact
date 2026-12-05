@@ -260,9 +260,13 @@ def _attach_live_estimate(evidence, provenance, profile, window):
         heel_toe_offset_mm=impact["x_mm"], high_low_offset_mm=impact["y_mm"],
         live_metric=metric,
     )
+    address_index = metric.get("address_rim_frame_index")
+    used_indexes = {*evidence["departure_bracket_indexes"], address_index}
     selected = {i: sha256(frame.image).hexdigest() for i, frame, duplicate in observations
-                if not duplicate and i in evidence["departure_bracket_indexes"]}
+                if not duplicate and i in used_indexes}
     provenance.update(
         original_luma_sha256=[selected[i] for i in evidence["departure_bracket_indexes"]],
         contact_method=metric["hypothesis_method"],
     )
+    if address_index is not None:
+        provenance["address_rim_luma_sha256"] = selected[address_index]
