@@ -19,6 +19,10 @@ type Sequence = {
     live_rim_minimum_radius_px: number;
     relative_to_minimum: 'below' | 'mixed' | 'at_or_above';
   } | null;
+  optical_rim_precheck?:
+    | { status: 'no_stable_unique_candidate' | 'size_not_consistently_supported'; tested: 0 }
+    | { status: 'tested'; tested: number; supported: number; failure_reasons: { frames: number; message: string }[] }
+    | null;
   marker_candidate_counts?: (number | null)[];
   marker_local_contrast_median?: number | null;
   face_outline_candidate_frames?: number;
@@ -103,6 +107,7 @@ export function CameraPreviewQualityReview({
   const data = review?.data;
   const signal = data?.sequence;
   const sizeCheck = signal?.stationary_round_candidate_size;
+  const rimCheck = signal?.optical_rim_precheck;
   const stale = !!review && review.basis !== basis(value);
   return (
     <details
@@ -184,6 +189,35 @@ export function CameraPreviewQualityReview({
                 </>
               )}
             </dd>
+            {rimCheck && (
+              <>
+                <dt>Optical ball rim precheck</dt>
+                <dd>
+                  {rimCheck.status === 'tested' ? (
+                    <>
+                      <p>
+                        {rimCheck.supported} of {rimCheck.tested} distinct candidate frames supported a rim in the
+                        original luminance. This stationary check does not confirm ball identity, a moving rim, or
+                        contact.
+                      </p>
+                      {rimCheck.failure_reasons.length > 0 && (
+                        <ul>
+                          {rimCheck.failure_reasons.map((row) => (
+                            <li key={row.message}>
+                              {row.frames} {row.frames === 1 ? 'frame' : 'frames'}: {row.message}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  ) : rimCheck.status === 'size_not_consistently_supported' ? (
+                    'Not tested: the stationary candidate was not consistently large enough in the tracking image.'
+                  ) : (
+                    'Not tested: no unique, stable round candidate across distinct preview frames.'
+                  )}
+                </dd>
+              </>
+            )}
             <dt>Reflective marker candidates</dt>
             <dd>
               {signal.marker_candidate_counts?.map((count) => count ?? 'unavailable').join(', ') ||

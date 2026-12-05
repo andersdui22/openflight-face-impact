@@ -124,3 +124,33 @@ def test_round_size_withheld_for_repeats_moving_contour_and_ambiguous_round_obje
     for frames in ([still] * 5, moving, mixed):
         report = assess_preview_sequence(frames, PreviewView(ball_edge=40))["sequence"]
         assert report["stationary_round_candidate_size"] is None
+
+
+def test_reuses_raw_rim_gate_separately_from_stationary_round_candidate_size():
+    options = PreviewView(ball_edge=36)
+    good = [_scene(seed) for seed in range(5)]
+    # Still has a closed round shape with sufficient radius, but not the raw margin
+    # needed to distinguish the contour from the outer reference annulus.
+    edge = [_scene(seed, ball_x=32) for seed in range(5)]
+    for images, accepted in ((good, 5), (edge, 0)):
+        result = assess_preview_sequence(images, options)["sequence"]
+        assert result["stationary_round_candidate_size"]["relative_to_minimum"] == "at_or_above"
+        report = result["optical_rim_precheck"]
+        assert report["status"] == "tested" and report["tested"] == 5
+        assert report["supported"] == accepted
+        assert sum(reason["frames"] for reason in report["failure_reasons"]) == 5 - accepted
+
+
+def test_precheck_withholds_when_small_ambiguous_moving_or_repeated():
+    options = PreviewView(ball_edge=36)
+    small = [_scene(seed, ball_radius=7) for seed in range(5)]
+    ambiguous = [_scene(seed, second_ball=True) for seed in range(5)]
+    moving = [_scene(seed, ball_x=42 + 12 * seed) for seed in range(5)]
+    for images, status in (
+        (small, "size_not_consistently_supported"),
+        (ambiguous, "no_stable_unique_candidate"),
+        (moving, "no_stable_unique_candidate"),
+    ):
+        result = assess_preview_sequence(images, options)["sequence"]["optical_rim_precheck"]
+        assert result == {"status": status, "tested": 0}
+    assert assess_preview_sequence([small[0]] * 5, options)["sequence"]["optical_rim_precheck"] is None

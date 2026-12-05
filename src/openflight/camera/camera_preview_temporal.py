@@ -1,5 +1,6 @@
 """Cautious diagnostics from a bounded collection of distinct preview frames."""
 
+from collections import Counter
 from hashlib import sha256
 
 import cv2 as cv
@@ -7,7 +8,7 @@ import numpy as np
 
 from .camera_preview_quality import _marker_preview_suggestion, assess_camera_preview
 from .camera_preview_views import _edges, _face_outlines, _marker_components, _round_contours
-from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
+from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX, live_optical_rim
 
 # OpenCV members are supplied by the native extension.
 # pylint: disable=no-member
@@ -170,6 +171,35 @@ def _round_candidate_size(measures):
     }
 
 
+def _optical_rim_precheck(distinct, measures, size):
+    if size is None:
+        return {"status": "no_stable_unique_candidate", "tested": 0}
+    if size["relative_to_minimum"] != "at_or_above":
+        return {"status": "size_not_consistently_supported", "tested": 0}
+    tested = supported = 0
+    failed = Counter()
+    for image, row in zip(distinct, measures):
+        circle = row["circle"]
+        if circle is None:
+            continue
+        x, y, _ = circle
+        tested += 1
+        try:
+            live_optical_rim(image, {"x": x, "y": y}, size["median_radius_px"])
+        except (ValueError, cv.error) as error:
+            reason = str(error) if isinstance(error, ValueError) else "Optical edge fit unavailable"
+            failed[reason] += 1
+        else:
+            supported += 1
+    return {
+        "status": "tested", "tested": tested, "supported": supported,
+        "failure_reasons": [
+            {"message": message, "frames": count}
+            for message, count in sorted(failed.items(), key=lambda item: (-item[1], item[0]))
+        ],
+    }
+
+
 def _sequence_report(distinct, sampled, options):
     eligible = len(distinct) >= MIN_DISTINCT_FRAMES
     measures = [_frame_summary(image, options) for image in distinct] if eligible else []
@@ -180,6 +210,7 @@ def _sequence_report(distinct, sampled, options):
     def count_frames(key):
         return sum(bool(row[key]) for row in measures) if eligible else None
 
+    size = _round_candidate_size(measures)
     report = {
         "status": "diagnostic" if eligible else "insufficient_distinct_frames",
         "sampled_frames": sampled, "unique_frames": len(distinct),
@@ -187,7 +218,8 @@ def _sequence_report(distinct, sampled, options):
         "dark_frame_count": count_frames("dark"),
         "near_ceiling_frame_count": count_frames("near_ceiling"),
         "unique_round_contour_frames": count_frames("unique_round_contour"),
-        "stationary_round_candidate_size": _round_candidate_size(measures),
+        "stationary_round_candidate_size": size,
+        "optical_rim_precheck": _optical_rim_precheck(distinct, measures, size) if eligible else None,
         "marker_candidate_counts": [row["marker_count"] for row in measures],
         "marker_local_contrast_median": marker_contrast,
         "face_outline_candidate_frames": count_frames("face_outline"),
