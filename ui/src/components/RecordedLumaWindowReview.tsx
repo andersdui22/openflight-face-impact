@@ -8,6 +8,15 @@ type Delivery = {
   zero_intervals: number;
 };
 
+type NativeIntervals = {
+  intervals: number;
+  median_interval_ms: number;
+  max_interval_ms: number;
+  shared_timestamps: number;
+  nonzero_under_1_ms: number;
+  at_least_10_ms: number;
+};
+
 type Summary = {
   schema: 'openflight-recorded-luma-window-v1';
   recording_id: string;
@@ -20,11 +29,20 @@ type Summary = {
   luma_code_0_or_1_fraction: number;
   luma_source: 'original_unscaled_luma' | 'decoded_mjpg_gray';
   host_delivery: Delivery | null;
+  native_timing?: { sample_clock: NativeIntervals | null; callback_clock: NativeIntervals | null };
   skipped_delivery_numbers: number | null;
   sensor_timing_verified: false;
 };
 
 const HALF_WINDOW = { '9': 4, '17': 8, '41': 20 };
+
+function formatNativeIntervals(clock?: NativeIntervals | null) {
+  if (!clock) return 'Unavailable for these frames';
+  return (
+    `${clock.intervals} intervals · median ${clock.median_interval_ms.toFixed(2)} ms · longest ${clock.max_interval_ms.toFixed(2)} ms` +
+    ` · ${clock.shared_timestamps} shared timestamps · ${clock.nonzero_under_1_ms} nonzero under 1 ms · ${clock.at_least_10_ms} at least 10 ms`
+  );
+}
 
 function matchesWindow(reply: Summary, recordingId: string, first: number, last: number) {
   return (
@@ -138,11 +156,21 @@ export function RecordedLumaWindowReview({
               </dd>
             </div>
             <div>
+              <dt>Media Foundation sample timestamps</dt>
+              <dd>{formatNativeIntervals(result.native_timing?.sample_clock)}</dd>
+            </div>
+            <div>
+              <dt>Native callback arrival timestamps</dt>
+              <dd>{formatNativeIntervals(result.native_timing?.callback_clock)}</dd>
+            </div>
+            <div>
               <dt>Skipped driver delivery numbers</dt>
               <dd>{result.skipped_delivery_numbers ?? 'Unavailable for these frames'}</dd>
             </div>
           </dl>
-          <p>Host timing and repeated pixel data do not establish sensor cadence or why the image repeated.</p>
+          <p>
+            Host delivery, sample timestamps and native callback arrivals are distinct. None verify exposure timing.
+          </p>
         </section>
       )}
     </details>

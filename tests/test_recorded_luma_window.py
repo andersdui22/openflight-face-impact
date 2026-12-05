@@ -22,7 +22,12 @@ def _setup(path, recording_id):
             "offset": index * 6,
             "sha256": sha256(payload).hexdigest(),
             "host_timestamp_ns": tick,
-            "driver_sample": {"delivery_sequence": sequence, "sample_time_100ns": 999999},
+            "driver_sample": {
+                "delivery_sequence": sequence,
+                "sample_time_100ns": 999999,
+                "native_callback_qpc_ticks": [0, 5_000, 10_000, 170_000, 171_000][index],
+                "qpc_frequency_hz": 10_000_000,
+            },
         }
         for index, (payload, tick, sequence) in enumerate(
             zip(
@@ -76,6 +81,22 @@ def test_native_luma_window_separates_payloads_pixels_deliveries_and_timing(loca
         "median_interval_ms": 5,
         "zero_intervals": 1,
     }
+    assert result["native_timing"]["sample_clock"] == {
+        "intervals": 4,
+        "median_interval_ms": 0,
+        "max_interval_ms": 0,
+        "shared_timestamps": 4,
+        "nonzero_under_1_ms": 0,
+        "at_least_10_ms": 0,
+    }
+    assert result["native_timing"]["callback_clock"] == {
+        "intervals": 4,
+        "median_interval_ms": 0.5,
+        "max_interval_ms": 16,
+        "shared_timestamps": 0,
+        "nonzero_under_1_ms": 3,
+        "at_least_10_ms": 1,
+    }
     assert result["sensor_timing_verified"] is False
     assert result["luma_source"] == "original_unscaled_luma"
     assert not archive.exists()
@@ -92,7 +113,22 @@ def test_window_omits_host_metrics_for_decreasing_ticks_and_single_frames(local_
     index_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     result = call("continuous-luma-window", request).json
     assert result["host_delivery"] is None and result["skipped_delivery_numbers"] is None
+    assert result["native_timing"] == {"sample_clock": None, "callback_clock": None}
     assert call("continuous-luma-window", {**request, "first": 4}).json["host_delivery"] is None
+
+
+@pytest.mark.parametrize("frequency", [None, 0, True, 3_000_000])
+def test_callback_needs_a_consistent_valid_frequency(local_review, frequency):  # noqa: F811
+    _, path, call, initial = local_review
+    entries, request = _setup(path, initial["id"])
+    entries[1]["driver_sample"]["qpc_frequency_hz"] = frequency
+    (path / "frames.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in entries), encoding="utf-8"
+    )
+    result = call("continuous-luma-window", request).json
+    assert result["native_timing"]["sample_clock"]["shared_timestamps"] == 4
+    assert result["native_timing"]["callback_clock"] is None
+    assert result["host_delivery"]["zero_intervals"] == 1
 
 
 @pytest.mark.parametrize("first,last", [(False, 3), (0, 5), (4, 3), (-1, 4), (0, 41)])
