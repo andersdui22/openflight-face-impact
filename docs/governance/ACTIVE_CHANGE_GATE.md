@@ -760,3 +760,14 @@ planar contact solver. Base: draft #98 at
 existing USB browser lane, software-only assertions and evidence. The
 generated recordings and known contact geometry are test-only. No product
 algorithm, tracking, benchmark, release or physical validation change.
+
+## Autonomous full software: guide measured curved-face contact review
+
+The owner authorizes extending the existing guided saved-recording review
+to driver and wood faces with independently supplied face-local XYZ dots,
+outline, bulge and roll. Base: draft #99 at
+`c2c4b06bd78fd18b7426f9cfb4a576e369220a59`. Scope: existing draft evidence
+assembler, guided UI and synthetic tests. Reuse existing calibrated solver
+and curvature validation, preserve planar review and actual observed pixels,
+withhold unsupported estimates. No automatic model promotion, new physical
+evidence, history write, capture/tracking or benchmarks, merge or release.

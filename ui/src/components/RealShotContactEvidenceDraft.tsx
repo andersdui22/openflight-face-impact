@@ -25,15 +25,17 @@ function arrayOfNumbers(value: string) {
   return numbers;
 }
 
-function pairs(value: string) {
+function measuredPoints(value: string, dimensions = 2) {
   return value
     .trim()
     .split(/[;\n]+/)
     .map((field) => {
       const values = arrayOfNumbers(field);
-      if (values.length !== 2)
-        throw new Error('Enter each point as X,Y, with points separated by a new line or semicolon.');
-      return values as Point;
+      if (values.length !== dimensions)
+        throw new Error(
+          'Enter ' + (dimensions === 3 ? 'X,Y,Z' : 'X,Y') + ' for each point, separated by a new line or semicolon.'
+        );
+      return values;
     });
 }
 
@@ -141,6 +143,8 @@ export function RealShotContactEvidenceDraft({
   const [first, setFirst] = useState('');
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [count, setCount] = useState(4);
+  const [family, setFamily] = useState('iron');
+  const curved = family === 'driver' || family === 'wood';
   const [estimate, setEstimate] = useState<MetricShot | null>(null);
   const [error, setError] = useState('');
   const [withheld, setWithheld] = useState(false);
@@ -199,7 +203,7 @@ export function RealShotContactEvidenceDraft({
     const value = (key: string) => String(form.get(key) ?? '').trim();
     setBusy(true);
     try {
-      const markerCoordinates = pairs(value('coordinates'));
+      const markerCoordinates = measuredPoints(value('coordinates'), curved ? 3 : 2);
       if (markerCoordinates.length !== count)
         throw new Error(`Enter ${count} measured marker centers in A–${markerIds.at(-1)} order.`);
       const response = await setupRequest('continuous-impact-draft-review', {
@@ -207,11 +211,18 @@ export function RealShotContactEvidenceDraft({
         optics_candidate_json: optics.raw,
         calibration_id: value('calibration'),
         face_reference: {
-          surface: 'planar',
+          surface: curved ? 'curved' : 'planar',
+          family,
           model_id: value('model'),
           evidence_source: value('faceSource'),
-          marker_xy_mm: markerCoordinates,
-          face_outline_xy_mm: pairs(value('outline')),
+          face_outline_xy_mm: measuredPoints(value('outline')),
+          ...(curved
+            ? {
+                marker_xyz_mm: markerCoordinates,
+                bulge_radius_mm: Number(value('bulge')),
+                roll_radius_mm: Number(value('roll')),
+              }
+            : { marker_xy_mm: markerCoordinates }),
         },
         marker_ids_in_face_order: markerIds,
         marker_binding_source: value('binding'),
@@ -248,11 +259,11 @@ export function RealShotContactEvidenceDraft({
   }
 
   return (
-    <details aria-label="Guided planar contact review">
-      <summary>Build a planar contact review from original frames</summary>
+    <details aria-label="Guided contact review">
+      <summary>Build a contact review from original frames</summary>
       <p>
-        For a planar face with independently measured geometry. This review does not save a shot or validate physical
-        accuracy.
+        For a planar or curved face with independently measured geometry. This review does not save a shot or validate
+        physical accuracy.
       </p>
       {!optics ? (
         <p>
@@ -284,7 +295,26 @@ export function RealShotContactEvidenceDraft({
           </button>
           <form onSubmit={(event) => void submit(event)} onChange={invalidate}>
             <fieldset disabled={busy}>
-              <legend>Measured planar face and evidence</legend>
+              <legend>Measured face and evidence</legend>
+              <label>
+                Club and face type
+                <select value={family} onChange={({ target }) => setFamily(target.value)}>
+                  <option value="iron">Iron · planar</option>
+                  <option value="wedge">Wedge · planar</option>
+                  <option value="driver">Driver · curved</option>
+                  <option value="wood">Wood · curved</option>
+                </select>
+              </label>
+              {curved && (
+                <>
+                  <label>
+                    Measured bulge radius in mm <input name="bulge" type="number" min="0.01" step="any" required />
+                  </label>
+                  <label>
+                    Measured roll radius in mm <input name="roll" type="number" min="0.01" step="any" required />
+                  </label>
+                </>
+              )}
               <label>
                 Number of physical markers{' '}
                 <select
@@ -299,8 +329,9 @@ export function RealShotContactEvidenceDraft({
                 </select>
               </label>
               <p>
-                Enter X,Y pairs in mm from the measured face center (+X toe, +Y crown). Use one point per line. Use your
-                own marker order, consistently in both images.
+                Enter {curved ? 'X,Y,Z' : 'X,Y'} marker coordinates and an X,Y outline in mm from the measured face
+                center (+X toe, +Y crown{curved ? ', +Z outward from the face tangent' : ''}). Use one point per line
+                and keep the same marker order in both images.
               </p>
               <label>
                 Calibration ID <input name="calibration" required />
@@ -312,7 +343,8 @@ export function RealShotContactEvidenceDraft({
                 Independent face measurement source <input name="faceSource" required />
               </label>
               <label>
-                Measured marker centers in A to {markerIds.at(-1)} order <textarea name="coordinates" required />
+                Measured marker centers in A to {markerIds.at(-1)} order{' '}
+                <textarea key={curved ? 'xyz' : 'xy'} name="coordinates" required />
               </label>
               <label>
                 Measured face outline in perimeter order <textarea name="outline" required />

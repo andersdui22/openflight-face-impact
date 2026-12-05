@@ -1,4 +1,4 @@
-"""Assemble a non-saving planar review from original-frame manual observations."""
+"""Assemble a non-saving clubface review from original-frame manual observations."""
 
 import json
 from hashlib import sha256
@@ -56,23 +56,36 @@ def _candidate(raw, manifest):
 
 def _face_reference(data):
     face = data.get("face_reference")
-    permitted = {
-        "surface",
-        "family",
-        "model_id",
-        "evidence_source",
-        "marker_xy_mm",
-        "face_outline_xy_mm",
-    }
-    if not isinstance(face, dict) or set(face) - permitted or face.get("surface") != "planar":
-        raise ValueError("Supply independently measured, face-local planar geometry")
-    family = face.get("family", "iron")
-    if family not in ("iron", "wedge"):
-        raise ValueError("Guided review currently supports planar irons and wedges")
+    if not isinstance(face, dict) or face.get("surface") not in ("planar", "curved"):
+        raise ValueError("Supply independently measured, face-local planar or curved geometry")
+    curved = face["surface"] == "curved"
+    family = face.get("family", None if curved else "iron")
+    if family not in (("driver", "wood") if curved else ("iron", "wedge")):
+        raise ValueError("Choose a club family matching the measured planar or curved face")
+    common = {"surface", "family", "model_id", "evidence_source", "face_outline_xy_mm"}
+    markers_key = "marker_xyz_mm" if curved else "marker_xy_mm"
+    radii_keys = ("bulge_radius_mm", "roll_radius_mm") if curved else ()
+    if set(face) - (common | {markers_key, *radii_keys}):
+        raise ValueError("Supply independently measured, face-local planar or curved geometry")
+    radii = {key: _positive(face, key) for key in radii_keys}
     geometry = _geometry(
-        {key: face.get(key) for key in ("surface", "marker_xy_mm", "face_outline_xy_mm")}
+        {
+            "surface": face["surface"],
+            markers_key: face.get(markers_key),
+            "face_outline_xy_mm": face.get("face_outline_xy_mm"),
+            **(
+                {
+                    "model_id": _text(face, "model_id"),
+                    "evidence_source": _text(face, "evidence_source"),
+                    **radii,
+                }
+                if curved
+                else {}
+            ),
+        }
     )
-    marker_xy, outline = geometry["marker_xy_mm"], geometry["face_outline_xy_mm"]
+    markers = geometry[markers_key]
+    outline = geometry["face_outline_xy_mm"]
     if cv.pointPolygonTest(np.asarray(outline, np.float32), (0.0, 0.0), False) <= 0:
         raise ValueError(
             "The independently identified face centre must be inside the measured perimeter"
@@ -80,7 +93,7 @@ def _face_reference(data):
     ids = data.get("marker_ids_in_face_order")
     if (
         not isinstance(ids, list)
-        or len(ids) != len(marker_xy)
+        or len(ids) != len(markers)
         or any(
             not isinstance(name, str) or name != name.strip() or not 1 <= len(name) <= 32
             for name in ids
@@ -94,12 +107,17 @@ def _face_reference(data):
     model = {
         "family": family,
         "model_id": _text(face, "model_id"),
-        "surface": "planar",
+        "surface": face["surface"],
         "width_mm": float(width),
         "height_mm": float(height),
         "evidence_source": _text(face, "evidence_source"),
+        **radii,
     }
-    return model, outline, {name: [*point, 0.0] for name, point in zip(ids, marker_xy)}
+    return (
+        model,
+        outline,
+        dict(zip(ids, markers if curved else [[*point, 0.0] for point in markers])),
+    )
 
 
 def _pixels(points, mode, lower, upper):

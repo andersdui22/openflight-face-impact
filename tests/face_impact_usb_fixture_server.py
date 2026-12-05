@@ -129,6 +129,11 @@ def install_fixture(directory):
         ) != "usb-fixture":
             return {"error": "fixture control unavailable"}, 404
 
+        payload = server.request.get_json(silent=True) or {}
+        family = payload.get("family", "iron")
+        if family not in ("iron", "wood"):
+            return {"error": "fixture family unavailable"}, 422
+
         from synthetic_guided_recordings import make_guided_recordings
 
         with lifecycle:
@@ -136,7 +141,7 @@ def install_fixture(directory):
             setup_routes._managed = server.windows_usb_runtime  # pylint: disable=protected-access
             archive = directory / f"guided-{uuid4().hex}.sqlite3"
             server.app.config["OFFLINE_IMPACT_ARCHIVE_PATH"] = archive
-            return make_guided_recordings(archive)
+            return make_guided_recordings(archive, family)
 
     @server.app.post("/api/test/usb-training/<action>")
     def training_fixture(action):
