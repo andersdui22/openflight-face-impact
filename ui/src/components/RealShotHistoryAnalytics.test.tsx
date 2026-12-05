@@ -69,12 +69,12 @@ describe('full archive estimate analytics', () => {
     const html = renderToString(<RealShotHistoryAnalytics />);
     expect(html).toContain('Load full archive analytics');
     expect(html).toContain('Uses the applied review filters');
-    expect(html).not.toContain('0 matching archive reviews');
+    expect(html).not.toContain('0 matching archive records');
   });
 
   it('renders exact counts and conditional group statistics, not a physical claim', () => {
     const html = renderToString(<ArchiveAnalyticsReport report={result} />);
-    expect(html).toContain('207<!-- --> matching archive reviews across all pages');
+    expect(html).toContain('207<!-- --> matching archive records across all pages');
     expect(html).toContain('203<!-- --> estimate(s)');
     expect(html).toContain('repeat evidence');
     expect(html).toContain('RMS spread 1.7 mm');

@@ -392,7 +392,7 @@ export function ArchiveAnalyticsReport({ report }: { report: ArchiveAnalytics })
   return (
     <>
       <p role="status">
-        {counts.records} matching archive reviews across all pages: {counts.eligible_estimates} eligible estimate(s),{' '}
+        {counts.records} matching archive records across all pages: {counts.eligible_estimates} eligible estimate(s),{' '}
         {counts.withheld} withheld, {counts.ineligible} ineligible, {counts.repeat_evidence} repeat evidence.
       </p>
       <p>Physical statistics unavailable: no physically validated admission path.</p>
