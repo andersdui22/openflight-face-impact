@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import time
 from base64 import b64decode
+from contextlib import ExitStack
 from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
@@ -29,7 +30,7 @@ from .offline_recording_routes import _producer_sha
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
-            "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
+            "continuous-ground-replay-review", "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
@@ -207,6 +208,31 @@ def _history_transfer(action, data, *, physical_authorized):
                                expected=data.get("preview_sha256"))
 
 
+def _ground_replay_review(root, data, *, physical_authorized):
+    from .recorded_ground_workflow import ground_replay_source_ids, review_ground_recordings
+
+    sources = []
+    for recording_id in ground_replay_source_ids(data):
+        path = _select(root, recording_id)
+        manifest = _load_index(path)
+        if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
+            return {"error": "Native recording access requires the portable desktop app"}, 403
+        sources.append((path, manifest))
+    if not _analysis_lock.acquire(blocking=False):
+        return {"error": "A recording analysis is already running"}, 409
+    try:
+        with ExitStack() as stack:
+            board, address, strike = (
+                (stack.enter_context((path / "frames.bin").open("rb")), manifest)
+                for path, manifest in sources
+            )
+            return review_ground_recordings(
+                data, board_source=board, address_source=address, strike_source=strike
+            ), 200, {"Cache-Control": "no-store"}
+    finally:
+        _analysis_lock.release()
+
+
 def recording_action(action, camera, data, *, physical_authorized):
     global _job  # pylint: disable=global-statement
     root = _root()
@@ -257,6 +283,8 @@ def recording_action(action, camera, data, *, physical_authorized):
                 archive, data.get("offset", 0), data.get("filters"), excluded=data.get("excluded", False),
             )
         return recent_metric_reviews(archive, data.get("offset", 0), data.get("filters"))
+    if action == "continuous-ground-replay-review":
+        return _ground_replay_review(root, data, physical_authorized=physical_authorized)
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
