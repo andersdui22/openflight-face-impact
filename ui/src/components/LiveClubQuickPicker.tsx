@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-type Choice = { id: string; club: string };
+type Choice = { id: string; club: string; labelOnly?: boolean };
 
 export function LiveClubQuickPicker({
   choices,
@@ -8,12 +8,14 @@ export function LiveClubQuickPicker({
   disabled,
   onSelect,
   recognize,
+  recognitionChoices = choices,
 }: {
   choices: Choice[];
   selected?: string;
   disabled: boolean;
   onSelect: (id: string) => void;
   recognize?: (signal: AbortSignal) => Promise<number | null>;
+  recognitionChoices?: Choice[];
 }) {
   const request = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
@@ -29,7 +31,8 @@ export function LiveClubQuickPicker({
   }
 
   async function find() {
-    if (!recognize || disabled || request.current || !choices.length || choices.length > 24) return;
+    if (!recognize || disabled || request.current || !recognitionChoices.length || recognitionChoices.length > 24)
+      return;
     const controller = new AbortController();
     request.current = controller;
     setPending(true);
@@ -39,8 +42,8 @@ export function LiveClubQuickPicker({
       if (controller.signal.aborted) return;
       if (match === null) {
         setNotice('No clear match. Your selected club was kept.');
-      } else if (Number.isInteger(match) && match >= 0 && match < choices.length) {
-        const club = choices[match];
+      } else if (Number.isInteger(match) && match >= 0 && match < recognitionChoices.length) {
+        const club = recognitionChoices[match];
         onSelect(club.id);
         setNotice(`Recognized ${club.club} for the next start.`);
       } else {
@@ -67,15 +70,16 @@ export function LiveClubQuickPicker({
             disabled={disabled || choices.length === 0}
             onChange={(event) => manual(event.target.value)}
           >
-            <option value="">{choices.length ? 'Select club' : 'No compatible clubs'}</option>
+            <option value="">{choices.length ? 'Select club' : 'No clubs in this player’s bag'}</option>
             {choices.map((choice) => (
               <option key={choice.id} value={choice.id}>
                 {choice.club}
+                {choice.labelOnly ? ' · not calibrated for this camera' : ''}
               </option>
             ))}
           </select>
         </label>
-        {recognize && choices.length > 0 && choices.length <= 24 && (
+        {recognize && recognitionChoices.length > 0 && recognitionChoices.length <= 24 && (
           <button
             type="button"
             disabled={disabled || pending}

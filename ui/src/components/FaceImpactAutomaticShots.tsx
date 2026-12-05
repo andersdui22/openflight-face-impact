@@ -115,8 +115,7 @@ export function FaceImpactAutomaticShots({
   const selectedPlayer = profile && !profile.guest ? profile.playerId : null;
   const samePlayer = live?.player_id === selectedPlayer;
   const queuedSelection = live?.queued_club_id ?? live?.armed_club_id;
-  const canQueueClub =
-    running && !!live?.run_id && !!club && !!profile && samePlayer && queuedSelection !== profile.clubId;
+  const canQueueClub = running && !!live?.run_id && !!profile && samePlayer && queuedSelection !== profile.clubId;
   const {
     group,
     pending: cohortPending,
@@ -133,7 +132,7 @@ export function FaceImpactAutomaticShots({
       : undefined;
   const plannedIllustration = club?.club.match(/\b(hybrid|\d+h)\b/i)
     ? club.club
-    : (club?.live_metric_setup?.face_reference.family ?? club?.club);
+    : (club?.live_metric_setup?.face_reference.family ?? club?.club ?? profile?.clubName);
   const armedSelectionDiffers =
     running && live?.armed_club_id !== undefined && live.armed_club_id !== (profile?.clubId ?? null);
   const illustration = latest
@@ -145,7 +144,7 @@ export function FaceImpactAutomaticShots({
     ? `Last shot · ${latest.club_label ?? 'club not assigned'}`
     : armedSelectionDiffers
       ? `Active club · ${live?.armed_club_label ?? 'not assigned'}`
-      : (club?.club ?? 'Training club');
+      : (club?.club ?? profile?.clubName ?? 'Training club');
 
   useEffect(() => onRunningChange?.(running), [running, onRunningChange]);
   useEffect(() => onInputDiagnostics?.(inputDiagnostics), [inputDiagnostics, onInputDiagnostics]);
@@ -175,7 +174,7 @@ export function FaceImpactAutomaticShots({
     setError('');
     setClubNotice('');
     try {
-      const resolved = start && club === null ? await resolveLiveClub?.() : null;
+      const resolved = start && club === null && profile === null ? await resolveLiveClub?.() : null;
       const chosenClub = resolved?.club ?? club;
       const chosenProfile = resolved?.profile ?? profile;
       const response = await setupRequest(
@@ -191,6 +190,7 @@ export function FaceImpactAutomaticShots({
               player_label:
                 chosenProfile?.guest === false && chosenClub?.live_metric_setup ? chosenProfile.playerName : undefined,
               club_id: chosenProfile?.clubId,
+              club_label: chosenProfile?.clubName,
               club_profile: chosenClub ?? undefined,
             }
           : {}
@@ -222,21 +222,22 @@ export function FaceImpactAutomaticShots({
       }
       const selection = matched?.profile ?? profile;
       const nextClub = matched?.club ?? club;
-      if (!selection || !nextClub) return;
+      if (!selection) return;
       const player = selection.guest ? null : selection.playerId;
       if (player !== live.player_id) {
         setClubNotice('Stop automatic shots before changing player.');
         return;
       }
       if (recognize && selection.clubId === queuedSelection) {
-        setClubNotice(`${nextClub.club} is already selected for the next ball.`);
+        setClubNotice(`${selection.clubName} is already selected for the next ball.`);
         return;
       }
       const response = await setupRequest('continuous-live-next-club', {
         run_id: run,
         player_id: player,
         club_id: selection.clubId,
-        club_profile: nextClub,
+        club_label: selection.clubName,
+        club_profile: nextClub ?? undefined,
       });
       const body = await response.json();
       ++generation.current;
@@ -296,10 +297,13 @@ export function FaceImpactAutomaticShots({
       <h3 className={desktop ? 'live-stage__sr-only' : undefined}>Automatic shot registration</h3>
       <div className={desktop ? 'live-stage__capture' : undefined}>
         <p>
-          {club
-            ? `Selected training club: ${club.club}${desktop && profile ? ` · ${profile.playerName}` : ''}`
+          {club || profile
+            ? `Selected training club: ${club?.club ?? profile?.clubName}${desktop && profile ? ` · ${profile.playerName}` : ''}`
             : 'No compatible training club selected.'}
         </p>
+        {profile && !club && (
+          <p>No matching marker calibration. Shots can be saved, but Face Impact will be withheld.</p>
+        )}
         {running && live?.armed_club_label !== undefined && (
           <p>
             {live.armed_club_label
