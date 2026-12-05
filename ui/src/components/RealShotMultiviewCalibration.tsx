@@ -19,12 +19,14 @@ export function RealShotMultiviewCalibration({
   recordingId,
   frameIndex,
   sessionOptics,
+  onMarkerCandidate,
   disabled,
 }: {
   recordingId: string;
   frameIndex: number;
   sessionOptics?: OpticsCandidate | null;
   disabled: boolean;
+  onMarkerCandidate?: (raw: string) => void;
 }) {
   const [optics, setOptics] = useState<File | null>(null);
   const [observations, setObservations] = useState<File | null>(null);
@@ -67,7 +69,9 @@ export function RealShotMultiviewCalibration({
         throw new Error('This fit contains too many annotation bytes. Remove some views before fitting.');
       }
       const response = await setupRequest('multiview-marker-calibration', payload);
-      setCandidate(await response.json());
+      const raw = await response.text();
+      setCandidate(JSON.parse(raw));
+      onMarkerCandidate?.(raw);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Multi-view candidate could not be calculated.');
     } finally {

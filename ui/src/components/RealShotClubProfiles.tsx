@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 
 export type ClubMarkerProfile = {
@@ -9,7 +10,7 @@ export type ClubMarkerProfile = {
   mode: Record<string, unknown> & { width: number; height: number };
 };
 
-type Entry = ClubMarkerProfile & { id: string; playerId: string };
+type Entry = ClubMarkerProfile & { id: string; playerId: string; marker_geometry_review?: MarkerGeometrySidecar };
 type Player = { id: string; name: string };
 type Bag = { players: Player[]; profiles: Entry[] };
 type Session = { playerId: string; profiles: Entry[] };
@@ -91,6 +92,8 @@ export function RealShotClubProfiles({
   onChange,
   onDetectReference,
   onRecognizeProfile,
+  sessionMarkerGeometry,
+  sessionOpticsJson,
   disabled = false,
 }: {
   cameraIdentity: string;
@@ -98,6 +101,8 @@ export function RealShotClubProfiles({
   onChange: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
   onDetectReference?: () => Promise<Point[]>;
   onRecognizeProfile?: (profiles: ClubMarkerProfile[]) => Promise<number | null>;
+  sessionMarkerGeometry?: string | null;
+  sessionOpticsJson?: string | null;
   disabled?: boolean;
 }) {
   const [bag, setBag] = useState(storedBag);
@@ -123,6 +128,12 @@ export function RealShotClubProfiles({
   );
   const current = available.find((entry) => entry.id === selected);
   const locked = busy || disabled;
+  const reviewProfile = useMemo(() => (current ? replayProfile(current) : null), [current]);
+  const reviewDraftChanged =
+    !!current &&
+    (club !== current.club ||
+      points !== formatPoints(current.reference_px) ||
+      calibration !== current.calibration_json);
 
   function persistBag(next: Bag) {
     localStorage.setItem(key, JSON.stringify(next));
@@ -189,6 +200,20 @@ export function RealShotClubProfiles({
     else persistBag({ ...bag, profiles });
   }
 
+  function persistReview(snapshot: Entry, sidecar: MarkerGeometrySidecar | undefined) {
+    const latest = storedBag();
+    const previous = latest.profiles.find((item) => item.id === snapshot.id && item.playerId === snapshot.playerId);
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(snapshot)) {
+      throw new Error('This saved club profile changed. Select it again before attaching marker geometry.');
+    }
+    persistBag({
+      ...latest,
+      profiles: latest.profiles.map((item) =>
+        item === previous ? { ...item, marker_geometry_review: sidecar } : item
+      ),
+    });
+  }
+
   function save() {
     try {
       const name = club.trim();
@@ -204,6 +229,7 @@ export function RealShotClubProfiles({
         camera_identity: cameraIdentity,
         mode,
         calibration_json: calibration,
+        marker_geometry_review: current?.marker_geometry_review,
       };
       persistProfiles(
         current ? entries.map((entry) => (entry.id === current.id ? result : entry)) : [...entries, result]
@@ -391,6 +417,18 @@ export function RealShotClubProfiles({
           }}
         />
       </label>
+      {!calibration && sessionOpticsJson && (
+        <button
+          type="button"
+          disabled={locked}
+          onClick={() => {
+            setCalibration(sessionOpticsJson);
+            setNotice('Optics placed in this draft. Save the club before attaching marker geometry.');
+          }}
+        >
+          Use session optics in this club draft
+        </button>
+      )}
       {calibration && (
         <button disabled={locked} onClick={() => setCalibration(undefined)}>
           Remove attached candidate from profile draft
@@ -399,6 +437,21 @@ export function RealShotClubProfiles({
       <button disabled={locked || !club.trim() || !points.trim()} onClick={save}>
         {current ? 'Save changes to this club' : 'Save and select club profile'}
       </button>
+      {!guest && current && reviewProfile && (
+        <RealShotMarkerGeometryReview
+          key={`${current.playerId}/${current.id}`}
+          playerId={current.playerId}
+          clubId={current.id}
+          profile={reviewProfile}
+          stored={current.marker_geometry_review}
+          sessionCandidate={sessionMarkerGeometry}
+          disabled={locked || reviewDraftChanged}
+          onSave={(sidecar) => persistReview(current, sidecar)}
+        />
+      )}
+      {!guest && current && reviewDraftChanged && (
+        <p>Save this club draft before opening marker geometry for review.</p>
+      )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       <p>Image reference only. For a metric face model, use separately measured club geometry.</p>
