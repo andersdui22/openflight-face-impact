@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 
@@ -128,7 +128,7 @@ export function RealShotClubProfiles({
   );
   const current = available.find((entry) => entry.id === selected);
   const locked = busy || disabled;
-  const reviewProfile = useMemo(() => (current ? replayProfile(current) : null), [current]);
+  const reviewProfile = current ? replayProfile(current) : null;
   const reviewDraftChanged =
     !!current &&
     (club !== current.club ||
