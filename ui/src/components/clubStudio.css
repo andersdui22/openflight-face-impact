@@ -73,3 +73,11 @@
   stroke: #0f172a;
   stroke-width: 2;
 }
+.club-studio-scale-review {
+  margin-block: 0.5rem;
+}
+.club-studio-scale-review input[type='number'] {
+  min-height: 1.9rem;
+  max-width: 100%;
+  width: 8rem;
+}

@@ -245,6 +245,10 @@ def _camera_action(action, server):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return {"error": "Expected camera setup JSON"}, 400
+    if action == "club-mesh-scale-review":
+        from .club_mesh_scale_review import review_club_mesh_scale
+
+        return review_club_mesh_scale(data)
     if action == "inventory":
         return {"devices": scan_devices() if sys.platform == "win32" else [], "fixture_identity": FIXTURE_ID}
     if action in ("continuous-analyze", "continuous-calibrate", "continuous-setup-reference",
