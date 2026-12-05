@@ -867,6 +867,7 @@ app.on('before-quit', (event) => {
           logStartup('desktop-storage-flush-error', { message: String(error) });
         }
         void armWindowsExitGuard({
+          guardPath: join(process.resourcesPath, 'backend', '_internal', 'face_impact_exit_guard.exe'),
           imagePath: app.getPath('exe'), logPath: startupLogPath(),
           onFailure: (message) => logStartup('desktop-exit-guard-launch-error', { message }),
         }).then((armed) => {
