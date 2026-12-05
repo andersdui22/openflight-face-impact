@@ -64,16 +64,33 @@ test('saves and shows a conditional live wood result and includes it in archive 
     'Live measured outline': face.face_outline_xy_mm.map((point: number[]) => point.join(', ')).join('\n'),
     'Live measured bulge': String(face.bulge_radius_mm),
     'Live measured roll': String(face.roll_radius_mm),
-    'Physical labels in saved pixel order': setup.reference_marker_ids
-      .map((id: string) => labels[setup.marker_ids_in_face_order.indexOf(id)])
-      .join(', '),
     'Live marker identity source': setup.marker_binding_source,
     'Live measured ball radius': String(setup.ball_radius_mm),
     'Live ball radius source': setup.ball_radius_source,
   };
   for (const [label, value] of Object.entries(inputs)) await ready.getByLabel(label).fill(value as string);
+  await expect(ready.getByRole('img', { name: 'Saved image-plane marker slots' })).toBeVisible();
+  const saveSetup = ready.getByRole('button', { name: 'Verify and save live setup' });
+  await expect(saveSetup).toBeDisabled();
+  const orderedLabels = setup.reference_marker_ids.map(
+    (id: string) => labels[setup.marker_ids_in_face_order.indexOf(id)]
+  );
+  for (const [index, label] of orderedLabels.entries()) {
+    await ready.getByLabel(`Marker for saved slot ${index + 1}`).selectOption(label);
+  }
+  await expect(ready.getByLabel('Physical labels in saved pixel order')).toHaveValue(orderedLabels.join(', '));
   await ready.getByRole('checkbox').check();
-  await ready.getByRole('button', { name: 'Verify and save live setup' }).click();
+  const firstSlot = ready.getByLabel('Marker for saved slot 1');
+  await firstSlot.selectOption('');
+  await expect(saveSetup).toBeDisabled();
+  await firstSlot.selectOption(orderedLabels[0]);
+  await expect(ready.getByRole('checkbox')).not.toBeChecked();
+  await ready.getByRole('checkbox').check();
+  if (process.env.OPENFLIGHT_VISUAL_BINDING_SCREENSHOT) {
+    await ready.getByRole('img', { name: 'Saved image-plane marker slots' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_VISUAL_BINDING_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await saveSetup.click();
   await expect(ready.getByRole('status')).toContainText('Saved live reference');
 
   const live = page.getByLabel('Automatic shot registration');
