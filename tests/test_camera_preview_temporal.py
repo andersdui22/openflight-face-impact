@@ -90,3 +90,14 @@ def test_ball_preview_hint_requires_stable_closed_candidate(monkeypatch):
     monkeypatch.setattr(temporal, "_round_contours",
                         lambda image: [((35 + 8 * image[0, 0], 29), (24, 26), 0)])
     assert not temporal._ball_preview_hint(frames, options, measures)
+
+
+def test_distinguishes_repeated_uniform_luma_from_repeated_structured_luma():
+    options = PreviewView()
+    structured = _scene(1)
+    uniform = np.ones_like(structured)
+    assert assess_preview_sequence([uniform] * 5, options)["sequence"]["repeated_luma_kind"] == "uniform"
+    assert assess_preview_sequence([structured] * 5, options)["sequence"]["repeated_luma_kind"] == "structured"
+    for images in ([uniform], [uniform, structured, uniform]):
+        report = assess_preview_sequence(images, options)
+        assert report["sequence"]["repeated_luma_kind"] is None

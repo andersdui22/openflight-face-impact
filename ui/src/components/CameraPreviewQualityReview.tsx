@@ -6,6 +6,7 @@ type Sequence = {
   sampled_frames: number;
   unique_frames: number;
   repeated_sampled_frames: number;
+  repeated_luma_kind?: 'uniform' | 'structured' | null;
   host_window_ms: number | null;
   dark_frame_count?: number;
   near_ceiling_frame_count?: number;
@@ -18,7 +19,14 @@ type Sequence = {
 };
 
 type QualityReview = {
-  luma: { median: number; near_black_fraction: number; near_ceiling_fraction: number };
+  luma: {
+    median: number;
+    near_black_fraction: number;
+    near_ceiling_fraction: number;
+    floor_code_fraction?: number;
+    mostly_floor_codes?: boolean;
+    uniform_code?: number | null;
+  };
   marker_candidates: number;
   round_contour_candidates: number;
   host_delivery_fps: number | null;
@@ -109,6 +117,26 @@ export function CameraPreviewQualityReview({
           </p>
           {signal.unique_frames < 3 && (
             <p>Hold the scene in view and retry. This review needs at least three distinct images.</p>
+          )}
+          {typeof data.luma.uniform_code === 'number' ? (
+            <p role="status">
+              Latest raw image is uniform at luminance code {data.luma.uniform_code}. Preview brightness cannot recover
+              spatial detail.
+            </p>
+          ) : data.luma.mostly_floor_codes && typeof data.luma.floor_code_fraction === 'number' ? (
+            <p role="status">
+              {(data.luma.floor_code_fraction * 100).toFixed(2)}% of raw luminance pixels are at floor codes 0 or 1. IR
+              dots may still be visible, but missing scene detail cannot be recovered in preview.
+            </p>
+          ) : null}
+          {signal.repeated_luma_kind === 'uniform' && (
+            <p>All sampled luminance images are uniformly identical. This does not establish a frozen camera.</p>
+          )}
+          {signal.repeated_luma_kind === 'structured' && (
+            <p>
+              All sampled luminance images repeat the same structured picture. Compare a moving scene before diagnosing
+              the camera.
+            </p>
           )}
           <dl>
             <dt>Latest luminance</dt>
