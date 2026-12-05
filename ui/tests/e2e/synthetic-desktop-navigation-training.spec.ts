@@ -770,6 +770,18 @@ test('club library previews and corrects one bound synthetic camera image', asyn
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
   await clubPreview.getByRole('button', { name: 'Freeze club image' }).click();
   const frozen = await image.getAttribute('src');
+  const useReviewed = clubPreview.getByRole('button', { name: 'Use reviewed points in club draft' });
+  await clubPreview.getByLabel('Marker count for this reference').selectOption('5');
+  await expect(useReviewed).toBeDisabled();
+  await expect(clubPreview.getByText('Select exactly 5 clearly visible dots.')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await clubPreview.getByRole('link', { name: 'Download this frozen reference image' }).click();
+  const referenceImage = await download;
+  expect(referenceImage.suggestedFilename()).toBe('openflight-club-reference.jpg');
+  const payload = await readFile((await referenceImage.path())!);
+  expect(`data:image/jpeg;base64,${payload.toString('base64')}`).toBe(frozen);
+  await clubPreview.getByLabel('Marker count for this reference').selectOption('4');
+  await expect(useReviewed).toBeEnabled();
   await clubPreview.getByLabel('Club image zoom').selectOption('2');
   await clubPreview.getByRole('button', { name: 'Remove 4' }).click();
   await expect(clubPreview.getByRole('button', { name: 'Use reviewed points in club draft' })).toBeDisabled();

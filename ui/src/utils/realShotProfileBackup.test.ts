@@ -120,3 +120,27 @@ it('includes named uncalibrated clubs without adding geometry or overwriting cal
     { kind: 'club', id: reference.id, cause: 'different_value' },
   ]);
 });
+
+describe('optional catalog fields', () => {
+  it('backs up both calibrated and uncalibrated club details without including measurement data', () => {
+    const club_details = { manufacturer: 'Example', model: 'Model M', club_type: 'iron' as const, number: '8' };
+    const plan = parseNamedProfileBackup(
+      encodeNamedProfileBackup({
+        players: [named],
+        profiles: [{ ...reference, club_details }],
+        uncalibrated: [{ id: 'driver', playerId: named.id, club: 'Driver', club_details: { club_type: 'driver' } }],
+      })
+    );
+    expect(plan.profiles[0].club_details).toEqual(club_details);
+    expect(plan.uncalibrated?.[0].club_details).toEqual({ club_type: 'driver' });
+    expect(plan.profiles[0]).not.toHaveProperty('calibration_json');
+    expect(
+      parseNamedProfileBackup(
+        encodeNamedProfileBackup({
+          players: [named],
+          profiles: [reference],
+        })
+      ).profiles[0]
+    ).not.toHaveProperty('club_details');
+  });
+});
