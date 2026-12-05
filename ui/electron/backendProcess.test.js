@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { backendArguments, finishOwnedBackendBeforeQuit, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
+import { backendArguments, finishOwnedBackendBeforeQuit, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth, routeDesktopWindowClose } from './backendProcess.js';
 
 test('ELP launcher keeps the backend in radar-free mode', () => {
   const ordinaryLaunch = backendArguments({});
@@ -237,4 +237,23 @@ test('explicit backend executable overrides bundled candidate', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('native window close starts one deferred app quit and does not intercept its resumed close', () => {
+  const calls = [];
+  let quitting = false;
+  const close = routeDesktopWindowClose({
+    isQuitting: () => quitting,
+    quit: () => { calls.push('quit'); quitting = true; },
+    defer: (callback) => calls.push(callback),
+  });
+  const event = { preventDefault: () => calls.push('prevent') };
+  close(event);
+  close(event);
+  assert.deepEqual(calls.map((item) => typeof item === 'function' ? 'deferred' : item),
+    ['prevent', 'deferred', 'prevent']);
+  calls[1]();
+  close(event);
+  assert.equal(calls.at(-1), 'quit');
+  assert.equal(calls.length, 4);
 });

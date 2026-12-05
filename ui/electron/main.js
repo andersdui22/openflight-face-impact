@@ -12,7 +12,7 @@ import { basename, dirname, join } from 'node:path';
 import { resolveTargetUrl } from './resolveTargetUrl.js';
 import {
   backendReadyTimeoutMs, finishOwnedBackendBeforeQuit, loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
-  startBackend, stopBackend, waitForBackendReady,
+  routeDesktopWindowClose, startBackend, stopBackend, waitForBackendReady,
 } from './backendProcess.js';
 import { classifyBackendOutput, classifyBackendStages, recordBackendStartup } from './backendStartupLog.js';
 
@@ -799,9 +799,12 @@ function createWindow() {
     win.loadURL(targetUrl);
   }
 
-  win.on('closed', () => {
-    app.quit();
-  });
+  if (portable) {
+    win.on('close', routeDesktopWindowClose({
+      isQuitting: () => quitting,
+      quit: () => app.quit(),
+    }));
+  }
 }
 
 app.whenReady().then(async () => {

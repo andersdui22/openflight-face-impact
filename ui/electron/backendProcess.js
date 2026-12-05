@@ -75,6 +75,22 @@ export async function stopBackend(child, { graceMs = 4500, forceMs = 2500 } = {}
   return (await forcedExit) ? 'forced' : 'timeout';
 }
 
+// A native close can tear down the last window before Electron enters its
+// application quit sequence. Start that sequence on a fresh native turn.
+export function routeDesktopWindowClose({ isQuitting, quit, defer = setImmediate }) {
+  let scheduled = false;
+  return (event) => {
+    if (isQuitting()) return;
+    event.preventDefault();
+    if (scheduled) return;
+    scheduled = true;
+    defer(() => {
+      scheduled = false;
+      if (!isQuitting()) quit();
+    });
+  };
+}
+
 // Electron ignores app.quit() reentered before its previous before-quit
 // decision is unwound. A dead child has nothing to wait for; let the first
 // quit proceed. If the owner was alive, resume on a later native loop turn.
