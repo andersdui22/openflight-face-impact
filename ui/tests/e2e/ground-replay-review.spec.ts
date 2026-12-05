@@ -30,6 +30,7 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   );
   let requestCount = 0;
   let withholdCrossing = false;
+  let includeSamples = true;
   await page.route('**/api/face-impact/camera-setup/continuous-ground-replay-review', (route) => {
     requestCount++;
     expect(route.request().postDataJSON()).toEqual({ id: selected, strike_window: [40, 43] });
@@ -47,6 +48,16 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
               ? { status: 'withheld', ball_relative_mm: null, reason: 'pose_original_frame_mismatch' }
               : { status: 'estimated', ball_relative_mm: -10, frame_bracket: [40, 41] },
             low_point: { status: 'sampled', ball_relative_mm: 5, sample_frame: 42 },
+            ...(includeSamples
+              ? {
+                  clearance_samples: [
+                    { frame_index: 40, clearance_mm: 5, ball_relative_min_mm: -15, ball_relative_max_mm: -12 },
+                    { frame_index: 41, clearance_mm: -5, ball_relative_min_mm: -5, ball_relative_max_mm: -5 },
+                    { frame_index: 42, clearance_mm: -10, ball_relative_min_mm: 5, ball_relative_max_mm: 5 },
+                    { frame_index: 43, clearance_mm: 10, ball_relative_min_mm: 15, ball_relative_max_mm: 15 },
+                  ],
+                }
+              : {}),
           },
         },
       },
@@ -91,9 +102,13 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   await expect(ground).toContainText('between frames 40–41');
   await expect(low).toContainText('5.0 mm after');
   await expect(low).toContainText('at frame 42');
-  const plot = review.getByRole('img', { name: 'Modeled positions relative to the ball reference' });
-  await expect(plot).toContainText('Ground crossing');
-  await expect(plot).toContainText('Low point');
+  const plot = review.getByRole('img', { name: 'Sampled sole height around the stationary ball reference' });
+  await expect(plot).toContainText('Estimated first crossing');
+  await expect(plot).toContainText('Lowest sampled position');
+  await expect(plot.locator('[data-frame]')).toHaveCount(4);
+  await expect(plot.locator('[data-frame="40"] line')).toHaveCount(1);
+  await expect(plot.locator('[data-frame="41"]')).toContainText('Frame 41: -5.0 mm clearance');
+  await expect(review.getByText('No path is inferred between samples;', { exact: false })).toBeVisible();
   await expect(review.getByLabel('Conditional ground model results')).toContainText(
     'Not saved or physically validated'
   );
@@ -105,9 +120,15 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   await run.click();
   await expect(ground).toContainText('The club observations did not match');
   await expect(ground).not.toContainText('mm');
-  await expect(plot).not.toContainText('Ground crossing');
+  await expect(plot).not.toContainText('Estimated first crossing');
   await expect(low).toContainText('5.0 mm after');
+  includeSamples = false;
+  await run.click();
+  await expect(plot).toHaveCount(0);
+  await expect(review.getByRole('img', { name: 'Modeled positions relative to the ball reference' })).toContainText(
+    'Low point'
+  );
   await open(other);
   await expect(review.getByLabel('Conditional ground model results')).toHaveCount(0);
-  expect(requestCount).toBe(2);
+  expect(requestCount).toBe(3);
 });

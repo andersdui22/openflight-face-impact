@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { GroundClearancePlot } from './GroundClearancePlot';
+import { parseGroundClearanceSamples } from '../utils/groundClearanceSamples';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 const SCHEMA = 'openflight-ground-replay-review-v1';
@@ -19,7 +21,7 @@ type GroundReplay = {
   result: {
     physically_validated: false;
     sensor_timing_verified: false;
-    analysis: { first_contact: Observation; low_point: Observation };
+    analysis: { first_contact: Observation; low_point: Observation; clearance_samples?: unknown };
   };
 };
 
@@ -144,6 +146,8 @@ export function RealShotGroundReplayReview({ recordingId }: { recordingId: strin
   const [result, setResult] = useState<GroundReplay | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const analysis = result?.result.analysis;
+  const samples = parseGroundClearanceSamples(analysis?.clearance_samples);
 
   async function review() {
     if (!file || busy) return;
@@ -196,7 +200,22 @@ export function RealShotGroundReplayReview({ recordingId }: { recordingId: strin
           <p>
             Conditional model only. Not saved or physically validated. Frame indices do not establish sensor timing.
           </p>
-          <GroundReplayPlot crossing={result.result.analysis.first_contact} low={result.result.analysis.low_point} />
+          {samples.length > 0 ? (
+            <GroundClearancePlot
+              samples={samples}
+              contact={result.result.analysis.first_contact.ball_relative_mm}
+              low={
+                result.result.analysis.low_point.ball_relative_mm !== null
+                  ? {
+                      offset: result.result.analysis.low_point.ball_relative_mm,
+                      frame: result.result.analysis.low_point.sample_frame,
+                    }
+                  : null
+              }
+            />
+          ) : (
+            <GroundReplayPlot crossing={result.result.analysis.first_contact} low={result.result.analysis.low_point} />
+          )}
           <GroundOutcome name="Ground Impact" row={result.result.analysis.first_contact} />
           <GroundOutcome name="Low Point" row={result.result.analysis.low_point} />
         </div>
