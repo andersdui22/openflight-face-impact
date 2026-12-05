@@ -73,7 +73,26 @@ def test_two_live_shots_rearm_and_commit_metadata_without_media(tmp_path):
         assert not evidence["physically_validated"]
         assert evidence["sensor_exposure_timestamp"] is None
         assert provenance["native_media_retained"] is False
+        assert "no_camera_mode_calibration_candidate" in evidence["measurement_blockers"]
+        assert "no_observed_optical_ball_rim" in evidence["measurement_blockers"]
     assert not list(tmp_path.iterdir())
+
+
+def test_missing_metric_binding_has_distinct_live_reasons():
+    from openflight.camera.live_shot_recording import _metric_blockers
+
+    missing, reason = _metric_blockers(None, None, [8, 9])
+    assert missing[0] == "insufficient_image_plane_tracking"
+    assert "No camera-matched calibration candidate" in reason
+    unmeasured, reason = _metric_blockers({"calibration": {"has_measured_geometry": False}}, {}, [8, 9])
+    assert unmeasured[0] == "no_measured_club_geometry"
+    assert "does not contain measured club geometry" in reason
+    unbound, reason = _metric_blockers({"calibration": {"has_measured_geometry": True}}, {}, [8, 9])
+    assert unbound[0] == "unbound_physical_marker_geometry"
+    assert "not a verified live marker-to-face binding" in reason
+    assert "no_observed_optical_ball_rim" in unbound
+    assert "no_supported_contact_phase_model" in unbound
+    assert _metric_blockers(None, None, [8, 10])[0] == ["non_adjacent_departure_frames"]
 
 
 def test_failed_write_never_appears_committed():

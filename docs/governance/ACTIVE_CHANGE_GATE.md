@@ -602,3 +602,13 @@ Studio. Only verified picked triangle points in source coordinates may be
 shown; replacing the source clears prior notes. Reduced previews cannot
 supply exact points. No registration, metric face inference, profile save,
 physical evidence, camera changes or merge.
+
+## Autonomous full software: exercise calibrated contact and explain live abstention
+
+Owner authorizes a recorded synthetic end-to-end contact regression and
+transparent live diagnostics. Scope: normal live outcome's withholding
+reason and tests for the existing evidence-bound recorded review and
+archive. Accept known inputs on plane and curved synthetic faces; refuse
+inadequate evidence and retain null metric values in live recording. No
+capture, timing, threshold, solver, reference data, measurement activation,
+physical gate or merge.
