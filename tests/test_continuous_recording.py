@@ -367,3 +367,36 @@ def test_candidate_diagnostic_exports_but_cannot_be_used_as_calibration(local_re
         metadata = json.loads(archive.read("shot-metadata.json"))
         assert metadata["candidate_diagnostic"]["decision"] == "rejected"
         assert archive.read("frames/00000.bin") == rows[0][1].native_payload
+
+
+def test_operator_candidate_review_is_exported_without_rewriting_originals(local_review):  # noqa: F811
+    from openflight.server import app
+
+    _, path, call, _ = local_review
+    retain = storage.LiveWindowRetention(path.parent, 64, 12)
+    rows = [(index, _frame(index), False) for index in range(3)]
+    result = retain.save_diagnostic(
+        {"mode": {"width": 4, "height": 2, "pixel_format": "NV12"}, "source": "native_camera_diagnostic"},
+        rows,
+        {"departure_bracket_indexes": [0, 1], "decision": "accepted", "reason": "departure_confirmed"},
+    )
+    manifest = path.parent / result / "recording.json"
+    original = manifest.read_bytes()
+    action = "continuous-candidate-review"
+    payload = {"id": result, "classification": "false_trigger"}
+    assert call(action, payload, desktop=False).status_code == 403
+    assert call(action, {**payload, "classification": "physically_validated"}).status_code == 422
+    assert call(action, {**payload, "id": path.name}).status_code == 422
+    response = call(action, payload)
+    assert response.status_code == 200 and response.json["candidate_review"]["classification"] == "false_trigger"
+    opened = call("continuous-open", {"id": result}).json
+    assert opened["candidate_review"]["review_source"] == "operator"
+    assert opened["candidate_diagnostic"]["decision"] == "accepted"
+    assert manifest.read_bytes() == original
+    ticket = call("continuous-export", {"id": result}).json["download"]
+    exported = app.test_client().get(ticket)
+    with ZipFile(io.BytesIO(exported.data)) as archive:
+        stored = json.loads(archive.read("shot-metadata.json"))
+        assert stored["candidate_review"]["classification"] == "false_trigger"
+        assert not stored["physically_validated"]
+        assert archive.read("frames/00000.bin") == rows[0][1].native_payload

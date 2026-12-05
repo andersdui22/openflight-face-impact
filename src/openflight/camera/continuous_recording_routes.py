@@ -24,7 +24,9 @@ from .continuous_recording import (
     RESERVE_BYTES,
     ContinuousRecording,
     open_recording,
+    read_live_candidate_review,
     read_payload,
+    review_live_candidate,
     shot_metadata,
 )
 from .continuous_recording_import import IMPORTED_RECORDING_SOURCE, import_original_recording
@@ -45,6 +47,7 @@ _exports = {}
 _export_lock = Lock()
 _analysis_lock = Lock()
 _original_import_lock = Lock()
+_candidate_review_lock = Lock()
 _analytics_lock = Lock()
 
 
@@ -315,6 +318,15 @@ def _ground_recordings_review(root, action, data, *, physical_authorized, sole_m
 def recording_action(action, camera, data, *, physical_authorized, sole_mesh_source=None):
     global _job  # pylint: disable=global-statement
     root = _root()
+    if action == "continuous-candidate-review":
+        if not physical_authorized:
+            return {"error": "Reviewing candidate diagnostics requires the portable desktop app"}, 403
+        path = _select(root, data.get("id"))
+        if _load_index(path).get("capture_purpose") != LIVE_DIAGNOSTIC_PURPOSE:
+            raise ValueError("Select an original candidate diagnostic recording")
+        with _candidate_review_lock:
+            review = review_live_candidate(path, data.get("classification"))
+        return {"candidate_review": review}, 200, {"Cache-Control": "no-store"}
     if action == "continuous-live-run-diagnostics":
         if not physical_authorized:
             return {"error": "Exporting run diagnostics requires the portable desktop app"}, 403
@@ -421,6 +433,8 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
     ):
         raise ValueError("The sampled checkerboard clip is for optics calibration, not impact analysis")
     if action == "continuous-open":
+        if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE:
+            return {**manifest, "candidate_review": read_live_candidate_review(path)}
         return manifest
     if action == "continuous-replay-calibration":
         from .real_shot_live_metric_profile import check_replay_calibration
@@ -697,6 +711,8 @@ def recording_download(token):
         except OSError:
             return Response("Unable to write the session ZIP. Check available disk space.", status=507)
     manifest = _load_index(path)
+    if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE:
+        manifest = {**manifest, "candidate_review": read_live_candidate_review(path)}
     entries = manifest["frames"][first:last + 1]
     needed = sum(entry["size"] for entry in entries) + RESERVE_BYTES
     if shutil.disk_usage(path).free < needed:
