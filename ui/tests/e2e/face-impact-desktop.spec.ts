@@ -43,9 +43,11 @@ test('desktop has six primary groups, twelve distinct pages, and accessible focu
   const nav = await openDesktop(page);
   const title = page.getByRole('heading', { level: 1 });
   await expect(title).toHaveText('Live training');
-  const graph = page.getByLabel('Latest Face Impact', { exact: true }).locator('img');
+  const graph = page
+    .getByLabel('Latest Face Impact', { exact: true })
+    .getByRole('img', { name: 'Clubface impact display' });
   await expect(graph).toBeVisible();
-  await expect.poll(() => graph.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(graph.locator('image')).toHaveAttribute('href', /iron/);
   const graphicBounds = await graph.boundingBox();
   expect(graphicBounds).not.toBeNull();
   expect(graphicBounds!.height).toBeGreaterThan(180);

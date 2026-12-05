@@ -59,7 +59,8 @@ def test_two_live_shots_rearm_and_commit_metadata_without_media(tmp_path):
                 _wait_for(lambda: live.confirmed_count == 1)
         _wait_for(lambda: live.confirmed_count == 2)
         assert live.status()["dropped_frames"] == 0
-        assert live.status()["latest_shot"] == saved[1][0]
+        assert live.status()["latest_shot"] == {**saved[1][0], "recording_source": saved[1][1]["source"]}
+        assert "recording_source" not in saved[1][0]
     finally:
         live.stop()
         assert live.finished.wait(2)
@@ -249,7 +250,9 @@ def test_camera_fixture_trigger_commits_to_existing_archive_without_raw_storage(
         latest = post("continuous-live-status").json["live"]["latest_shot"]
         assert latest["measurement_status"] == "withheld"
         assert latest["club_id"] == "iron"
-        assert archive.recent_shots(kind="real_live")[0]["evidence"] == latest
+        archive_row = archive.recent_shots(kind="real_live")[0]
+        assert latest == {**archive_row["evidence"], "recording_source": archive_row["provenance"]["source"]}
+        assert latest["recording_source"] == "synthetic_camera_setup_fixture"
         assert archive.list_sessions() == []
         assert not archive_path.with_suffix(".recordings").exists()
         post("continuous-live-stop")

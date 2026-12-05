@@ -218,7 +218,8 @@ class LiveShotRecording:
             )
         if self._metric_profile is not None and shot is not None:
             _attach_live_estimate(evidence, provenance, self._metric_profile, (observations, report, shot))
-        self.latest_shot = self._save_result(evidence, provenance)
+        self.latest_shot = {**self._save_result(evidence, provenance),
+                            "recording_source": provenance["source"]}
         self.confirmed_count += 1
 
     def _run(self):

@@ -15,17 +15,19 @@ test('persists illustration handedness without changing camera or showing a meas
   });
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
-  const art = page.getByRole('region', { name: 'Latest Face Impact' }).locator('img');
+  const art = page
+    .getByRole('region', { name: 'Latest Face Impact' })
+    .getByRole('img', { name: 'Clubface impact display' });
   await expect(art).toBeVisible();
-  await expect(art).not.toHaveAttribute('style', /scaleX/);
+  await expect(art).toHaveAttribute('data-artwork-side', 'right');
   await nav.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByText('CONNECT CAMERA — NOT AVAILABLE')).toHaveCount(0);
   await page.getByLabel('Illustration handedness').selectOption('left');
   await nav.getByRole('button', { name: 'Live training', exact: true }).click();
-  await expect(art).toHaveAttribute('style', /scaleX\(-1\)/);
-  await expect(page.getByText('No measured impacts yet')).toBeVisible();
+  await expect(art).toHaveAttribute('data-artwork-side', 'left');
+  await expect(page.getByText('No measured impacts yet.', { exact: false })).toBeVisible();
   await page.reload();
-  await expect(art).toHaveAttribute('style', /scaleX\(-1\)/);
+  await expect(art).toHaveAttribute('data-artwork-side', 'left');
   await expect(page.getByLabel('Conditional live Face Impact')).toHaveCount(0);
   expect(commands).toEqual([]);
 });
@@ -73,7 +75,10 @@ test('attributes the illustration and saved result to the captured club, not the
   await page.goto('/');
   const latest = page.getByRole('region', { name: 'Latest Face Impact' });
   await expect(latest).toContainText('Last shot · Recorded driver');
-  await expect(latest.locator('img')).toHaveAttribute('data-club-art-family', 'driver');
+  await expect(latest.getByRole('img', { name: 'Clubface impact display' })).toHaveAttribute(
+    'data-club-art-family',
+    'driver'
+  );
   await expect(latest).toContainText('6.0 mm');
   await expect(page.getByText('Automatic registration is using Fitted wedge.')).toBeVisible();
   await expect(page.getByText('No compatible training club selected.', { exact: true })).toBeVisible();

@@ -1,5 +1,6 @@
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { RealShotLiveMetricSetup, type LiveMetricSetup } from './RealShotLiveMetricSetup';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
@@ -114,6 +115,7 @@ export function RealShotClubProfiles({
   onRecognizeProfile,
   sessionMarkerGeometry,
   sessionOpticsJson,
+  quickClubTarget,
   disabled = false,
 }: {
   page?: FaceImpactPage;
@@ -124,6 +126,7 @@ export function RealShotClubProfiles({
   onRecognizeProfile?: (profiles: ClubMarkerProfile[]) => Promise<number | null>;
   sessionMarkerGeometry?: string | null;
   sessionOpticsJson?: string | null;
+  quickClubTarget?: HTMLDivElement | null;
   disabled?: boolean;
 }) {
   const [bag, setBag] = useState(readClubBag);
@@ -347,7 +350,7 @@ export function RealShotClubProfiles({
     }
   }
 
-  return (
+  const panel = (
     <details
       aria-label="Club marker profiles"
       open={desktop ? true : undefined}
@@ -539,5 +542,31 @@ export function RealShotClubProfiles({
         />
       </FaceImpactDesktopArea>
     </details>
+  );
+
+  return (
+    <>
+      {page === 'live' &&
+        quickClubTarget &&
+        createPortal(
+          <label className="live-stage__club-picker">
+            Quick club selection
+            <select
+              value={current?.id ?? ''}
+              disabled={locked || available.length === 0}
+              onChange={(event) => select(available.find((entry) => entry.id === event.target.value) ?? null)}
+            >
+              <option value="">{available.length ? 'Select club' : 'No compatible clubs'}</option>
+              {available.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.club}
+                </option>
+              ))}
+            </select>
+          </label>,
+          quickClubTarget
+        )}
+      {panel}
+    </>
   );
 }

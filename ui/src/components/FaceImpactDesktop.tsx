@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDragScroll } from '../hooks/useDragScroll';
 import { useSyntheticMotionStore } from '../stores/useSyntheticMotionStore';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
@@ -65,6 +65,12 @@ export function FaceImpactDesktop({
   onPreferences: () => void;
 }) {
   const [page, setPage] = useState<FaceImpactPage>('live');
+  const [fullScreen, setFullScreen] = useState(false);
+  useEffect(() => {
+    const next = () => setFullScreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', next);
+    return () => document.removeEventListener('fullscreenchange', next);
+  }, []);
   const [studioVisited, setStudioVisited] = useState(false);
   const [artSide, setArtSide] = useState<'left' | 'right'>(() => {
     try {
@@ -153,7 +159,19 @@ export function FaceImpactDesktop({
             >
               {connected ? 'Backend connected' : 'Backend disconnected'}
             </span>
-            <span>{liveCamera ? 'Native USB camera' : 'Check Camera setup for device status'}</span>
+            <span>{liveCamera ? 'Camera connected' : 'Camera offline'}</span>
+            {page === 'live' && (
+              <button
+                type="button"
+                className="impact-desktop__fullscreen"
+                onClick={() => {
+                  const action = fullScreen ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+                  void action.catch(() => setFullScreen(Boolean(document.fullscreenElement)));
+                }}
+              >
+                {fullScreen ? 'Exit full screen' : 'Full screen'}
+              </button>
+            )}
           </div>
         </header>
 
@@ -173,6 +191,7 @@ export function FaceImpactDesktop({
           </nav>
         )}
         <div ref={content} {...contentDrag} className="impact-desktop__content">
+          <FaceImpactCameraSetup page={page} diagnostics={diagnostics} previewState={previewState} />
           <div className={page === 'live' ? 'impact-desktop__live' : 'impact-desktop__columns'}>
             <div
               className="impact-desktop__operations"
@@ -180,16 +199,15 @@ export function FaceImpactDesktop({
             >
               <FaceImpactContinuousRecording liveCamera={liveCamera} page={page} artworkSide={artSide} />
             </div>
-            <div className="impact-desktop__preview" hidden={!['live', 'camera', 'vision'].includes(page)}>
+            <div className="impact-desktop__preview" hidden={!['camera', 'vision'].includes(page)}>
               <FaceImpactCameraPreview
-                page={page}
+                page={page === 'live' ? 'diagnostics' : page}
                 onDiagnostics={setDiagnostics}
                 previewState={previewState}
                 onPreviewState={setPreviewState}
               />
             </div>
           </div>
-          <FaceImpactCameraSetup page={page} diagnostics={diagnostics} previewState={previewState} />
           <FaceImpactDesktopArea page={page} area="replay">
             <FaceImpactShotCapture />
             <OfflineImpactReview />

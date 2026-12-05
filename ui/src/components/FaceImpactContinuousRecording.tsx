@@ -106,6 +106,7 @@ export function FaceImpactContinuousRecording({
   artworkSide?: 'left' | 'right';
 }) {
   const [legacyExpanded, setExpanded] = useState(false);
+  const [quickClubTarget, setQuickClubTarget] = useState<HTMLDivElement | null>(null);
   const desktop = page !== undefined;
   const expanded = desktop || legacyExpanded;
   const replayHidden = desktop && page !== 'replay';
@@ -355,6 +356,7 @@ export function FaceImpactContinuousRecording({
             manualActive={active}
             desktop={desktop}
             artworkSide={artworkSide}
+            onQuickClubTarget={setQuickClubTarget}
           />
         )}
       </FaceImpactDesktopArea>
@@ -496,6 +498,7 @@ export function FaceImpactContinuousRecording({
       {!desktop && !profileCamera && <OfflineRealShotProfileBackup disabled={busy || active} />}
       {(desktop || profileCamera) && (
         <RealShotClubProfiles
+          quickClubTarget={quickClubTarget}
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={
