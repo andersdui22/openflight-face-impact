@@ -118,8 +118,18 @@ test('desktop navigation and club changes keep one synthetic capture and the cor
     club_profile: { club: 'Desktop seven iron' },
   });
   try {
+    expect((await fixture('repeat-luma')).ok()).toBeTruthy();
+    const lumaWarning = live.getByLabel('Live image quality');
+    await expect(lumaWarning).toContainText('The last camera images are identical');
+    if (process.env.OPENFLIGHT_LUMA_WARNING_SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await lumaWarning.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_LUMA_WARNING_SCREENSHOT, type: 'jpeg' });
+      await page.setViewportSize({ width: 1024, height: 600 });
+    }
     expect((await fixture('hold-address')).ok()).toBeTruthy();
     await expect(live.getByRole('status')).toContainText('Ball locked');
+    await expect(lumaWarning).toHaveCount(0);
     await expect(live.getByRole('status')).toContainText('0 saved');
     await go('My clubs', 'Club library');
     await page.getByRole('button', { name: 'New club profile' }).click();
