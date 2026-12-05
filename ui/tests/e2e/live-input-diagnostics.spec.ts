@@ -1,0 +1,50 @@
+import { expect, test } from '@playwright/test';
+
+test('distinguishes live processing skips from repeated luminance and upstream readout gaps', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const result = {
+    state: 'locked',
+    confirmed_count: 0,
+    dropped_frames: 3,
+    latest_shot: null,
+    error: null,
+    input_diagnostics: {
+      offered_frames: 41,
+      observed_frames: 38,
+      queue_skipped_frames: 3,
+      repeated_luma_frames: 10,
+      comparable_sequence_pairs: 0,
+      unseen_delivery_numbers: 0,
+      driver_discontinuities: 0,
+      nonforward_sequences: 0,
+      interrupted_windows: 2,
+      overlapping_departures: 1,
+    },
+  };
+  await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+    route.fulfill({ json: { live: result } })
+  );
+  await page.goto('/');
+  const live = page.getByLabel('Automatic shot registration', { exact: true });
+  await expect(live.getByRole('status')).toContainText('3 skipped by processing (live queue)');
+  await expect(live.getByRole('status')).toContainText('2 interrupted capture windows');
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-impact-page="diagnostics"]').click();
+  await page.getByText('Automatic shot input diagnostics', { exact: true }).click();
+  const counters = page.getByLabel('Automatic shot input counters');
+  await expect(counters.locator('dd')).toHaveText(['41 / 38', '3', '10', 'Not available', '0 / 0', '2 / 1']);
+  result.input_diagnostics.comparable_sequence_pairs = 32;
+  result.input_diagnostics.unseen_delivery_numbers = 5;
+  result.input_diagnostics.driver_discontinuities = 1;
+  await expect(counters.locator('dd')).toHaveText(['41 / 38', '3', '10', '5', '1 / 0', '2 / 1']);
+  await expect(page.getByText(/Readout sequence numbers are not sensor exposure numbers/)).toBeVisible();
+  if (process.env.OPENFLIGHT_DIAGNOSTICS_SCREENSHOT) {
+    await counters.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_DIAGNOSTICS_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+});

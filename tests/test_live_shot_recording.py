@@ -577,3 +577,56 @@ def test_twenty_frame_tail_keeps_first_shot_club_when_next_address_changes_early
     assert [row["club_id"] for row, _ in rows] == ["iron", "wedge"]
     assert [row["departure_bracket_indexes"] for row, _ in rows] == [[9, 10], [36, 37]]
     assert [p["analysis_window"]["actual_post_frames"] for _, p in rows] == [20, 20]
+
+
+def test_live_input_diagnostics_distinguish_upstream_sequence_gaps_from_skips(monkeypatch):
+    entered, release = Event(), Event()
+    observations = []
+    observe = LiveShotRecording._observe
+
+    def hold_first(live, index, frame):
+        observations.append(index)
+        if index == 0:
+            entered.set()
+            assert release.wait(4)
+        return observe(live, index, frame)
+
+    monkeypatch.setattr(LiveShotRecording, "_observe", hold_first)
+    live = _live()
+    image = np.zeros((120, 160), np.uint8)
+
+    def offer_with(index, metadata):
+        frame = _frame(index, image)
+        frame.driver_sample.update(metadata)
+        live.offer(frame)
+
+    try:
+        live.offer(_frame(0, image))
+        assert entered.wait(1)
+        for index in range(1, 68):
+            # One forward gap, a marked epoch change, unknown metadata and nonforward input.
+            sample = {"delivery_sequence": index + 2}
+            if index == 3:
+                sample["delivery_sequence"] = 20
+                sample["discontinuity"] = True
+            elif index == 4:
+                sample["delivery_sequence"] = None
+            elif index == 6:
+                sample["delivery_sequence"] = 7
+            offer_with(index, sample)
+        release.set()
+        _wait_for(lambda: live.status()["input_diagnostics"]["observed_frames"] == 65)
+        live.offer(_frame(69, image))
+        _wait_for(lambda: live.status()["input_diagnostics"]["observed_frames"] == 66)
+    finally:
+        release.set()
+        live.stop()
+        assert live.finished.wait(2)
+    diagnostics = live.status()["input_diagnostics"]
+    assert diagnostics["offered_frames"] == 69
+    assert diagnostics["queue_skipped_frames"] == 3
+    assert diagnostics["driver_discontinuities"] == 1
+    assert diagnostics["nonforward_sequences"] == 1
+    assert diagnostics["unseen_delivery_numbers"] == 2  # one before plus one after the queue skip
+    assert diagnostics["repeated_luma_frames"] > 0
+    assert observations == [*range(65), 68]

@@ -5,7 +5,7 @@ import { useSyntheticMotionStore } from '../stores/useSyntheticMotionStore';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactCameraPreview, type PreviewState } from './FaceImpactCameraPreview';
 import { FaceImpactCameraSetup, type CameraDiagnostics } from './FaceImpactCameraSetup';
-import type { LiveCaptureWindow } from './FaceImpactAutomaticShots';
+import type { LiveCaptureWindow, LiveInputDiagnostics } from './FaceImpactAutomaticShots';
 import { FaceImpactContinuousRecording } from './FaceImpactContinuousRecording';
 import { FaceImpactSessionDemo, type DemoShot } from './FaceImpactSessionDemo';
 import { FaceImpactShotCapture } from './FaceImpactShotCapture';
@@ -109,6 +109,7 @@ export function FaceImpactDesktop({
   const navigationDrag = useDragScroll(navigation);
   const contentDrag = useDragScroll(content);
   const [captureWindow, setCaptureWindow] = useState<LiveCaptureWindow>();
+  const [inputDiagnostics, setInputDiagnostics] = useState<LiveInputDiagnostics>();
   const [diagnostics, setDiagnostics] = useState<CameraDiagnostics | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>('on');
   const [demo, setDemo] = useState(false);
@@ -242,6 +243,7 @@ export function FaceImpactDesktop({
                 page={page}
                 artworkSide={artSide}
                 captureWindow={captureWindow}
+                onInputDiagnostics={page === 'diagnostics' ? setInputDiagnostics : undefined}
                 studioSole={studioSole}
                 onRemoveStudioSole={() => setStudioSole(undefined)}
               />
@@ -354,6 +356,43 @@ export function FaceImpactDesktop({
                     : 'Next start: use the default window.'}
                 </output>
               </form>
+            </details>
+            <details className="impact-controls">
+              <summary>Automatic shot input diagnostics</summary>
+              {inputDiagnostics ? (
+                <>
+                  <dl aria-label="Automatic shot input counters">
+                    <dt>Offered to the live tracker / observed</dt>
+                    <dd>
+                      {inputDiagnostics.offered_frames} / {inputDiagnostics.observed_frames}
+                    </dd>
+                    <dt>Skipped by the live processing queue</dt>
+                    <dd>{inputDiagnostics.queue_skipped_frames}</dd>
+                    <dt>Repeated recent luminance</dt>
+                    <dd>{inputDiagnostics.repeated_luma_frames}</dd>
+                    <dt>Missing delivery numbers before the queue</dt>
+                    <dd>
+                      {inputDiagnostics.comparable_sequence_pairs > 0
+                        ? inputDiagnostics.unseen_delivery_numbers
+                        : 'Not available'}
+                    </dd>
+                    <dt>Reported discontinuities / non-forward sequence numbers</dt>
+                    <dd>
+                      {inputDiagnostics.driver_discontinuities} / {inputDiagnostics.nonforward_sequences}
+                    </dd>
+                    <dt>Interrupted capture windows / overlapping departures</dt>
+                    <dd>
+                      {inputDiagnostics.interrupted_windows} / {inputDiagnostics.overlapping_departures}
+                    </dd>
+                  </dl>
+                  <p>
+                    Readout sequence numbers are not sensor exposure numbers. Repeated luminance does not establish
+                    repeated native payloads or an exact exposure time.
+                  </p>
+                </>
+              ) : (
+                <p>No automatic shot input diagnostics yet. Start automatic shots to measure live intake.</p>
+              )}
             </details>
             <DesktopStartupDiagnostics />
             <details className="impact-controls" open>
