@@ -778,3 +778,39 @@ def test_club_training_label_cannot_supply_calibration_without_matching_geometry
     with pytest.raises(ValueError, match="cannot supply a calibration"):
         _live_club_label({"club_label": "Wedge"}, None, {**identity, "calibration_id": "not-bound"})
     assert _live_club_label({"club_label": "Different"}, {"club": "Verified Wedge"}, identity) == "Verified Wedge"
+
+
+@pytest.mark.parametrize(("occluder", "after"), (("shoe", 9), ("leg", 10)))
+def test_live_does_not_save_ball_sized_reflection_on_large_occluder(occluder, after):
+    """Two genuinely moving highlights are not enough when they ride an occlusion."""
+    import cv2 as cv
+
+    committed = []
+    live = _live(lambda evidence, _provenance: committed.append(evidence) or evidence, window=(15, 12))
+    live._ball_options.update(ball_threshold=180, ball_minimum_area=120)
+    live._tracker.ball_threshold = 180
+    live._tracker.ball_minimum_area = 120
+    try:
+        for index in range(50):
+            image = np.full((120, 160), 32, np.uint8)
+            if index < 9:
+                cv.circle(image, (67, 60), 10, 235, -1)  # pylint: disable=no-member
+            elif index < 30:
+                center = (min(136, 67 + (index - 8) * (6 if occluder == "shoe" else 5)), 60)
+                x, y = center
+                if occluder == "shoe":
+                    cv.ellipse(image, (x - 22, y + 8), (35, 22), 30, 0, 360, 104, -1)  # pylint: disable=no-member
+                else:
+                    cv.rectangle(image, (x - 25, 3), (x + 4, 112), 111, -1)  # pylint: disable=no-member
+                cv.circle(image, center, 10, 235, -1)  # pylint: disable=no-member
+            live._observe(index, _frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count + live.unconfirmed_motion_count == 1)
+        assert not committed
+        assert live.diagnostics()["recent_candidate_events"] == [{
+            "reason": "unconfirmed_ball_occlusion",
+            "departure_bracket_indexes": [8, after],
+            "decision_frame_index": after + 13,
+        }]
+    finally:
+        live.stop()
+        assert live.finished.wait(2)

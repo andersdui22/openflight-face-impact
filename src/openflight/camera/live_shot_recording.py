@@ -10,6 +10,7 @@ from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
+from .live_ball_occlusion import unsupported_ball_occlusion
 from .live_contact_evidence_summary import (
     add_withheld_optical_review,
     saved_tracking_trace,
@@ -475,6 +476,10 @@ class LiveShotRecording:
             return
         if _address_ball_reappears_immediately(report, shot, bracket):
             self._run_diagnostics.record("ball_reappeared_at_address", bracket, observations[-1][0])
+            self.unconfirmed_motion_count += 1
+            return
+        if unsupported_ball_occlusion(observations, report, shot, bracket):
+            self._run_diagnostics.record("unconfirmed_ball_occlusion", bracket, observations[-1][0])
             self.unconfirmed_motion_count += 1
             return
         pose = shot["contact_pose_2d"] if shot else None
