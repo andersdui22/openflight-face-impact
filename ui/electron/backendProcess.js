@@ -75,6 +75,23 @@ export async function stopBackend(child, { graceMs = 4500, forceMs = 2500 } = {}
   return (await forcedExit) ? 'forced' : 'timeout';
 }
 
+// Electron ignores app.quit() reentered before its previous before-quit
+// decision is unwound. A dead child has nothing to wait for; let the first
+// quit proceed. If the owner was alive, resume on a later native loop turn.
+export function finishOwnedBackendBeforeQuit(child, event, {
+  finalize, resume, stop = stopBackend, defer = setImmediate,
+}) {
+  if (hasExited(child)) {
+    finalize('already-exited');
+    return null;
+  }
+  event.preventDefault();
+  return stop(child).then((outcome) => {
+    finalize(outcome);
+    defer(() => resume(outcome));
+  });
+}
+
 export async function recoverFailedStartup({ child, stop = stopBackend, schedule, canRecover = () => true }) {
   if (!child || !canRecover()) return 'not-requested';
   const outcome = await stop(child);

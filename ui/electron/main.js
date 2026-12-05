@@ -11,7 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { resolveTargetUrl } from './resolveTargetUrl.js';
 import {
-  loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
+  finishOwnedBackendBeforeQuit, loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
   startBackend, stopBackend, waitForBackendReady,
 } from './backendProcess.js';
 import { classifyBackendOutput, recordBackendStartup } from './backendStartupLog.js';
@@ -742,24 +742,37 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', (event) => {
   if (backendStopped) return;
-  if (backendChild) event.preventDefault();
-  if (quitting) return;
+  const child = backendChild;
+  if (quitting) {
+    if (child) event.preventDefault();
+    return;
+  }
   quitting = true;
   clearTimeout(backendRestartTimer);
-  if (!backendChild) return;
-  void stopBackend(backendChild).then((outcome) => {
-    backendStopped = true;
-    if (smokeResult) {
-      writeFileSync(process.env.OPENFLIGHT_GATE11_RESULT, JSON.stringify({
-        ...smokeResult, backend_shutdown: outcome, backend_pid: backendChild.pid,
-      }));
-    }
-    if (outcome === 'timeout') app.exit(1);
-    else app.quit();
-  }).catch((error) => {
+  if (!child) return;
+
+  const failedQuit = (error) => {
     console.error('Could not stop the owned OpenFlight backend', error);
     app.exit(1);
-  });
+  };
+  try {
+    void finishOwnedBackendBeforeQuit(child, event, {
+      finalize(outcome) {
+        backendStopped = outcome !== 'timeout';
+        if (smokeResult) {
+          writeFileSync(process.env.OPENFLIGHT_GATE11_RESULT, JSON.stringify({
+            ...smokeResult, backend_shutdown: outcome, backend_pid: child.pid,
+          }));
+        }
+      },
+      resume(outcome) {
+        if (outcome === 'timeout') app.exit(1);
+        else app.quit();
+      },
+    })?.catch(failedQuit);
+  } catch (error) {
+    failedQuit(error);
+  }
 });
 
 app.on('window-all-closed', () => {

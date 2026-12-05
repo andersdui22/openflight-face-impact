@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { backendArguments, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
+import { backendArguments, finishOwnedBackendBeforeQuit, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth } from './backendProcess.js';
 
 test('ELP launcher keeps the backend in radar-free mode', () => {
   const ordinaryLaunch = backendArguments({});
@@ -53,6 +53,43 @@ test('shutdown terminates an owned child that ignores the parent pipe', async ()
   }
 });
 
+
+test('the first desktop quit proceeds if the owned backend actually exited', async () => {
+  const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+  await once(child, 'exit');
+  const results = [];
+  const completion = finishOwnedBackendBeforeQuit(child, {
+    preventDefault: () => assert.fail('an exited backend must not block Electron quit'),
+  }, {
+    finalize: (result) => results.push(result),
+    resume: () => assert.fail('do not reenter the original native quit'),
+    stop: () => assert.fail('there is no child to stop'),
+  });
+  assert.equal(completion, null);
+  assert.deepEqual(results, ['already-exited']);
+});
+
+test('a live owned backend prevents quit only until cleanup and a fresh loop turn', async () => {
+  const child = { pid: 12345, exitCode: null, signalCode: null };
+  const events = [];
+  const { promise: resumed, resolve } = Promise.withResolvers();
+  await finishOwnedBackendBeforeQuit(child, {
+    preventDefault: () => events.push('prevent'),
+  }, {
+    stop: async (ownedChild) => {
+      assert.equal(ownedChild, child);
+      return 'graceful';
+    },
+    finalize: (result) => events.push(result),
+    resume: (result) => {
+      events.push('resume');
+      resolve(result);
+    },
+  });
+  assert.deepEqual(events, ['prevent', 'graceful']);
+  assert.equal(await resumed, 'graceful');
+  assert.deepEqual(events, ['prevent', 'graceful', 'resume']);
+});
 
 test('readiness retries until backend is reachable', async () => {
   let calls = 0;
