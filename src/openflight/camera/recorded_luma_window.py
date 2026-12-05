@@ -54,6 +54,38 @@ def _skipped_delivery_numbers(entries):
     return sum(value - 1 for value in differences) if min(differences) > 0 else None
 
 
+def _native_intervals(samples, field, ticks_per_second):
+    ticks = [row.get(field) for row in samples]
+    if len(ticks) < 2 or any(not _nonnegative_integer(tick) for tick in ticks):
+        return None
+    intervals = [right - left for left, right in zip(ticks, ticks[1:])]
+    if min(intervals) < 0:
+        return None
+    scale = 1000 / ticks_per_second
+    return {
+        "intervals": len(intervals),
+        "median_interval_ms": median(intervals) * scale,
+        "max_interval_ms": max(intervals) * scale,
+        "shared_timestamps": intervals.count(0),
+        "nonzero_under_1_ms": sum(0 < delta * 1000 < ticks_per_second for delta in intervals),
+        "at_least_10_ms": sum(delta * 100 >= ticks_per_second for delta in intervals),
+    }
+
+
+def _native_timing(entries):
+    samples = [row.get("driver_sample") or {} for row in entries]
+    frequencies = [sample.get("qpc_frequency_hz") for sample in samples]
+    clock = frequencies[0]
+    if not _nonnegative_integer(clock) or not clock or any(
+        type(frequency) is not int or frequency != clock for frequency in frequencies
+    ):
+        clock = None
+    return {
+        "sample_clock": _native_intervals(samples, "sample_time_100ns", 10_000_000),
+        "callback_clock": _native_intervals(samples, "native_callback_qpc_ticks", clock) if clock else None,
+    }
+
+
 def _longest_equal_luma(hashes, first):
     longest = (first, first)
     start = first
@@ -89,6 +121,7 @@ def review_recorded_luma_window(stream, manifest, data):
         "luma_code_0_or_1_fraction": floor_pixels / image_pixels,
         "luma_source": "decoded_mjpg_gray" if mode.get("format") == 3 else "original_unscaled_luma",
         "host_delivery": _host_delivery(entries),
+        "native_timing": _native_timing(entries),
         "skipped_delivery_numbers": _skipped_delivery_numbers(entries),
         "sensor_timing_verified": False,
     }

@@ -60,6 +60,17 @@ test('reviews original saved luma independently of native payload and host caden
         luma_code_0_or_1_fraction: 0.9875,
         luma_source: 'original_unscaled_luma',
         host_delivery: { rate_per_second: 208.3, median_interval_ms: 4.8, max_interval_ms: 11, zero_intervals: 3 },
+        native_timing: {
+          sample_clock: null,
+          callback_clock: {
+            intervals: 8,
+            median_interval_ms: 0.46,
+            max_interval_ms: 16,
+            shared_timestamps: 0,
+            nonzero_under_1_ms: 6,
+            at_least_10_ms: 2,
+          },
+        },
         skipped_delivery_numbers: 0,
         sensor_timing_verified: false,
       },
@@ -90,7 +101,10 @@ test('reviews original saved luma independently of native payload and host caden
   await expect(result).toContainText('Frames 2–8');
   await expect(result).toContainText('98.75%');
   await expect(result).toContainText('208.3 arrivals/s');
-  await expect(result).toContainText('do not establish sensor cadence or why the image repeated');
+  await expect(result).toContainText('Media Foundation sample timestampsUnavailable for these frames');
+  await expect(result).toContainText('Native callback arrival timestamps8 intervals · median 0.46 ms');
+  await expect(result).toContainText('6 nonzero under 1 ms · 2 at least 10 ms');
+  await expect(result).toContainText('None verify exposure timing');
   if (process.env.OPENFLIGHT_RECORDED_LUMA_SCREENSHOT)
     await review.screenshot({ path: process.env.OPENFLIGHT_RECORDED_LUMA_SCREENSHOT, type: 'jpeg' });
   await review.getByLabel('Maximum frames to inspect').selectOption('41');
