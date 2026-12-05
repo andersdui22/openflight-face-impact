@@ -6,7 +6,7 @@ from time import monotonic, sleep
 import numpy as np
 import pytest
 
-from openflight.camera.live_shot_recording import LiveShotRecording
+from openflight.camera.live_shot_recording import LiveClubChange, LiveShotRecording
 from openflight.camera.real_shot_tracking import synthetic_two_shot_sequence
 from openflight.camera.triggered_buffer import CameraFrame
 
@@ -79,6 +79,43 @@ def test_two_live_shots_rearm_and_commit_metadata_without_media(tmp_path):
         assert "no_camera_mode_calibration_candidate" in evidence["measurement_blockers"]
         assert "no_observed_optical_ball_rim" in evidence["measurement_blockers"]
     assert not list(tmp_path.iterdir())
+
+
+def test_next_club_waits_for_a_fresh_address_and_keeps_captured_ownership():
+    saved = []
+    points = [[25, 30], [59, 35], [27, 44], [61, 52]]
+    live = _live(lambda evidence, _provenance: saved.append(evidence) or evidence,
+                 club_profile={"club": "Iron", "reference_px": points})
+    sequence = synthetic_two_shot_sequence()["frames"]
+    try:
+        for index, image in enumerate(sequence[:8]):
+            live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.status()["state"] == "locked")
+        active_run = live.status()["run_id"]
+        live.queue_club_change(LiveClubChange(
+            "wedge", None, {"club": "Wedge", "reference_px": points}, None, None,
+        ))
+        live.queue_club_change(LiveClubChange(
+            "driver", "driver-calibration", {"club": "Driver", "reference_px": points}, None, None,
+        ))
+        assert live.status()["armed_club_id"] == "iron"
+        assert live.status()["queued_club_id"] == "driver"
+        for index, image in enumerate(sequence[8:], 8):
+            live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 2)
+        assert [row["departure_bracket_indexes"] for row in saved] == [[9, 10], [36, 37]]
+        assert [row["club_id"] for row in saved] == ["iron", "driver"]
+        assert [row["club_label"] for row in saved] == ["Iron", "Driver"]
+        assert [row["calibration_id"] for row in saved] == [None, "driver-calibration"]
+        assert {row["session_id"] for row in saved} == {"session"}
+        assert {row["player_id"] for row in saved} == {"player"}
+        assert live.status()["run_id"] == active_run
+        assert live.status()["armed_club_id"] == "driver"
+        assert live.status()["queued_club_id"] is None
+        assert live.status()["dropped_frames"] == 0
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
 
 
 def test_missing_metric_binding_has_distinct_live_reasons():
@@ -168,7 +205,23 @@ def test_live_routes_share_existing_camera_owner(tmp_path, monkeypatch):
         assert response.json["live"]["state"] == "seeking"
         assert post("continuous-start", {"seconds": 1}).status_code == 422
         assert post("continuous-live-status").json["live"]["confirmed_count"] == 0
+        status = response.json["live"]
+        camera = server.windows_usb_runtime
+        profile = {
+            "club": "Next wedge", "camera_identity": camera.identity_diagnostics["opened"],
+            "mode": {"width": 320, "height": 200, "pixel_format": "GRAY8"},
+            "reference_px": [[50, 50], [85, 55], [47, 80], [91, 83]],
+        }
+        queued = {"run_id": status["run_id"], "club_id": "wedge", "club_profile": profile}
+        assert post("continuous-live-next-club", {**queued, "run_id": "old-run"}).status_code == 409
+        assert post("continuous-live-next-club", {**queued, "player_id": "other"}).status_code == 409
+        wrong_camera = {**profile, "camera_identity": "another-camera"}
+        assert post("continuous-live-next-club", {**queued, "club_profile": wrong_camera}).status_code == 422
+        assert post("continuous-live-next-club", queued).status_code == 200
+        _wait_for(lambda: post("continuous-live-status").json["live"]["armed_club_id"] == "wedge")
+        assert camera.continuous_recording is routes._live
         assert post("continuous-live-stop").json["live"]["state"] == "stopped"
+        assert post("continuous-live-next-club", queued).status_code == 409
         assert routes._live.finished.wait(2)
         assert post("continuous-start", {"seconds": 1}).status_code == 200
         assert post("continuous-live-start", {"threshold": 140, "minimum_area": 80}).status_code == 422

@@ -35,7 +35,7 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "multiview-marker-bootstrap", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
             "live-metric-profile-review", "continuous-live-start", "continuous-live-status",
-            "continuous-live-stop")
+            "continuous-live-stop", "continuous-live-next-club")
 _job = None
 _live = None
 _exports = {}
@@ -109,8 +109,30 @@ def _matching_profile(manifest, club_profile):
     return validated_profile
 
 
+def _live_profile_configuration(metadata, data):
+    ids = {key: data.get(key) for key in ("player_id", "club_id", "calibration_id")}
+    if any(value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 128)
+           for value in ids.values()):
+        raise ValueError("Invalid live player, club or calibration identity")
+    profile = _matching_profile(metadata, data.get("club_profile"))
+    if profile is not None and ids["club_id"] is None:
+        raise ValueError("Select the active club identity for live shot registration")
+    metric_profile = metric_profile_error = None
+    raw_profile = data.get("club_profile") or {}
+    if raw_profile.get("live_metric_setup") is not None and ids["player_id"] is not None:
+        from .real_shot_live_metric_profile import prepare_live_metric_profile
+
+        try:
+            metric_profile = prepare_live_metric_profile(
+                metadata, raw_profile, raw_profile["live_metric_setup"],
+            )
+        except ValueError as error:
+            metric_profile_error = str(error)
+    return ids, profile, metric_profile, metric_profile_error
+
+
 def _live_recording_action(action, camera, data, *, physical_authorized):
-    from .live_shot_recording import LiveShotRecording
+    from .live_shot_recording import LiveClubChange, LiveShotRecording
     from .offline_session_archive import OfflineSessionArchive
 
     global _live  # pylint: disable=global-statement
@@ -133,24 +155,7 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         metadata, size, _ = _recording_config(camera)
         if metadata["source"] == "native_camera_diagnostic" and not physical_authorized:
             return {"error": "Native recording access requires the portable desktop app"}, 403
-        ids = {key: data.get(key) for key in ("player_id", "club_id", "calibration_id")}
-        if any(value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 128)
-               for value in ids.values()):
-            raise ValueError("Invalid live player, club or calibration identity")
-        profile = _matching_profile(metadata, data.get("club_profile"))
-        if profile is not None and ids["club_id"] is None:
-            raise ValueError("Select the active club identity for live shot registration")
-        metric_profile = metric_profile_error = None
-        raw_profile = data.get("club_profile") or {}
-        if raw_profile.get("live_metric_setup") is not None and ids["player_id"] is not None:
-            from .real_shot_live_metric_profile import prepare_live_metric_profile
-
-            try:
-                metric_profile = prepare_live_metric_profile(
-                    metadata, raw_profile, raw_profile["live_metric_setup"],
-                )
-            except ValueError as error:
-                metric_profile_error = str(error)
+        ids, profile, metric_profile, metric_profile_error = _live_profile_configuration(metadata, data)
         archive = OfflineSessionArchive(Path(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"]))
         observation = {
             "threshold": data.get("threshold"), "minimum_area": data.get("minimum_area"),
@@ -166,6 +171,25 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
             save_result=lambda evidence, provenance: archive.save(evidence, provenance, kind="real_live"),
         )
         camera.continuous_recording = _live
+    elif action == "continuous-live-next-club":
+        if not _live or _live.stopped.is_set() or data.get("run_id") != _live.run_id:
+            return {"error": "Select a club for the current automatic registration run"}, 409
+        metadata, _, _ = _recording_config(camera)
+        if (
+            camera.continuous_recording is not _live
+            or metadata["camera_session_id"] != _live.metadata["camera_session_id"]
+            or metadata["mode"] != _live.metadata["mode"]
+            or metadata["identity"]["opened"] != _live.metadata["identity"]["opened"]
+        ):
+            return {"error": "The original live camera is no longer active"}, 409
+        if data.get("player_id") != _live.metadata["player_id"]:
+            return {"error": "Stop automatic registration before selecting a different player"}, 409
+        ids, profile, metric_profile, metric_profile_error = _live_profile_configuration(metadata, data)
+        if profile is None or ids["club_id"] is None:
+            raise ValueError("Select a compatible club for the next ball address")
+        _live.queue_club_change(LiveClubChange(
+            ids["club_id"], ids["calibration_id"], profile, metric_profile, metric_profile_error,
+        ))
     elif action == "continuous-live-stop" and _live and not _live.finished.is_set():
         _live.stop()
     return {"live": _live.status() if _live else None}

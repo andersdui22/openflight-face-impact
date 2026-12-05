@@ -205,6 +205,9 @@ def install_fixture(directory):
                 if isinstance(training, MetricTrainingDevice):
                     return {"connected": True, "club": training.club, "setup": training.metric_setup}
                 return {"connected": True}
+            if action == "hold-address" and type(training) is TrainingDevice and not training.released:
+                training.setup = synthetic_two_shot_sequence()["frames"][0]
+                return {"stationary_address": True}
             if action == "play" and training is not None and not training.released:
                 training.play.set()
                 return {"playing": True}
