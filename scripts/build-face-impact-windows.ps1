@@ -56,6 +56,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'electron') | Out-N
 Copy-Item (Join-Path $ui 'electron/main.js') (Join-Path $appDir 'electron/main.js')
 Copy-Item (Join-Path $ui 'electron/resolveTargetUrl.js') (Join-Path $appDir 'electron/resolveTargetUrl.js')
 Copy-Item (Join-Path $ui 'electron/backendProcess.js') (Join-Path $appDir 'electron/backendProcess.js')
+Copy-Item (Join-Path $ui 'electron/backendStartupLog.js') (Join-Path $appDir 'electron/backendStartupLog.js')
 Copy-Item (Join-Path $ui 'electron/desktopPreload.cjs') (Join-Path $appDir 'electron/desktopPreload.cjs')
 Copy-Item (Join-Path $ui 'dist') (Join-Path $appDir 'dist') -Recurse
 @'
@@ -86,4 +87,5 @@ support is included. Use the complete Windows test bundle to connect a camera.
 $readme | Set-Content -Path (Join-Path $output 'README.txt') -Encoding utf8
 if (!(Test-Path (Join-Path $appDir 'dist/index.html'))) { throw 'Bundled UI missing' }
 if (!(Test-Path (Join-Path $appDir 'electron/backendProcess.js'))) { throw 'Bundled backend process module missing' }
+if (!(Test-Path (Join-Path $appDir 'electron/backendStartupLog.js'))) { throw 'Bundled startup log module missing' }
 Write-Host "Portable EXE staged: $output"

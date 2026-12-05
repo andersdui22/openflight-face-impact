@@ -5,12 +5,16 @@ import { randomUUID } from 'node:crypto';
 // scripts/start-kiosk.sh's old system-browser detection (chromium-browser /
 // chromium / google-chrome / firefox) with one pinned Chromium version.
 
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { resolveTargetUrl } from './resolveTargetUrl.js';
-import { probeBackendHealth, resolveBackendExecutable, startBackend, stopBackend, waitForBackendReady } from './backendProcess.js';
+import {
+  loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
+  startBackend, stopBackend, waitForBackendReady,
+} from './backendProcess.js';
+import { classifyBackendOutput, recordBackendStartup } from './backendStartupLog.js';
 
 const targetUrl = resolveTargetUrl(process.env, process.argv);
 const portableIndex = new URL('../dist/index.html', import.meta.url);
@@ -30,52 +34,123 @@ let backendRestartTimer = null;
 let backendRestartsRemaining = 3;
 let backendRecoveryEnabled = true;
 
+let waitingForInitialBackendWindow = null;
+const startupLogPath = () => join(app.getPath('userData'), 'diagnostics', 'backend-startup.jsonl');
+
+function bundledCommit(internal) {
+  try {
+    const source = readFileSync(join(internal, 'face-impact-source-sha.txt'), 'utf8').trim();
+    return /^[a-f0-9]{40}$/.test(source) ? source : null;
+  } catch {
+    return null;
+  }
+}
+
+function logStartup(event, details = {}) {
+  try {
+    recordBackendStartup(startupLogPath(), event, details);
+  } catch {
+    // Lack of write access must not suppress a working backend.
+    console.error('Could not write OpenFlight startup diagnostics');
+  }
+}
+
 function scheduleBackendRecovery() {
   if (quitting || !backendRecoveryEnabled || backendRestartTimer || backendRestartsRemaining === 0) return;
+  logStartup('retry-scheduled', { retriesRemaining: backendRestartsRemaining });
   backendRestartTimer = setTimeout(async () => {
     backendRestartTimer = null;
     if (quitting) return;
     backendRestartsRemaining -= 1;
     await launchOptInBackend(true);
-    if (!backendReady && !quitting) {
-      try {
-        const shutdown = await stopBackend(backendChild);
-        if (shutdown !== 'timeout') scheduleBackendRecovery();
-      } catch (error) {
-        console.error('Could not clean up failed backend recovery', error);
-      }
+    if (!backendReady) await retryIfStartupFailed();
+    else if (waitingForInitialBackendWindow && !waitingForInitialBackendWindow.isDestroyed()) {
+      // Only a renderer that has never been connected needs a page reload.
+      // An already connected renderer uses its existing socket reconnect path.
+      const window = waitingForInitialBackendWindow;
+      waitingForInitialBackendWindow = null;
+      await window.loadFile(fileURLToPath(portableIndex)).catch(() => {});
     }
   }, 1500);
+}
+
+async function retryIfStartupFailed() {
+  try {
+    const result = await recoverFailedStartup({
+      child: backendChild,
+      schedule: scheduleBackendRecovery,
+      canRecover: () => !quitting && backendRecoveryEnabled,
+    });
+    if (result !== 'not-requested') logStartup('retry-cleanup', { outcome: result });
+    if (backendRestartsRemaining === 0) logStartup('retry-budget-exhausted');
+  } catch {
+    logStartup('retry-cleanup-failed');
+  }
 }
 
 async function launchOptInBackend(recovering = false) {
   backendReady = false;
   backendStartupError = null;
+  backendChild = null;
   try {
     const executable = resolveBackendExecutable(process.env, app.isPackaged ? process.resourcesPath : null);
+    const internal = executable ? join(dirname(executable), '_internal') : null;
+    logStartup('launch-request', {
+      version: app.getVersion(), recovering, executableFound: Boolean(executable),
+      packaged: app.isPackaged, loopbackPort: 8080,
+      ...(app.isPackaged && {
+        sourceCommit: bundledCommit(internal),
+        python312: Boolean(internal && existsSync(join(internal, 'python312.dll'))),
+        openCv: Boolean(internal && existsSync(join(internal, 'cv2', 'cv2.pyd'))),
+        mediaFoundationBridge: Boolean(internal && existsSync(join(internal, 'face_impact_mf.dll'))),
+      }),
+    });
+    let outputTail = '';
+    const outputCategories = new Set();
     backendChild = startBackend(executable, {
       cameraToken,
-      onError: (error) => { backendStartupError = error; console.error(error); },
+      onError: (error) => {
+        backendStartupError = error;
+        logStartup('spawn-error', { code: /^[A-Z0-9_]+$/.test(error.code ?? '') ? error.code : null });
+      },
+      onOutput: (chunk) => {
+        // Keep only short-lived text in memory and persist recognized categories,
+        // never device identities, absolute paths, environment or raw stdout.
+        outputTail = (outputTail + chunk.slice(-2048)).slice(-2048);
+        for (const category of classifyBackendOutput(outputTail)) {
+          if (!outputCategories.has(category)) {
+            outputCategories.add(category);
+            logStartup('backend-output', { category });
+          }
+        }
+      },
     });
     const child = backendChild;
     if (child) {
-      child.once('exit', () => {
+      child.once('exit', (code, signal) => {
+        logStartup('backend-exit', { code, signal });
         if (backendChild !== child) return;
         const wasReady = backendReady;
         backendReady = false;
-        // Failed recovery attempts are handled after their readiness probe settles.
+        // Failed attempts are handled after their readiness probe settles.
         if (wasReady) scheduleBackendRecovery();
       });
+      const started = Date.now();
       backendReady = await waitForBackendReady({
         probe: () => probeBackendHealth({ instance: child.openFlightInstance }),
         isRunning: () => !!child.pid && child.exitCode === null &&
           child.signalCode === null && !backendStartupError && !quitting,
       });
-      if (!backendReady && !recovering) console.error("Face Impact backend readiness check failed");
+      const elapsedMs = Date.now() - started;
+      if (backendReady) logStartup('owned-backend-ready', { elapsedMs, cameraValidated: false });
+      else {
+        const loopbackAcceptsConnection = await loopbackBackendPortResponds();
+        logStartup('owned-backend-not-ready', { elapsedMs, loopbackAcceptsConnection });
+      }
     }
   } catch (error) {
     backendStartupError = error;
-    console.error(error);
+    logStartup('backend-launch-error');
   }
 }
 
@@ -589,8 +664,6 @@ function createWindow() {
       sandbox: true,
       ...(portable && {
         preload: fileURLToPath(new URL('./desktopPreload.cjs', import.meta.url)),
-        additionalArguments: !backendReady && (backendChild || backendStartupError)
-          ? ['--openflight-backend-unavailable'] : [],
       }),
     },
   });
@@ -614,12 +687,40 @@ function createWindow() {
     win.webContents.once('did-finish-load', () => void runDashboardSmoke(win));
   }
   if (portable) {
+    const isLocalRenderer = (event) => event.sender === win.webContents &&
+      event.senderFrame === win.webContents.mainFrame && event.senderFrame?.url === portableIndex.href;
     const quitFromRenderer = (event) => {
-      if (event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame &&
-          event.senderFrame?.url === portableIndex.href) app.quit();
+      if (isLocalRenderer(event)) app.quit();
+    };
+    const availability = (event) => {
+      // Preload asks before navigation commits the file URL. Expose only
+      // availability to the owning top-frame, not diagnostics or other data.
+      event.returnValue = event.sender === win.webContents &&
+        event.senderFrame === win.webContents.mainFrame && backendReady;
     };
     ipcMain.on('openflight:quit', quitFromRenderer);
-    win.once('closed', () => ipcMain.removeListener('openflight:quit', quitFromRenderer));
+    ipcMain.on('openflight:backend-ready', availability);
+    ipcMain.handle('openflight:export-startup-diagnostics', async (event) => {
+      if (!isLocalRenderer(event)) return 'unavailable';
+      try {
+        if (!existsSync(startupLogPath())) return 'unavailable';
+        const selected = await dialog.showSaveDialog(win, {
+          defaultPath: 'OpenFlight-backend-startup.jsonl',
+          filters: [{ name: 'Startup diagnostics', extensions: ['jsonl'] }],
+        });
+        if (selected.canceled || !selected.filePath) return 'cancelled';
+        writeFileSync(selected.filePath, readFileSync(startupLogPath()));
+        return 'saved';
+      } catch {
+        return 'unavailable';
+      }
+    });
+    win.once('closed', () => {
+      ipcMain.removeListener('openflight:quit', quitFromRenderer);
+      ipcMain.removeListener('openflight:backend-ready', availability);
+      ipcMain.removeHandler('openflight:export-startup-diagnostics');
+    });
+    if (!backendReady && backendChild) waitingForInitialBackendWindow = win;
     win.loadFile(fileURLToPath(portableIndex));
   } else {
     win.loadURL(targetUrl);
@@ -636,6 +737,7 @@ app.whenReady().then(async () => {
     console.error("Backend unavailable; UI opens without it");
   }
   if (!quitting) createWindow();
+  if (!backendReady) await retryIfStartupFailed();
 });
 
 app.on('before-quit', (event) => {
