@@ -1,5 +1,6 @@
 import { useMemo, useState, type PointerEvent } from 'react';
 import { loadLocalClubMesh } from '../services/clubStudioMesh';
+import ClubStudioScaleReview from './ClubStudioScaleReview';
 import './clubStudio.css';
 
 import {
@@ -278,6 +279,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                   </button>
                 </>
               )}
+              <ClubStudioScaleReview labels={pickedLabels} points={points} />
             </section>
           )}
         </>

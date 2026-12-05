@@ -113,3 +113,52 @@ test('does not allow labelled picking on a sampled mesh preview', async ({ page 
   await pickOnTriangle(page, studio.locator('svg'), [0.35, 0.35, 0.3], false);
   await expect(studio.locator('circle')).toHaveCount(0);
 });
+
+test('reviews only confirmed, independently entered synthetic span readings', async ({ page }, info) => {
+  const studio = await openStudio(page);
+  await studio.getByLabel('Open local club mesh', { exact: false }).setInputFiles({
+    name: 'triangle.obj',
+    mimeType: 'model/obj',
+    buffer: triangle,
+  });
+  await studio.getByText('Review model scale (optional)').click();
+  await expect(studio.getByText('Place at least four annotations to enable scale review.')).toBeVisible();
+  const weights: [number, number, number][] = [
+    [0.5, 0.2, 0.3],
+    [0.3, 0.4, 0.3],
+    [0.6, 0.2, 0.2],
+    [0.4, 0.2, 0.4],
+  ];
+  for (const [index, point] of weights.entries()) {
+    await studio.getByLabel('Point to place').selectOption(`Dot ${index + 1}`);
+    await pickOnTriangle(page, studio.locator('svg'), point, false);
+    await expect(studio.getByRole('button', { name: `Clear Dot ${index + 1}` })).toBeVisible();
+  }
+  const review = studio.getByLabel('Model scale review', { exact: true });
+  await review.getByLabel('Reference start').selectOption('Dot 1');
+  await review.getByLabel('Reference end').selectOption('Dot 2');
+  await review.getByLabel('Check start').selectOption('Dot 3');
+  await review.getByLabel('Check end').selectOption('Dot 4');
+  await review.getByLabel('Reference measured length (mm)').fill('20');
+  const checkLength = review.getByLabel('Check measured length (mm)');
+  await checkLength.fill('30');
+  const tolerance = review.getByLabel('Check discrepancy limit (mm)');
+  const confirmation = review.getByRole('checkbox');
+  const submit = review.getByRole('button', { name: 'Check entered scale' });
+  await expect(tolerance).toHaveValue('');
+  await expect(confirmation).toBeDisabled();
+  await tolerance.fill('0.75');
+  await expect(submit).toBeDisabled();
+  await confirmation.check();
+  await submit.click();
+  await expect(review.getByRole('status')).toContainText('Candidate only:');
+  await review.getByRole('status').screenshot({ path: info.outputPath('synthetic-scale-check.png') });
+  await checkLength.fill('35');
+  await expect(confirmation).not.toBeChecked();
+  await expect(review.getByRole('status')).not.toContainText('Candidate only:');
+  await confirmation.check();
+  await submit.click();
+  await expect(review.getByRole('status')).toHaveText('Independent measured span disagrees with model scale');
+  await studio.getByRole('button', { name: 'Clear Dot 1' }).click();
+  await expect(review.getByRole('status')).toHaveCount(0);
+});

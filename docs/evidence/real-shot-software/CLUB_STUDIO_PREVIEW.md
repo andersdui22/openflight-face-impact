@@ -27,3 +27,21 @@ clicks as physical evidence. The camera-only workflow does not require a mesh.
 The upload is local to the desktop backend; this Studio does not write
 model bytes or persist picks. A failed replacement clears the previous mesh
 to avoid showing it as the requested file.
+
+## Optional measured-span check
+
+On an unreduced mesh, pick four distinct labelled points. Choose the endpoints
+of a reference span and a separate check span. Measure both corresponding
+straight-line distances independently on the physical club; measuring along a
+curved surface or reusing an inferred distance does not qualify. Enter both
+lengths and the allowed check discrepancy in millimetres, then confirm the
+readings. The application has no default physical tolerance. The result uses
+the same rule as the existing mesh face candidate: reference measured length
+divided by reference model length, then compare the scaled second span against
+its independent length. A discrepancy above the entered limit is rejected.
+
+The result only checks consistency of the supplied numbers. It does not
+verify the measurements or the correspondence, calibrate the camera, save
+a profile, or unlock any metric impact features. The current result is
+hidden when its input points, readings or limit change, and is lost when
+the mesh is replaced.

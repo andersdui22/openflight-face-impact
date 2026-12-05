@@ -633,3 +633,13 @@ explicit additive restore in the existing profile store. Existing
 calibration, marker review, IDs and entries are never replaced. Exclude
 guest and active state, calibration and history evidence, media, tracking,
 benchmarks, physical validation and merge.
+
+## Autonomous full software: review an optional Studio model's scale
+
+The owner authorizes testing whether a local mesh and two independently
+entered physical reference distances agree at specific picked landmark
+pairs. Scope: transient source-space picks on an unreduced mesh, explicit
+millimetre values and discrepancy limit, existing scale math, visual
+review on the current file. Do not infer alignment, face scale precision,
+physical validity, measurement readiness, or persistent calibration.
+No camera, benchmark, release or merge changes.

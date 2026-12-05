@@ -1,6 +1,7 @@
 """Observation-bounded face axes, metric scale and two-radius mesh candidates."""
 
 from dataclasses import dataclass
+from math import dist
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -62,17 +63,21 @@ def _distance(span):
     if not isinstance(span, MeasuredMeshSpan):
         raise ValueError("Measured reference and check spans are required")
     ends = _points(span.endpoints, (2, 2), "scale span")
-    return ends, float(np.linalg.norm(ends[1] - ends[0])), _positive(span.measured_mm, "measured mm")
+    return ends, dist(*ends), _positive(span.measured_mm, "measured mm")
 
 
-def _scale(reference, check, limit):
+def check_measured_mesh_scale(
+    reference: MeasuredMeshSpan, check: MeasuredMeshSpan, *, max_error_mm: float
+) -> tuple[float, float]:
+    """Review entered spans using the same error rule as the mesh face fit."""
+    limit = _positive(max_error_mm, "error budget")
     ref_ends, ref_dist, ref_mm = _distance(reference)
     check_ends, check_dist, check_mm = _distance(check)
     if all(any(np.array_equal(end, ref) for ref in ref_ends) for end in check_ends):
         raise ValueError("The check span must be independently measured on a different span")
     factor = ref_mm / ref_dist
     error = abs(factor * check_dist - check_mm)
-    if not np.isfinite(error) or error > limit:
+    if not np.isfinite(factor) or factor <= 0 or not np.isfinite(error) or error > limit:
         raise ValueError("Independent measured span disagrees with model scale")
     return factor, error
 
@@ -149,7 +154,7 @@ def estimate_mesh_face_geometry(
     validation = _points(held_out_points, (4, 256), "held-out")
     if set(map(tuple, fit)) & set(map(tuple, validation)):
         raise ValueError("Fit and held-out surface points must be distinct")
-    scale, scale_error = _scale(reference_span, check_span, limit)
+    scale, scale_error = check_measured_mesh_scale(reference_span, check_span, max_error_mm=limit)
     transform = _face_transform(axes, scale)
     fit, validation = [transform.apply(group * scale) for group in (fit, validation)]
     for group in (fit, validation):
