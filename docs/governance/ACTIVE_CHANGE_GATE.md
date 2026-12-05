@@ -612,3 +612,14 @@ archive. Accept known inputs on plane and curved synthetic faces; refuse
 inadequate evidence and retain null metric values in live recording. No
 capture, timing, threshold, solver, reference data, measurement activation,
 physical gate or merge.
+
+## Autonomous full software: attach reviewed marker geometry to a saved club
+
+Owner-authorized calibration continuation on draft #85 at
+`851582f06366b9612e86811d105a239e8e513f84`. Scope: an optional detached
+marker review on a named club, exact camera mode, source optics bytes,
+ordered reference, explicit dot labels and fit/held-out consistency.
+Acceptance: compatibility status and stale detection without rewriting the
+existing optics file; tracker and metric payloads never include the review.
+No physical qualification or automated correspondence, no benchmark or
+capture changes, and no merge.

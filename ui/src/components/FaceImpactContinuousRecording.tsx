@@ -105,6 +105,11 @@ export function FaceImpactContinuousRecording({
   const [selected, setSelected] = useState('');
   const [recording, setRecording] = useState<Recording | null>(null);
   const [index, setIndex] = useState(0);
+  const [lastMarkerCandidate, setLastMarkerCandidate] = useState<{
+    raw: string;
+    identity: string;
+    mode: ClubMarkerProfile['mode'];
+  } | null>(null);
   const [lastOptics, setLastOptics] = useState<OpticsCandidate | null>(null);
   const [image, setImage] = useState<{ index: number; url: string } | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -145,6 +150,24 @@ export function FaceImpactContinuousRecording({
   const profileCamera = recording?.identity?.opened
     ? { identity: recording.identity.opened, mode: recording.mode }
     : liveCamera;
+  const profileMode = profileCamera?.mode;
+  const profileIdentity = profileCamera?.identity;
+  const profileOpticsJson =
+    lastOptics &&
+    profileMode &&
+    profileIdentity === lastOptics.camera_identity &&
+    Object.keys(profileMode).length === Object.keys(lastOptics.mode).length &&
+    Object.entries(profileMode).every(([key, value]) => lastOptics.mode[key] === value)
+      ? JSON.stringify(lastOptics)
+      : null;
+  const profileGeometry =
+    lastMarkerCandidate &&
+    profileMode &&
+    profileIdentity === lastMarkerCandidate.identity &&
+    Object.keys(profileMode).length === Object.keys(lastMarkerCandidate.mode).length &&
+    Object.entries(profileMode).every(([key, value]) => lastMarkerCandidate.mode[key] === value)
+      ? lastMarkerCandidate.raw
+      : null;
   const liveClub =
     clubProfile &&
     liveCamera?.identity === clubProfile.camera_identity &&
@@ -439,6 +462,8 @@ export function FaceImpactContinuousRecording({
       </div>
       {profileCamera && (
         <RealShotClubProfiles
+          sessionMarkerGeometry={profileGeometry}
+          sessionOpticsJson={profileOpticsJson}
           key={recording?.id ?? `club-live-${profileCamera.identity}-${JSON.stringify(profileCamera.mode)}`}
           cameraIdentity={profileCamera.identity}
           mode={profileCamera.mode}
@@ -488,6 +513,10 @@ export function FaceImpactContinuousRecording({
           key={`multiview-${recording.id}`}
           recordingId={recording.id}
           sessionOptics={matchingOptics}
+          onMarkerCandidate={(raw) => {
+            const identity = recording.identity?.opened;
+            if (identity) setLastMarkerCandidate({ raw, identity, mode: recording.mode });
+          }}
           frameIndex={index}
           disabled={busy || active}
         />

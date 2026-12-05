@@ -220,7 +220,9 @@ def camera_setup(action):
         from .club_mesh_preview_route import club_mesh_preview
 
         return club_mesh_preview()
-    if request.content_length and request.content_length > 128 * 1024:
+    # This request contains two escaped JSON documents, each separately bounded.
+    limit = 256 if action == "club-marker-geometry-review" else 128
+    if request.content_length and request.content_length > limit * 1024:
         return {"error": "Camera setup request too large"}, 413
     try:
         return _camera_action(action, server)
@@ -249,6 +251,10 @@ def _camera_action(action, server):
                   "continuous-impact-review", "multiview-board-annotation", "multiview-marker-calibration",
                   "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics"):
         return recording_action(action, None, data, physical_authorized=physical_camera_authorized())
+    if action in ("club-marker-geometry-review", "club-marker-geometry-review-status"):
+        if not physical_camera_authorized():
+            return {"error": "Club marker geometry review requires the portable desktop app"}, 403
+        return _marker_geometry_review(action, data)
     with _lock:
         if server.shutdown_cleanup_started or server.camera_capture_runtime is not None:
             return {"error": "Camera setup unavailable during shutdown or another camera owner"}, 409
@@ -374,6 +380,24 @@ def _camera_action(action, server):
             _managed = None
             return {"stopped": True}
     return {"error": "Unknown camera setup action"}, 404
+
+
+def _marker_geometry_review(action, data):
+    from .real_shot_marker_geometry_sidecar import (
+        build_review_only_marker_sidecar,
+        marker_sidecar_matches_profile,
+    )
+
+    profile = data.get("profile")
+    binding = {"player_id": data.get("player_id"), "club_id": data.get("club_id")}
+    if action == "club-marker-geometry-review-status":
+        return {"matches_profile": marker_sidecar_matches_profile(
+            data.get("sidecar"), profile, **binding,
+        )}
+    return {"sidecar": build_review_only_marker_sidecar(
+        profile, **binding, candidate_json=data.get("candidate_json"),
+        marker_ids_by_reference_index=data.get("marker_ids_by_reference_index"),
+    )}
 
 
 def physical_camera_authorized():
