@@ -15,6 +15,7 @@ import {
   routeDesktopWindowClose, startBackend, stopBackend, waitForBackendReady,
 } from './backendProcess.js';
 import { classifyBackendOutput, classifyBackendStages, recordBackendStartup } from './backendStartupLog.js';
+import { armWindowsExitGuard } from './windowsExitGuard.js';
 
 const targetUrl = resolveTargetUrl(process.env, process.argv);
 const portableIndex = new URL('../dist/index.html', import.meta.url);
@@ -852,18 +853,6 @@ app.on('before-quit', (event) => {
       finalize(outcome) {
         backendStopped = outcome !== 'timeout';
         logStartup('owned-backend-quit-complete', { outcome });
-        if (portableWindows) {
-          armDesktopExitFallback(outcome, {
-            onDeadline() {
-              logStartup('desktop-quit-deadline-after-backend-release', { outcome });
-              try {
-                emitShutdownEvidence(outcome, 'fallback');
-              } finally {
-                app.exit(0);
-              }
-            },
-          });
-        }
         emitShutdownEvidence(outcome);
       },
       resume(outcome) {
@@ -877,13 +866,21 @@ app.on('before-quit', (event) => {
         } catch (error) {
           logStartup('desktop-storage-flush-error', { message: String(error) });
         }
-        if (exerciseExitFallback) return;
-        logStartup('desktop-exit-after-backend-release', { outcome });
-        try {
-          emitShutdownEvidence(outcome, 'explicit');
-        } finally {
-          app.exit(0);
-        }
+        void armWindowsExitGuard({ imagePath: app.getPath('exe'), logPath: startupLogPath() }).then((armed) => {
+          logStartup('desktop-exit-guard', { armed, outcome });
+          if (!armed) armDesktopExitFallback(outcome, { onDeadline: () => app.exit(0) });
+          if (exerciseExitFallback && armed) {
+            emitShutdownEvidence(outcome, 'fallback');
+            // Reproduce a blocked Electron main loop, not merely a skipped quit.
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15000);
+          }
+          logStartup('desktop-exit-after-backend-release', { outcome });
+          try {
+            emitShutdownEvidence(outcome, 'explicit');
+          } finally {
+            app.exit(0);
+          }
+        }).catch(failedQuit);
       },
     })?.catch(failedQuit);
   } catch (error) {
