@@ -1,6 +1,7 @@
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { downloadLiveResultsCsv } from '../utils/faceImpactRecordingDownload';
 import { readClubBag } from '../utils/realShotNamedClubStore';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { RealShotHistoryTransfer } from './RealShotHistoryTransfer';
@@ -121,6 +122,7 @@ export function RealShotOutcomeHistory({
   onOpenReplay,
 }: { desktop?: boolean; visible?: boolean; onOpenReplay?: (recordingId: string) => void } = {}) {
   const [page, setPage] = useState<Page>();
+  const [csvSelection, setCsvSelection] = useState<{ sessionId: string; shotIds: string[] }>();
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState(blank);
   const [selection, setSelection] = useState('');
@@ -131,6 +133,32 @@ export function RealShotOutcomeHistory({
   const sequence = useRef(0);
   const selected = page?.shots.find((row) => outcomeKey(row) === selection) ?? page?.shots.at(-1);
   const replayId = selected?.replay_recording_id;
+
+  function toggleCsvSelection(row: Outcome) {
+    setCsvSelection((current) => {
+      if (!current) return { sessionId: row.session_id, shotIds: [row.shot_id] };
+      if (current.sessionId !== row.session_id) return current;
+      if (current.shotIds.includes(row.shot_id)) {
+        const shotIds = current.shotIds.filter((id) => id !== row.shot_id);
+        return shotIds.length ? { ...current, shotIds } : undefined;
+      }
+      return current.shotIds.length < 200 ? { ...current, shotIds: [...current.shotIds, row.shot_id] } : current;
+    });
+  }
+
+  async function exportResults(sessionId: string, shotIds?: string[]) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await downloadLiveResultsCsv(sessionId, shotIds);
+      setNotice('CSV downloaded. Conditional estimates are not physical measurements.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Results could not be exported.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function load(start: number, next: ShotHistoryFilters, excluded = showExcluded) {
     const token = ++sequence.current;
@@ -258,6 +286,48 @@ export function RealShotOutcomeHistory({
             evidence={selected.contact_evidence}
             bracket={selected.departure_bracket_indexes}
           />
+          <details aria-label="Export saved results">
+            <summary>Export saved results</summary>
+            <p>Excluded shots are marked; withheld or ineligible measurements have blank coordinates.</p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void exportResults(selected.session_id, [selected.shot_id])}
+            >
+              Download selected shot CSV
+            </button>
+            <button type="button" disabled={busy} onClick={() => void exportResults(selected.session_id)}>
+              Download full session CSV
+            </button>
+            <button
+              type="button"
+              disabled={
+                busy ||
+                (csvSelection !== undefined && csvSelection.sessionId !== selected.session_id) ||
+                ((csvSelection?.shotIds.length ?? 0) >= 200 && !csvSelection?.shotIds.includes(selected.shot_id))
+              }
+              onClick={() => toggleCsvSelection(selected)}
+            >
+              {csvSelection?.shotIds.includes(selected.shot_id)
+                ? 'Remove this shot from CSV selection'
+                : 'Add this shot to CSV selection'}
+            </button>
+            {csvSelection && (
+              <>
+                <p>{csvSelection.shotIds.length} shots picked for CSV, from one session.</p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void exportResults(csvSelection.sessionId, csvSelection.shotIds)}
+                >
+                  Download picked shots CSV
+                </button>
+                <button type="button" disabled={busy} onClick={() => setCsvSelection(undefined)}>
+                  Clear CSV selection
+                </button>
+              </>
+            )}
+          </details>
           {replayId && onOpenReplay && (
             <button type="button" disabled={busy} onClick={() => onOpenReplay(replayId)}>
               Replay original clip for selected shot

@@ -294,6 +294,18 @@ def _ground_recordings_review(root, action, data, *, physical_authorized, sole_m
 def recording_action(action, camera, data, *, physical_authorized, sole_mesh_source=None):
     global _job  # pylint: disable=global-statement
     root = _root()
+    if action == "continuous-live-results-csv":
+        from .live_result_csv import live_result_csv
+        from .offline_session_archive import OfflineSessionArchive
+
+        if not physical_authorized:
+            return {"error": "Exporting automatic-shot results requires the portable desktop app"}, 403
+        archive = OfflineSessionArchive(Path(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"]))
+        session, output = live_result_csv(archive, data)
+        return Response(output, mimetype="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="openflight-results-{session}.csv"',
+            "Cache-Control": "no-store",
+        })
     if action in ("history-transfer-preview", "history-transfer-restore",
                   "history-transfer-list", "history-transfer-export"):
         return _history_transfer(action, data, physical_authorized=physical_authorized)

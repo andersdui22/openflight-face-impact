@@ -113,12 +113,12 @@ class OfflineSessionArchive:
             """, (kind, *values, limit, offset)).fetchall()
         return [json.loads(row[0]) for row in reversed(rows)]
 
-    def iter_shots(self, kind: str, *, filters=None):
-        """Stream every visible row matching the same selectors as history pages."""
+    def iter_shots(self, kind: str, *, filters=None, include_excluded=False):
+        """Stream matching rows in bounded batches; exclude dismissed shots by default."""
         if kind not in _KINDS:
             raise ValueError("Invalid Face Impact history query")
         clauses, values = _selection({} if filters is None else filters)
-        where = " AND ".join([f"{_KIND} = ?", _VISIBLE, *clauses])
+        where = " AND ".join([f"{_KIND} = ?", *([] if include_excluded else [_VISIBLE]), *clauses])
         if not self.path.exists():
             return
         uri = f"{self.path.resolve().as_uri()}?mode=ro"
