@@ -239,6 +239,27 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
   expect(fitted.fit_images.map((row: { index: number }) => row.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   expect(fitted.validation_images.map((row: { index: number }) => row.index)).toEqual([10, 11, 12]);
   expect(Math.max(...fitted.optics.held_out_rms_px)).toBeLessThan(0.6);
+  await openDetails(optics.getByText('Review the saved checkerboard views', { exact: true }));
+  const viewPicker = optics.getByLabel('Checkerboard source frame');
+  for (const index of [0, 11]) {
+    const savedFrame = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/continuous-frame') &&
+        JSON.stringify(response.request().postDataJSON()) ===
+          JSON.stringify({ id: fixture.board_id, index, view: 'raw' })
+    );
+    await viewPicker.selectOption(String(index));
+    expect((await savedFrame).ok()).toBe(true);
+    const preview = optics.getByRole('img', { name: `Original checkerboard frame ${index}` });
+    await expect(preview).toBeVisible();
+    await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(640);
+  }
+  await expect(viewPicker.locator('option:checked')).toHaveText(
+    `Held-out frame 11 · ${fitted.optics.held_out_rms_px[1].toFixed(2)} px RMS`
+  );
+  if (process.env.OPENFLIGHT_OPTICS_REVIEW_SCREENSHOT && family === 'iron') {
+    await optics.screenshot({ path: process.env.OPENFLIGHT_OPTICS_REVIEW_SCREENSHOT, type: 'jpeg' });
+  }
 
   const profile = page.getByLabel('Club marker profiles');
   const profilePanel = profile.getByText('Club marker profiles · four or five dots', { exact: true });
