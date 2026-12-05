@@ -4,6 +4,7 @@ import {
   INITIAL_MESH_VIEW,
   pickStudioPoint,
   projectStudioMesh,
+  studioTriangleColor,
   studioViewOutward,
   type ClubStudioMesh,
   type MeshPoint,
@@ -44,6 +45,24 @@ describe('Club Studio visual projection', () => {
       picked?.modelPoint.forEach((axis, i) => expect(axis).toBeCloseTo(source[i]));
       expect(pickStudioPoint(mesh, preview.projected, -1, -1)).toBeNull();
     }
+  });
+
+  it('averages source vertex colors for display but the annotation remains identical', () => {
+    const colored: ClubStudioMesh = {
+      ...mesh,
+      vertexRgb: [
+        [30, 60, 120],
+        [60, 90, 210],
+        [0, 30, 30],
+      ],
+    };
+    expect(studioTriangleColor(colored, 0)).toBe('rgb(30, 60, 120)');
+    expect(studioTriangleColor(mesh, 0)).toBeUndefined();
+    const projection = projectStudioMesh(colored, INITIAL_MESH_VIEW);
+    const [x, y] = projection.project([0.3, 0.9, 0]);
+    expect(pickStudioPoint(colored, projection.projected, x, y)).toEqual(
+      pickStudioPoint(mesh, projection.projected, x, y)
+    );
   });
 
   it('chooses the foremost surface if triangles overlap on screen', () => {
