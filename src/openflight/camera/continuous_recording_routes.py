@@ -238,7 +238,13 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         ))
     elif action == "continuous-live-stop" and _live and not _live.finished.is_set():
         _live.stop()
-    return {"live": _live.status() if _live else None}
+    state = _live.status() if _live else None
+    if state is not None and "latest_shot" in state:
+        from .real_shot_metric_history import latest_eligible_live_impact
+
+        archive = OfflineSessionArchive(Path(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"]))
+        state["latest_eligible_shot"] = latest_eligible_live_impact(archive, state["latest_shot"])
+    return {"live": state}
 
 
 def _metric_analytics(data, *, physical_authorized):

@@ -31,6 +31,18 @@ export type LiveInputDiagnostics = {
   overlapping_departures: number;
 };
 
+type LiveShot = LiveImpactCohortEvidence & {
+  shot_id?: string;
+  departure_bracket_indexes: [number, number];
+  failure_reason: string | null;
+  measurement_blockers?: string[];
+  club_label?: string | null;
+  live_metric?: LiveImpact;
+  contact_evidence?: SavedContactEvidence;
+  replay_recording_id?: string;
+  replay_retention_error?: string;
+};
+
 type LiveState = {
   capture_window?: LiveCaptureWindow;
   detection_settings?: LiveDetectionSettings;
@@ -55,19 +67,8 @@ type LiveState = {
   armed_club_label?: string | null;
   queued_club_id?: string | null;
   queued_club_label?: string | null;
-  latest_shot:
-    | (LiveImpactCohortEvidence & {
-        shot_id?: string;
-        departure_bracket_indexes: [number, number];
-        failure_reason: string | null;
-        measurement_blockers?: string[];
-        club_label?: string | null;
-        live_metric?: LiveImpact;
-        contact_evidence?: SavedContactEvidence;
-        replay_recording_id?: string;
-        replay_retention_error?: string;
-      })
-    | null;
+  latest_shot: LiveShot | null;
+  latest_eligible_shot?: LiveShot | null;
 };
 
 const phase: Record<string, string> = {
@@ -164,11 +165,18 @@ export function FaceImpactAutomaticShots({
     chosenClubId && latest?.club_id && latest.club_id !== chosenClubId && latest.shot_id === shotAtSelection
       ? null
       : latest;
+  const impactShot =
+    !displayedShot || (displayedShot.player_id && selectedPlayer && displayedShot.player_id !== selectedPlayer)
+      ? null
+      : live?.latest_eligible_shot === undefined
+        ? displayedShot
+        : live.latest_eligible_shot;
+  const earlierImpact = !!(impactShot?.live_metric && impactShot.shot_id !== displayedShot?.shot_id);
   const {
     group,
     pending: cohortPending,
     error: cohortError,
-  } = useLiveImpactCohort(view === 'points' ? 'shots' : view, displayedShot);
+  } = useLiveImpactCohort(view === 'points' ? 'shots' : view, impactShot);
   const cohort =
     group && group.plotted_estimates
       ? {
@@ -355,7 +363,9 @@ export function FaceImpactAutomaticShots({
           family={illustration}
           clubLabel={illustrationLabel}
           handedness={artworkSide}
-          latest={displayedShot?.live_metric}
+          latest={impactShot?.live_metric}
+          earlierImpact={earlierImpact}
+          latestWithheldReason={displayedShot && !displayedShot.live_metric ? displayedShot.failure_reason : null}
           hasSavedShot={!!displayedShot}
           view={view}
           setView={setView}

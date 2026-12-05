@@ -590,7 +590,10 @@ class LiveShotRecording:
                 shot_id=evidence["shot_id"],
             )
         with self._club_change_lock:
-            self.latest_shot = {**saved, "recording_source": provenance["source"]}
+            self.latest_shot = {
+                **saved, "recording_source": provenance["source"],
+                **({"calibration_revision": selection.metric_profile.revision} if selection.metric_profile else {}),
+            }
             self.confirmed_count += 1
             if saved.get("measurement_status") == "calibrated_input_estimate":
                 self.supported_impact_count += 1
