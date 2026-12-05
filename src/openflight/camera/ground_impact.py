@@ -58,11 +58,22 @@ class GroundObservation:
 
 
 @dataclass(frozen=True)
+class GroundClearanceSample:
+    """Range of equally low sole vertices at a single supported model pose."""
+
+    frame_index: int
+    clearance_mm: float
+    ball_relative_min_mm: float
+    ball_relative_max_mm: float
+
+
+@dataclass(frozen=True)
 class GroundAnalysis:
-    """Separate contact crossing and sampled sole-low outcomes."""
+    """Separate contact crossing, sampled low-point and per-frame model samples."""
 
     first_contact: GroundObservation
     low_point: GroundObservation
+    clearance_samples: tuple[GroundClearanceSample, ...] = ()
 
 
 def _vector(value: np.ndarray) -> np.ndarray:
@@ -163,6 +174,17 @@ def _low_point(
     )
 
 
+def _clearance_samples(clearance, offsets, frames):
+    results = []
+    for frame, heights, distances in zip(frames, clearance, offsets, strict=True):
+        low = float(heights.min())
+        equally_low = distances[np.abs(heights - low) <= _EPS_MM]
+        results.append(GroundClearanceSample(
+            frame, low, float(equally_low.min()), float(equally_low.max()),
+        ))
+    return tuple(results)
+
+
 def analyze_ground_and_low_point(
     reference: GroundReference | None,
     sole_vertices_mm: np.ndarray | None,
@@ -212,4 +234,5 @@ def analyze_ground_and_low_point(
     return GroundAnalysis(
         _first_contact(clearance, offsets, frames, rotation_cosines, band),
         _low_point(clearance, offsets, frames, band),
+        _clearance_samples(clearance, offsets, frames),
     )

@@ -174,6 +174,10 @@ def test_ground_replay_recomputes_each_reference_from_local_recordings(case):
     assert result["sensor_timing_verified"] is False
     assert result["analysis"]["first_contact"]["ball_relative_mm"] == pytest.approx(-10, abs=.1)
     assert result["analysis"]["low_point"]["ball_relative_mm"] == pytest.approx(5, abs=.1)
+    samples = result["analysis"]["clearance_samples"]
+    assert [row["frame_index"] for row in samples] == [0, 1, 2, 3]
+    assert [row["clearance_mm"] for row in samples] == pytest.approx([5, -5, -10, 10], abs=.1)
+    assert [row["ball_relative_min_mm"] for row in samples] == pytest.approx([-15, -5, 5, 15], abs=.1)
     assert output["address_recording_id"] == _ADDRESS_ID
     assert output["ground_board_recording_id"] == _BOARD_ID
     assert not archive.exists()
@@ -208,7 +212,9 @@ def test_replay_preserves_a_withheld_outcome_for_weak_marker_evidence(case):
     assert response.status_code == 200
     output = response.json["result"]
     assert output["pose_frames"][1]["status"] == "less_than_four_strong_observations"
-    for observation in output["analysis"].values():
+    assert output["analysis"]["clearance_samples"] == []
+    for key in ("first_contact", "low_point"):
+        observation = output["analysis"][key]
         assert observation["status"] == "withheld"
         assert observation["ball_relative_mm"] is None
     assert not archive.exists()

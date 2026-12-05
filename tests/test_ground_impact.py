@@ -159,3 +159,16 @@ def test_invalid_reference_is_not_a_valid_no_contact_result():
     invalid = GroundReference(np.zeros(3), np.array([0, 0, 1]), np.array([0, 0, 1]), np.ones(3), 1)
     with pytest.raises(ValueError, match="ground-plane component"):
         analyze_ground_and_low_point(invalid, SOLE, _samples((0, 2), (2, 1)))
+
+
+def test_plot_preserves_the_range_for_equally_low_vertices_without_inventing_a_point():
+    sole = np.array([[0, 0, 0], [3, 0, 0]])
+    result = analyze_ground_and_low_point(_reference(), sole, _samples((0, 2), (2, -1), (4, 2)))
+    assert result.first_contact.status == result.low_point.status == "withheld"
+    assert [row.frame_index for row in result.clearance_samples] == [10, 11, 12]
+    assert [row.clearance_mm for row in result.clearance_samples] == [2, -1, 2]
+    assert [(row.ball_relative_min_mm, row.ball_relative_max_mm) for row in result.clearance_samples] == [
+        (0, 3), (2, 5), (4, 7),
+    ]
+    broken = analyze_ground_and_low_point(_reference(), sole, _samples((0, 2), (2, -1), (4, 2))[::2])
+    assert broken.clearance_samples == ()
