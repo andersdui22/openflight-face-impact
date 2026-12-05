@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { RealShotBoardAnnotation, type AnnotationSplit } from './RealShotBoardAnnotation';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 type Candidate = {
@@ -13,29 +14,47 @@ type Candidate = {
 
 const fileLimit = 64 * 1024;
 
-export function RealShotMultiviewCalibration({ recordingId, disabled }: { recordingId: string; disabled: boolean }) {
+export function RealShotMultiviewCalibration({
+  recordingId,
+  frameIndex,
+  disabled,
+}: {
+  recordingId: string;
+  frameIndex: number;
+  disabled: boolean;
+}) {
   const [optics, setOptics] = useState<File | null>(null);
   const [observations, setObservations] = useState<File | null>(null);
+  const [collected, setCollected] = useState<AnnotationSplit>({ fit_views: [], validation_views: [] });
+  const [opticsRevision, setOpticsRevision] = useState(0);
+  const [source, setSource] = useState<'import' | 'collected'>('import');
+  const ready =
+    source === 'import' ? !!observations : collected.fit_views.length >= 3 && collected.validation_views.length >= 2;
   const [rigid, setRigid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [candidate, setCandidate] = useState<Candidate | null>(null);
 
   async function fit() {
-    if (!optics || !observations || !rigid) return;
+    if (!optics || !ready || !rigid) return;
     setCandidate(null);
     setError('');
     setBusy(true);
     try {
-      if (optics.size > fileLimit || observations.size > fileLimit || optics.size + observations.size > 100 * 1024) {
-        throw new Error('Choose JSON files up to 64 KiB each and 100 KiB together.');
+      if (optics.size > fileLimit || (source === 'import' && observations && observations.size > fileLimit)) {
+        throw new Error('Choose JSON files up to 64 KiB each.');
       }
-      const response = await setupRequest('multiview-marker-calibration', {
+      const annotations = source === 'import' && observations ? JSON.parse(await observations.text()) : collected;
+      const payload = {
         id: recordingId,
         rigid_board_attachment_confirmed: rigid,
         optics_candidate_json: await optics.text(),
-        annotations: JSON.parse(await observations.text()),
-      });
+        annotations,
+      };
+      if (new Blob([JSON.stringify(payload)]).size > 120 * 1024) {
+        throw new Error('This fit contains too many annotation bytes. Remove some views before fitting.');
+      }
+      const response = await setupRequest('multiview-marker-calibration', payload);
       setCandidate(await response.json());
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Multi-view candidate could not be calculated.');
@@ -79,6 +98,8 @@ export function RealShotMultiviewCalibration({ recordingId, disabled }: { record
             onChange={(e) => {
               setCandidate(null);
               setOptics(e.target.files?.[0] ?? null);
+              setOpticsRevision((rev) => rev + 1);
+              setCollected({ fit_views: [], validation_views: [] });
             }}
           />
         </label>
@@ -91,6 +112,7 @@ export function RealShotMultiviewCalibration({ recordingId, disabled }: { record
             onChange={(e) => {
               setCandidate(null);
               setObservations(e.target.files?.[0] ?? null);
+              setSource('import');
             }}
           />
         </label>
@@ -107,7 +129,34 @@ export function RealShotMultiviewCalibration({ recordingId, disabled }: { record
           The board was rigidly fixed to the club throughout all views
         </label>
       </div>
-      <button disabled={disabled || busy || !optics || !observations || !rigid} onClick={() => void fit()}>
+      <RealShotBoardAnnotation
+        key={opticsRevision}
+        recordingId={recordingId}
+        frameIndex={frameIndex}
+        optics={optics}
+        annotations={collected}
+        disabled={disabled || busy}
+        onChange={(views) => {
+          setCollected(views);
+          setSource('collected');
+          setCandidate(null);
+        }}
+      />
+      <label>
+        Evidence source
+        <select
+          value={source}
+          disabled={disabled || busy}
+          onChange={(e) => {
+            setSource(e.target.value === 'collected' ? 'collected' : 'import');
+            setCandidate(null);
+          }}
+        >
+          <option value="import">Imported annotations</option>
+          <option value="collected">Annotated in this review</option>
+        </select>
+      </label>
+      <button disabled={disabled || busy || !optics || !ready || !rigid} onClick={() => void fit()}>
         {busy ? 'Fitting marker views…' : 'Fit and check multi-view marker candidate'}
       </button>
       {error && <p role="alert">{error}</p>}
