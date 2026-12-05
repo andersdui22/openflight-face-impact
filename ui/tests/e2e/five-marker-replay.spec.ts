@@ -18,7 +18,7 @@ for (const count of [4, 5] as const) {
       id,
       state: 'complete',
       mode: { width: 640, height: 480, pixel_format: 'NV12', numerator: 210, denominator: 1, format: 2 },
-      frames: [0, 1].map((index) => ({ index, host_timestamp_ns: index * 4800000, driver_sample: null })),
+      frames: [0, 1, 2].map((index) => ({ index, host_timestamp_ns: index * 4800000, driver_sample: null })),
     });
     const positions = [
       [200, 190],
@@ -40,9 +40,9 @@ for (const count of [4, 5] as const) {
       expect(route.request().postDataJSON().marker_count).toBe(count);
       return route.fulfill({
         json: {
-          indexed: 2,
+          indexed: 3,
           expected_markers: count,
-          frames: [observation, observation],
+          frames: [observation, observation, observation],
           real_shot_tracking: {
             evidence_class: 'unverified_image_sequence',
             physically_validated: false,
@@ -63,6 +63,18 @@ for (const count of [4, 5] as const) {
                       positions_px: positions,
                       observed: evidence.map((state) => state !== 'estimated'),
                       marker_evidence: evidence,
+                      image_plane_center_px: [295, 220],
+                      angle_relative_to_anchor_deg: 22,
+                    },
+                    {
+                      index: 2,
+                      status: 'matched_full',
+                      positions_px: positions,
+                      observed: positions.map(() => true),
+                      marker_evidence: positions.map(() => 'observed'),
+                      image_plane_center_px: [303, 221],
+                      angle_relative_to_anchor_deg: 87,
+                      candidate_policy: 'club_profile_geometric_reacquisition',
                     },
                   ],
                 },
@@ -104,6 +116,9 @@ for (const count of [4, 5] as const) {
     await expect(page.locator('[data-evidence="estimated"] circle')).toHaveAttribute('stroke-dasharray', '3 2');
     await expect(page.getByText(`M1–M${count} are local profile slots`, { exact: false })).toBeVisible();
     await expect(page.getByText('legacy', { exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-image-plane-pose]')).toHaveCount(0);
+    await page.getByLabel('Show image-plane club pose').check();
+    await expect(page.locator('[data-image-plane-pose]')).toHaveCount(count === 5 ? 1 : 0);
     const screenshot =
       count === 4 ? process.env.OPENFLIGHT_FOUR_MARKER_SCREENSHOT : process.env.OPENFLIGHT_FIVE_MARKER_SCREENSHOT;
     if (screenshot)
@@ -117,6 +132,14 @@ for (const count of [4, 5] as const) {
       page.getByText(`No unambiguous ${name} profile match for this frame.`, { exact: false })
     ).toBeVisible();
     await expect(page.locator('[data-profile-slot]')).toHaveCount(0);
+    await expect(page.locator('[data-image-plane-pose]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Next frame' }).click();
+    await expect(page.locator('[data-image-plane-pose]')).toHaveCount(1);
+    await expect(page.getByText(/does not establish a continuous contact pose/)).toBeVisible();
+    if (count === 5 && process.env.OPENFLIGHT_REPLAY_POSE_SCREENSHOT) {
+      await page.getByText(/does not establish a continuous contact pose/).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_REPLAY_POSE_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
     await page.getByLabel('Replay visualization').selectOption('markers');
     await expect.poll(() => previewRequested).toBe(true);
   });

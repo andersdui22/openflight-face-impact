@@ -35,7 +35,8 @@ import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 import type { LiveSetupArea } from './LiveImpactWithheldNotice';
-import { replayProfileDots } from '../utils/replayProfileDots';
+import { replayProfileObservation } from '../utils/replayProfileDots';
+import { ReplayImagePoseOverlay } from './ReplayImagePoseOverlay';
 import { replayPlaybackStep, type ReplayPacing } from '../utils/replayPlaybackTiming';
 
 interface RecordingStatus {
@@ -201,6 +202,7 @@ export function FaceImpactContinuousRecording({
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [minimumArea, setMinimumArea] = useState(200);
   const [view, setView] = useState('raw');
+  const [showImagePose, setShowImagePose] = useState(false);
   const [threshold, setThreshold] = useState(220);
   const [markerThreshold, setMarkerThreshold] = useState(100);
   const recordedSettings = recording?.automatic_shot?.detection_settings;
@@ -302,10 +304,11 @@ export function FaceImpactContinuousRecording({
         ? 4
         : undefined;
   const profileReplayName = profileReplayCount === 5 ? 'five-dot' : 'four-dot';
-  const profileDots =
+  const profileObservation =
     profileReplayCount && view === 'tracking'
-      ? replayProfileDots(analysis?.real_shot_tracking, index, profileReplayCount)
+      ? replayProfileObservation(analysis?.real_shot_tracking, index, profileReplayCount)
       : null;
+  const profileDots = profileObservation?.dots;
   const profileCamera = recording?.identity?.opened
     ? { identity: recording.identity.opened, mode: recording.mode }
     : liveCamera;
@@ -1301,6 +1304,16 @@ export function FaceImpactContinuousRecording({
                 />
               </label>
             )}
+            {view === 'tracking' && profileReplayCount && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={showImagePose}
+                  onChange={(event) => setShowImagePose(event.target.checked)}
+                />
+                Show image-plane club pose
+              </label>
+            )}
           </div>
           <p aria-label="Replay timing status">
             {step.source === 'end'
@@ -1388,6 +1401,13 @@ export function FaceImpactContinuousRecording({
                         </g>
                       );
                     })}
+                    {showImagePose && profileObservation?.imagePose && (
+                      <ReplayImagePoseOverlay
+                        {...profileObservation.imagePose}
+                        width={recording.mode.width}
+                        height={recording.mode.height}
+                      />
+                    )}
                   </svg>
                 )}
               </div>
@@ -1414,6 +1434,12 @@ export function FaceImpactContinuousRecording({
               {profileDots
                 ? `${profileReplayName[0].toUpperCase()}${profileReplayName.slice(1)} profile · ${profileDots.filter((dot) => dot.state === 'observed').length} observed · ${profileDots.filter((dot) => dot.state === 'weak_observed').length} weak · ${profileDots.filter((dot) => dot.state === 'estimated').length} estimated. Colours: yellow observed, orange weak, dashed blue estimated. M1–M${profileReplayCount} are local profile slots, not verified physical identities.`
                 : `No unambiguous ${profileReplayName} profile match for this frame. Switch to Observations to see unlabelled candidates.`}
+              {profileObservation?.reacquired &&
+                ' Full pattern re-identified in this frame. It does not establish a continuous contact pose.'}
+              {showImagePose &&
+                (profileObservation?.imagePose
+                  ? ' Dashes show a fitted centre and orientation in the image plane, not a 3D or contact measurement.'
+                  : ' Fitted image-plane pose is unavailable for this frame.')}
             </p>
           )}
           {view === 'tracking' && !profileReplayCount && observation?.marker_tracking && (

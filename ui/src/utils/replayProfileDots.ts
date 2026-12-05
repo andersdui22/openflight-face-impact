@@ -2,7 +2,7 @@ import type { RealShotReport } from '../components/RealShotTrackingSummary';
 
 type State = 'observed' | 'weak_observed' | 'estimated';
 
-export function replayProfileDots(report: RealShotReport | undefined, index: number, markerCount: 4 | 5) {
+export function replayProfileObservation(report: RealShotReport | undefined, index: number, markerCount: 4 | 5) {
   const matches = (report?.shots ?? []).flatMap((shot) => {
     const local = shot.local_clubhead;
     if (local?.marker_count !== markerCount || local.anchor_index == null) return [];
@@ -27,5 +27,23 @@ export function replayProfileDots(report: RealShotReport | undefined, index: num
     )
   )
     return null;
-  return frame.positions_px.map(([x, y], i) => ({ x, y, state: states[i], slot: i + 1 }));
+  const center = frame.image_plane_center_px;
+  const angle = frame.angle_relative_to_anchor_deg;
+  return {
+    dots: frame.positions_px.map(([x, y], i) => ({ x, y, state: states[i], slot: i + 1 })),
+    imagePose:
+      Array.isArray(center) &&
+      center.length === 2 &&
+      center.every(Number.isFinite) &&
+      typeof angle === 'number' &&
+      Number.isFinite(angle) &&
+      Math.abs(angle) <= 180 &&
+      states.filter((state) => state === 'observed').length >= 3
+        ? { center, angle }
+        : null,
+    reacquired:
+      frame.status === 'matched_full' &&
+      states.every((state) => state === 'observed') &&
+      frame.candidate_policy === 'club_profile_geometric_reacquisition',
+  };
 }

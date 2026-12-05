@@ -8,6 +8,7 @@ type ClubheadFrame = {
   marker_evidence?: string[];
   image_plane_center_px: [number, number] | null;
   angle_relative_to_anchor_deg: number | null;
+  candidate_policy?: string;
 };
 
 export type RealShotSummary = {
