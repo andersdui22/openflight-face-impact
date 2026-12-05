@@ -163,9 +163,10 @@ def test_live_analysis_reuses_original_localizations_without_rerunning_ball_dete
         assert live.finished.wait(2)
 
 
-def test_slow_analysis_backlog_is_bounded_and_distinct_from_dropped_frames():
+@pytest.mark.parametrize("capture_diagnostics", (False, True))
+def test_slow_analysis_backlog_is_bounded_and_distinct_from_dropped_frames(capture_diagnostics):
     first_saving, release_save = Event(), Event()
-    shots = []
+    shots, diagnostic_clips = [], []
 
     def store(evidence, _provenance):
         if not shots:
@@ -174,7 +175,10 @@ def test_slow_analysis_backlog_is_bounded_and_distinct_from_dropped_frames():
         shots.append(evidence)
         return evidence
 
-    live = _live(store)
+    def retain_diagnostic(_metadata, rows, event):
+        diagnostic_clips.append((rows, event))
+
+    live = _live(store, diagnostics=retain_diagnostic if capture_diagnostics else None)
     strike = [frame.image for frame in _reflection_sequence(0, 12, 218)]
     empty = np.full((120, 160), 12, np.uint8)
     try:
@@ -195,6 +199,14 @@ def test_slow_analysis_backlog_is_bounded_and_distinct_from_dropped_frames():
         release_save.set()
         assert live.finished.wait(2)
         assert live.status()["confirmed_count"] == len(shots) == 2
+        if capture_diagnostics:
+            [(rows, queued)] = [(rows, event) for rows, event in diagnostic_clips if event["decision"] == "not_analyzed"]
+            assert queued["reason"] == "analysis_queue_busy"
+            assert queued["analysis_wall_ns_before_diagnostic_write"] is None
+            assert queued["tracking_trace"]["frames"][0]["frame_index"] == rows[0][0]
+            assert queued["tracking_trace"]["frames"][0]["marker_analysis_performed"] is False
+        else:
+            assert not diagnostic_clips
     finally:
         release_save.set()
         live.stop()
