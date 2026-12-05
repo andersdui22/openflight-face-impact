@@ -24,6 +24,8 @@ _ENUM_CONTROLS = {
     "low_light_compensation": ("Off", "On"),
 }
 _FORMATS = {1: "YUY2", 2: "NV12", 3: "MJPG"}
+# Owner's requested training preset, not driver defaults or supported ranges.
+ELP_IR_PICTURE_SETTINGS = {"contrast": 15, "brightness": 0, "gamma": 100, "sharpness": 7}
 
 
 class Mode(c.Structure):
@@ -147,6 +149,13 @@ def _is_elp_ov9281(identity):
     return "vid_32e4" in hardware and "pid_9281" in hardware
 
 
+def is_elp_ir_training_mode(identity, mode):
+    """Match the same existing ELP/native mode selected by preferred startup."""
+    row = mode.settings()
+    return (_is_elp_ov9281(identity) and (mode.width, mode.height, row["pixel_format"]) == (640, 480, "NV12")
+            and abs(mode.numerator / mode.denominator - 210) < .05)
+
+
 class MediaFoundationCamera:
     """Read native samples on the existing camera reader thread."""
 
@@ -169,6 +178,7 @@ class MediaFoundationCamera:
         _check(result, "exact-device open")
         self.opened_identity = self._dll.ofi_identity(self._handle)
         self._auto_accepted = None
+        self.startup_preset_controls = None
 
     def isOpened(self):
         return bool(self._handle)
@@ -190,6 +200,51 @@ class MediaFoundationCamera:
                     or not limits["minimum"] <= value <= limits["maximum"]
                     or (limits["step"] > 0 and (value - limits["minimum"]) % limits["step"])):
                 raise ValueError(f"Profile {label} is unsupported by this camera. Select a supported manual value.")
+
+    def apply_elp_ir_picture_settings(self):
+        """Apply driver-supported IR picture settings without blocking camera startup on failure."""
+        self.startup_preset_controls = {
+            name: {"requested": value, "reported": None, "state": "not_exposed"}
+            for name, value in ELP_IR_PICTURE_SETTINGS.items()
+        }
+        try:
+            inventory = self.control_inventory()
+        except (ValueError, RuntimeError, OSError):
+            for row in self.startup_preset_controls.values():
+                row["state"] = "readback_unavailable"
+            return
+        changes = {}
+        for name, value in ELP_IR_PICTURE_SETTINGS.items():
+            row, receipt = inventory.get(name), self.startup_preset_controls[name]
+            if not row:
+                continue
+            receipt["reported"] = row["reported"]
+            if (not row["supports_manual"] or not row["minimum"] <= value <= row["maximum"]
+                    or (row["step"] > 0 and (value - row["minimum"]) % row["step"])):
+                receipt["state"] = "unsupported"
+                continue
+            changes[name] = {"mode": "manual", "value": value}
+        if not changes:
+            return
+        try:
+            result = self.change_controls({"changes": changes})
+        except (ValueError, RuntimeError, OSError):
+            for name in changes:
+                self.startup_preset_controls[name]["state"] = "request_failed"
+            return
+        for name, change in changes.items():
+            receipt = self.startup_preset_controls[name]
+            value = change["value"]
+            actual = result["controls"].get(name, {})
+            receipt["reported"] = actual.get("reported")
+            if not result["results"][name]["accepted_by_driver"]:
+                receipt["state"] = "rejected"
+            elif receipt["reported"] is None or actual.get("reported_mode") is None:
+                receipt["state"] = "readback_unavailable"
+            elif receipt["reported"] == value and actual["reported_mode"] == "manual":
+                receipt["state"] = "confirmed"
+            else:
+                receipt["state"] = "different"
 
     def get(self, prop):
         negotiation = {3: self.mode.width, 4: self.mode.height, 5: self.mode.numerator / self.mode.denominator}
