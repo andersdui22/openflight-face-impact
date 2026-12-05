@@ -463,6 +463,15 @@
   gap: 0.35rem;
 }
 
+.live-stage__club-match {
+  display: block;
+  max-width: 22rem;
+  color: #42615b;
+  font-size: 0.8em;
+  line-height: 1.15;
+  margin-top: 0.15rem;
+}
+
 .live-stage__identity span:first-child {
   font-weight: 720;
   max-width: 16vw;
