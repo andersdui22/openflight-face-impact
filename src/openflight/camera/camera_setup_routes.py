@@ -293,7 +293,7 @@ def _camera_action(action, server):
                   "continuous-impact-review", "multiview-board-annotation", "multiview-marker-calibration",
                   "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics",
                   "history-transfer-preview", "history-transfer-restore",
-                  "history-transfer-list", "history-transfer-export"):
+                  "history-transfer-list", "history-transfer-export", "continuous-live-results-csv"):
         return recording_action(action, None, data, physical_authorized=physical_camera_authorized())
     if action in ("club-marker-geometry-review", "club-marker-geometry-review-status"):
         if not physical_camera_authorized():

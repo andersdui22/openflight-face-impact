@@ -34,3 +34,17 @@ export function downloadShotMetadata(evidence: { shot_id?: string }) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
+
+export async function downloadLiveResultsCsv(sessionId: string, shotIds?: string[]) {
+  const response = await setupRequest('continuous-live-results-csv', { session_id: sessionId, shot_ids: shotIds });
+  if (!response.headers.get('Content-Type')?.toLowerCase().startsWith('text/csv')) {
+    throw new Error('The local results export did not return a CSV.');
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const safeId = /^[a-f0-9]{32}$/.test(sessionId) ? sessionId : 'session';
+  try {
+    download(url, `openflight-${shotIds ? 'selected-shots' : 'session-results'}-${safeId}.csv`);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}

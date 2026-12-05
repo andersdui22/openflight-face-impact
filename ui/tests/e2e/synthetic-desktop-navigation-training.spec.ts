@@ -346,6 +346,20 @@ test('explicitly retains original shot clips and opens one directly in desktop r
       native_media_included: false,
       evidence: { measurement_status: 'withheld', physically_validated: false, x_mm: null, y_mm: null },
     });
+    const sessionDownload = page.waitForEvent('download');
+    await data.getByRole('button', { name: 'Download current session CSV' }).click();
+    const downloadedSession = await sessionDownload;
+    expect(downloadedSession.suggestedFilename()).toMatch(/^openflight-session-results-[a-f0-9]{32}\.csv$/);
+    const sessionRows = (await readFile(await downloadedSession.path(), 'utf8')).trim().split(/\r?\n/);
+    expect(sessionRows).toHaveLength(3);
+    expect(sessionRows[0]).toContain('conditional_x_mm');
+    expect(
+      sessionRows.slice(1).every((row) => row.includes(',withheld,withheld,') && row.endsWith(',not_validated'))
+    ).toBe(true);
+    if (process.env.OPENFLIGHT_SESSION_CSV_SCREENSHOT) {
+      await data.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_SESSION_CSV_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
     const zipDownload = page.waitForEvent('download');
     await data.getByRole('button', { name: 'Download original clip ZIP' }).click();
     const downloadedZip = await zipDownload;
@@ -380,6 +394,32 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await page.reload();
     await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
     const history = page.getByLabel('Automatic shot history', { exact: true });
+    const historyExport = history.getByLabel('Export saved results', { exact: true });
+    await historyExport.getByText('Export saved results', { exact: true }).click();
+    const selectedDownload = page.waitForEvent('download');
+    await historyExport.getByRole('button', { name: 'Download selected shot CSV' }).click();
+    const downloadedSelected = await selectedDownload;
+    expect(downloadedSelected.suggestedFilename()).toMatch(/^openflight-selected-shots-[a-f0-9]{32}\.csv$/);
+    const selectedRows = (await readFile(await downloadedSelected.path(), 'utf8')).trim().split(/\r?\n/);
+    expect(selectedRows).toHaveLength(2);
+    expect(selectedRows[1]).toContain(manifest.automatic_shot.live_shot_id);
+    await historyExport.getByRole('button', { name: 'Add this shot to CSV selection' }).click();
+    const registrations = history.getByLabel('Saved automatic registration');
+    const chosen = await registrations.inputValue();
+    const values = await registrations
+      .locator('option')
+      .evaluateAll((options: HTMLOptionElement[]) => options.map((option) => option.value));
+    const other = values.find((value) => value !== chosen)!;
+    await registrations.selectOption(other);
+    await historyExport.getByRole('button', { name: 'Add this shot to CSV selection' }).click();
+    await expect(historyExport.getByText('2 shots picked for CSV')).toBeVisible();
+    const pickedDownload = page.waitForEvent('download');
+    await historyExport.getByRole('button', { name: 'Download picked shots CSV' }).click();
+    const pickedRows = (await readFile(await (await pickedDownload).path(), 'utf8')).trim().split(/\r?\n/);
+    expect(pickedRows).toHaveLength(3);
+    for (const value of [chosen, other])
+      expect(pickedRows.slice(1).some((row) => row.includes(JSON.parse(value)[1]))).toBe(true);
+    await registrations.selectOption(chosen);
     const reopen = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
     const historyReplay = history.getByRole('button', { name: 'Replay original clip for selected shot' });
     await expect(historyReplay).toBeVisible();

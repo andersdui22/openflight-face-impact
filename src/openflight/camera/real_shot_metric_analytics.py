@@ -238,39 +238,57 @@ def _eligible_estimate(row, validate_outline):
     return identity, pair, point, checked
 
 
+def _live_estimate_row(row):
+    source = row["evidence"]
+    if source.get("measurement_status") == "withheld":
+        # A confirmed departure can have no defensible impact estimate.
+        # Include it in the denominator, never in the plotted cohort.
+        return {"evidence": {"status": "insufficient_contact_evidence"}}
+    metric = source.get("live_metric")
+    if (not isinstance(metric, dict) or metric.get("hypothesis_method") != _LIVE_METHOD
+            or source.get("measurement_status") != "calibrated_input_estimate"
+            or source.get("physically_validated") is not False
+            or metric.get("sensor_contact_time_known") is not False):
+        return {"evidence": {}}
+    provenance = row["provenance"]
+    return {
+        "evidence": {
+            **metric, "session_id": source.get("session_id"),
+            "profile": {"guest": False, "playerId": source.get("player_id"),
+                        "clubId": source.get("club_id"),
+                        "playerName": source.get("player_label") or source.get("player_id"),
+                        "clubName": source.get("club_label")},
+            "calibration_id": source.get("calibration_id"),
+            "geometryRevision": metric.get("geometry_revision"),
+            "recording_source": (
+                "native_camera_diagnostic"
+                if provenance.get("source") == "media_foundation_live"
+                else provenance.get("source")
+            ),
+        },
+        "provenance": {"frame_sha256": provenance.get("original_luma_sha256")},
+    }
+
+
 def _live_archive_rows(archive, filters):
     for row in archive.iter_shots("real_live", filters=filters):
-        source = row["evidence"]
-        if source.get("measurement_status") == "withheld":
-            # A confirmed departure can have no defensible impact estimate.
-            # Include it in the denominator, never in the plotted cohort.
-            yield {"evidence": {"status": "insufficient_contact_evidence"}}
-            continue
-        metric = source.get("live_metric")
-        if (not isinstance(metric, dict) or metric.get("hypothesis_method") != _LIVE_METHOD
-                or source.get("measurement_status") != "calibrated_input_estimate"
-                or source.get("physically_validated") is not False
-                or metric.get("sensor_contact_time_known") is not False):
-            yield {"evidence": {}}
-            continue
-        provenance = row["provenance"]
-        yield {
-            "evidence": {
-                **metric, "session_id": source.get("session_id"),
-                "profile": {"guest": False, "playerId": source.get("player_id"),
-                            "clubId": source.get("club_id"),
-                            "playerName": source.get("player_label") or source.get("player_id"),
-                            "clubName": source.get("club_label")},
-                "calibration_id": source.get("calibration_id"),
-                "geometryRevision": metric.get("geometry_revision"),
-                "recording_source": (
-                    "native_camera_diagnostic"
-                    if provenance.get("source") == "media_foundation_live"
-                    else provenance.get("source")
-                ),
-            },
-            "provenance": {"frame_sha256": provenance.get("original_luma_sha256")},
-        }
+        yield _live_estimate_row(row)
+
+
+def live_estimate_export_check():
+    """Apply the same optical, pose and stored-frame eligibility as live statistics."""
+    validate_outline = lru_cache(maxsize=64)(_validate_outline)
+
+    def estimate(row):
+        normalized = _live_estimate_row(row)
+        evidence = normalized["evidence"]
+        if (evidence.get("status") != "calibrated_input_estimate"
+                or evidence.get("physically_validated") is not False
+                or _eligible_estimate(normalized, validate_outline) is None):
+            return None
+        return normalized["evidence"]["impact"]
+
+    return estimate
 
 
 def metric_archive_analytics(archive, filters=None):

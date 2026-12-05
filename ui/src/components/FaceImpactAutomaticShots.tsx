@@ -5,7 +5,11 @@ import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
-import { downloadRecordingZip, downloadShotMetadata } from '../utils/faceImpactRecordingDownload';
+import {
+  downloadLiveResultsCsv,
+  downloadRecordingZip,
+  downloadShotMetadata,
+} from '../utils/faceImpactRecordingDownload';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfiles';
 
@@ -114,6 +118,7 @@ export function FaceImpactAutomaticShots({
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
   const replayId = latest?.replay_recording_id;
+  const sessionId = latest?.session_id;
   const inputDiagnostics = live?.input_diagnostics;
   const unconfirmed = live?.unconfirmed_ir_count ?? 0;
   const missingMotion = live?.unconfirmed_motion_count ?? 0;
@@ -222,6 +227,18 @@ export function FaceImpactAutomaticShots({
       await downloadRecordingZip(recordingId);
     } catch (failure) {
       setExportError(failure instanceof Error ? failure.message : 'Original clip download failed');
+    } finally {
+      setExportingClip(false);
+    }
+  }
+
+  async function exportSession(sessionId: string) {
+    setExportingClip(true);
+    setExportError('');
+    try {
+      await downloadLiveResultsCsv(sessionId);
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : 'Session CSV download failed');
     } finally {
       setExportingClip(false);
     }
@@ -420,6 +437,11 @@ export function FaceImpactAutomaticShots({
                 <button type="button" onClick={() => downloadShotMetadata(latest)}>
                   Download latest shot metadata
                 </button>
+                {sessionId && (
+                  <button type="button" disabled={exportingClip} onClick={() => void exportSession(sessionId)}>
+                    Download current session CSV
+                  </button>
+                )}
                 {replayId ? (
                   <button type="button" disabled={exportingClip} onClick={() => void exportClip(replayId)}>
                     Download original clip ZIP
