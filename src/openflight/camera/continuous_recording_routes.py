@@ -295,6 +295,13 @@ def _ground_recordings_review(root, action, data, *, physical_authorized, sole_m
 def recording_action(action, camera, data, *, physical_authorized, sole_mesh_source=None):
     global _job  # pylint: disable=global-statement
     root = _root()
+    if action == "continuous-live-run-diagnostics":
+        if not physical_authorized:
+            return {"error": "Exporting run diagnostics requires the portable desktop app"}, 403
+        current = _live
+        if current is None or data.get("run_id") != current.run_id:
+            return {"error": "The requested automatic run is no longer available"}, 409
+        return current.diagnostics(), 200, {"Cache-Control": "no-store"}
     if action == "continuous-live-results-csv":
         from .live_result_csv import live_result_csv
         from .offline_session_archive import OfflineSessionArchive
