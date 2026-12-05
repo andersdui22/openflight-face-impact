@@ -121,6 +121,7 @@ export function LiveImpactStage({
   cohort,
   cohortStatus,
   controls,
+  playerControl,
   shotCount,
   supportedImpactCount,
 }: {
@@ -134,6 +135,7 @@ export function LiveImpactStage({
   cohort?: LiveStageCohort;
   cohortStatus?: string;
   controls?: ReactNode;
+  playerControl?: ReactNode;
   shotCount: number;
   supportedImpactCount?: number;
 }) {
@@ -197,6 +199,7 @@ export function LiveImpactStage({
       <div ref={toolbar} className="live-stage__toolbar">
         <div className="live-stage__identity">
           <span>{clubLabel}</span>
+          {playerControl}
           <span aria-label="Registered shots">{shotCount} saved</span>
           {supportedImpactCount !== undefined && (
             <span aria-label="Supported impact estimates">{supportedImpactCount} impact estimates</span>

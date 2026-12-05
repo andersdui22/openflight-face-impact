@@ -1,0 +1,64 @@
+import { expect, test } from '@playwright/test';
+
+test('Live player picker uses that player’s clubs and cannot change the active run owner', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+    localStorage.setItem(
+      'openflight.face-impact.player-club-profiles.v2',
+      JSON.stringify({
+        players: [
+          { id: 'alice', name: 'Alice' },
+          { id: 'bob', name: 'Bob' },
+        ],
+        profiles: [],
+        uncalibrated: [
+          { id: 'driver', playerId: 'alice', club: 'Alice Driver' },
+          { id: 'iron', playerId: 'bob', club: 'Bob 8 iron' },
+        ],
+      })
+    );
+  });
+  let running = false;
+  await page.route('**/api/face-impact/camera-setup/continuous-live-*', async (route) => {
+    if (route.request().url().endsWith('-start')) {
+      expect(route.request().postDataJSON()).toMatchObject({ player_id: 'bob', club_id: 'iron' });
+      running = true;
+    } else if (route.request().url().endsWith('-stop')) {
+      running = false;
+    }
+    await route.fulfill({
+      json: {
+        live: {
+          state: running ? 'seeking' : 'stopped',
+          player_id: 'bob',
+          club_id: 'iron',
+          confirmed_count: 0,
+          dropped_frames: 0,
+          error: null,
+          latest_shot: null,
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  const live = page.getByLabel('Automatic shot registration');
+  const player = live.getByLabel('Live training player');
+  const club = live.getByLabel('Quick club selection');
+  await player.selectOption('alice');
+  await club.selectOption('driver');
+  await player.selectOption('bob');
+  await expect(club).toHaveValue('');
+  await expect(club).not.toContainText('Alice Driver');
+  await club.selectOption('iron');
+  if (process.env.OPENFLIGHT_LIVE_PLAYER_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_PLAYER_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  await expect(player).toBeDisabled();
+  await expect(club).toBeEnabled();
+  await live.getByRole('button', { name: 'Stop automatic shots' }).click();
+  await expect(player).toBeEnabled();
+});

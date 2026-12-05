@@ -181,6 +181,7 @@ export function FaceImpactContinuousRecording({
 }) {
   const [legacyExpanded, setExpanded] = useState(false);
   const [quickClubTarget, setQuickClubTarget] = useState<HTMLDivElement | null>(null);
+  const [quickPlayerTarget, setQuickPlayerTarget] = useState<HTMLDivElement | null>(null);
   const liveCandidates = useRef<LiveClubCandidates | null>(null);
   const liveSelectionRevision = useRef(0);
   const desktop = page !== undefined;
@@ -694,6 +695,7 @@ export function FaceImpactContinuousRecording({
             desktop={desktop}
             artworkSide={artworkSide}
             onQuickClubTarget={setQuickClubTarget}
+            onQuickPlayerTarget={setQuickPlayerTarget}
             resolveLiveClub={desktop && liveCamera ? resolveLiveClub : undefined}
             onRunningChange={setLiveShotsRunning}
           />
@@ -883,6 +885,7 @@ export function FaceImpactContinuousRecording({
       {(desktop || profileCamera) && (
         <RealShotClubProfiles
           quickClubTarget={quickClubTarget}
+          quickPlayerTarget={quickPlayerTarget}
           quickClubCamera={liveCamera}
           quickClubId={liveIdentity?.clubId}
           onQuickClubCandidates={(snapshot) => {
