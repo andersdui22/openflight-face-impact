@@ -17,6 +17,7 @@ export type RealShotSummary = {
   departure_confirmed_index?: number;
   local_clubhead?: {
     anchor_index: number | null;
+    angle_reference?: string;
     frames: ClubheadFrame[];
     marker_count?: number;
     club?: string;
