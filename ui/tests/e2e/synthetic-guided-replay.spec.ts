@@ -4,6 +4,8 @@ type Point = [number, number];
 type GeneratedReplay = {
   board_id: string;
   shot_id: string;
+  ground_board_id: string;
+  ground_board_endpoints_px: [Point, Point];
   mode: { width: number; height: number };
   board: [number, number, number];
   frames: { markers: Point[]; rim: Point[] }[];
@@ -23,6 +25,50 @@ async function openDetails(summary: Locator) {
   if (!(await summary.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
 }
 
+async function exerciseGroundBoard(page: Page, fixture: GeneratedReplay) {
+  const panel = page.getByLabel('Ground plane setup preview');
+  await openDetails(panel.getByText('Review the hitting surface with a checkerboard', { exact: true }));
+  const detectedResponse = page.waitForResponse('**/api/face-impact/camera-setup/multiview-board-annotation');
+  await panel.getByRole('button', { name: 'Detect the board on frame 0' }).click();
+  const detected = await detectedResponse;
+  expect(detected.ok(), await detected.text()).toBeTruthy();
+  const annotations = await detected.json();
+  const first = fixture.ground_board_endpoints_px[0];
+  const last = fixture.ground_board_endpoints_px[1];
+  const choiceIndex = annotations.board_choices.findIndex(
+    (choice: { origin_px: Point; positive_x_corner_px: Point }) => {
+      const near = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 2;
+      return near(first, choice.origin_px) && near(last, choice.positive_x_corner_px);
+    }
+  );
+  expect(choiceIndex).toBeGreaterThanOrEqual(0);
+  await panel.getByLabel('Physical board orientation').selectOption(String(choiceIndex));
+  await panel.getByLabel('Printed board height above surface (mm)').fill('4');
+  const review = panel.getByRole('button', { name: 'Review ground plane without saving' });
+  await expect(review).toBeDisabled();
+  await panel.getByRole('checkbox').check();
+  const resultResponse = page.waitForResponse('**/api/face-impact/camera-setup/continuous-ground-board-plane');
+  await review.click();
+  const response = await resultResponse;
+  expect(response.ok(), await response.text()).toBeTruthy();
+  expect(await response.json()).toMatchObject({
+    recording_id: fixture.ground_board_id,
+    frame_index: 0,
+    frame_sha256: annotations.frame_sha256,
+    archived: false,
+    physically_validated: false,
+    board_surface_offset_mm: 4,
+  });
+  await expect(panel.getByRole('status')).toContainText('No ground contact or low point was calculated');
+  if (process.env.OPENFLIGHT_GROUND_BOARD_SCREENSHOT) {
+    const originalViewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 1440, height: 1080 });
+    await panel.getByRole('status').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_GROUND_BOARD_SCREENSHOT, type: 'jpeg' });
+    await page.setViewportSize(originalViewport);
+  }
+}
+
 async function exerciseGuidedReplay(page: Page, request: APIRequestContext, family: 'iron' | 'wood') {
   await page.setViewportSize({ width: 800, height: 480 });
   const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
@@ -40,10 +86,13 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
 
   const enterReplay = async () => {
     const close = page.getByRole('button', { name: 'Close Select club' });
-    if (await close.isVisible()) await close.click();
     const dashboard = page.getByRole('button', { name: 'Open Face Impact dashboard' });
+    const replay = page.getByText('Continuous Recording and Frame Replay', { exact: true });
+    await expect(close.or(dashboard).or(replay).filter({ visible: true }).first()).toBeVisible();
+    if (await close.isVisible()) await close.click();
+    await expect(dashboard.or(replay).filter({ visible: true }).first()).toBeVisible();
     if (await dashboard.isVisible()) await dashboard.click();
-    await openDetails(page.getByText('Continuous Recording and Frame Replay', { exact: true }));
+    await openDetails(replay);
     await page.getByRole('button', { name: 'Refresh recordings' }).click();
   };
   const open = async (id: string) => {
@@ -209,6 +258,28 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
   });
   expect(history.ok()).toBeTruthy();
   expect((await history.json()).shots).toEqual([]);
+  if (family === 'wood') {
+    await page.setViewportSize({ width: 1440, height: 1080 });
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'openFlightDesktop', {
+        value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+      });
+    });
+    await page.reload();
+    const desktopNav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+    const sectionNav = page.getByRole('navigation', { name: 'Face Impact section' });
+    await desktopNav.getByRole('button', { name: 'History & replay' }).click();
+    await sectionNav.getByRole('button', { name: 'Replay & recordings' }).click();
+    await page.getByRole('button', { name: 'Refresh recordings' }).click();
+    await open(fixture.ground_board_id);
+    await desktopNav.getByRole('button', { name: 'My clubs' }).click();
+    await profile
+      .getByLabel('Profile for this recording')
+      .selectOption({ label: 'Synthetic calibrated wood · 5 dots' });
+    await desktopNav.getByRole('button', { name: 'Settings', exact: true }).click();
+    await sectionNav.getByRole('button', { name: 'Calibration', exact: true }).click();
+    await exerciseGroundBoard(page, fixture);
+  }
 }
 
 for (const family of ['iron', 'wood'] as const) {

@@ -107,3 +107,24 @@ def test_recovered_recording_cannot_supply_a_new_ground_plane(original):
     raw, manifest, data, _, _ = original
     with pytest.raises(ValueError, match="completed original recording"):
         review_recorded_ground_board_plane(BytesIO(raw), {**manifest, "state": "partial"}, data)
+
+
+def test_route_uses_authorized_local_original_and_does_not_save(original, tmp_path, monkeypatch):
+    from openflight.camera import continuous_recording_routes as routes
+
+    raw, manifest, data, _, _ = original
+    path = tmp_path / "synthetic-recording"
+    path.mkdir()
+    (path / "frames.bin").write_bytes(raw)
+    manifest = {**manifest, "source": "native_camera_diagnostic"}
+    monkeypatch.setattr(routes, "_root", lambda: tmp_path)
+    monkeypatch.setattr(routes, "_select", lambda _, __: path)
+    monkeypatch.setattr(routes, "_load_index", lambda _: manifest)
+    inputs = {**data, "id": manifest["id"]}
+    action = "continuous-ground-board-plane"
+    assert routes.recording_action(action, None, inputs, physical_authorized=False)[1] == 403
+    result = routes.recording_action(action, None, inputs, physical_authorized=True)
+    assert result["frame_sha256"] == data["frame_sha256"]
+    assert not result["archived"] and not result["physically_validated"]
+    assert {file.name for file in path.iterdir()} == {"frames.bin"}
+    assert (path / "frames.bin").read_bytes() == raw
