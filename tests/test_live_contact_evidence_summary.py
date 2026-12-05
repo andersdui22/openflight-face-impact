@@ -1,0 +1,67 @@
+"""Endpoint summaries never supply missing observations or reclassify estimates."""
+
+import pytest
+
+from openflight.camera.live_contact_evidence_summary import summarize_contact_evidence
+
+
+@pytest.mark.parametrize("size", (4, 5))
+def test_preserves_distinct_evidence_classes_for_exact_departure_endpoints(size):
+    labels = ["observed"] * (size - 2) + ["weak_observed", "estimated"]
+    shot = {"local_clubhead": {"marker_count": size, "frames": [
+        {"index": i, "observed": [True] * (size - 1) + [False], "marker_evidence": labels}
+        for i in (38, 40, 41, 43)
+    ]}}
+    rows = [{"index": i, "duplicate": False, "ball_source": src}
+            for i, src in ((38, "configured"), (40, "dim_ir"), (41, "ambiguous"))]
+    result = summarize_contact_evidence(
+        [(i, object(), False) for i in (38, 40, 41)], {"frames": rows}, shot,
+        [40, 41], metric_profile_ready=True,
+    )
+    assert result == {
+        "schema": "openflight-live-contact-evidence-v1", "metric_profile_ready": True,
+        "endpoints": [
+            {"frame_index": i, "frame_state": "distinct_original", "ball_localization": src,
+             "marker_evidence": {"strong_observed": size - 2, "weak_observed": 1, "estimated": 1}}
+            for i, src in ((40, "dim_ir"), (41, "ambiguous"))
+        ],
+    }
+
+
+@pytest.mark.parametrize("duplicate_in_archive", (True, False))
+def test_never_attributes_evidence_to_duplicate_or_missing_frame(duplicate_in_archive):
+    labels = ["observed"] * 4
+    rows = [{"index": 4, "duplicate": duplicate_in_archive, "ball_source": "configured"},
+            {"index": 5, "duplicate": False, "ball_source": "configured"}]
+    shot = {"local_clubhead": {"marker_count": 4, "frames": [
+        {"index": 4, "observed": [True] * 4, "marker_evidence": labels}
+    ]}}
+    result = summarize_contact_evidence(
+        [(4, object(), not duplicate_in_archive)], {"frames": rows}, shot,
+        [4, 5], metric_profile_ready=False,
+    )
+    assert result["endpoints"] == [
+        {"frame_index": i, "frame_state": state, "ball_localization": "unavailable",
+         "marker_evidence": None} for i, state in ((4, "duplicate"), (5, "unavailable"))
+    ]
+    assert not result["metric_profile_ready"]
+
+
+@pytest.mark.parametrize("marker_row", (
+    None,
+    {"observed": [True] * 4},
+    {"observed": [True] * 4, "marker_evidence": ["observed"] * 3 + ["estimated"]},
+    {"observed": [True] * 3 + [False], "marker_evidence": ["observed"] * 4},
+    {"observed": [True] * 3, "marker_evidence": ["observed"] * 3},
+))
+def test_absent_or_inconsistent_marker_evidence_is_unknown_not_zero(marker_row):
+    shot = None if marker_row is None else {"local_clubhead": {
+        "marker_count": 4, "frames": [{"index": 4, **marker_row}],
+    }}
+    endpoint = summarize_contact_evidence(
+        [(4, object(), False)], {"frames": [{"index": 4, "duplicate": False,
+                                            "ball_source": "not_detected"}]},
+        shot, [4, 5], metric_profile_ready=False,
+    )["endpoints"][0]
+    assert endpoint == {"frame_index": 4, "frame_state": "distinct_original",
+                        "ball_localization": "not_detected", "marker_evidence": None}

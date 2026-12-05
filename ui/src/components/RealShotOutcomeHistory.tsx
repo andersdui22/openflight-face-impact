@@ -1,6 +1,7 @@
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { RealShotHistoryTransfer } from './RealShotHistoryTransfer';
 
 export type ShotHistoryFilters = {
@@ -104,6 +105,7 @@ type Outcome = {
   failure_reason: string | null;
   live_metric?: LiveImpact;
   departure_bracket_indexes?: [number, number];
+  contact_evidence?: SavedContactEvidence;
 };
 type Page = { shots: Outcome[]; options: ShotHistoryOptions; has_older: boolean };
 
@@ -246,6 +248,11 @@ export function RealShotOutcomeHistory({
           {selected.departure_bracket_indexes && (
             <p>Departure bracket: {selected.departure_bracket_indexes.join('–')} (frame indices, not sensor time).</p>
           )}
+          <SavedLiveContactEvidence
+            key={outcomeKey(selected)}
+            evidence={selected.contact_evidence}
+            bracket={selected.departure_bracket_indexes}
+          />
           {showExcluded && selected.excluded_at_utc && (
             <p>Excluded: {new Date(selected.excluded_at_utc).toLocaleString()}</p>
           )}

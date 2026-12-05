@@ -7,6 +7,7 @@ from queue import Empty, Full, Queue
 from threading import Event, Thread
 from uuid import uuid4
 
+from .live_contact_evidence_summary import summarize_contact_evidence
 from .real_shot_tracking import VERSION, RealShotTracker, _distance, _shot_ball
 
 _WINDOW_BYTES = 48 * 1024**2
@@ -196,6 +197,10 @@ class LiveShotRecording:
             "created_utc": datetime.now(timezone.utc).isoformat(),
             "evidence_class": "unverified_image_sequence", "physically_validated": False,
             "departure_bracket_indexes": bracket, "sensor_exposure_timestamp": None,
+            "contact_evidence": summarize_contact_evidence(
+                observations, report, shot, bracket,
+                metric_profile_ready=self._metric_profile is not None,
+            ),
             "image_plane_contact_estimate": estimate,
             "measurement_status": "withheld", "failure_reason": reason,
             "player_label": self.metadata.get("player_label"),
