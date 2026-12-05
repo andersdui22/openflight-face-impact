@@ -506,7 +506,13 @@ async function runDashboardSmoke(win) {
                 throw new Error('Packaged 38-frame diagnostic ZIP unavailable');
               }
               const recordingResponse = await call('continuous-start', { seconds: 1, countdown: 0 });
-              if (!recordingResponse.ok) throw new Error('Packaged continuous recording did not start');
+              if (!recordingResponse.ok) {
+                const failure = await recordingResponse.json().catch(() => null);
+                const detail = typeof failure?.error === 'string'
+                  ? failure.error.slice(0, 240) : 'no JSON error from the local service';
+                throw new Error('Packaged continuous recording did not start (HTTP ' +
+                  recordingResponse.status + '): ' + detail);
+              }
               const { id } = await recordingResponse.json();
               let completed = false;
               for (let poll = 0; poll < 40; poll++) {
