@@ -505,6 +505,44 @@ def _reflection_sequence(gap, radius, level, *, add_markers=False):
         yield _frame(index, image, content_index=index)
 
 
+@pytest.mark.parametrize(("appearance", "saved"), (
+    ("immediate-stationary", False),
+    ("outgoing-then-return", True),
+    ("single-frame", True),
+    ("identical-repeats", True),
+    ("weak-return", True),
+))
+def test_adjacent_departure_needs_no_contradictory_fresh_address_ball(appearance, saved):
+    import cv2 as cv
+
+    committed = []
+    live = _live(lambda evidence, _provenance: committed.append(evidence) or evidence)
+    live._ball_options["ball_threshold"] = 200
+    live._tracker.ball_threshold = 200
+    original = list(_reflection_sequence(0, 12, 218))
+    try:
+        for index, frame in enumerate(original):
+            starts = 9 if appearance == "outgoing-then-return" else 8
+            ends = 8 if appearance == "single-frame" else 11
+            if starts <= index <= ends:
+                scene = np.full((120, 160), 12, np.uint8)
+                level = 132 if appearance == "weak-return" else 218
+                cv.circle(scene, (55, 72), 12, level, -1)  # pylint: disable=no-member
+                frame = _frame(index, scene, content_index=8 if appearance == "identical-repeats" else index)
+            live._observe(index, frame)
+        _wait_for(lambda: live.confirmed_count + live.unconfirmed_motion_count == 1)
+        assert bool(committed) is saved
+        if saved:
+            assert committed[0]["departure_bracket_indexes"] == [5, 6]
+        else:
+            report = live.diagnostics()
+            assert report["unconfirmed_motion_count"] == 1
+            assert report["recent_candidate_events"][0]["reason"] == "ball_reappeared_at_address"
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+
+
 @pytest.mark.parametrize(("gap", "radius", "level", "markers", "saved"), (
     (2, 8, 132, False, False), (0, 8, 132, False, True),
     (2, 12, 132, False, True), (2, 8, 218, False, True), (2, 8, 132, True, True),
