@@ -70,8 +70,17 @@ export function RealShotLiveMetricSetup({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [referenceOrder, setReferenceOrder] = useState(prior?.reference_marker_ids.join(', ') ?? '');
+  const [referenceConfirmed, setReferenceConfirmed] = useState(false);
   const curved = family === 'driver' || family === 'wood';
   const markerIds = ['A', 'B', 'C', 'D', 'E'].slice(0, profile.reference_px.length);
+  const assigned = referenceOrder.trim().split(/[\s,]+/);
+  const validOrder = assigned.length === markerIds.length && markerIds.every((id) => assigned.includes(id));
+
+  function changeOrder(order: string) {
+    setReferenceOrder(order);
+    setReferenceConfirmed(false);
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -82,6 +91,7 @@ export function RealShotLiveMetricSetup({
     setBusy(true);
     try {
       if (!fields.has('confirmed')) throw new Error('Confirm the measured reference identities first.');
+      if (!validOrder) throw new Error('Assign each measured marker exactly once.');
       const xyz = points(value('markers'), curved ? 3 : 2);
       const setup: LiveMetricSetup = {
         schema: 'openflight-live-metric-setup-v1',
@@ -96,7 +106,7 @@ export function RealShotLiveMetricSetup({
             : { marker_xy_mm: xyz }),
         },
         marker_ids_in_face_order: markerIds,
-        reference_marker_ids: value('referenceOrder').split(/[\s,]+/),
+        reference_marker_ids: assigned,
         marker_binding_source: value('bindingSource'),
         reference_confirmed: true,
         ball_radius_mm: Number(value('radius')),
@@ -187,17 +197,41 @@ export function RealShotLiveMetricSetup({
               </>
             )}
             <p>Match the measured A–{markerIds.at(-1)} labels to these saved reference positions:</p>
-            <ol>
+            <SavedMarkerLayout points={profile.reference_px} />
+            <div className="impact-controls__fields">
               {profile.reference_px.map(([x, y], i) => (
-                <li key={i}>
-                  X {x.toFixed(1)}, Y {y.toFixed(1)} px
-                </li>
+                <label key={i}>
+                  Marker for saved slot {i + 1}
+                  <select
+                    value={markerIds.includes(assigned[i]) ? assigned[i] : ''}
+                    onChange={(event) =>
+                      changeOrder(
+                        markerIds
+                          .map((_, slot) => (slot === i ? event.target.value || '-' : assigned[slot] || '-'))
+                          .join(', ')
+                      )
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {markerIds.map((id) => (
+                      <option key={id} value={id} disabled={assigned.some((label, slot) => slot !== i && label === id)}>
+                        Marker {id}
+                      </option>
+                    ))}
+                  </select>
+                  <small>
+                    X {x.toFixed(1)}, Y {y.toFixed(1)} px
+                  </small>
+                </label>
               ))}
-            </ol>
+            </div>
             <label>
               Physical labels in saved pixel order{' '}
-              <input name="referenceOrder" defaultValue={prior?.reference_marker_ids.join(', ')} required />
+              <input value={referenceOrder} onChange={(event) => changeOrder(event.target.value)} />
             </label>
+            {!validOrder && (
+              <p>Assign every physical label once. The image layout alone does not establish identity.</p>
+            )}
             <label>
               Live marker identity source{' '}
               <input name="bindingSource" defaultValue={prior?.marker_binding_source} required />
@@ -210,10 +244,19 @@ export function RealShotLiveMetricSetup({
               Live ball radius source <input name="radiusSource" defaultValue={prior?.ball_radius_source} required />
             </label>
             <label>
-              <input name="confirmed" type="checkbox" required /> I checked the reference marker identities against the
-              measured face.
+              <input
+                name="confirmed"
+                type="checkbox"
+                checked={referenceConfirmed}
+                disabled={!validOrder}
+                onChange={(event) => setReferenceConfirmed(event.target.checked)}
+                required
+              />{' '}
+              I checked the reference marker identities against the measured face.
             </label>
-            <button type="submit">Verify and save live setup</button>
+            <button type="submit" disabled={!validOrder || !referenceConfirmed}>
+              Verify and save live setup
+            </button>
             {prior && (
               <button type="button" onClick={() => onSave()}>
                 Remove live metric setup
@@ -225,5 +268,36 @@ export function RealShotLiveMetricSetup({
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
     </details>
+  );
+}
+
+function SavedMarkerLayout({ points }: { points: [number, number][] }) {
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  const spanX = Math.max(...xs) - left;
+  const spanY = Math.max(...ys) - top;
+  const radius = Math.max(1.5, Math.max(spanX, spanY) * 0.045);
+  const margin = 3 * radius;
+  return (
+    <figure>
+      <svg
+        role="img"
+        aria-label="Saved image-plane marker slots"
+        viewBox={`${left - margin} ${top - margin} ${spanX + 2 * margin} ${spanY + 2 * margin}`}
+        style={{ display: 'block', width: 'min(100%, 22rem)', height: 'auto', maxHeight: '12rem' }}
+      >
+        {points.map(([x, y], slot) => (
+          <g key={slot}>
+            <circle cx={x} cy={y} r={radius} fill="none" stroke="var(--color-accent)" strokeWidth={radius / 3} />
+            <text x={x + 1.4 * radius} y={y + 0.6 * radius} fontSize={radius * 1.9} fill="currentColor">
+              {slot + 1}
+            </text>
+          </g>
+        ))}
+      </svg>
+      <figcaption>Saved image layout, X right and Y down. Slots are not physical marker labels.</figcaption>
+    </figure>
   );
 }
