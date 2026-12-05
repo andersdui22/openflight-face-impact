@@ -42,6 +42,9 @@ class GroundAddressBallReview:
     frame_indexes: tuple[int, ...]
     frame_sha256: tuple[str, ...]
     optics_candidate_file_sha256: str
+    board_recording_id: str
+    board_frame_sha256: str
+    measured_ball_radius_mm: float
     center_disagreement_mm: float
     ball_height_above_plane_mm: float
     max_angular_residual_rad: float
@@ -141,6 +144,7 @@ def review_recorded_ground_address_ball(stream, manifest, plane, data):
         GroundReference(origin, outward, np.asarray(plane.target_forward_camera),
                         ball, data.near_ball_mm),
         manifest["id"], data.frame_indexes, data.frame_sha256,
-        plane.optics_candidate_file_sha256, disagreement, height,
+        plane.optics_candidate_file_sha256, plane.recording_id, plane.frame_sha256,
+        data.measured_ball_radius_mm, disagreement, height,
         max(model.max_residual_rad for model in estimates),
     )
