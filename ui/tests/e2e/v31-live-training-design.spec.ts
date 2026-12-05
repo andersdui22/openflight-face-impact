@@ -100,7 +100,7 @@ for (const [width, height] of sizes) {
         ? route.fulfill({
             json: {
               live: {
-                state: 'locked',
+                state: latest ? 'locked' : 'stopped',
                 dropped_frames: 0,
                 confirmed_count: latest ? 5 : 0,
                 armed_club_label: latest?.club_label,
@@ -173,6 +173,10 @@ for (const [width, height] of sizes) {
     expect(hero.height).toBeGreaterThan(height * 0.48);
     const metrics = (await stage.getByLabel('Latest strike offsets').boundingBox())!;
     expect(metrics.y + metrics.height).toBeLessThanOrEqual(height);
+    const start = (await stage.getByRole('button', { name: 'Enable automatic shots' }).boundingBox())!;
+    expect(start.y).toBeGreaterThanOrEqual(0);
+    expect(start.y + start.height).toBeLessThanOrEqual(height);
+
     await expect(nav.getByRole('button')).toHaveCount(6);
     await page.screenshot({ path: info.outputPath('01-iron-empty.png') });
 

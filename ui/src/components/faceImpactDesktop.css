@@ -456,6 +456,7 @@
 
 .live-stage__identity,
 .live-stage__tabs,
+.live-stage__setup,
 .live-stage__club-picker {
   display: flex;
   align-items: center;
@@ -464,6 +465,10 @@
 
 .live-stage__identity span:first-child {
   font-weight: 720;
+  max-width: 16vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .live-stage__identity span:last-child {
   color: #42615b;
@@ -480,6 +485,7 @@
   font: inherit;
 }
 
+.live-stage__toolbar .live-stage__record:not(:disabled),
 .live-stage__toolbar button[aria-pressed='true'] {
   color: #fff;
   background: #006a59;

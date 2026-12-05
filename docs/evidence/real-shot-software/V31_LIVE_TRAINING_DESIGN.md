@@ -33,3 +33,9 @@ instead of a generic accuracy badge. Reference images are not distributed.
 
 This is developer software and visual test evidence, not proof of camera
 recovery or physical precision on the owner's Windows computer.
+
+Visual QA on the 1280×720 capture also caught the original start/stop
+control falling below the first viewport during automatic registration.
+The primary action now sits in the stage toolbar with short visible
+labels and full accessible action names. The image remains dominant and
+the viewport assertions cover both the primary action and bottom offsets.

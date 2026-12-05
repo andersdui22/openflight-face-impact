@@ -550,8 +550,9 @@ export function RealShotClubProfiles({
         quickClubTarget &&
         createPortal(
           <label className="live-stage__club-picker">
-            Quick club selection
+            <span aria-hidden="true">Club</span>
             <select
+              aria-label="Quick club selection"
               value={current?.id ?? ''}
               disabled={locked || available.length === 0}
               onChange={(event) => select(available.find((entry) => entry.id === event.target.value) ?? null)}

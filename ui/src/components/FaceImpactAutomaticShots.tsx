@@ -140,7 +140,20 @@ export function FaceImpactAutomaticShots({
           latest={latest?.live_metric}
           view={view}
           setView={setView}
-          controls={<div ref={onQuickClubTarget} />}
+          controls={
+            <div className="live-stage__setup">
+              <div ref={onQuickClubTarget} />
+              <button
+                type="button"
+                className="live-stage__record"
+                aria-label={running ? 'Stop automatic shots' : 'Enable automatic shots'}
+                disabled={busy || (!running && manualActive)}
+                onClick={() => void change(!running)}
+              >
+                {running ? 'Stop shots' : 'Start shots'}
+              </button>
+            </div>
+          }
           shotCount={live?.confirmed_count ?? 0}
           cohort={cohort}
           cohortStatus={
@@ -168,12 +181,16 @@ export function FaceImpactAutomaticShots({
         {!desktop && (
           <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
         )}
-        <button type="button" disabled={busy || running || manualActive} onClick={() => void change(true)}>
-          Enable automatic shots
-        </button>{' '}
-        <button type="button" disabled={busy || !running} onClick={() => void change(false)}>
-          Stop automatic shots
-        </button>
+        {!desktop && (
+          <>
+            <button type="button" disabled={busy || running || manualActive} onClick={() => void change(true)}>
+              Enable automatic shots
+            </button>{' '}
+            <button type="button" disabled={busy || !running} onClick={() => void change(false)}>
+              Stop automatic shots
+            </button>
+          </>
+        )}
         {live && (
           <p role="status">
             {phase[live.state] ?? live.state} · {live.confirmed_count} saved · {live.dropped_frames} skipped by
