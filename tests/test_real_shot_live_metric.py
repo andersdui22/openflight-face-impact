@@ -13,6 +13,7 @@ from openflight.camera.offline_session_archive import OfflineSessionArchive
 from openflight.camera.real_shot_live_metric import estimate_live_metric
 from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
 from openflight.camera.real_shot_metric_analytics import metric_archive_analytics
+from openflight.camera.real_shot_metric_history import recent_live_outcomes
 from openflight.camera.real_shot_tracking import _shot_ball
 
 # pylint: disable=no-member,protected-access
@@ -155,6 +156,16 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
         [saved] = archive.recent_shots("real_live")
         result = saved["evidence"]
         assert result["departure_bracket_indexes"] == [8, 9]
+        contact_evidence = result["contact_evidence"]
+        [history] = recent_live_outcomes(archive, 0)["shots"]
+        assert history["contact_evidence"] == contact_evidence
+        assert contact_evidence["metric_profile_ready"]
+        for index, row in zip((8, 9), contact_evidence["endpoints"], strict=True):
+            assert row["frame_index"] == index
+            assert row["frame_state"] == "distinct_original"
+            assert row["ball_localization"] == ("dim_ir" if dim else "configured")
+            assert row["marker_evidence"]["strong_observed"] >= 4
+            assert sum(row["marker_evidence"].values()) == len(profile.marker_ids)
         assert result["measurement_status"] == "calibrated_input_estimate", result["failure_reason"]
         assert result["live_metric"]["impact"]["x_mm"] == pytest.approx(0, abs=2)
         assert not result["physically_validated"]
