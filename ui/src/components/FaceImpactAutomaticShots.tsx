@@ -11,6 +11,7 @@ type LiveState = {
   confirmed_count: number;
   dropped_frames: number;
   unconfirmed_ir_count?: number;
+  identical_luma_run?: number;
   error: string | null;
   metric_profile_error?: string | null;
   run_id?: string;
@@ -70,6 +71,8 @@ export function FaceImpactAutomaticShots({
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
   const unconfirmed = live?.unconfirmed_ir_count ?? 0;
+  const repeatedImages =
+    (live?.identical_luma_run ?? 0) >= 16 && (live?.state === 'seeking' || live?.state === 'cooldown');
   const selectedPlayer = profile && !profile.guest ? profile.playerId : null;
   const samePlayer = live?.player_id === selectedPlayer;
   const queuedSelection = live?.queued_club_id ?? live?.armed_club_id;
@@ -226,6 +229,12 @@ export function FaceImpactAutomaticShots({
               : 'Automatic registration is active without a club.'}
             {live.queued_club_label && ` ${live.queued_club_label} is queued for the next fresh ball address.`}
             {live.run_id && profile && !samePlayer && ' Stop automatic shots before changing player.'}
+          </p>
+        )}
+        {repeatedImages && (
+          <p aria-label="Live image quality">
+            The last camera images are identical. Check the original preview and lighting in Camera setup. Repeated
+            images do not provide new ball or club observations.
           </p>
         )}
         {canQueueClub && (

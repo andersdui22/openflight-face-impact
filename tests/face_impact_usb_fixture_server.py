@@ -66,6 +66,7 @@ class TrainingDevice(FixtureDevice):
         self.sample_metadata = None
         self.native_payload = None
         self.sequence = 0
+        self.stamp_pixels = True
         frames = synthetic_two_shot_sequence()["frames"]
         blank = np.full_like(frames[0], 12)
         self.setup = frames[0].copy()
@@ -99,7 +100,8 @@ class TrainingDevice(FixtureDevice):
 
     def _publish(self, image):
         self.sequence += 1
-        image[0, 0] = self.sequence % 251
+        if self.stamp_pixels:
+            image[0, 0] = self.sequence % 251
         self.native_payload = image.tobytes() + bytes(image.size // 2)
         self.sample_metadata = {
             "delivery_sequence": self.sequence,
@@ -205,9 +207,14 @@ def install_fixture(directory):
                 if isinstance(training, MetricTrainingDevice):
                     return {"connected": True, "club": training.club, "setup": training.metric_setup}
                 return {"connected": True}
-            if action == "hold-address" and type(training) is TrainingDevice and not training.released:
-                training.setup = synthetic_two_shot_sequence()["frames"][0]
-                return {"stationary_address": True}
+            if isinstance(training, TrainingDevice) and not training.released:
+                if action == "repeat-luma":
+                    training.stamp_pixels = False
+                    return {"repeating_luma": True}
+                if action == "hold-address":
+                    training.stamp_pixels = True
+                    training.setup = synthetic_two_shot_sequence()["frames"][0]
+                    return {"stationary_address": True}
             if action == "play" and training is not None and not training.released:
                 training.play.set()
                 return {"playing": True}

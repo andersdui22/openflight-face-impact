@@ -173,8 +173,17 @@ def test_static_dark_camera_has_no_false_departure(tmp_path):
     try:
         for index in range(20):
             live.offer(_frame(index, image))
-        _wait_for(lambda: live._last_frame == 19)
+        _wait_for(lambda: live.status()["identical_luma_run"] == 20)
         assert live.status()["state"] == "seeking"
+        assert live.status()["confirmed_count"] == 0
+        # A delivery gap and a newly observed raster each start a new run.
+        live.offer(_frame(21, image))
+        _wait_for(lambda: live.status()["identical_luma_run"] == 1)
+        for index in range(22, 25):
+            live.offer(_frame(index, image))
+        _wait_for(lambda: live.status()["identical_luma_run"] == 4)
+        live.offer(_frame(25, np.full_like(image, 1)))
+        _wait_for(lambda: live.status()["identical_luma_run"] == 1)
         assert live.status()["confirmed_count"] == 0
     finally:
         live.stop()

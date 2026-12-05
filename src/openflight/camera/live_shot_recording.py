@@ -132,6 +132,7 @@ class LiveShotRecording:
         self._last_frame = -1
         self._history = deque(maxlen=self.pre)
         self._digests = deque(maxlen=self.pre)
+        self._identical_luma_run = 0
         self._pending = None
         self._saving = False
         self.latest_shot = None
@@ -204,6 +205,7 @@ class LiveShotRecording:
             else "analyzing" if self._saving else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
+            "identical_luma_run": self._identical_luma_run,
             "error": self.error, "latest_shot": self.latest_shot,
             **club_state,
         }
@@ -224,6 +226,9 @@ class LiveShotRecording:
         self._apply_club_change(index)
         digest = blake2b(frame.image, digest_size=16).digest()
         duplicate = digest in self._digests
+        self._identical_luma_run = (
+            self._identical_luma_run + 1 if self._digests and digest == self._digests[-1] else 1
+        )
         self._digests.append(digest)
         self._history.append((index, frame, duplicate))
         self._collect_tail(index)
@@ -315,6 +320,7 @@ class LiveShotRecording:
             self._pending = None
             self._history.clear()
             self._digests.clear()
+            self._identical_luma_run = 0
             while not self.queue.empty():
                 self.queue.get_nowait()
             self.finished.set()
