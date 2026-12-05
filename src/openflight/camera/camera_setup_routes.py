@@ -253,6 +253,10 @@ def _camera_action(action, server):
         from .club_studio_face_review import review_club_studio_face
 
         return review_club_studio_face(data)
+    if action == "ground-measured-sole-review":
+        from .recorded_ground_workflow import review_ground_measured_sole_summary
+
+        return review_ground_measured_sole_summary(data), 200, {"Cache-Control": "no-store"}
     if action == "club-studio-registration-review":
         from .club_studio_registration_review import review_club_studio_registration
 
