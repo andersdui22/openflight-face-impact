@@ -14,6 +14,7 @@ _COLS, _ROWS = 8, 6
 _ORIGIN_RADII_MM = (5, 10, 15)
 _MAX_REPORTED_GROUPS = 24
 _MAX_REPORTED_SESSIONS = 24
+_MAX_PLOTTED_ESTIMATES = 256
 _GROUP_FIELDS = ("calibration_id", "club_model_id", "geometryRevision", "recording_source",
                  "hypothesis_method")
 _SOURCES = ("native_camera_diagnostic", "synthetic_camera_setup_fixture")
@@ -118,7 +119,9 @@ class _Moments:
         return {"count": self.count, "mean_xy_mm": [self.x, self.y],
                 "population_covariance_mm2": cov, "rms_spread_mm": spread,
                 "mean_radial_distance_mm": self.radial / self.count,
-                "counts_within_face_origin_mm": {str(cutoff): count for cutoff, count in self.origin_bands.items()},
+                "counts_within_face_origin_mm": {
+                    str(cutoff): count for cutoff, count in self.origin_bands.items()
+                },
                 "axis_population_std_mm": axis_std, "spread_ellipse": ellipse}
 
 
@@ -127,6 +130,7 @@ class _Group:
     identity: tuple
     outline: np.ndarray
     labels: dict
+    points: list[list[float]] | None
     moments: _Moments = field(default_factory=_Moments)
     sessions: dict = field(default_factory=dict)
     frames: set = field(default_factory=set)
@@ -139,6 +143,8 @@ class _Group:
         self.frames.add(frame_pair)
         x, y = point
         self.moments.add(x, y)
+        if self.points is not None and len(self.points) < _MAX_PLOTTED_ESTIMATES:
+            self.points.append([x, y])
         self.sessions.setdefault(session, _Moments()).add(x, y)
         low, high = self.outline.min(axis=0), self.outline.max(axis=0)
         u, v = (point - low) / (high - low)
@@ -165,6 +171,11 @@ class _Group:
             "session_count": len(self.sessions),
             "sessions_truncated": len(self.sessions) > _MAX_REPORTED_SESSIONS,
             "outline_xy_mm": outline,
+            "plotted_estimates": {
+                "points_xy_mm_newest_saved_first": self.points,
+                "limit": _MAX_PLOTTED_ESTIMATES,
+                "truncated": self.moments.count > _MAX_PLOTTED_ESTIMATES,
+            },
             "heatmap": {"columns": _COLS, "rows": _ROWS, "origin_xy_mm": low.tolist(),
                         "cell_size_xy_mm": ((high - low) / [_COLS, _ROWS]).tolist(),
                         "counts_low_to_high_y": self.histogram.tolist()},
@@ -233,7 +244,8 @@ def metric_archive_analytics(archive, filters=None):
     groups = {}
     counts = {"records": 0, "withheld": 0, "ineligible": 0,
               "repeat_evidence": 0, "eligible_estimates": 0}
-    rows = chain(archive.iter_shots(METRIC_REVIEW_KIND, filters=filters), _live_estimate_rows(archive, filters))
+    rows = chain(archive.iter_shots(METRIC_REVIEW_KIND, filters=filters),
+                 _live_estimate_rows(archive, filters))
     for row in rows:
         counts["records"] += 1
         evidence = row["evidence"]
@@ -252,9 +264,12 @@ def metric_archive_analytics(archive, filters=None):
         key = (identity, tuple(map(tuple, polygon)))
         if key not in groups:
             profile = evidence["profile"]
+            # Each compatibility group has exactly one method, so it only occurs
+            # in one archive stream. Within each stream, saved order is newest first.
+            points = [] if len(groups) < _MAX_REPORTED_GROUPS else None
             groups[key] = _Group(identity, polygon, {
                 "player_name": profile.get("playerName"), "club_name": profile.get("clubName"),
-            })
+            }, points)
         added = groups[key].add(evidence["session_id"], pair, point)
         counts["eligible_estimates" if added else "repeat_evidence"] += 1
 

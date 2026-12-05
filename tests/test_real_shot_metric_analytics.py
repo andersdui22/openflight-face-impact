@@ -66,6 +66,10 @@ def test_full_archive_beyond_page_preserves_moments_histogram_and_filters(tmp_pa
     assert group["counts_within_face_origin_mm"] == {"5": 3, "10": 203, "15": 203}
     assert group["spread_ellipse"] is None
     assert sum(map(sum, group["heatmap"]["counts_low_to_high_y"])) == 203
+    assert group["plotted_estimates"] == {
+        "points_xy_mm_newest_saved_first": [[1., 2.]] * 3 + [[3., 6.]] * 200,
+        "limit": 256, "truncated": False,
+    }
     assert {sub["session_id"]: sub["count"] for sub in group["sessions"]} == {"first": 200, "second": 3}
     assert {sub["session_id"]: sub["counts_within_face_origin_mm"] for sub in group["sessions"]} == {
         "first": {"5": 0, "10": 200, "15": 200}, "second": {"5": 3, "10": 3, "15": 3},
@@ -206,6 +210,29 @@ def test_face_origin_bands_use_exact_projected_distance_and_distinct_evidence(tm
     assert groups["a" * 64]["counts_within_face_origin_mm"] == {"5": 1, "10": 2, "15": 3}
     assert groups["a" * 64]["sessions"][0]["counts_within_face_origin_mm"] == {"5": 1, "10": 2, "15": 3}
     assert groups["b" * 64]["counts_within_face_origin_mm"] == {"5": 1, "10": 1, "15": 1}
+    assert report["counts"]["repeat_evidence"] == 1
+    assert report["counts"]["withheld"] == 1
+    assert report["physical_statistics"] is None
+
+
+def test_exact_point_cap_preserves_full_selected_cohort_and_heatmap(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    points = [(index / 91, -index / 77) for index in range(260)]
+    for index, point in enumerate(points):
+        _save(archive, _row(index, point=point), _pair(index))
+    _save(archive, _row("repeated", point=points[-1]), _pair(259))
+    _save(archive, _row("other-player", profile=_profile(player="visitor")))
+    _save(archive, _row("withheld", status="insufficient_contact_evidence", impact=None))
+
+    report = metric_archive_analytics(archive, {"player_id": "player"})
+    group, = report["estimate_groups"]
+    assert group["plotted_estimates"] == {
+        "points_xy_mm_newest_saved_first": [list(point) for point in points[:3:-1]],
+        "limit": 256, "truncated": True,
+    }
+    assert group["count"] == 260
+    assert sum(map(sum, group["heatmap"]["counts_low_to_high_y"])) == 260
+    assert group["mean_xy_mm"] == pytest.approx([129.5 / 91, -129.5 / 77])
     assert report["counts"]["repeat_evidence"] == 1
     assert report["counts"]["withheld"] == 1
     assert report["physical_statistics"] is None

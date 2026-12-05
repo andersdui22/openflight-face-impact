@@ -55,6 +55,14 @@ const summary: ArchiveAnalytics = {
         [24, 12],
         [-24, 12],
       ],
+      plotted_estimates: {
+        points_xy_mm_newest_saved_first: [
+          [3.125, -1.725],
+          [2.5, 0.12],
+        ],
+        limit: 2,
+        truncated: true,
+      },
       heatmap: {
         origin_xy_mm: [-24, -12],
         cell_size_xy_mm: [6, 4],
@@ -123,6 +131,21 @@ for (const viewport of KIOSK_VIEWPORTS) {
     await expect(scale.getByRole('listitem')).toHaveCount(4);
     await expect(scale.getByText('Red: over 30%')).toBeVisible();
     await expect(page.getByText('120 / 203 (59.1%)')).toBeVisible();
+    await page.getByRole('button', { name: 'Saved positions' }).tap();
+    const plot = page.getByRole('img', { name: 'Exact archived conditional impact positions' });
+    await expect(plot).toBeVisible();
+    await expect(plot.locator('circle')).toHaveCount(3);
+    await expect(plot.locator('title').filter({ hasText: 'Newest saved estimate' })).toHaveText(
+      'Newest saved estimate · X 3.125, Y -1.725 mm'
+    );
+    await expect(page.getByText(/Showing 2 newest saved positions of 203/)).toBeVisible();
+    if (process.env.OPENFLIGHT_ARCHIVE_POSITIONS_SCREENSHOT && viewport.width === 1024) {
+      await plot.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_POSITIONS_SCREENSHOT, type: 'jpeg' });
+    }
+    await expect(heatmap).toHaveCount(0);
+    await page.getByRole('button', { name: 'Heatmap', exact: true }).tap();
+    await expect(heatmap).toBeVisible();
+
     if (process.env.OPENFLIGHT_ARCHIVE_SCREENSHOT && viewport.width === 1024) {
       await heatmap.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_SCREENSHOT, type: 'jpeg' });
     }
