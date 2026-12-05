@@ -1,0 +1,388 @@
+import { useState, type FormEvent } from 'react';
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { makeMetricShot, type MetricPoint as Point, type MetricShot } from '../utils/realShotMetricHistory';
+import { RealShotImpactDiagram } from './RealShotImpactDiagram';
+import type { OpticsCandidate } from './RealShotCalibration';
+
+export type ContactRecording = {
+  id: string;
+  mode: { width: number; height: number };
+  frames: { index: number; sha256?: string }[];
+};
+type Endpoint = {
+  index: number;
+  frame_sha256: string;
+  uri: string;
+  markers: Record<string, Point>;
+  rim: Point[];
+};
+
+const ids = ['A', 'B', 'C', 'D', 'E'];
+
+function arrayOfNumbers(value: string) {
+  const fields = value.trim().split(/[\s,]+/);
+  const numbers = fields.map(Number);
+  if (!value.trim() || !numbers.every(Number.isFinite)) throw new Error('Enter finite numeric values.');
+  return numbers;
+}
+
+function pairs(value: string) {
+  return value
+    .trim()
+    .split(/[;\n]+/)
+    .map((field) => {
+      const values = arrayOfNumbers(field);
+      if (values.length !== 2)
+        throw new Error('Enter each point as X,Y, with points separated by a new line or semicolon.');
+      return values as Point;
+    });
+}
+
+function EndpointEditor({
+  endpoint,
+  dimensions,
+  markerIds,
+  disabled,
+  onEdit,
+}: {
+  endpoint: Endpoint;
+  dimensions: ContactRecording['mode'];
+  markerIds: string[];
+  disabled: boolean;
+  onEdit: (endpoint: Endpoint) => void;
+}) {
+  const [tool, setTool] = useState('A');
+  const { width, height } = dimensions;
+  const markers = Object.entries(endpoint.markers);
+  return (
+    <fieldset disabled={disabled} style={{ minWidth: 0 }}>
+      <legend>Original frame {endpoint.index}</legend>
+      <label>
+        Point type for frame {endpoint.index}
+        <select value={tool} onChange={(event) => setTool(event.target.value)}>
+          {markerIds.map((id) => (
+            <option key={id} value={id}>
+              Marker {id}
+            </option>
+          ))}
+          <option value="rim">Optical ball rim</option>
+        </select>
+      </label>
+      <svg
+        role="img"
+        aria-label={`Annotate original frame ${endpoint.index}`}
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        width="480"
+        style={{ display: 'block', maxWidth: '100%', touchAction: 'none', cursor: 'crosshair' }}
+        onPointerDown={(event) => {
+          if (disabled || event.button !== 0) return;
+          event.stopPropagation();
+          if (tool === 'rim' && endpoint.rim.length >= 128) return;
+          const box = event.currentTarget.getBoundingClientRect();
+          const point: Point = [
+            Math.max(0, Math.min(width - 1, ((event.clientX - box.left) * width) / box.width)),
+            Math.max(0, Math.min(height - 1, ((event.clientY - box.top) * height) / box.height)),
+          ];
+          onEdit(
+            tool === 'rim'
+              ? { ...endpoint, rim: [...endpoint.rim, point] }
+              : { ...endpoint, markers: { ...endpoint.markers, [tool]: point } }
+          );
+          if (tool !== 'rim') setTool(markerIds.find((id) => id !== tool && !(id in endpoint.markers)) ?? 'rim');
+        }}
+      >
+        <image href={endpoint.uri} width={width} height={height} />
+        {markers.map(([id, [x, y]]) => (
+          <g key={id}>
+            <circle cx={x} cy={y} r="2" fill="#54acf8" />
+            <text x={x + 4} y={y - 3} fill="#54acf8" fontSize="12">
+              {id}
+            </text>
+          </g>
+        ))}
+        {endpoint.rim.map(([x, y], i) => (
+          <circle key={i} cx={x} cy={y} r="1.5" fill="#e6cf42" />
+        ))}
+      </svg>
+      <p>
+        SHA-256 {endpoint.frame_sha256.slice(0, 12)} · {markers.length} markers · {endpoint.rim.length} rim points
+      </p>
+      <button
+        type="button"
+        disabled={endpoint.rim.length === 0}
+        onClick={() => onEdit({ ...endpoint, rim: endpoint.rim.slice(0, -1) })}
+      >
+        Undo last rim point
+      </button>
+      <button type="button" onClick={() => onEdit({ ...endpoint, markers: {}, rim: [] })}>
+        Clear frame points
+      </button>
+    </fieldset>
+  );
+}
+
+function originalPng(blob: Blob) {
+  if (blob.type !== 'image/png') throw new Error('The original replay frame is not a PNG.');
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('The original replay frame could not be read.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function RealShotContactEvidenceDraft({
+  recording,
+  optics,
+}: {
+  recording: ContactRecording;
+  optics: OpticsCandidate | null;
+}) {
+  const [first, setFirst] = useState('');
+  const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
+  const [count, setCount] = useState(4);
+  const [estimate, setEstimate] = useState<MetricShot | null>(null);
+  const [error, setError] = useState('');
+  const [withheld, setWithheld] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const markerIds = ids.slice(0, count);
+  const ready =
+    endpoints.length === 2 &&
+    endpoints.every((endpoint) => Object.keys(endpoint.markers).length >= 4 && endpoint.rim.length >= 8);
+
+  function invalidate() {
+    setEstimate(null);
+    setWithheld(false);
+    setError('');
+  }
+
+  async function loadPair() {
+    invalidate();
+    setEndpoints([]);
+    setConfirmed(false);
+    setBusy(true);
+    try {
+      const index = Number(first);
+      const pair = recording.frames.slice(index, index + 2);
+      if (
+        first.trim() === '' ||
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        pair.length !== 2 ||
+        pair[0].index !== index ||
+        pair[1].index !== index + 1
+      ) {
+        throw new Error('Choose the last stationary ball frame with an adjacent next frame.');
+      }
+      setEndpoints(
+        await Promise.all(
+          pair.map(async ({ index, sha256 }) => {
+            if (!sha256) throw new Error('The original frame checksums are unavailable.');
+            const response = await setupRequest('continuous-frame', { id: recording.id, index, view: 'raw' });
+            return { index, frame_sha256: sha256, uri: await originalPng(await response.blob()), markers: {}, rim: [] };
+          })
+        )
+      );
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The original frames are unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!optics || !ready || !confirmed || busy) return;
+    invalidate();
+    const form = new FormData(event.currentTarget);
+    const value = (key: string) => String(form.get(key) ?? '').trim();
+    setBusy(true);
+    try {
+      const markerCoordinates = pairs(value('coordinates'));
+      if (markerCoordinates.length !== count)
+        throw new Error(`Enter ${count} measured marker centers in A–${markerIds.at(-1)} order.`);
+      const response = await setupRequest('continuous-impact-draft-review', {
+        id: recording.id,
+        optics_candidate_json: JSON.stringify(optics),
+        calibration_id: value('calibration'),
+        face_reference: {
+          surface: 'planar',
+          model_id: value('model'),
+          evidence_source: value('faceSource'),
+          marker_xy_mm: markerCoordinates,
+          face_outline_xy_mm: pairs(value('outline')),
+        },
+        marker_ids_in_face_order: markerIds,
+        marker_binding_source: value('binding'),
+        departure_confirmed: form.has('confirmed'),
+        annotations: endpoints.map(({ index, frame_sha256, markers, rim }) => ({
+          index,
+          frame_sha256,
+          marker_xy_px_by_id: markers,
+          rim_xy_px: rim,
+          source: 'operator_manual_visual_annotation',
+        })),
+        ball_radius_mm: Number(value('radius')),
+        ball_radius_source: value('radiusSource'),
+        phase_hypotheses: arrayOfNumbers(value('phase')),
+        phase_model_evidence: value('phaseSource'),
+        tangency_tolerance_mm: Number(value('tolerance')),
+        max_spread_mm: Number(value('spread')),
+      });
+      const result = await response.json();
+      if (
+        result.archived !== false ||
+        result.physically_validated !== false ||
+        result.sensor_contact_time_known !== false
+      ) {
+        throw new Error('The response did not identify a non-saving, unvalidated review.');
+      }
+      if (!result.impact) setWithheld(true);
+      else setEstimate(makeMetricShot(result, recording.id, null));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Contact review failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details aria-label="Guided planar contact review">
+      <summary>Build a planar contact review from original frames</summary>
+      <p>
+        For a planar face with independently measured geometry. This review does not save a shot or validate physical
+        accuracy.
+      </p>
+      {!optics ? (
+        <p>First review camera optics on a separate calibration recording from this exact camera and recording mode.</p>
+      ) : (
+        <>
+          <p>Independent optics candidate: {optics.candidate_sha256.slice(0, 12)}</p>
+          <label>
+            Last stationary ball frame{' '}
+            <input
+              type="number"
+              min="0"
+              value={first}
+              disabled={busy}
+              onChange={({ target }) => {
+                invalidate();
+                setEndpoints([]);
+                setConfirmed(false);
+                setFirst(target.value);
+              }}
+            />
+          </label>
+          <button type="button" disabled={busy || !first.trim()} onClick={() => void loadPair()}>
+            Load original contact frames
+          </button>
+          <form onSubmit={(event) => void submit(event)} onChange={invalidate}>
+            <fieldset disabled={busy}>
+              <legend>Measured planar face and evidence</legend>
+              <label>
+                Number of physical markers{' '}
+                <select
+                  value={count}
+                  onChange={({ target }) => {
+                    setCount(Number(target.value));
+                    setEndpoints((rows) => rows.map((row) => ({ ...row, markers: {}, rim: [] })));
+                  }}
+                >
+                  <option value="4">Four</option>
+                  <option value="5">Five</option>
+                </select>
+              </label>
+              <p>
+                Enter X,Y pairs in mm from the measured face center (+X toe, +Y crown). Use one point per line. Use your
+                own marker order, consistently in both images.
+              </p>
+              <label>
+                Calibration ID <input name="calibration" required />
+              </label>
+              <label>
+                Face model ID <input name="model" required />
+              </label>
+              <label>
+                Independent face measurement source <input name="faceSource" required />
+              </label>
+              <label>
+                Measured marker centers in A to {markerIds.at(-1)} order <textarea name="coordinates" required />
+              </label>
+              <label>
+                Measured face outline in perimeter order <textarea name="outline" required />
+              </label>
+              <label>
+                Marker identity evidence <input name="binding" required />
+              </label>
+              <label>
+                Ball radius in mm <input name="radius" type="number" min="0.01" step="any" required />
+              </label>
+              <label>
+                Independent ball radius source <input name="radiusSource" required />
+              </label>
+              <label>
+                Contact fractions (nominal first, then alternatives from 0 to 1) <input name="phase" required />
+              </label>
+              <label>
+                Independent basis for the contact fractions <input name="phaseSource" required />
+              </label>
+              <label>
+                Tangency tolerance in mm <input name="tolerance" type="number" min="0.01" step="any" required />
+              </label>
+              <label>
+                Maximum spread in mm <input name="spread" type="number" min="0.01" step="any" required />
+              </label>
+            </fieldset>
+            <p>
+              Mark at least four visibly identifiable dots and eight points distributed around the visible optical ball
+              rim on each original image. Do not mark inferred points or use an IR mask as the ball rim. Leave the
+              review incomplete if the rim is not visible.
+            </p>
+            {endpoints.map((endpoint) => (
+              <EndpointEditor
+                key={`${endpoint.index}-${count}`}
+                endpoint={endpoint}
+                dimensions={recording.mode}
+                markerIds={markerIds}
+                disabled={busy}
+                onEdit={(updated) => {
+                  invalidate();
+                  setEndpoints((rows) => rows.map((row) => (row.index === updated.index ? updated : row)));
+                }}
+              />
+            ))}
+            <label>
+              <input
+                type="checkbox"
+                name="confirmed"
+                required
+                checked={confirmed}
+                disabled={busy || !ready}
+                onChange={({ target }) => setConfirmed(target.checked)}
+              />{' '}
+              I verified the transition from stationary ball to departure on these two original frames.
+            </label>
+            <button disabled={!ready || !confirmed || busy}>Review annotated contact without saving</button>
+          </form>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {withheld && <p role="status">No supported metric impact from this evidence.</p>}
+      {estimate && (
+        <div role="status">
+          <p>Conditional estimate, not saved or physically validated. Sensor contact time is not known.</p>
+          <RealShotImpactDiagram outline={estimate.outline_xy_mm} impact={estimate.impact} />
+          <p>
+            X {estimate.impact.x_mm.toFixed(2)} mm; Y {estimate.impact.y_mm.toFixed(2)} mm.
+          </p>
+          <p>
+            Hypothesis range X {estimate.impact.x_bounds_mm.map((value) => value.toFixed(2)).join(' to ')} mm; Y{' '}
+            {estimate.impact.y_bounds_mm.map((value) => value.toFixed(2)).join(' to ')} mm.
+          </p>
+        </div>
+      )}
+    </details>
+  );
+}

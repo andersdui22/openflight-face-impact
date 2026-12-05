@@ -713,3 +713,16 @@ Check manually picked convex bounds and return projected model chords
 only. No scan accuracy claim, persistent measurement model, automatic
 face activation, change to camera-only workflows, physical tests, benchmarks,
 release or merge.
+
+## Autonomous full software: review an annotated planar contact pair
+
+The owner authorizes an in-app bridge from compatible independent camera
+optics, an independently measured planar face and original two-frame
+annotations to the existing contact review. Base: draft #95 at
+`552954c73df4c6021fd1f0b64bbd186daeb85aed`. Scope: existing replay UI
+and protected continuous-recording route, a non-saving evidence assembler,
+focused synthetic tests and review evidence. Bind the exact adjacent
+distinct frames and mode, separate manual observations from model outputs,
+and require the evidence needed by the existing metric solver. Refuse
+insufficient data and leave archive, capture, tracking, solver,
+benchmark data, physical gates, merge and release unchanged.

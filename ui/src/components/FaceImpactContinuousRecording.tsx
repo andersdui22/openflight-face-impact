@@ -3,6 +3,7 @@ import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { OfflineRealShotProfileBackup, RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
 import { RealShotMetricReview } from './RealShotMetricReview';
+import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
 import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
@@ -497,6 +498,13 @@ export function FaceImpactContinuousRecording({
         />
       )}
       {recording && <RealShotOpticalRimReview key={recording.id} recording={recording} />}
+      {recording && (
+        <RealShotContactEvidenceDraft
+          key={`guided-contact-${recording.id}-${matchingOptics?.candidate_sha256 ?? ''}`}
+          recording={recording}
+          optics={matchingOptics}
+        />
+      )}
       <RealShotMetricReview
         key={recording ? `metric-${recording.id}` : 'history'}
         recordingId={recording?.id}
