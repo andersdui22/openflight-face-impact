@@ -40,6 +40,14 @@ test('automatically reviews distinct preview frames and applies suggestions only
             dark_frame_count: 0,
             near_ceiling_frame_count: 1,
             unique_round_contour_frames: 4,
+            stationary_round_candidate_size: {
+              observations: 4,
+              median_radius_px: 7.6,
+              min_radius_px: 7.4,
+              max_radius_px: 7.7,
+              live_rim_minimum_radius_px: 10,
+              relative_to_minimum: 'below',
+            },
             marker_candidate_counts: [null, 4, 4, 5],
             marker_local_contrast_median: 64,
             face_outline_candidate_frames: 3,
@@ -69,6 +77,8 @@ test('automatically reviews distinct preview frames and applies suggestions only
   const review = preview.getByLabel('Image quality recommendations');
   await expect(review.getByRole('status')).toContainText('4 distinct luma images');
   await expect(review).toContainText('edge spread: Not enough evidence');
+  await expect(review).toContainText('Radius 7.6 px across 4 distinct images');
+  await expect(review).toContainText('If this is the ball, it appears too small for optical depth estimation.');
   expect(calls).toBe(1);
   expect(applied).toBe(false);
   if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
@@ -114,5 +124,6 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(review).toContainText('Latest raw image is uniform at luminance code 1');
   await expect(review).toContainText('This does not establish a frozen camera.');
   await expect(review).toContainText('15 repeated payloads');
+  await expect(review).not.toContainText('If this is the ball');
   await expect(review.getByRole('button', { name: 'Try marker level 180 in preview only' })).toHaveCount(0);
 });
