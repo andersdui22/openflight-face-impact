@@ -398,6 +398,10 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         raise ValueError("The sampled checkerboard clip is for optics calibration, not impact analysis")
     if action == "continuous-open":
         return manifest
+    if action == "continuous-replay-calibration":
+        from .real_shot_live_metric_profile import check_replay_calibration
+
+        return check_replay_calibration(manifest, data.get("club_id"), data.get("club_profile"))
     if action == "continuous-luma-window":
         from .recorded_luma_window import review_recorded_luma_window
 

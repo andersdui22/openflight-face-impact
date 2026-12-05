@@ -78,3 +78,26 @@ def test_prepare_refuses_stale_optics_camera_and_mode():
         prepare_live_metric_profile(
             manifest, {**club, "calibration_json": json.dumps(optics)}, setup
         )
+
+
+@pytest.mark.parametrize("old_clip", (False, True))
+def test_retained_replay_uses_only_original_calibration_revision(old_clip):
+    from openflight.camera.real_shot_live_metric_profile import check_replay_calibration
+
+    manifest, club, setup = _setup(curved=True)
+    revision = prepare_live_metric_profile(manifest, club, setup).revision
+    clip = {**manifest, "capture_purpose": "automatic_shot_window",
+            "automatic_shot": {"club_id": "original-club",
+                               "calibration_id" if old_clip else "replay_calibration_revision": revision}}
+    candidate = {**club, "live_metric_setup": setup}
+    assert check_replay_calibration(clip, "original-club", candidate) == {
+        "revision": revision, "physically_validated": False,
+    }
+    with pytest.raises(ValueError, match="different club"):
+        check_replay_calibration(clip, "other-club", candidate)
+    with pytest.raises(ValueError, match="has changed"):
+        check_replay_calibration(clip, "original-club", {
+            **candidate, "live_metric_setup": {**setup, "ball_radius_mm": 21.31},
+        })
+    with pytest.raises(ValueError, match="does not identify"):
+        check_replay_calibration({**clip, "automatic_shot": {}}, "original-club", candidate)

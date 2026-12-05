@@ -79,7 +79,13 @@ type Recording = {
   capture_purpose?: string;
   mode: ClubMarkerProfile['mode'];
   identity?: { opened?: string };
-  automatic_shot?: { replay_departure_bracket_indexes?: [number, number]; detection_settings?: unknown };
+  automatic_shot?: {
+    replay_departure_bracket_indexes?: [number, number];
+    detection_settings?: unknown;
+    club_id?: string | null;
+    replay_calibration_revision?: string | null;
+    calibration_id?: string | null;
+  };
   import_provenance?: { original_first_index: number; original_last_index: number };
 };
 
@@ -213,6 +219,7 @@ export function FaceImpactContinuousRecording({
   const savedDetection = validLiveDetection(recordedSettings) ? recordedSettings : null;
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
+  const [replayCalibrationNotice, setReplayCalibrationNotice] = useState('');
   const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
   const [metricProfile, setMetricProfile] = useState<MetricProfile | null>(null);
   const [selectedLiveProfile, setSelectedLiveProfile] = useState<{
@@ -385,6 +392,7 @@ export function FaceImpactContinuousRecording({
         setClubProfile(null);
         setMetricProfile(null);
         setRecording(value);
+        setReplayCalibrationNotice('');
         setAnalysis(null);
         setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
         if (
@@ -550,7 +558,49 @@ export function FaceImpactContinuousRecording({
     setClubProfile(null);
     setMetricProfile(null);
     setRecording(value);
+    setReplayCalibrationNotice('');
     setAnalysis(null);
+    const replay = value.automatic_shot;
+    const revision = replay?.replay_calibration_revision ?? replay?.calibration_id;
+    if (!value.import_provenance && replay?.club_id && revision) {
+      const bag = readClubBag();
+      const available = bag.profiles.filter((club) => club.id === replay.club_id);
+      const profile = available.length === 1 ? available[0] : null;
+      const player = bag.players.find((owner) => owner.id === profile?.playerId);
+      if (!profile || !player || !profile.live_metric_setup) {
+        setReplayCalibrationNotice('The original reviewed club calibration is not available. No substitute was used.');
+      } else {
+        try {
+          const receipt = await (
+            await setupRequest('continuous-replay-calibration', {
+              id: recordingId,
+              club_id: profile.id,
+              club_profile: profile,
+            })
+          ).json();
+          if (openVersion.current !== version) return false;
+          if (receipt.revision !== revision || receipt.physically_validated !== false)
+            throw new Error('Original calibration could not be verified.');
+          setClubProfile(profile);
+          setMarkerCount(profile.reference_px.length);
+          setMetricProfile({
+            playerId: player.id,
+            playerName: player.name,
+            clubId: profile.id,
+            clubName: profile.club,
+            guest: false,
+          });
+          setReplayCalibrationNotice(
+            `Original saved calibration loaded for ${profile.club}. This does not validate physical accuracy.`
+          );
+        } catch {
+          if (openVersion.current === version)
+            setReplayCalibrationNotice(
+              'The saved calibration no longer matches this recording. No substitute was used.'
+            );
+        }
+      }
+    }
     return true;
   }
 
@@ -791,6 +841,11 @@ export function FaceImpactContinuousRecording({
           Open recording
         </button>
       </div>
+      {replayCalibrationNotice && (
+        <p hidden={replayHidden} role="status" aria-label="Original Replay calibration">
+          {replayCalibrationNotice}
+        </p>
+      )}
       {!desktop && !profileCamera && <OfflineRealShotProfileBackup disabled={busy || active} />}
       {(desktop || profileCamera) && (
         <RealShotClubProfiles

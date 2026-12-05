@@ -521,7 +521,7 @@ class LiveShotRecording:
         if evidence["measurement_status"] == "withheld":
             add_withheld_optical_review(evidence["contact_evidence"], observations, report, shot)
         if self._retain_window is not None:
-            self._retain_original_clip(observations, evidence, provenance)
+            self._retain_original_clip(observations, evidence, provenance, selection.metric_profile)
         saved = self._save_result(evidence, provenance)
         with self._club_change_lock:
             self.latest_shot = {**saved, "recording_source": provenance["source"]}
@@ -529,7 +529,7 @@ class LiveShotRecording:
             if saved.get("measurement_status") == "calibrated_input_estimate":
                 self.supported_impact_count += 1
 
-    def _retain_original_clip(self, observations, evidence, provenance):
+    def _retain_original_clip(self, observations, evidence, provenance, metric_profile):
         event = {
             "live_shot_id": evidence["shot_id"], "analysis_window": provenance["analysis_window"],
             "departure_bracket_indexes": evidence["departure_bracket_indexes"],
@@ -537,6 +537,7 @@ class LiveShotRecording:
             "club_id": evidence["club_id"], "club_label": evidence["club_label"],
             "measurement_status": evidence["measurement_status"], "failure_reason": evidence["failure_reason"],
             "detection_settings": evidence["detection_settings"],
+            **({"replay_calibration_revision": metric_profile.revision} if metric_profile else {}),
         }
         try:
             recording_id = self._retain_window(self.metadata, observations, event)
