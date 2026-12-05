@@ -7,6 +7,7 @@ import numpy as np
 
 from .continuous_recording import read_payload
 from .optical_rim_candidate import propose_optical_rim_candidate
+from .partial_optical_rim_candidate import propose_partial_optical_rim_candidate
 from .recording_observations import decode_recorded_luma
 
 # pylint: disable=no-member
@@ -43,16 +44,70 @@ def _roi(data, dimensions):
     return boxes
 
 
-def _review_frame(image, entry, roi, settings):
+def _partial_settings(data, boxes):
+    if "partial_endpoints" not in data:
+        return [None, None]
+    partial = data["partial_endpoints"]
+    if not isinstance(partial, list) or len(partial) != 2:
+        raise ValueError("Select known occlusion separately for each saved frame")
+    for option, box in zip(partial, boxes):
+        if option is None:
+            continue
+        if not isinstance(option, dict) or set(option) != {
+            "center_radius_px", "occlusion_xyxy", "confirmed_visible_occluder",
+        } or option["confirmed_visible_occluder"] is not True:
+            raise ValueError("Confirm a known visible occluder, not only a missing signal")
+        proposal, obstruction = option["center_radius_px"], option["occlusion_xyxy"]
+        if (not isinstance(proposal, list) or len(proposal) != 3
+                or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                       or not np.isfinite(value) for value in proposal)):
+            raise ValueError("Use finite independent center and radius")
+        if (not isinstance(obstruction, list) or len(obstruction) != 4
+                or any(not isinstance(value, int) or isinstance(value, bool)
+                       for value in obstruction)):
+            raise ValueError("Use integer occlusion box coordinates")
+        left, top, right, bottom = box
+        x0, y0, x1, y1 = obstruction
+        x, y, radius = proposal
+        if not (left <= x < right and top <= y < bottom and radius > 0
+                and left <= x0 < x1 <= right and top <= y0 < y1 <= bottom):
+            raise ValueError("Keep the center and occlusion inside the original review box")
+    return partial
+
+
+def _partial_frame(image, roi, settings, partial):
+    x0, y0, x1, y1 = roi
+    crop = image[y0:y1, x0:x1]
+    left, top, right, bottom = partial["occlusion_xyxy"]
+    mask = np.zeros(crop.shape, np.bool_)
+    mask[top-y0:bottom-y0, left-x0:right-x0] = True
+    cx, cy, radius = partial["center_radius_px"]
+    if not settings["radius_range_px"][0] <= radius <= settings["radius_range_px"][1]:
+        raise ValueError("Partial review radius disagrees with the independent radius interval")
+    rim = propose_partial_optical_rim_candidate(
+        crop, center_xy_px=(cx-x0, cy-y0), radius_px=radius,
+        known_occlusion_mask=mask, thresholds=settings["thresholds"],
+        clip_level=settings["clip_level"],
+    )
+    return {"status": rim.status, "samples_xy_px": [(x+x0, y+y0) for x, y in rim.samples_xy_px],
+            "supported_angular_span_deg": rim.angular_span_deg}
+
+
+def _review_frame(image, entry, roi, settings, partial):
     row = {"index": entry["index"], "sha256": entry["sha256"], "roi_xyxy": roi}
+    if partial is not None:
+        row["occlusion_xyxy"] = partial["occlusion_xyxy"]
     try:
-        rim = propose_optical_rim_candidate(image, roi=roi, **settings)
+        if partial is None:
+            rim = propose_optical_rim_candidate(image, roi=roi, **settings)
+            row.update(status=rim.status, samples_xy_px=rim.samples_xy_px.tolist(),
+                       threshold_shift_px=rim.max_threshold_shift_px)
+        else:
+            row.update(_partial_frame(image, roi, settings, partial))
+        row["reason"] = None
     except (ValueError, cv.error) as error:
         row.update(status="withheld", reason=str(error) if isinstance(error, ValueError) else
                    "Contour fitting could not support this frame", samples_xy_px=[])
-    else:
-        row.update(status=rim.status, reason=None, samples_xy_px=rim.samples_xy_px.tolist(),
-                   threshold_shift_px=rim.max_threshold_shift_px)
     ok, png = cv.imencode(".png", image)
     if not ok:
         raise ValueError("Unable to display saved rim-review frame")
@@ -64,9 +119,11 @@ def review_recorded_rim_pair(stream, manifest, data):
     mode = manifest["mode"]
     entries = _bound_entries(manifest, data)
     boxes = _roi(data, (mode["width"], mode["height"]))
+    partials = _partial_settings(data, boxes)
     settings = {key: data.get(key) for key in ("thresholds", "radius_range_px", "clip_level")}
     if (not isinstance(settings["thresholds"], list)
             or not isinstance(settings["radius_range_px"], list)
+            or len(settings["radius_range_px"]) != 2
             or any(not isinstance(value, (float, int)) or isinstance(value, bool)
                    for value in settings["radius_range_px"])
             or settings["clip_level"] is None):
@@ -77,8 +134,8 @@ def review_recorded_rim_pair(stream, manifest, data):
         raise ValueError("Decoded frame dimensions do not match the saved mode")
     if np.array_equal(*rasters):
         raise ValueError("The two saved frames have identical original luminance")
-    results = [_review_frame(image, entry, roi, settings)
-               for image, entry, roi in zip(rasters, entries, boxes)]
+    results = [_review_frame(image, entry, roi, settings, partial)
+               for image, entry, roi, partial in zip(rasters, entries, boxes, partials)]
     return {
         "recording_id": manifest["id"], "mode": mode, "endpoints": results,
         "status": "pair_candidates_only" if all(row["samples_xy_px"] for row in results)

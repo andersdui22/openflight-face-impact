@@ -1,0 +1,148 @@
+"""Review-only visible rim samples under independently known occlusion."""
+
+from dataclasses import dataclass
+
+import cv2 as cv
+import numpy as np
+
+from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
+
+# OpenCV members are supplied by the native extension.
+# pylint: disable=no-member
+
+
+@dataclass(frozen=True)
+class PartialOpticalRimCandidate:
+    """Original raster pixels, never a reconstructed rim or calibrated position."""
+
+    samples_xy_px: tuple[tuple[int, int], ...]
+    fitted_center_xy_px: tuple[float, float]
+    fitted_radius_px: float
+    angular_span_deg: float
+    status: str = "partial_candidate_requires_optical_review"
+
+
+def _validated_inputs(image, mask, proposal, levels, clip):
+    center, radius = proposal
+    raster, occluded = np.asarray(image), np.asarray(mask)
+    center = np.asarray(center, dtype=float)
+    if raster.ndim != 2 or raster.dtype != np.uint8:
+        raise ValueError("use original uint8 luminance")
+    if occluded.dtype != np.bool_ or occluded.shape != raster.shape or not occluded.any():
+        raise ValueError("provide a nonempty independent known-occlusion mask")
+    if (
+        center.shape != (2,)
+        or not np.isfinite(center).all()
+        or not np.isfinite(radius)
+        or radius < MIN_OPTICAL_RIM_RADIUS_PX
+    ):
+        raise ValueError(
+            f"provide independent center and radius of at least {MIN_OPTICAL_RIM_RADIUS_PX} pixels"
+        )
+    if len(levels) != 3 or any(
+        not isinstance(value, int) or isinstance(value, bool) for value in (*levels, clip)
+    ):
+        raise ValueError("provide three integer luminance levels and a clip code")
+    if not 0 <= levels[0] < levels[1] < levels[2] < clip <= 255:
+        raise ValueError("provide three ascending levels below the clip code")
+    return raster, occluded, center
+
+
+def _ray_sample(values, points, levels, clip):
+    """Sample the original bright-side pixel of exactly one stable falling edge."""
+    transitions = [
+        np.flatnonzero((values[:-1] >= level) & (values[1:] < level)) for level in levels
+    ]
+    if any(len(indices) > 1 for indices in transitions):
+        raise ValueError("competing rim edges")
+    if any(indices.size == 0 for indices in transitions):
+        return None
+    low, middle, high = (indices[0] for indices in transitions)
+    if high < 1 or low + 2 >= len(values) or np.linalg.norm(points[low] - points[high]) > 1.5:
+        return None
+    if (
+        np.any(values[high - 1 : high + 1] >= clip)
+        or np.any(values[high - 1 : high + 1] < levels[2])
+        or np.any(values[low + 1 : low + 3] >= levels[0])
+    ):
+        return None
+    return tuple(int(v) for v in points[middle])
+
+
+def _review_fit(samples, center, radius):
+    vectors = np.asarray(samples) - center
+    design = np.column_stack((2 * vectors, np.ones(len(vectors))))
+    fit, _, rank, _ = np.linalg.lstsq(design, (vectors**2).sum(axis=1), rcond=None)
+    offset = fit[:2]
+    squared = float(fit[2] + offset @ offset)
+    if rank != 3 or squared <= 0:
+        raise ValueError("visible edges do not constrain a circle")
+    fitted_radius = squared**0.5
+    tolerance = max(1.5, 0.06 * radius)
+    residual = np.abs(np.linalg.norm(vectors - offset, axis=1) - fitted_radius)
+    if (
+        np.linalg.norm(offset) > tolerance
+        or abs(fitted_radius - radius) > tolerance
+        or residual.max() > tolerance
+    ):
+        raise ValueError(
+            "visible edges disagree with the independent center, scale or circular shape"
+        )
+    angles = np.sort(np.arctan2(vectors[:, 1] - offset[1], vectors[:, 0] - offset[0]))
+    gap = np.diff(np.r_[angles, angles[0] + 2 * np.pi]).max()
+    span = 360 - float(np.rad2deg(gap))
+    if span < 210:
+        raise ValueError(
+            "rim samples are not distributed over substantially more than half of the rim"
+        )
+    return tuple(float(v) for v in center + offset), fitted_radius, span
+
+
+def propose_partial_optical_rim_candidate(  # pylint: disable=too-many-arguments
+    image, *, center_xy_px, radius_px, known_occlusion_mask, thresholds, clip_level
+):
+    """Return original visible edge pixels or raise ValueError on insufficient evidence.
+
+    The caller must independently locate ball center/size and positively identify
+    the occlusion; darkness or a missing edge alone is not an occlusion mask.
+    Thresholds and clipping codes are explicit, not tuned to a camera.
+    """
+    raster, mask, center = _validated_inputs(
+        image, known_occlusion_mask, (center_xy_px, radius_px), thresholds, clip_level
+    )
+    half_width = max(4.0, 0.14 * radius_px)
+    outer = radius_px + half_width
+    if np.any(center - outer < 1) or np.any(center + outer > np.asarray(raster.shape[::-1]) - 2):
+        raise ValueError("proposal is clipped by the image boundary")
+    # Keep one raster-pixel margin from known occluder edges. No edge is
+    # manufactured by filling masked pixels or drawing an estimated circle.
+    blocked = cv.dilate(mask.astype(np.uint8), np.ones((3, 3), dtype=np.uint8))
+    radii = np.arange(radius_px - half_width, outer + 0.25, 0.5)
+    samples = {}
+    open_rays = blocked_rays = support = 0
+    missing = []
+    for theta in np.arange(72) * (2 * np.pi / 72):
+        coordinates = np.rint(center + radii[:, None] * (np.cos(theta), np.sin(theta))).astype(int)
+        delta = np.diff(coordinates, axis=0)
+        points = coordinates[np.r_[True, np.any(delta != 0, axis=1)]]
+        xx, yy = points.T
+        if np.any(blocked[yy, xx]):
+            blocked_rays += 1
+            missing.append(False)
+            continue
+        open_rays += 1
+        point = _ray_sample(raster[yy, xx], points, thresholds, clip_level)
+        missing.append(point is None)
+        if point is not None:
+            support += 1
+            samples[point] = None
+    if not blocked_rays:
+        raise ValueError("known occlusion does not intersect the search annulus")
+    if len(samples) < 20 or support < 0.80 * open_rays:
+        raise ValueError("not enough stable visible rim evidence outside the known occlusion")
+    wrapped_missing = missing + missing[:3]
+    if any(all(wrapped_missing[idx : idx + 4]) for idx in range(len(missing))):
+        raise ValueError("unexplained gap outside the known occlusion")
+    observed = tuple(samples)
+    fitted_center, fitted_radius, span = _review_fit(observed, center, radius_px)
+    return PartialOpticalRimCandidate(observed, fitted_center, fitted_radius, span)
