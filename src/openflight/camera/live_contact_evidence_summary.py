@@ -115,7 +115,7 @@ def saved_tracking_trace(observations, report, shot):
         row = frames.get(index) or {}
         item = {
             "frame_index": index,
-            "host_arrival_ns": frame.host_timestamp_ns,
+            "host_arrival_ns": getattr(frame, "host_timestamp_ns", None),
             "driver_sample_time_100ns": sample.get("sample_time_100ns"),
             "delivery_sequence": sample.get("delivery_sequence"),
             "duplicate_luminance": duplicate,
