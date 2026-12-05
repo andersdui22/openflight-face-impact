@@ -1,6 +1,58 @@
 import { expect, test } from '@playwright/test';
 import { gotoApp } from './helpers';
 
+test('reports which previous live controls the driver confirmed after reconnect', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const liveCamera = {
+    enabled: true,
+    state: 'running',
+    delivered_size: [640, 480],
+    native_mode: { width: 640, height: 480, numerator: 210, denominator: 1, pixel_format: 'NV12', format: 2 },
+    identity: {
+      opened: 'synthetic-reconnected',
+      selected: 'synthetic-reconnected',
+      backend: 'media_foundation',
+      status: 'handle_match',
+    },
+    live_control_restore: { state: 'partial', confirmed: ['exposure'], unconfirmed: ['low_light_compensation'] },
+  };
+  await page.route('**/api/camera/usb/status', (route) => route.fulfill({ json: liveCamera }));
+  await page.route('**/api/camera/preview.jpg?*', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#404040"/><circle cx="245" cy="275" r="13" fill="#ddd"/><text x="20" y="40" fill="#fff">SIMULATED CAMERA PREVIEW</text></svg>',
+    })
+  );
+  const autoControlRequests: unknown[] = [];
+  await page.route('**/api/face-impact/camera-setup/native-controls', (route) => {
+    autoControlRequests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { controls: {}, results: {} } });
+  });
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Image quality & profiles' })
+    .click();
+  const recovery = page.getByLabel('Camera setting recovery');
+  await expect(page.getByText('Camera connected', { exact: true })).toBeVisible();
+  await expect(recovery).toContainText('Restored and confirmed after reconnect: exposure.');
+  await expect(recovery).toContainText('Not confirmed: low light compensation. Read driver controls before training.');
+  expect(autoControlRequests).toEqual([]);
+  if (process.env.OPENFLIGHT_CAMERA_RECOVERY_SCREENSHOT) {
+    await recovery.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_CAMERA_RECOVERY_SCREENSHOT, type: 'jpeg' });
+  }
+});
+
 test('adjusts driver controls and saves and removes a per-camera profile', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 480 });
   const commands: unknown[] = [];

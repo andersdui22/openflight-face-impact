@@ -414,6 +414,108 @@ def test_recovery_retries_open_then_reconnects_without_overlapping_handles():
     assert not camera.is_running
 
 
+@pytest.mark.parametrize("reopen", ("exact", "new-mode", "declined", "partial", "reset"))
+def test_reconnect_restores_only_live_controls_with_confirmed_readback(reopen):
+    class NativeControlCamera(FakeCamera):
+        opened_identity = "synthetic-elp-device"
+
+        def __init__(self, *, width=12, decline=False, clamp_brightness=False):
+            super().__init__()
+            self.width = width
+            self.decline = decline
+            self.clamp_brightness = clamp_brightness
+            self.calls = []
+            self.defaults = {"exposure": -6, "brightness": 5, "contrast": 3}
+            self.rows = {
+                name: {"reported": value, "reported_mode": "manual"}
+                for name, value in self.defaults.items()
+            }
+
+        def mode_diagnostics(self):
+            return {"width": self.width, "height": 8, "pixel_format": "NV12"}
+
+        def exposure_diagnostics(self):
+            return {"reported_mode": self.rows["exposure"]["reported_mode"]}
+
+        def change_controls(self, data):
+            changes = ({name: {"mode": "default"} for name in self.defaults}
+                       if data.get("restore_all") else data["changes"])
+            self.calls.append(changes)
+            if self.decline:
+                raise ValueError("the new handle no longer supports a saved control")
+            results = {}
+            for name, change in changes.items():
+                mode = change["mode"]
+                if mode == "auto":
+                    value = self.rows[name]["reported"]
+                else:
+                    value = self.defaults[name] if mode == "default" else change["value"]
+                actual = 3 if (name, value) == ("contrast", 8) else value
+                if self.clamp_brightness and name == "brightness":
+                    actual = 5
+                self.rows[name] = {"reported": actual, "reported_mode": "auto" if mode == "auto" else "manual"}
+                results[name] = {"accepted_by_driver": True, "requested_mode": mode, "requested": value}
+            return {"controls": self.rows, "results": results}
+
+    first = NativeControlCamera()
+    second = NativeControlCamera(
+        width=16 if reopen == "new-mode" else 12, decline=reopen == "declined", clamp_brightness=reopen == "partial",
+    )
+    devices = iter((first, second))
+    opened = []
+
+    def factory(_identity):
+        if opened:
+            assert opened[-1].released
+        device = next(devices)
+        opened.append(device)
+        return device
+
+    camera = WindowsUsbCamera(
+        UsbCameraSettings(width=12, height=8, pre_frames=2, post_frames=2),
+        selected_identity=first.opened_identity, identity_factory=factory,
+    )
+    camera.start_reconnecting(interval_s=0.02)
+    try:
+        wait_until(lambda: camera.frames_received >= 2)
+        first_setting = camera.change_native_controls({"changes": {"contrast": {"mode": "manual", "value": 7}}})
+        assert first_setting["controls"]["contrast"]["reported"] == 7
+        receipt = camera.change_native_controls({"changes": {
+            "brightness": {"mode": "manual", "value": 20},
+            "contrast": {"mode": "manual", "value": 8},
+            "exposure": {"mode": "auto"},
+        }})
+        assert receipt["controls"]["contrast"]["reported"] == 3
+        if reopen == "reset":
+            camera.change_native_controls({"changes": {}, "restore_all": True})
+        former_session = camera.ring.session_id
+        first.fail_after = first.reads
+        wait_until(lambda: len(opened) == 2 and camera.ring.session_id != former_session and camera.frames_received >= 2)
+        assert camera.is_running and camera.last_error is None
+        if reopen == "exact":
+            assert second.calls == [{"brightness": {"mode": "manual", "value": 20}, "exposure": {"mode": "auto"}}]
+            assert camera.live_control_restore == {
+                "state": "restored", "confirmed": ["brightness", "exposure"], "unconfirmed": [],
+            }
+            assert camera.reported_exposure_mode["reported_mode"] == "auto"
+        elif reopen == "new-mode":
+            assert not second.calls
+            assert camera.live_control_restore["state"] == "different-mode"
+        elif reopen == "declined":
+            assert len(second.calls) == 1
+            assert camera.live_control_restore["state"] == "unavailable"
+        elif reopen == "partial":
+            assert camera.live_control_restore == {
+                "state": "partial", "confirmed": ["exposure"], "unconfirmed": ["brightness"],
+            }
+        else:
+            assert second.calls == [{name: {"mode": "default"} for name in first.defaults}]
+            assert camera.live_control_restore["state"] == "restored"
+            assert camera.reported_exposure_mode["reported_mode"] == "manual"
+    finally:
+        camera.stop()
+
+
 def test_driver_controls_are_kept_separate_from_physical_metadata():
     class SelectiveCamera(FakeCamera):
         def set(self, prop, value):

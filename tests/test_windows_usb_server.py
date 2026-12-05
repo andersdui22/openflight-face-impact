@@ -160,3 +160,15 @@ def test_usb_status_reports_stale_delivery_without_sensor_metadata(monkeypatch):
     assert status["delivered_size"] is status["delivered_fps"] is None
     assert status["sensor_exposure_us"] is status["sensor_analogue_gain"] is None
     assert status["reconnect_enabled"] is True
+
+
+def test_usb_status_exposes_driver_confirmation_after_reconnecting(monkeypatch):
+    recovery = {"state": "partial", "confirmed": ["exposure"], "unconfirmed": ["brightness"]}
+    camera = SimpleNamespace(
+        is_running=True, last_error=None, frames_received=7, negotiated=None, live_control_restore=recovery,
+    )
+    monkeypatch.setattr(server, "windows_usb_runtime", camera)
+    status = server.app.test_client().get("/api/camera/usb/status").json
+    assert status["state"] == "running"
+    assert status["live_control_restore"] == recovery
+    assert status["sensor_exposure_us"] is None
