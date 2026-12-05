@@ -13,11 +13,20 @@ const ballLabels = {
 };
 
 type MarkerCounts = { strong_observed: number; weak_observed: number; estimated: number };
+type OpticalReview = {
+  status: 'withheld' | 'candidate_requires_review';
+  track_radius_px: number;
+  address_track_radius_px: number;
+  reason?: string;
+  sample_count?: number;
+};
+
 type FrameEvidence = {
   frame_index: number;
   frame_state: keyof typeof frameLabels;
   ball_localization: keyof typeof ballLabels;
   marker_evidence: MarkerCounts | null;
+  optical_review?: OpticalReview;
 };
 export type SavedContactEvidence = {
   schema: 'openflight-live-contact-evidence-v1';
@@ -28,6 +37,7 @@ export type SavedContactEvidence = {
 
 function FrameDetails({ row }: { row: FrameEvidence }) {
   const counts = row.frame_state === 'distinct_original' ? row.marker_evidence : null;
+  const optical = row.frame_state === 'distinct_original' ? row.optical_review : undefined;
   return (
     <div>
       <dt>Frame {row.frame_index}</dt>
@@ -39,6 +49,15 @@ function FrameDetails({ row }: { row: FrameEvidence }) {
           ? `${counts.strong_observed} strong observed · ${counts.weak_observed} weak observed · ${counts.estimated} estimated`
           : 'No marker evidence available'}
       </dd>
+      {optical && (
+        <dd>
+          Detector patch radius: {optical.track_radius_px} px (stationary detector radius:{' '}
+          {optical.address_track_radius_px} px).{' '}
+          {optical.status === 'withheld'
+            ? `Original ball rim not corroborated: ${optical.reason ?? 'insufficient image evidence'}.`
+            : `Original ball rim candidate: ${optical.sample_count} edge samples, requires review.`}
+        </dd>
+      )}
     </div>
   );
 }

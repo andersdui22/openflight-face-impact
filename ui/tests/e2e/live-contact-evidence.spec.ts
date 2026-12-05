@@ -46,8 +46,14 @@ test('reviews saved departure frame evidence without treating estimates as obser
           {
             frame_index: 41,
             frame_state: 'distinct_original',
-            ball_localization: 'not_detected',
+            ball_localization: 'dim_ir',
             marker_evidence: null,
+            optical_review: {
+              status: 'withheld',
+              track_radius_px: 38,
+              address_track_radius_px: 22,
+              reason: 'Insufficient independent ball-to-background contrast',
+            },
           },
         ],
       },
@@ -100,8 +106,12 @@ test('reviews saved departure frame evidence without treating estimates as obser
   await expect(frame42).toContainText('Distinct retained frame · Ambiguous ball localization');
   await expect(frame42).toContainText('No marker evidence available');
   await expect(evidence.getByLabel('Frames between departure endpoints')).toContainText(
-    'Frame 41Distinct retained frame · No ball track detected'
+    'Frame 41Distinct retained frame · Low-light track hint (dim IR)'
   );
+  await expect(evidence).toContainText(
+    'Original ball rim not corroborated: Insufficient independent ball-to-background contrast.'
+  );
+  await expect(evidence).toContainText('Detector patch radius: 38 px (stationary detector radius: 22 px)');
   await expect(evidence).toContainText('Unavailable frame evidence does not prove a missing exposure.');
   await expect(evidence).toContainText('A calibration profile was loaded for this attempt.');
   await expect(evidence).toContainText('not a verified ball contour, exposure time or physical contact measurement');
