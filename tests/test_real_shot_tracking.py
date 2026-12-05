@@ -9,10 +9,23 @@ import numpy as np
 
 from openflight.camera.real_shot_tracking import (
     RealShotTracker,
+    _shot_ball,
     measure_synthetic_sequence,
     synthetic_two_shot_sequence,
 )
 from openflight.camera.recording_observations import analyze_recording
+
+
+def test_live_prepared_ball_results_produce_the_same_complete_report():
+    ordinary, prepared = RealShotTracker(), RealShotTracker()
+    images = synthetic_two_shot_sequence()["frames"]
+    for index, image in enumerate(images):
+        duplicate = index in (3, 23)
+        localization = _shot_ball(image, prepared.ball_threshold, prepared.ball_minimum_area)
+        ordinary.observe_image(image, index, duplicate=duplicate)
+        prepared.observe_image(image, index, duplicate=duplicate, localized_ball=localization)
+    assert prepared.report() == ordinary.report()
+    assert len(prepared.report()["shots"]) == 2
 
 
 def test_synthetic_tracker_improves_legacy_diagnostics_without_physical_claim():

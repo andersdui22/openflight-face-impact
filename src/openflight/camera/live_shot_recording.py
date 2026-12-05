@@ -92,9 +92,8 @@ class _BallOnlyTracker(RealShotTracker):
         self._previous_address = None
         self._saw_absence = False
 
-    def observe_ball(self, image, index):
-        """Feed one distinct frame and return only its departure bracket."""
-        ball, _ = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
+    def observe_ball(self, ball, index):
+        """Feed one original localization and return only its departure bracket."""
         previous_lock = self.lock
         self._observe_ball(ball, index)
         self.samples = self.samples[-5:]
@@ -378,13 +377,16 @@ class LiveShotRecording:
             self._identical_luma_run + 1 if self._digests and digest == self._digests[-1] else 1
         )
         self._digests.append(digest)
-        self._history.append((index, frame, duplicate))
+        localization = None if duplicate else _shot_ball(
+            frame.image, self._tracker.ball_threshold, self._tracker.ball_minimum_area,
+        )
+        self._history.append((index, frame, duplicate, localization))
         self._observed += 1
         self._collect_tail(index)
-        if duplicate:
+        if localization is None:
             self._repeat_luma += 1
             return
-        bracket = self._tracker.observe_ball(frame.image, index)
+        bracket = self._tracker.observe_ball(localization[0], index)
         if bracket is None:
             return
         if self._pending is not None:
@@ -416,11 +418,13 @@ class LiveShotRecording:
                 self._run_diagnostics.record("analysis_queue_busy", bracket, index)
                 self.analysis_backlog_rejections += 1
 
-    def _commit(self, observations, bracket, selection, confirmed):
+    def _commit(self, prepared, bracket, selection, confirmed):
         tracker = RealShotTracker(**self._ball_options, marker_threshold=self._club_options["marker_threshold"],
                                   club_profile=selection.club_profile)
-        for index, frame, duplicate in observations:
-            tracker.observe_image(frame.image, index, duplicate=duplicate)
+        observations = []
+        for index, frame, duplicate, localization in prepared:
+            tracker.observe_image(frame.image, index, duplicate=duplicate, localized_ball=localization)
+            observations.append((index, frame, duplicate))
         report = tracker.report()
         shot = next((shot for shot in report["shots"]
                      if shot["departure_bracket_indexes"] == bracket), None)
