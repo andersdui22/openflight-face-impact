@@ -22,11 +22,67 @@ type Result = {
   observed_as_requested?: boolean | null;
 };
 type Reply = { controls: Record<string, Control>; results: Record<string, Result> };
+type Readback = 'confirmed' | 'different' | 'unknown' | 'rejected';
+type LiveResults = Record<string, Result & { readback: Readback }>;
+
+const knownControls = [
+  'exposure',
+  'gain',
+  'brightness',
+  'contrast',
+  'hue',
+  'saturation',
+  'sharpness',
+  'gamma',
+  'color_enable',
+  'white_balance',
+  'backlight_compensation',
+  'anti_flicker',
+  'low_light_compensation',
+  'pan',
+  'tilt',
+  'roll',
+  'zoom',
+  'iris',
+  'focus',
+];
+const controlName = (control: string) => control.replace(/_/g, ' ');
+
+function readback(result: Result, actual?: Control): Readback {
+  if (!result.accepted_by_driver) return 'rejected';
+  if ('observed_as_requested' in result) {
+    return result.observed_as_requested == null ? 'unknown' : result.observed_as_requested ? 'confirmed' : 'different';
+  }
+  if (!actual?.reported_mode) return 'unknown';
+  if (result.requested_mode === 'auto') return actual.reported_mode === 'auto' ? 'confirmed' : 'different';
+  if (actual.reported === null) return 'unknown';
+  return actual.reported === result.requested && actual.reported_mode === 'manual' ? 'confirmed' : 'different';
+}
+
+function unavailableReason(row: Control | undefined, change: Change, hasAutoExposure: boolean) {
+  if (!row) return 'not exposed by this driver';
+  if (row.requires_exposure_auto && !hasAutoExposure) return 'requires driver-reported automatic exposure';
+  if (change.mode === 'auto') return row.supports_auto ? null : 'automatic mode is not exposed';
+  if (!row.supports_manual) return 'manual/default adjustment is not exposed';
+  const value = change.mode === 'default' ? row.default : change.value;
+  if (
+    value === undefined ||
+    !Number.isInteger(value) ||
+    value < row.minimum ||
+    value > row.maximum ||
+    (row.step > 0 && (value - row.minimum) % row.step !== 0) ||
+    (row.options && !Object.prototype.hasOwnProperty.call(row.options, value))
+  ) {
+    return 'value is outside the driver’s advertised options, range or step';
+  }
+  return null;
+}
 
 export function FaceImpactNativeControls({ identity }: { identity: string }) {
   const key = `openflight.native-camera-controls.${identity}`;
   const [inventory, setInventory] = useState<Reply['controls']>({});
-  const [results, setResults] = useState<Reply['results']>({});
+  const [results, setResults] = useState<LiveResults>({});
+  const [inventoryRead, setInventoryRead] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [name, setName] = useState('');
   const [saved, setSaved] = useState<Record<string, Changes>>(() => {
@@ -50,15 +106,26 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
       const response = await setupRequest('native-controls', { changes, restore_all });
       const reply: Reply = await response.json();
       setInventory(reply.controls);
-      setResults((previous) => ({ ...previous, ...reply.results }));
+      setInventoryRead(true);
+      const refreshed: LiveResults = Object.fromEntries(
+        Object.entries(reply.results).map(([label, result]) => [
+          label,
+          { ...result, readback: readback(result, reply.controls[label]) },
+        ])
+      );
+      setResults((previous) => ({ ...previous, ...refreshed }));
       setValues({});
-      const rejected = Object.entries(reply.results).filter(([, result]) => !result.accepted_by_driver);
+      const report = [
+        ['rejected', 'Driver rejected'],
+        ['different', 'Driver accepted, but readback differs'],
+        ['unknown', 'Driver accepted, but readback unavailable'],
+      ].flatMap(([state, description]) => {
+        const labels = Object.keys(refreshed).filter((label) => refreshed[label].readback === state);
+        return labels.length ? [`${description}: ${labels.map(controlName).join(', ')}.`] : [];
+      });
       setStatus(
-        rejected.length
-          ? `Driver rejected: ${rejected.map(([label]) => label).join(', ')}.`
-          : Object.keys(reply.controls).length
-            ? 'Driver readback updated.'
-            : 'Driver did not expose standard controls.'
+        report.join(' ') ||
+          (Object.keys(reply.controls).length ? 'Driver readback updated.' : 'Driver did not expose standard controls.')
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Camera controls unavailable');
@@ -80,6 +147,7 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
   function save() {
     const snapshot: Changes = {};
     for (const [label, row] of Object.entries(inventory)) {
+      if (row.requires_exposure_auto && !autoExposure) continue;
       if (row.reported_mode === 'auto' && row.supports_auto) snapshot[label] = { mode: 'auto' };
       if (row.reported_mode === 'manual' && row.supports_manual && row.reported !== null) {
         snapshot[label] = { mode: 'manual', value: row.reported };
@@ -90,11 +158,24 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
   }
 
   const profileName = name.trim();
+  const autoExposure = inventory.exposure?.reported_mode === 'auto';
   const balanced = Object.fromEntries(
-    ['brightness', 'gamma', 'contrast']
-      .filter((label) => inventory[label]?.supports_manual)
-      .map((label) => [label, { mode: 'default' as const }])
+    ['brightness', 'gamma', 'contrast'].map((label) => [label, { mode: 'default' as const }])
   );
+  const balancedChanges = Object.fromEntries(
+    Object.entries(balanced).filter(([label, change]) => !unavailableReason(inventory[label], change, autoExposure))
+  );
+  const unavailable = knownControls.filter((label) => !inventory[label]);
+  const selectedProfile = Object.prototype.hasOwnProperty.call(saved, profileName) ? saved[profileName] : null;
+  const profileIssues =
+    inventoryRead && selectedProfile
+      ? Object.entries(selectedProfile).flatMap(([label, change]) => {
+          const canUseAuto =
+            autoExposure || (selectedProfile.exposure?.mode === 'auto' && inventory.exposure?.supports_auto);
+          const reason = unavailableReason(inventory[label], change, Boolean(canUseAuto));
+          return reason ? [`${controlName(label)}: ${reason}`] : [];
+        })
+      : [];
 
   return (
     <details
@@ -113,15 +194,29 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
         <button type="button" disabled={busy} onClick={() => void send()}>
           Read driver controls
         </button>
-        <button type="button" disabled={busy} onClick={() => void send({}, true)}>
+        <button type="button" disabled={busy || !Object.keys(inventory).length} onClick={() => void send({}, true)}>
           Restore Factory Defaults
         </button>
-        <button type="button" disabled={busy || !Object.keys(balanced).length} onClick={() => void send(balanced)}>
+        <button
+          type="button"
+          disabled={busy || !Object.keys(balancedChanges).length}
+          onClick={() => void send(balancedChanges)}
+        >
           Balanced Vision
         </button>
         <p>
           Factory Defaults uses reported numeric defaults where manual control is supported. Balanced Vision restores
           driver brightness, gamma and contrast without extending exposure or changing gain.
+          {inventoryRead && Object.keys(balancedChanges).length !== Object.keys(balanced).length && (
+            <>
+              {' '}
+              Not adjustable by Balanced Vision:{' '}
+              {Object.keys(balanced)
+                .filter((label) => !balancedChanges[label])
+                .join(', ')}
+              .
+            </>
+          )}
         </p>
         <label>
           Saved live profile
@@ -145,8 +240,10 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
         </button>
         <button
           type="button"
-          disabled={busy || !Object.prototype.hasOwnProperty.call(saved, profileName)}
-          onClick={() => void send(saved[profileName])}
+          disabled={busy || !selectedProfile || !inventoryRead || profileIssues.length > 0}
+          onClick={() => {
+            if (selectedProfile) void send(selectedProfile);
+          }}
         >
           Apply live profile
         </button>
@@ -157,6 +254,16 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
         >
           Delete live profile
         </button>
+        {profileIssues.length > 0 && <p role="alert">Profile not applied. {profileIssues.join('; ')}.</p>}
+        {inventoryRead && unavailable.length > 0 && (
+          <details>
+            <summary>Controls not exposed by this driver ({unavailable.length})</summary>
+            <p>
+              The current driver did not provide usable control information for:{' '}
+              {unavailable.map(controlName).join(', ')}.
+            </p>
+          </details>
+        )}
         {Object.entries(inventory).map(([label, row]) => (
           <fieldset key={label}>
             <legend>{label.replace(/_/g, ' ')}</legend>
@@ -168,7 +275,9 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
               <p>
                 Requested {results[label].requested} ({results[label].requested_mode}) ·{' '}
                 {results[label].accepted_by_driver ? 'accepted' : 'rejected'}
-                {results[label].observed_as_requested === false && ' · requested value not confirmed by readback'}
+                {results[label].readback === 'confirmed' && ' · confirmed by readback at request'}
+                {results[label].readback === 'different' && ' · requested value not confirmed by readback'}
+                {results[label].readback === 'unknown' && ' · readback unavailable at request'}
               </p>
             )}
             {row.requires_exposure_auto && (
@@ -176,6 +285,7 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
                 Changes require driver-reported automatic exposure. Low light compensation can reduce delivery rate.
               </p>
             )}
+            {!row.supports_manual && !row.supports_auto && <p>Read only: the driver exposed no adjustment mode.</p>}
             {row.supports_manual && (
               <>
                 <label>
@@ -207,7 +317,7 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
                   disabled={
                     busy ||
                     !values[label] ||
-                    (row.requires_exposure_auto && inventory.exposure?.reported_mode !== 'auto')
+                    Boolean(unavailableReason(row, { mode: 'manual', value: Number(values[label]) }, autoExposure))
                   }
                   onClick={() => void send({ [label]: { mode: 'manual', value: Number(values[label]) } })}
                 >
@@ -215,7 +325,7 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
                 </button>
                 <button
                   type="button"
-                  disabled={busy || (row.requires_exposure_auto && inventory.exposure?.reported_mode !== 'auto')}
+                  disabled={busy || Boolean(unavailableReason(row, { mode: 'default' }, autoExposure))}
                   onClick={() => void send({ [label]: { mode: 'default' } })}
                 >
                   Reset this control

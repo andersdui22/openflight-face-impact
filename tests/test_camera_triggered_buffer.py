@@ -721,3 +721,19 @@ def test_bounded_history_evicts_old_frames_and_accepts_smaller_trigger():
     assert [frame.host_timestamp_ns for frame in capture.frames] == [7, 8, 9, 10, 11]
     assert capture.pre_trigger_count == 3
     assert capture.post_trigger_count == 2
+
+
+def test_quality_borrow_is_bounded_and_never_uses_frames_before_a_sequence_gap():
+    from dataclasses import replace
+
+    ring = TriggeredFrameBuffer(18, 5, capacity=60)
+    for i in range(50):
+        ring.add_frame(replace(make_frame(i), driver_sample={"delivery_sequence": i}))
+    sampled = ring.recent_quality_frames()
+    assert len(sampled) == 12
+    assert [sampled[0].image[0, 0], sampled[-1].image[0, 0]] == [2, 49]
+    ring.add_frame(replace(make_frame(50), driver_sample={"delivery_sequence": 60}))
+    ring.add_frame(replace(make_frame(51), driver_sample={"delivery_sequence": 61}))
+    assert [frame.image[0, 0] for frame in ring.recent_quality_frames()] == [50, 51]
+    assert ring.trigger()
+    assert ring.recent_quality_frames() == ()

@@ -70,3 +70,88 @@ test('adjusts driver controls and saves and removes a per-camera profile', async
     await panel.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
   }
 });
+
+test('keeps tuning presets distinct from driver defaults and reports unconfirmed settings', async ({ page }) => {
+  const commands: unknown[] = [];
+  let applied: number | null = 2;
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'openflight.native-camera-controls.preset-camera',
+      JSON.stringify({
+        'Old driver': { brightness: { mode: 'manual', value: 13 }, gamma: { mode: 'auto' } },
+      })
+    );
+  });
+  await page.route('**/api/camera/usb/status', (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        state: 'running',
+        delivered_size: [640, 480],
+        identity: {
+          opened: 'preset-camera',
+          selected: 'preset-camera',
+          backend: 'media_foundation',
+          status: 'handle_match',
+        },
+      },
+    })
+  );
+  await page.route('**/api/face-impact/camera-setup/native-controls', (route) => {
+    const data = route.request().postDataJSON();
+    commands.push(data);
+    const change = data.changes.brightness ?? (data.restore_all ? { mode: 'default' } : undefined);
+    const requested = change?.mode === 'default' ? 8 : change?.value;
+    if (change) applied = change.mode === 'default' ? 8 : requested === 12 ? 10 : null;
+    return route.fulfill({
+      json: {
+        controls: {
+          brightness: {
+            minimum: 0,
+            maximum: 20,
+            step: 2,
+            default: 8,
+            supports_auto: false,
+            supports_manual: true,
+            reported: applied,
+            reported_mode: applied === null ? null : 'manual',
+          },
+        },
+        results: change ? { brightness: { requested, requested_mode: change.mode, accepted_by_driver: true } } : {},
+      },
+    });
+  });
+  await gotoApp(page);
+  const close = page.getByRole('button', { name: 'Close Select club' });
+  if (await close.isVisible()) await close.click();
+  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  await page.getByText('Camera setup and diagnostics', { exact: true }).click();
+  const panel = page.getByLabel('Live driver controls');
+  await panel.getByText('Live camera controls and profiles').click();
+  await expect(panel.getByText(/Driver: 2/)).toBeVisible();
+
+  await panel.getByLabel('Saved live profile').selectOption({ label: 'Old driver' });
+  await expect(panel.getByRole('alert')).toContainText('brightness: value is outside the driver');
+  await expect(panel.getByRole('alert')).toContainText('gamma: not exposed by this driver');
+  await expect(panel.getByRole('button', { name: 'Apply live profile' })).toBeDisabled();
+  expect(commands).toEqual([{ changes: {}, restore_all: false }]);
+
+  await panel.getByRole('button', { name: 'Balanced Vision' }).click();
+  await expect(panel.getByText(/Driver: 8/)).toBeVisible();
+  expect(commands.at(-1)).toEqual({ changes: { brightness: { mode: 'default' } }, restore_all: false });
+
+  await panel.getByLabel('Manual brightness').fill('13');
+  await expect(panel.getByRole('button', { name: 'Apply value' })).toBeDisabled();
+  await panel.getByLabel('Manual brightness').fill('12');
+  await panel.getByRole('button', { name: 'Apply value' }).click();
+  await expect(panel.getByText(/Driver: 10/)).toBeVisible();
+  await expect(panel.getByRole('status')).toContainText('Driver accepted, but readback differs: brightness.');
+  await expect(panel.getByText(/Requested 12 .* not confirmed by readback/)).toBeVisible();
+  await panel.getByLabel('Manual brightness').fill('14');
+  await panel.getByRole('button', { name: 'Apply value' }).click();
+  await expect(panel.getByRole('status')).toContainText('Driver accepted, but readback unavailable: brightness.');
+
+  await panel.getByRole('button', { name: 'Restore Factory Defaults' }).click();
+  await expect(panel.getByText(/Driver: 8/)).toBeVisible();
+  expect(commands.at(-1)).toEqual({ changes: {}, restore_all: true });
+});

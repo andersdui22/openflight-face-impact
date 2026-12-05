@@ -15,23 +15,35 @@ def _matching_centroids(first, second):
     return len(set(matches)) == len(first) and (aligned <= 1.5).all()
 
 
-def _detectors(image, options):
-    points = _marker_components(image, options.marker_level)
-    circles = list(_round_contours(_edges(image, options.ball_edge)))
-    suggested = {}
-    if not 4 <= len(points) <= 5 and options.marker_level >= 50:
-        # Keep a suggestion only when two distinct nearby thresholds support
-        # the same isolated dots. The result is not a calibrated pattern.
-        lo = options.marker_level - 30
+def _marker_preview_suggestion(image, options, marker_count):
+    if marker_count is None or 4 <= marker_count <= 5 or options.marker_level < 50:
+        return {}
+    # Only recommend a setting when nearby thresholds support the same candidates.
+    lo = options.marker_level - 30
+    try:
         first = _marker_components(image, lo)
         second = _marker_components(image, lo + 10)
-        if _matching_centroids(first, second):
-            suggested["marker_level"] = lo + 10
-    return {"marker_candidates": len(points), "round_contour_candidates": len(circles),
+    except ValueError:
+        return {}
+    return {"marker_level": lo + 10} if _matching_centroids(first, second) else {}
+
+
+def _detectors(image, options, suggest_marker_level):
+    try:
+        marker_count = len(_marker_components(image, options.marker_level))
+    except ValueError:
+        marker_count = None
+    circles = list(_round_contours(_edges(image, options.ball_edge)))
+    suggested = (
+        _marker_preview_suggestion(image, options, marker_count) if suggest_marker_level else {}
+    )
+    return {"marker_candidates": marker_count, "round_contour_candidates": len(circles),
             "preview_suggestions": suggested}
 
 
-def assess_camera_preview(image, options, *, host_fps, nominal_fps, payload_window):
+def assess_camera_preview(  # pylint: disable=too-many-arguments
+    image, options, *, host_fps, nominal_fps, payload_window, suggest_marker_level=True,
+):
     """Describe diagnostic evidence, not calibrated timing or physical measurements."""
     image = _luma(image)
     histogram = np.bincount(image.ravel(), minlength=256)
@@ -61,7 +73,7 @@ def assess_camera_preview(image, options, *, host_fps, nominal_fps, payload_wind
             "Many recent payloads are byte-identical. Compare a moving scene before attributing "
             "this to dropped or repeated sensor exposures."
         )
-    detectors = _detectors(image, options)
+    detectors = _detectors(image, options, suggest_marker_level)
     if detectors["round_contour_candidates"] != 1:
         notes.append(
             "No unique closed round contour in this frame. Keep the stationary ball in view and "

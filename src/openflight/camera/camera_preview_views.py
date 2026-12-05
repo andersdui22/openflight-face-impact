@@ -83,16 +83,20 @@ def _draw_tracking(luma, options, ball_edges):
     return overlay
 
 
-def _draw_calibration(luma, high):
-    overlay = cv.cvtColor(luma, cv.COLOR_GRAY2BGR)
+def _face_outlines(luma, high):
     contours, _ = cv.findContours(_edges(luma, high), cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
     for contour in contours:
         if not 0.02 * luma.size <= cv.contourArea(contour) <= 0.75 * luma.size:
             continue
         perimeter = cv.arcLength(contour, True)
         outline = cv.approxPolyDP(contour, 0.018 * perimeter, True)
-        if not 4 <= len(outline) <= 10 or not cv.isContourConvex(outline):
-            continue
+        if 4 <= len(outline) <= 10 and cv.isContourConvex(outline):
+            yield outline
+
+
+def _draw_calibration(luma, high):
+    overlay = cv.cvtColor(luma, cv.COLOR_GRAY2BGR)
+    for outline in _face_outlines(luma, high):
         cv.polylines(overlay, [outline], True, (80, 255, 100), 1, cv.LINE_AA)
         moments = cv.moments(outline)
         if moments["m00"]:

@@ -1,0 +1,92 @@
+"""Multi-frame preview diagnostics preserve raw pixels and abstain on weak evidence."""
+
+import cv2 as cv
+import numpy as np
+import pytest
+
+from openflight.camera.camera_preview_temporal import assess_preview_sequence
+from openflight.camera.camera_preview_views import PreviewView
+
+# pylint: disable=no-member
+
+
+def _scene(seed, blur_sigma=0, marker=216):
+    image = np.full((160, 240), 35, dtype=np.uint8)
+    cv.circle(image, (56, 76), 22, 185, -1)
+    if blur_sigma:
+        image = cv.GaussianBlur(image, (0, 0), blur_sigma)
+    cv.rectangle(image, (129, 42), (211, 121), 153, -1)
+    for dot in ((153, 63), (187, 61), (158, 101), (182, 109)):
+        cv.circle(image, dot, 2, marker, -1)
+    rng = np.random.default_rng(seed)
+    jitter = rng.integers(-1, 2, image.shape, dtype=np.int16)
+    image = (image + jitter).clip(0, 255).astype(np.uint8)
+    image.setflags(write=False)
+    return image
+
+
+def test_independent_observations_and_comparable_noise():
+    raws = [_scene(index) for index in range(5)]
+    before = [image.tobytes() for image in raws]
+    result = assess_preview_sequence(raws, PreviewView(ball_edge=40))
+    assert result["source"] == "recent_raw_preview_frames"
+    sample = result["sequence"]
+    assert sample["status"] == "diagnostic"
+    assert sample["unique_round_contour_frames"] == sample["face_outline_candidate_frames"] == 5
+    assert sample["marker_candidate_counts"] == [4] * 5
+    assert sample["marker_local_contrast_median"] > 50
+    assert sample["temporal_noise_proxy"] == {"median_pair_p90_abs_delta_luma": 2, "eligible_pairs": 4}
+    assert sample["edge_spread_proxy"]["eligible_frames"] == 5
+    assert sample["edge_spread_proxy"]["median_transition_px"] < 2
+    assert [image.tobytes() for image in raws] == before
+
+
+def test_reports_relative_blur_proxy_and_refuses_scene_changes():
+    sharp = [_scene(index) for index in (1, 2, 3)]
+    softer = [_scene(index, blur_sigma=1.6) for index in (1, 2, 3)]
+    options = PreviewView(ball_edge=35)
+    first, second = [assess_preview_sequence(images, options)["sequence"] for images in (sharp, softer)]
+    assert second["edge_spread_proxy"]["median_transition_px"] > first["edge_spread_proxy"]["median_transition_px"]
+    switching = [np.full((100, 160), value, dtype=np.uint8) for value in (48, 96, 182, 100)]
+    assert assess_preview_sequence(switching, options)["sequence"]["temporal_noise_proxy"] is None
+
+
+def test_duplicates_are_explicit_and_never_justify_threshold_suggestion():
+    dark = _scene(1, marker=185)
+    result = assess_preview_sequence([dark, _scene(2, marker=185), dark, dark], PreviewView())
+    sample = result["sequence"]
+    assert sample["status"] == "insufficient_distinct_frames"
+    assert sample["unique_frames"] == sample["repeated_sampled_frames"] == 2
+    assert sample["marker_local_contrast_median"] is None
+    assert sample["temporal_noise_proxy"] is sample["edge_spread_proxy"] is None
+    assert result["preview_suggestions"] == {}
+    assert any("Insufficient independent images" in tip for tip in result["sequence_suggestions"])
+
+
+def test_same_preview_hint_requires_three_independent_supporting_frames():
+    weak = [_scene(seed, marker=185) for seed in range(3)]
+    mixed = [*weak[:2], _scene(4), _scene(5)]
+    assert assess_preview_sequence(weak, PreviewView())["preview_suggestions"] == {"marker_level": 180}
+    assert assess_preview_sequence(mixed, PreviewView())["preview_suggestions"] == {}
+
+
+def test_mode_and_window_bounds():
+    frame = _scene(1)
+    with pytest.raises(ValueError, match="between one"):
+        assess_preview_sequence([frame] * 13, PreviewView())
+    with pytest.raises(ValueError, match="same-mode"):
+        assess_preview_sequence([frame, frame[:100]], PreviewView())
+
+
+def test_ball_preview_hint_requires_stable_closed_candidate(monkeypatch):
+    from openflight.camera import camera_preview_temporal as temporal
+
+    frames = [np.full((64, 80), value, dtype=np.uint8) for value in (1, 2, 3, 4)]
+    options = PreviewView(ball_edge=100)
+    measures = [{"round_count": 0, "unique_round_contour": False}] * 4
+    monkeypatch.setattr(temporal, "_edges", lambda image, level: image)
+    monkeypatch.setattr(temporal, "_round_contours", lambda image: [((35, 29), (24, 26), 0)])
+    assert temporal._ball_preview_hint(frames, options, measures) == {"ball_edge": 80}
+    monkeypatch.setattr(temporal, "_round_contours",
+                        lambda image: [((35 + 8 * image[0, 0], 29), (24, 26), 0)])
+    assert not temporal._ball_preview_hint(frames, options, measures)

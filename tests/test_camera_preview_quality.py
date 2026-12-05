@@ -62,3 +62,34 @@ def test_quality_route_requires_existing_token_and_active_frame(monkeypatch):
     assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
     assert result.json["source"] == "one_raw_preview_frame"
     assert result.json["advertised_mode_fps"] == 210
+
+
+def test_sequence_preview_reports_distinct_luma_without_changing_buffer_or_legacy_route(monkeypatch):
+    from openflight import server
+    from openflight.camera.triggered_buffer import CameraFrame, TriggeredFrameBuffer
+
+    ring = TriggeredFrameBuffer(3, 3, capacity=60)
+    images = [np.full((48, 64), code, dtype=np.uint8) for code in (10, 10, 11, 12)]
+    for index, image in enumerate(images):
+        ring.add_frame(CameraFrame(image, index, index * 1_000_000, 0, 0,
+                                  driver_sample={"delivery_sequence": index}))
+    identity = ring.session_id
+    camera = SimpleNamespace(
+        is_running=True, delivery_stale=False, reported_native_mode={"numerator": 210, "denominator": 1},
+        ring=ring, delivered_fps=199, native_diagnostics={},
+    )
+    monkeypatch.setattr(server, "windows_usb_runtime", camera)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "quality-test")
+    client = server.app.test_client()
+    request = "/api/camera/preview.jpg?quality=sequence"
+    auth = {"X-OpenFlight-Physical-Camera": "quality-test"}
+    assert client.get(request).status_code == 403
+    response = client.get(request, headers=auth)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert response.json["source"] == "recent_raw_preview_frames"
+    assert response.json["sequence"]["unique_frames"] == 3
+    assert response.json["sequence"]["repeated_sampled_frames"] == 1
+    assert response.json["sequence"]["host_window_ms"] == 3
+    assert ring.buffered_frames == 4 and ring.session_id == identity
+    assert ring.latest_frame.image is images[-1]
+    assert not ring.capture_busy
