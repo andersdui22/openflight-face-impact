@@ -416,6 +416,10 @@ def test_camera_fixture_trigger_commits_to_existing_archive_without_raw_storage(
         assert latest["club_id"] == "iron"
         assert latest["club_label"] == "Seven iron before calibration"
         assert latest["x_mm"] is latest["y_mm"] is None
+        assert all(
+            row["optical_review"]["status"] in {"withheld", "candidate_requires_review"}
+            for row in latest["contact_evidence"]["endpoints"]
+        )
         archive_row = archive.recent_shots(kind="real_live")[0]
         assert latest == {**archive_row["evidence"], "recording_source": archive_row["provenance"]["source"]}
         assert latest["recording_source"] == "synthetic_camera_setup_fixture"

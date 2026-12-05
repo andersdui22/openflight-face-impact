@@ -10,7 +10,7 @@ from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
-from .live_contact_evidence_summary import summarize_contact_evidence
+from .live_contact_evidence_summary import add_withheld_optical_review, summarize_contact_evidence
 from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
 from .real_shot_tracking import VERSION, RealShotTracker, _distance, _shot_ball
 
@@ -443,6 +443,8 @@ class LiveShotRecording:
             )
         if selection.metric_profile is not None and shot is not None:
             _attach_live_estimate(evidence, provenance, selection.metric_profile, (observations, report, shot))
+        if evidence["measurement_status"] == "withheld":
+            add_withheld_optical_review(evidence["contact_evidence"], observations, report, shot)
         if self._retain_window is not None:
             self._retain_original_clip(observations, evidence, provenance)
         self.latest_shot = {**self._save_result(evidence, provenance),

@@ -61,3 +61,44 @@ def summarize_contact_evidence(observations, report, shot, bracket, *, metric_pr
             "rows": [summarize(index) for index in interior],
         }
     return result
+
+
+def add_withheld_optical_review(summary, observations, report, shot):
+    """Check original pixels for an explanation without changing shot or measurement acceptance."""
+    from math import isfinite
+
+    import cv2 as cv
+    from numpy.linalg import LinAlgError
+
+    from .real_shot_live_optical import live_optical_rim
+
+    radius = (shot or {}).get("ball_lock_radius_px")
+    if type(radius) not in (int, float) or not isfinite(radius) or radius <= 0:
+        return
+    rows = [
+        row for row in [*summary["endpoints"], *summary.get("intervening_frames", {}).get("rows", ())]
+        if row["frame_state"] == "distinct_original" and row["ball_localization"] in ("configured", "dim_ir")
+    ]
+    wanted = {row["frame_index"] for row in rows}
+    images = {index: frame.image for index, frame, duplicate in observations
+              if not duplicate and index in wanted}
+    candidates = {row["index"]: row["ball"] for row in report["frames"]
+                  if row["index"] in wanted and not row["duplicate"] and isinstance(row.get("ball"), dict)}
+    for row in rows:
+        index = row["frame_index"]
+        if index not in images or index not in candidates:
+            continue
+        ball = candidates[index]
+        apparent = ball.get("radius")
+        if type(apparent) not in (int, float) or not isfinite(apparent) or apparent <= 0:
+            continue
+        review = {"track_radius_px": round(apparent, 2), "address_track_radius_px": round(radius, 2)}
+        try:
+            candidate = live_optical_rim(images[index], ball, radius)
+        except ValueError as error:
+            review.update(status="withheld", reason=str(error))
+        except (cv.error, LinAlgError):
+            review.update(status="withheld", reason="Original luminance could not be analyzed")
+        else:
+            review.update(status="candidate_requires_review", sample_count=len(candidate.samples_xy_px))
+        row["optical_review"] = review

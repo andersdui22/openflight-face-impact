@@ -18,7 +18,17 @@ it('shows gap evidence without calling an ambiguous or duplicate image a missing
       count: 3,
       truncated: false,
       rows: [
-        { ...endpoint, frame_index: 11, ball_localization: 'ambiguous' },
+        {
+          ...endpoint,
+          frame_index: 11,
+          ball_localization: 'ambiguous',
+          optical_review: {
+            status: 'withheld',
+            track_radius_px: 43,
+            address_track_radius_px: 24,
+            reason: 'No unambiguous original rim',
+          },
+        },
         { ...endpoint, frame_index: 12, frame_state: 'duplicate', ball_localization: 'unavailable' },
         { ...endpoint, frame_index: 13, frame_state: 'unavailable', ball_localization: 'unavailable' },
       ],
@@ -30,4 +40,6 @@ it('shows gap evidence without calling an ambiguous or duplicate image a missing
   expect(html).toMatch(/Duplicate frame.*Ball localization unavailable/);
   expect(html).toMatch(/Frame evidence unavailable.*Ball localization unavailable/);
   expect(html).toContain('does not prove a missing exposure');
+  expect(html).toContain('Original ball rim not corroborated: No unambiguous original rim.');
+  expect(html).toMatch(/Detector patch radius: 43.*stationary detector radius: 24/);
 });

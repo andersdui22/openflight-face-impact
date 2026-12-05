@@ -96,3 +96,37 @@ def test_large_gap_summary_is_bounded_and_does_not_invent_observations():
         assert row["frame_state"] == "unavailable"
         assert row["ball_localization"] == "unavailable"
         assert row["marker_evidence"] is None
+
+
+def test_optical_review_distinguishes_real_edge_candidate_from_dim_enlarged_patch():
+    from types import SimpleNamespace
+
+    import cv2 as cv
+    import numpy as np
+
+    from openflight.camera.live_contact_evidence_summary import add_withheld_optical_review
+
+    clean = np.full((180, 260), 28, np.uint8)
+    cv.circle(clean, (118, 79), 24, 155, -1)
+    dim = np.full_like(clean, 29)
+    cv.circle(dim, (118, 79), 43, 40, -1)
+    observed = [(10, SimpleNamespace(image=clean), False), (11, SimpleNamespace(image=dim), False),
+                (12, SimpleNamespace(image=clean), True)]
+    report = {"frames": [
+        {"index": i, "duplicate": duplicate, "ball_source": src, "ball": {"x": 118., "y": 79., "radius": radius}}
+        for i, duplicate, src, radius in [
+            (10, False, "configured", 24.), (11, False, "dim_ir", 43.), (12, True, "configured", 24.)
+        ]
+    ]}
+    shot = {"ball_lock_radius_px": 24., "local_clubhead": {"frames": []}}
+    result = summarize_contact_evidence(observed, report, shot, [10, 12], metric_profile_ready=False)
+    add_withheld_optical_review(result, observed, report, shot)
+    first, duplicate = result["endpoints"]
+    assert first["optical_review"]["status"] == "candidate_requires_review"
+    assert first["optical_review"]["sample_count"] >= 16
+    assert "optical_review" not in duplicate
+    [middle] = result["intervening_frames"]["rows"]
+    assert middle["optical_review"] == {
+        "track_radius_px": 43., "address_track_radius_px": 24., "status": "withheld",
+        "reason": "Insufficient independent ball-to-background contrast",
+    }
