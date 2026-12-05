@@ -7,6 +7,7 @@ import numpy as np
 
 from .real_shot_contact_geometry import _interpolate
 from .real_shot_live_optical import live_optical_rim
+from .real_shot_marker_profile import GEOMETRIC_REACQUISITION
 from .real_shot_metric import _curved_point, _radii, estimate_face_impact
 from .real_shot_pose_3d import estimate_bound_ball_position, solve_bound_landmark_pose
 
@@ -209,6 +210,8 @@ def estimate_live_metric(profile, observations, report, shot):
         raise ValueError(
             "Both original frames need a directly localized ball and bound marker observations"
         )
+    if any(markers[index].get("candidate_policy") == GEOMETRIC_REACQUISITION for index in bracket):
+        raise ValueError("The geometric marker reacquisition does not establish a continuous contact pose")
     sources = [tracks[index]["ball_source"] for index in bracket]
     dim_localization = "dim_ir" in sources
     address_frames = []

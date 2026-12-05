@@ -114,6 +114,29 @@ def contact_marker_window(bracket):
     return bracket[0] - 2, bracket[1] + 5
 
 
+GEOMETRIC_REACQUISITION = "club_profile_geometric_reacquisition"
+
+
+def _match_with_continuity(reference, frame, hint, independent):
+    if hint is None:
+        return independent
+    fit, status = _fit_profile(
+        reference, frame["marker_candidates_px"], hint, frame.get("marker_strong_candidates_px"),
+    )
+    own_fit = independent[0]
+    if (
+        (fit is None or fit["status"] != "matched_full")
+        and own_fit is not None
+        and own_fit["status"] == "matched_full"
+        and all(value == "observed" for value in own_fit["marker_evidence"])
+        and abs(_angle(own_fit["angle_relative_to_anchor_deg"] - hint)) > 45
+    ):
+        # A stale image-plane angle must not veto an independently identified
+        # full pattern. This is a new image observation, not continuity evidence.
+        return {**own_fit, "candidate_policy": GEOMETRIC_REACQUISITION}, None
+    return fit, status
+
+
 def match_profile_window(frames, bracket, profile):
     """Find a bounded contact window; acquire from even a partial unique match."""
     reference = profile["reference_px"]
@@ -122,13 +145,13 @@ def match_profile_window(frames, bracket, profile):
     independent = {
         f["index"]: _fit_profile(
             reference, f["marker_candidates_px"], None, f.get("marker_strong_candidates_px")
-        )[0]
+        )
         for f in nearby if not f.get("duplicate")
     }
-    anchors = [index for index, fit in independent.items() if fit is not None]
+    anchors = [index for index, (fit, _status) in independent.items() if fit is not None]
     anchor = None
     if anchors:
-        anchor = min(anchors, key=lambda i: (-sum(independent[i]["observed"]), abs(i - bracket[0])))
+        anchor = min(anchors, key=lambda i: (-sum(independent[i][0]["observed"]), abs(i - bracket[0])))
     result = {}
     for direction in (-1, 1):
         angle = None
@@ -141,10 +164,7 @@ def match_profile_window(frames, bracket, profile):
                 fit, status = None, "duplicate"
             else:
                 hint = angle if last_match is not None and abs(index - last_match) <= 2 else None
-                fit, status = _fit_profile(
-                    reference, frame["marker_candidates_px"], hint,
-                    frame.get("marker_strong_candidates_px"),
-                )
+                fit, status = _match_with_continuity(reference, frame, hint, independent[index])
             if fit is not None:
                 angle, last_match = fit["angle_relative_to_anchor_deg"], index
             result[index] = {

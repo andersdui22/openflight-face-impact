@@ -305,6 +305,33 @@ def test_five_dot_profile_tracks_visible_subset_without_any_complete_frame():
         assert [115, 111] not in f["positions_px"]
 
 
+@pytest.mark.parametrize("count", (4, 5))
+def test_full_distinct_profile_can_reacquire_after_a_stale_angle_but_not_invent_contact(count):
+    from openflight.camera.real_shot_marker_profile import (
+        GEOMETRIC_REACQUISITION,
+        marker_profile,
+        match_profile_window,
+    )
+
+    reference = np.asarray([[25, 30], [73, 38], [15, 59], [82, 77], [52, 18]][:count], dtype=float)
+    transformed = (reference - reference.mean(axis=0)) @ np.array([[0, 1], [-1, 0]]) + [115, 111]
+    profile = marker_profile({"club": "fixture rapid club", "reference_px": reference.tolist()}, (220, 220))
+    frames = [
+        {"index": 10, "marker_candidates_px": reference.tolist()},
+        {"index": 11, "marker_candidates_px": transformed[::-1].tolist()},
+    ]
+    matched = match_profile_window(frames, [10, 11], profile)
+    endpoint = matched["frames"][1]
+    assert endpoint["candidate_policy"] == GEOMETRIC_REACQUISITION
+    assert endpoint["observed"] == [True] * count
+    np.testing.assert_allclose(endpoint["positions_px"], transformed)
+    pose = real_shot_tracking._contact_pose(
+        {"departure_bracket_indexes": [10, 11], "contact_frame_estimate": 10.5},
+        matched,
+    )
+    assert pose["estimate"] is None
+
+
 def test_symmetric_missing_key_dot_cannot_create_unverified_identities():
     from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
 

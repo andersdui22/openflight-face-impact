@@ -13,6 +13,7 @@ from openflight.camera.live_shot_recording import LiveShotRecording, _attach_liv
 from openflight.camera.offline_session_archive import OfflineSessionArchive
 from openflight.camera.real_shot_live_metric import estimate_live_metric
 from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
+from openflight.camera.real_shot_marker_profile import GEOMETRIC_REACQUISITION
 from openflight.camera.real_shot_metric_analytics import metric_archive_analytics
 from openflight.camera.real_shot_metric_history import recent_live_outcomes
 from openflight.camera.real_shot_tracking import _shot_ball
@@ -124,6 +125,13 @@ def test_automatic_live_contact_uses_raw_optical_rim_and_measured_front_face(cur
 def test_automatic_live_estimator_abstains_instead_of_filling_missing_geometry(distortion, error):
     with pytest.raises(ValueError, match=error):
         estimate_live_metric(*_scene(False, distortion))
+
+
+def test_independent_marker_reacquisition_alone_does_not_support_metric_interpolation():
+    profile, observations, report, shot = _scene(False)
+    shot["local_clubhead"]["frames"][1]["candidate_policy"] = GEOMETRIC_REACQUISITION
+    with pytest.raises(ValueError, match="continuous contact pose"):
+        estimate_live_metric(profile, observations, report, shot)
 
 
 @pytest.mark.parametrize("curved", (False, True))
