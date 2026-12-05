@@ -4,8 +4,12 @@ Open Review calibrated contact evidence and metric history without loading a
 recording, then refresh. Live outcomes are separate from calibrated-input
 contact estimates. A live shot can be reopened from its metadata even when
 normal mode retained no frames. Use date, player, club and session filters.
-Mark an incorrect registration to exclude it from the visible list, or undo
-the mark later. This does not erase raw recordings or edit other shots.
+In Automatic shot history, mark an incorrect registration to exclude it from
+the included list. Open Excluded registrations, select the saved shot and
+choose Restore selected registration to bring just that row back. This view
+uses the saved exclusion timestamp, so the same history is available after
+reopening the app. While excluded, the row stays out of normal history and
+statistics. This does not erase raw recordings or edit other shots.
 
 The heatmap uses only comparable saved estimates for the selected player,
 club and calibration in the displayed page. Compare two session/club groups

@@ -200,8 +200,11 @@ def recording_action(action, camera, data, *, physical_authorized):
             return {"updated": archive.exclude_false_live_registration(
                 data.get("session_id"), data.get("shot_id"), restore=data.get("restore", False),
             )}
-        read = recent_metric_reviews if action == "continuous-metric-history" else recent_live_outcomes
-        return read(archive, data.get("offset", 0), data.get("filters"))
+        if action == "continuous-outcome-history":
+            return recent_live_outcomes(
+                archive, data.get("offset", 0), data.get("filters"), excluded=data.get("excluded", False),
+            )
+        return recent_metric_reviews(archive, data.get("offset", 0), data.get("filters"))
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
