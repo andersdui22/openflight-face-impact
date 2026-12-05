@@ -93,6 +93,44 @@ for (const [width, height] of sizes) {
         },
       })
     );
+    // The latest backend recording belongs to a different camera and native mode.
+    // Auto-open it without granting it ownership of the live club selection.
+    const olderRecording = {
+      id: 'd'.repeat(32),
+      state: 'complete',
+      identity: { opened: 'synthetic-older-camera' },
+      mode: { ...mode, numerator: 120 },
+      frames: [],
+    };
+    let completed = false;
+    await page.route('**/api/face-impact/camera-setup/continuous-status', (route) =>
+      route.fulfill({
+        json: {
+          recording: completed
+            ? {
+                id: olderRecording.id,
+                state: olderRecording.state,
+                elapsed_seconds: 1,
+                countdown_remaining: 0,
+                received: 0,
+                written: 0,
+                queue_depth: 0,
+                queue_capacity: 32,
+                rejected: 0,
+                estimated_bytes: 0,
+                free_bytes_at_start: 100_000_000,
+              }
+            : null,
+        },
+      })
+    );
+    await page.route('**/api/face-impact/camera-setup/continuous-open', (route) => {
+      expect(route.request().postDataJSON()).toEqual({ id: olderRecording.id });
+      return route.fulfill({ json: olderRecording });
+    });
+    await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
+      route.fulfill({ json: { recordings: [olderRecording.id] } })
+    );
     let latest: ReturnType<typeof syntheticShot> | null = null;
     let aggregateRequests = 0;
     await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
@@ -164,7 +202,20 @@ for (const [width, height] of sizes) {
     const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
     const stage = page.getByRole('region', { name: 'Latest Face Impact' });
     const face = stage.getByRole('img', { name: 'Clubface impact display' });
-    await stage.getByLabel('Quick club selection').selectOption('iron');
+    const quickClub = stage.getByLabel('Quick club selection');
+    await quickClub.selectOption('iron');
+    completed = true;
+    await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: 'Face Impact section' })
+      .getByRole('button', { name: 'Replay & recordings', exact: true })
+      .click();
+    const savedRecording = page.getByLabel('Saved recording');
+    await expect(savedRecording).toBeVisible();
+    await expect(savedRecording).toHaveValue(olderRecording.id);
+    await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+    await expect(quickClub).toHaveValue('iron');
+    await expect(quickClub).toBeEnabled();
     await expect(stage).toContainText('7 iron');
     await expect(face).toHaveAttribute('data-club-art-family', 'iron');
     await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);

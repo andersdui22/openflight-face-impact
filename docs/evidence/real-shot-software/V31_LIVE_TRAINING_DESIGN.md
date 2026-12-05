@@ -39,3 +39,10 @@ control falling below the first viewport during automatic registration.
 The primary action now sits in the stage toolbar with short visible
 labels and full accessible action names. The image remains dominant and
 the viewport assertions cover both the primary action and bottom offsets.
+
+The full suite also reproduced an older completed recording temporarily
+replacing the Live camera's club list. Playback and Live selection now use
+their own camera context. A real Chromium regression first fails on the
+previous commit, then checks that the Quick Club remains selected after
+automatically opening an earlier recording from a different camera and
+native rate. The same test preserves the 18 visual captures.

@@ -138,6 +138,10 @@ export function FaceImpactContinuousRecording({
   const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
   const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
   const [metricProfile, setMetricProfile] = useState<MetricProfile | null>(null);
+  const [selectedLiveProfile, setSelectedLiveProfile] = useState<{
+    club: ClubMarkerProfile | null;
+    identity: MetricProfile | null;
+  }>({ club: null, identity: null });
   const [analyzedClub, setAnalyzedClub] = useState<ClubMarkerProfile | null>(null);
   const [markerCount, setMarkerCount] = useState(4);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
@@ -194,12 +198,16 @@ export function FaceImpactContinuousRecording({
     Object.entries(profileMode).every(([key, value]) => lastMarkerCandidate.mode[key] === value)
       ? lastMarkerCandidate.raw
       : null;
-  const liveClub =
-    clubProfile &&
-    liveCamera?.identity === clubProfile.camera_identity &&
-    JSON.stringify(liveCamera.mode) === JSON.stringify(clubProfile.mode)
-      ? clubProfile
-      : null;
+  const matchesLive = (profile: ClubMarkerProfile | null) =>
+    !!(
+      profile &&
+      liveCamera?.identity === profile.camera_identity &&
+      Object.keys(liveCamera.mode).length === Object.keys(profile.mode).length &&
+      Object.entries(liveCamera.mode).every(([key, value]) => profile.mode[key] === value)
+    );
+  const chosenLive = desktop ? selectedLiveProfile.club : clubProfile;
+  const liveClub = matchesLive(chosenLive) ? chosenLive : null;
+  const liveIdentity = desktop ? selectedLiveProfile.identity : metricProfile;
 
   useEffect(() => {
     if (!expanded) return;
@@ -352,7 +360,7 @@ export function FaceImpactContinuousRecording({
             minimumArea={minimumArea}
             markerThreshold={markerThreshold}
             club={liveClub}
-            profile={liveClub ? metricProfile : null}
+            profile={liveClub ? liveIdentity : null}
             manualActive={active}
             desktop={desktop}
             artworkSide={artworkSide}
@@ -499,6 +507,9 @@ export function FaceImpactContinuousRecording({
       {(desktop || profileCamera) && (
         <RealShotClubProfiles
           quickClubTarget={quickClubTarget}
+          quickClubCamera={liveCamera}
+          quickClubId={liveIdentity?.clubId}
+          onQuickClubChange={(club, identity) => setSelectedLiveProfile({ club, identity })}
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={
@@ -546,6 +557,9 @@ export function FaceImpactContinuousRecording({
           onChange={(profile, identity) => {
             setClubProfile(profile);
             setMetricProfile(identity);
+            if (desktop && (matchesLive(profile) || (!profile && !recording))) {
+              setSelectedLiveProfile({ club: profile, identity });
+            }
           }}
         />
       )}

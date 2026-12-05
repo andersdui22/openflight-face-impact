@@ -116,6 +116,9 @@ export function RealShotClubProfiles({
   sessionMarkerGeometry,
   sessionOpticsJson,
   quickClubTarget,
+  quickClubCamera,
+  quickClubId,
+  onQuickClubChange,
   disabled = false,
 }: {
   page?: FaceImpactPage;
@@ -127,6 +130,9 @@ export function RealShotClubProfiles({
   sessionMarkerGeometry?: string | null;
   sessionOpticsJson?: string | null;
   quickClubTarget?: HTMLDivElement | null;
+  quickClubCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
+  quickClubId?: string;
+  onQuickClubChange?: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
   disabled?: boolean;
 }) {
   const [bag, setBag] = useState(readClubBag);
@@ -152,6 +158,14 @@ export function RealShotClubProfiles({
     (entry) =>
       mode && entry.playerId === playerId && entry.camera_identity === cameraIdentity && sameMode(entry.mode, mode)
   );
+  const quickAvailable = quickClubCamera
+    ? entries.filter(
+        (entry) =>
+          entry.playerId === playerId &&
+          entry.camera_identity === quickClubCamera.identity &&
+          sameMode(entry.mode, quickClubCamera.mode)
+      )
+    : [];
   const current = available.find((entry) => entry.id === selected);
   const locked = busy || disabled;
   const desktop = page !== undefined;
@@ -183,23 +197,26 @@ export function RealShotClubProfiles({
     setCalibration(entry?.calibration_json);
     setError('');
     setNotice('');
-    if (entry) {
-      onChange(replayProfile(entry), {
-        playerId: entry.playerId,
-        playerName:
-          entry.playerId === guestId
-            ? 'Guest'
-            : (bag.players.find((player) => player.id === entry.playerId)?.name ?? defaultPlayer.name),
-        clubId: entry.id,
-        clubName: entry.club,
-        guest: entry.playerId === guestId,
-      });
-    } else onChange(null, null);
+    onChange(entry ? replayProfile(entry) : null, entry ? identityFor(entry) : null);
+  }
+
+  function identityFor(entry: Entry): MetricProfile {
+    return {
+      playerId: entry.playerId,
+      playerName:
+        entry.playerId === guestId
+          ? 'Guest'
+          : (bag.players.find((player) => player.id === entry.playerId)?.name ?? defaultPlayer.name),
+      clubId: entry.id,
+      clubName: entry.club,
+      guest: entry.playerId === guestId,
+    };
   }
 
   function selectPlayer(id: string) {
     try {
       persistSession({ ...session, playerId: id });
+      onQuickClubChange?.(null, null);
       select(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not switch player');
@@ -282,6 +299,7 @@ export function RealShotClubProfiles({
     if (!window.confirm(`Delete “${current.club}” from this player's bag?${addition}`)) return;
     try {
       persistProfiles(entries.filter((entry) => entry.id !== selected));
+      if (current.id === quickClubId) onQuickClubChange?.(null, null);
       select(null);
       setNotice('Club profile deleted.');
       if (!guest) {
@@ -553,12 +571,16 @@ export function RealShotClubProfiles({
             <span aria-hidden="true">Club</span>
             <select
               aria-label="Quick club selection"
-              value={current?.id ?? ''}
-              disabled={locked || available.length === 0}
-              onChange={(event) => select(available.find((entry) => entry.id === event.target.value) ?? null)}
+              value={quickAvailable.find((entry) => entry.id === quickClubId)?.id ?? ''}
+              disabled={locked || quickAvailable.length === 0}
+              onChange={(event) => {
+                const entry = quickAvailable.find((item) => item.id === event.target.value);
+                onQuickClubChange?.(entry ? replayProfile(entry) : null, entry ? identityFor(entry) : null);
+                if (entry && available.some((item) => item.id === entry.id)) select(entry);
+              }}
             >
-              <option value="">{available.length ? 'Select club' : 'No compatible clubs'}</option>
-              {available.map((entry) => (
+              <option value="">{quickAvailable.length ? 'Select club' : 'No compatible clubs'}</option>
+              {quickAvailable.map((entry) => (
                 <option key={entry.id} value={entry.id}>
                   {entry.club}
                 </option>
