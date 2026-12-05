@@ -37,7 +37,9 @@ let backendRecoveryEnabled = true;
 let startup = { phase: 'starting', elapsedMs: 0, timeoutMs: backendReadyTimeoutMs, stage: null };
 
 let waitingForInitialBackendWindow = null;
-const startupLogPath = () => join(app.getPath('userData'), 'diagnostics', 'backend-startup.jsonl');
+const startupLogPath = () =>
+  (process.env.OPENFLIGHT_GATE11_SMOKE === '1' && process.env.OPENFLIGHT_GATE11_STARTUP_LOG) ||
+  join(app.getPath('userData'), 'diagnostics', 'backend-startup.jsonl');
 
 function bundledCommit(internal) {
   try {
@@ -830,28 +832,32 @@ app.on('before-quit', (event) => {
   if (!child) return;
 
   const failedQuit = (error) => {
+    logStartup('desktop-quit-error', { message: String(error) });
     console.error('Could not stop the owned OpenFlight backend', error);
     app.exit(1);
   };
-  const emitShutdownEvidence = (outcome, desktopExitFallback = false) => {
+  const emitShutdownEvidence = (outcome, desktopExitMode = 'pending') => {
     if (!smokeResult) return;
     writeFileSync(process.env.OPENFLIGHT_GATE11_RESULT, JSON.stringify({
       ...smokeResult, backend_shutdown: outcome, backend_pid: child.pid,
-      desktop_exit_fallback: desktopExitFallback,
+      desktop_exit_fallback: desktopExitMode === 'fallback', desktop_exit_mode: desktopExitMode,
     }));
   };
+  const portableWindows = portable && process.platform === 'win32';
   const exerciseExitFallback = process.env.OPENFLIGHT_GATE11_SMOKE === '1' &&
     process.env.OPENFLIGHT_GATE11_TEST_EXIT_FALLBACK === '1';
   try {
     void finishOwnedBackendBeforeQuit(child, event, {
+      deferDeadChild: portableWindows,
       finalize(outcome) {
         backendStopped = outcome !== 'timeout';
-        if (portable && process.platform === 'win32') {
+        logStartup('owned-backend-quit-complete', { outcome });
+        if (portableWindows) {
           armDesktopExitFallback(outcome, {
             onDeadline() {
               logStartup('desktop-quit-deadline-after-backend-release', { outcome });
               try {
-                emitShutdownEvidence(outcome, true);
+                emitShutdownEvidence(outcome, 'fallback');
               } finally {
                 app.exit(0);
               }
@@ -861,10 +867,23 @@ app.on('before-quit', (event) => {
         emitShutdownEvidence(outcome);
       },
       resume(outcome) {
-        if (outcome === 'timeout') app.exit(1);
-        // The packaged fixture can model Chromium failing to resume a normal
-        // close after backend cleanup. Regular application quits never skip it.
-        else if (!exerciseExitFallback) app.quit();
+        if (outcome === 'timeout') { app.exit(1); return; }
+        if (!portableWindows) { app.quit(); return; }
+        // A second Chromium quit sequence can stall after its owned backend
+        // already exited. Flush saved renderer preferences, then finish the
+        // Windows app on this fresh loop turn without a second quit sequence.
+        try {
+          for (const window of BrowserWindow.getAllWindows()) window.webContents.session.flushStorageData();
+        } catch (error) {
+          logStartup('desktop-storage-flush-error', { message: String(error) });
+        }
+        if (exerciseExitFallback) return;
+        logStartup('desktop-exit-after-backend-release', { outcome });
+        try {
+          emitShutdownEvidence(outcome, 'explicit');
+        } finally {
+          app.exit(0);
+        }
       },
     })?.catch(failedQuit);
   } catch (error) {
