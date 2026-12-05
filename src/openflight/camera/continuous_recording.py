@@ -279,6 +279,27 @@ class LiveWindowRetention:
                 offset += len(payload)
 
 
+def review_live_candidate(path, classification):
+    """Persist an operator annotation separately from the original capture."""
+    if classification not in ("true_hit", "false_trigger", "uncertain"):
+        raise ValueError("Choose real shot, false trigger, or uncertain")
+    review = {
+        "schema": "openflight-candidate-review-v1", "review_source": "operator",
+        "classification": classification, "reviewed_unix_ns": time.time_ns(),
+        "physically_validated": False,
+    }
+    _write_json(path / "candidate-review.json", review)
+    return review
+
+
+def read_live_candidate_review(path):
+    """Read the latest optional annotation without reopening the frame index."""
+    try:
+        return json.loads((path / "candidate-review.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
 def shot_metadata(manifest):
     """Compact export note. Host times are not sensor exposure times."""
     frames = manifest.get("frames") or []
@@ -308,7 +329,8 @@ def shot_metadata(manifest):
         **({"capture_purpose": manifest["capture_purpose"], "sampling": manifest["sampling"]}
            if manifest.get("capture_purpose") == CHECKERBOARD_PURPOSE else {}),
         **({"automatic_shot": manifest["automatic_shot"]} if "automatic_shot" in manifest else {}),
-        **({"capture_purpose": LIVE_DIAGNOSTIC_PURPOSE, "candidate_diagnostic": manifest["candidate_diagnostic"]}
+        **({"capture_purpose": LIVE_DIAGNOSTIC_PURPOSE, "candidate_diagnostic": manifest["candidate_diagnostic"],
+            "candidate_review": manifest.get("candidate_review")}
            if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE else {}),
     }
 

@@ -72,6 +72,9 @@ type Frame = {
   } | null;
 };
 
+const candidateReviewLabels = { true_hit: 'Real shot', false_trigger: 'False trigger', uncertain: 'Uncertain' };
+type CandidateClassification = keyof typeof candidateReviewLabels;
+
 type Recording = {
   id: string;
   frames: Frame[];
@@ -87,6 +90,8 @@ type Recording = {
     calibration_id?: string | null;
   };
   import_provenance?: { original_first_index: number; original_last_index: number };
+  candidate_diagnostic?: { decision: 'accepted' | 'rejected'; reason: string };
+  candidate_review?: { classification: CandidateClassification } | null;
 };
 
 function savedDeparture(recording: Recording | null) {
@@ -272,6 +277,10 @@ export function FaceImpactContinuousRecording({
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
   const id = recording?.id;
   const originalImport = recording?.import_provenance;
+  const candidateDiagnostic =
+    recording?.capture_purpose === 'automatic_candidate_diagnostic' ? recording.candidate_diagnostic : undefined;
+  const replayOnly = Boolean(originalImport || candidateDiagnostic);
+  const review = recording?.candidate_review;
   const savedBracket = savedDeparture(recording);
   const frame = recording?.frames[index];
   const nextFrame = recording?.frames[index + 1];
@@ -286,7 +295,9 @@ export function FaceImpactContinuousRecording({
       ? lastOptics
       : null;
   const savedOptics =
-    recording && metricProfile?.guest === false ? savedContactOptics(clubProfile?.calibration_json, recording) : null;
+    recording && !replayOnly && metricProfile?.guest === false
+      ? savedContactOptics(clubProfile?.calibration_json, recording)
+      : null;
   const savedFaceGeometry =
     savedOptics && clubProfile?.live_metric_setup && metricProfile
       ? { setup: clubProfile.live_metric_setup, clubName: metricProfile.clubName }
@@ -1015,17 +1026,17 @@ export function FaceImpactContinuousRecording({
           <p>Capture a checkerboard here or open an existing clip in Replay &amp; Recordings.</p>
         )}
         {originalImport && <p>Imported originals are available in Replay, not as live calibration evidence.</p>}
-        {recording && !originalImport && (
+        {recording && !replayOnly && (
           <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} onGuide={setOpticalRimGuide} />
         )}
-        {recording && !originalImport && (
+        {recording && !replayOnly && (
           <RealShotOpticalEdgeSupportReview
             key={'optical-edges-' + recording.id}
             recording={recording}
             proposal={addressProposal}
           />
         )}
-        {recording && !originalImport && (
+        {recording && !replayOnly && (
           <RealShotGroundBoardReview
             key={JSON.stringify([recording.id, index, guidedOptics?.digest])}
             recordingId={recording.id}
@@ -1044,7 +1055,7 @@ export function FaceImpactContinuousRecording({
             onUse={(input) => setReviewedGroundSole({ clubKey: soleClubKey, input })}
           />
         )}
-        {recording && !originalImport && reviewedGroundBoard && (
+        {recording && !replayOnly && reviewedGroundBoard && (
           <RealShotGroundAddressReview
             key={JSON.stringify([recording.id, index, reviewedGroundBoard.source, reviewedGroundBoard.optics])}
             board={reviewedGroundBoard}
@@ -1057,7 +1068,7 @@ export function FaceImpactContinuousRecording({
             onUse={setReviewedGroundAddress}
           />
         )}
-        {recording && !originalImport && (
+        {recording && !replayOnly && (
           <RealShotContactEvidenceDraft
             key={JSON.stringify([
               recording.id,
@@ -1073,7 +1084,7 @@ export function FaceImpactContinuousRecording({
             suggestedPairs={suggestedContactPairs}
           />
         )}
-        {recording && !originalImport && (
+        {recording && !replayOnly && (
           <RealShotCalibration
             key={`optics-${recording.id}`}
             recordingId={recording.id}
@@ -1085,7 +1096,7 @@ export function FaceImpactContinuousRecording({
             onOpenClubLibrary={desktop && onOpenSetup ? () => onOpenSetup('clubs') : undefined}
           />
         )}
-        {recording && !originalImport && (
+        {recording && !replayOnly && (
           <RealShotMultiviewCalibration
             key={`multiview-${recording.id}`}
             recordingId={recording.id}
@@ -1107,7 +1118,7 @@ export function FaceImpactContinuousRecording({
       <RealShotMetricReview
         page={page}
         key={recording ? `metric-${recording.id}` : 'history'}
-        recordingId={originalImport ? undefined : recording?.id}
+        recordingId={replayOnly ? undefined : recording?.id}
         profile={metricProfile}
       />
       {recording && (
@@ -1119,7 +1130,7 @@ export function FaceImpactContinuousRecording({
               frameIndex={index}
               frameCount={recording.frames.length}
             />
-            {!originalImport && (
+            {!replayOnly && (
               <RealShotGroundReplayReview
                 key={JSON.stringify([
                   recording.id,
@@ -1157,6 +1168,50 @@ export function FaceImpactContinuousRecording({
           Replay copy of original frames {originalImport.original_first_index}–{originalImport.original_last_index}.
           Saved frame hashes were checked on import. Producer metadata and camera timing are not physically verified.
         </p>
+      )}
+      {recording && candidateDiagnostic && (
+        <section className="impact-controls" hidden={replayHidden} aria-label="Candidate diagnostic review">
+          <h2>Candidate diagnostic review</h2>
+          <p>
+            Detector: {candidateDiagnostic.decision === 'accepted' ? 'Accepted' : 'Rejected'}
+            {' · '}
+            {candidateDiagnostic.reason.replaceAll('_', ' ')}
+          </p>
+          <p>Operator: {review ? candidateReviewLabels[review.classification] : 'Not reviewed'}</p>
+          <p>This annotation is exported with the clip. Use Shot history to exclude a saved false shot.</p>
+          <div className="impact-controls__fields">
+            {(Object.keys(candidateReviewLabels) as CandidateClassification[]).map((classification) => (
+              <button
+                key={classification}
+                type="button"
+                disabled={busy}
+                aria-pressed={review?.classification === classification}
+                onClick={() =>
+                  void run(async () => {
+                    const receipt = await (
+                      await setupRequest('continuous-candidate-review', {
+                        id: recording.id,
+                        classification,
+                      })
+                    ).json();
+                    setRecording((open) =>
+                      open?.id === recording.id ? { ...open, candidate_review: receipt.candidate_review } : open
+                    );
+                  })
+                }
+              >
+                {candidateReviewLabels[classification]}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={busy || !recording.frames.length}
+              onClick={() => void run(() => download(0, recording.frames.length - 1))}
+            >
+              Export candidate ZIP
+            </button>
+          </div>
+        </section>
       )}
       {recording && recording.capture_purpose !== 'optics_checkerboard' && (
         <div className="impact-controls__fields" hidden={replayHidden}>
