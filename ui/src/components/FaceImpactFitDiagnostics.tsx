@@ -43,10 +43,25 @@ export function FaceImpactFitDiagnostics({ value, frames }: { value?: unknown; f
     frames[1] !== frames[0] + 1
   )
     return null;
+  const support = 'address_rim_support_frame_indexes' in value ? value.address_rim_support_frame_indexes : null;
+  const reviewedPair =
+    Array.isArray(support) &&
+    support.length === 2 &&
+    support.every((index) => Number.isSafeInteger(index) && index >= 0) &&
+    support[1] === support[0] + 1 &&
+    support[1] < frames[0]
+      ? support
+      : null;
   return (
     <details aria-label="Face Impact fit checks">
       <summary>Inspect Face Impact fit checks</summary>
       <p>These are model-fit diagnostics, not impact accuracy or physical validation.</p>
+      {reviewedPair && (
+        <p>
+          Address frames {reviewedPair.join('–')} supported the radius search. They did not replace the two contact
+          endpoint contours.
+        </p>
+      )}
       <dl>
         {value.endpoints.map((row: EndpointFit) => (
           <div key={row.frame_index}>
