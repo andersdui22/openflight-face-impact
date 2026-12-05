@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import type { ClubMarkerProfile } from './RealShotClubProfiles';
@@ -8,7 +9,12 @@ type LiveState = {
   confirmed_count: number;
   dropped_frames: number;
   error: string | null;
-  latest_shot: { departure_bracket_indexes: [number, number]; failure_reason: string } | null;
+  metric_profile_error?: string | null;
+  latest_shot: {
+    departure_bracket_indexes: [number, number];
+    failure_reason: string | null;
+    live_metric?: LiveImpact;
+  } | null;
 };
 
 const phase: Record<string, string> = {
@@ -74,6 +80,7 @@ export function FaceImpactAutomaticShots({
               minimum_area: minimumArea,
               marker_threshold: markerThreshold,
               player_id: profile?.guest === false ? profile.playerId : undefined,
+              player_label: profile?.guest === false && club?.live_metric_setup ? profile.playerName : undefined,
               club_id: profile?.clubId,
               club_profile: club ?? undefined,
             }
@@ -109,11 +116,19 @@ export function FaceImpactAutomaticShots({
           {phase[live.state] ?? live.state} · {live.confirmed_count} saved · {live.dropped_frames} skipped by processing
         </p>
       )}
-      {live?.latest_shot && (
-        <p>
-          Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}. Physical impact withheld:{' '}
-          {live.latest_shot.failure_reason}.
+      {live?.metric_profile_error && (
+        <p role="status">
+          Live setup unavailable: {live.metric_profile_error}. Automatic shot registration remains available.
         </p>
+      )}
+      {live?.latest_shot && (
+        <>
+          <p>
+            Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}.
+            {!live.latest_shot.live_metric && <> Physical impact withheld: {live.latest_shot.failure_reason}.</>}
+          </p>
+          {live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
+        </>
       )}
       {(error || live?.error) && <p role="alert">{error || live?.error}</p>}
     </section>

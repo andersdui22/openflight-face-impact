@@ -12,6 +12,7 @@ const USB_FIXTURE_SPECS = [
   '**/face-impact-usb-fixture.spec.ts',
   '**/synthetic-usb-training-flow.spec.ts',
   '**/synthetic-guided-replay.spec.ts',
+  '**/synthetic-live-metric-flow.spec.ts',
 ];
 // Synthetic Face Impact imports OpenCV from the existing optional camera extra.
 // This installs the dependency for CI without initializing or opening a camera.

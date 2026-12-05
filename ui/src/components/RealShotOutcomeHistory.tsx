@@ -1,3 +1,4 @@
+import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { RealShotHistoryTransfer } from './RealShotHistoryTransfer';
@@ -101,6 +102,7 @@ type Outcome = {
   algorithm_version: string;
   measurement_status: string;
   failure_reason: string | null;
+  live_metric?: LiveImpact;
   departure_bracket_indexes?: [number, number];
 };
 type Page = { shots: Outcome[]; options: ShotHistoryOptions; has_older: boolean };
@@ -236,6 +238,7 @@ export function RealShotOutcomeHistory() {
           <p>
             Status: {selected.measurement_status}. {selected.failure_reason}
           </p>
+          {selected.live_metric && <RealShotLiveImpact result={selected.live_metric} />}
           {selected.departure_bracket_indexes && (
             <p>Departure bracket: {selected.departure_bracket_indexes.join('–')} (frame indices, not sensor time).</p>
           )}

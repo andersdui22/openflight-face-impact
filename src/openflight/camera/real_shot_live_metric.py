@@ -1,0 +1,156 @@
+"""Conditional contact estimate from two original live frames and prepared geometry."""
+
+from dataclasses import asdict
+
+import cv2 as cv
+import numpy as np
+
+from .real_shot_contact_geometry import _interpolate
+from .real_shot_live_optical import live_optical_rim
+from .real_shot_metric import _curved_point, _radii, estimate_face_impact
+from .real_shot_pose_3d import estimate_bound_ball_position, solve_bound_landmark_pose
+
+# pylint: disable=protected-access,no-member
+
+# A software sensitivity band, not accuracy or a calibrated uncertainty distribution.
+_TANGENCY_BAND_MM = 0.5
+
+
+def _gap(hypothesis, radii, ball_radius):
+    pose = hypothesis.camera_from_face
+    center = pose.inverse().apply(hypothesis.ball_center_camera_mm[None, :])[0]
+    if center[2] <= 0:
+        raise ValueError("The optical ball center must be in front of the striking face")
+    if radii is None:
+        return float(center[2] - ball_radius)
+    nearest = _curved_point(center, radii)
+    if nearest is None:
+        raise ValueError("The ball is outside the usable measured curvature")
+    point, normal = nearest
+    offset = center - point
+    if np.dot(offset, normal) <= 0:
+        raise ValueError("The ball is not on the outward side of the measured surface")
+    return float(np.linalg.norm(offset) - ball_radius)
+
+
+def _for_gap(left, right, radii, ball_radius, target):
+    lower, upper = 0.0, 1.0
+    for _ in range(24):
+        phase = (lower + upper) / 2
+        hypothesis = next(_interpolate(left, right, [phase]))
+        if _gap(hypothesis, radii, ball_radius) > target:
+            lower = phase
+        else:
+            upper = phase
+    return next(_interpolate(left, right, [(lower + upper) / 2]))
+
+
+def solve_live_contact_bracket(profile, left, right):
+    """Estimate only a supported approach crossing, never a measured exposure time."""
+    outline = np.asarray(profile.outline_xy_mm)
+    radii = _radii(profile.face, outline)
+    ball_radius = profile.ball_radius_mm
+    gaps = [
+        _gap(hypothesis, radii, ball_radius)
+        for hypothesis in _interpolate(left, right, np.linspace(0, 1, 13))
+    ]
+    if (
+        gaps[0] <= _TANGENCY_BAND_MM
+        or gaps[-1] >= -_TANGENCY_BAND_MM
+        or any(b >= a for a, b in zip(gaps, gaps[1:]))
+    ):
+        raise ValueError("The two frames do not support a unique approaching contact crossing")
+    nominal, early, late = [
+        _for_gap(left, right, radii, ball_radius, gap)
+        for gap in (0.0, _TANGENCY_BAND_MM, -_TANGENCY_BAND_MM)
+    ]
+    return estimate_face_impact(
+        profile.face,
+        outline,
+        ball_radius,
+        nominal,
+        [early, late],
+        tangency_tolerance_mm=0.51,
+        max_spread_mm=2.0,
+    )
+
+
+def _endpoint(profile, image, ball, stationary_radius, matched):
+    evidence = matched.get("marker_evidence", [])
+    observed = matched.get("observed", [])
+    tracked = matched.get("positions_px", [])
+    n = len(profile.marker_ids)
+    if len(evidence) != n or len(observed) != n or len(tracked) != n:
+        raise ValueError("No compatible live marker correspondence")
+    indexes = [i for i in range(n) if observed[i] is True and evidence[i] == "observed"]
+    if len(indexes) < 4:
+        raise ValueError("At least four distinct strong observed dots are needed at each endpoint")
+    pose = solve_bound_landmark_pose(
+        profile.calibration,
+        [profile.marker_xyz_mm[i] for i in indexes],
+        [tracked[i] for i in indexes],
+        image_size=profile.calibration.image_size,
+        max_rms_px=1.5,
+        min_margin_px=0.1,
+    )
+    rim = live_optical_rim(image, ball, stationary_radius)
+    sphere = estimate_bound_ball_position(
+        profile.calibration,
+        rim.samples_xy_px,
+        image_size=profile.calibration.image_size,
+        radius_mm=profile.ball_radius_mm,
+        max_residual_rad=0.003,
+    )
+    return pose.camera_from_face, sphere.center_camera_mm
+
+
+def estimate_live_metric(profile, observations, report, shot):
+    """Use only the distinct adjacent departure images retained by the worker."""
+    before, after = bracket = shot["departure_bracket_indexes"]
+    if after != before + 1:
+        raise ValueError("Departure endpoints must be adjacent distinct frames")
+    if shot.get("lock_frame_index") is None or shot["lock_frame_index"] >= before:
+        raise ValueError("A prior stationary ball lock is required")
+    images = {
+        index: frame.image
+        for index, frame, duplicate in observations
+        if not duplicate and index in bracket
+    }
+    ball = {
+        row["index"]: row["ball"]
+        for row in report["frames"]
+        if row["index"] in bracket and not row["duplicate"] and row["ball_source"] == "configured"
+    }
+    markers = {
+        row["index"]: row for row in shot["local_clubhead"]["frames"] if row["index"] in bracket
+    }
+    if not all(
+        index in images and ball.get(index) is not None and index in markers for index in bracket
+    ):
+        raise ValueError(
+            "Both original frames need a directly localized ball and bound marker observations"
+        )
+    try:
+        endpoints = [
+            _endpoint(
+                profile, images[index], ball[index], shot["ball_lock_radius_px"], markers[index]
+            )
+            for index in bracket
+        ]
+        outcome = solve_live_contact_bracket(profile, *endpoints)
+    except (cv.error, np.linalg.LinAlgError) as error:
+        raise ValueError("Optical or face geometry could not be resolved") from error
+    if outcome is None:
+        raise ValueError("The estimated contact leaves the outline or sensitivity limits")
+    return {
+        "status": "calibrated_input_estimate",
+        "hypothesis_method": "automatic_optical_rim_and_approach_crossing",
+        "optical_evidence": "automatically_corroborated_contour_candidate",
+        "physically_validated": False,
+        "sensor_contact_time_known": False,
+        "departure_bracket_indexes": list(bracket),
+        "outline_xy_mm": [list(point) for point in profile.outline_xy_mm],
+        "club_model_id": profile.face.model_id,
+        "geometry_revision": profile.revision,
+        "impact": asdict(outcome),
+    }
