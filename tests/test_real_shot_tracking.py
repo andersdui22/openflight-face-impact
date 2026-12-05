@@ -351,3 +351,47 @@ def test_profile_reuses_component_extractions_only_within_one_frame(monkeypatch)
     tracker.observe_image(image, 2, duplicate=True)
     assert levels == [200, 140, 110] * 2
     assert tracker.frames[-1]["marker_candidates_px"] is None
+
+
+def test_profiled_marker_extraction_keeps_strong_candidates_when_weak_tier_is_crowded():
+    from openflight.camera.real_shot_tracking import _profile_candidates
+
+    strong = [[5, 6], [14, 8], [31, 11], [10, 22], [28, 27]]
+    weak = [[50, 11], [73, 52], [16, 49], [68, 23], [12, 72]]
+
+    def components(threshold):
+        return strong if threshold == 100 else [*strong, *weak]
+
+    points, reliable = _profile_candidates(100, strong, strong, components)
+    assert points == reliable == strong
+    assert _profile_candidates(100, strong[:3], strong[:3],
+                               lambda level: strong[:3] if level == 100 else [*strong[:3], *weak, [79, 56]]) == (None, None)
+
+
+def test_profiled_marker_extraction_never_guesses_subset_when_strong_tier_is_crowded():
+    from openflight.camera.real_shot_tracking import _profile_candidates
+
+    strong = [[5 + index * 6, 6] for index in range(9)]
+    assert _profile_candidates(100, strong[:5], strong[:5], lambda _level: strong) == (None, None)
+
+
+def test_profiled_match_preserves_five_observed_identities_despite_weak_clutter():
+    from openflight.camera.real_shot_marker_profile import match_profile_window
+    from openflight.camera.real_shot_tracking import _marker_observations
+
+    reference = np.array([[18, 35], [60, 42], [15, 70], [67, 75], [39, 25]])
+    rows = []
+    for index, shift in [(10, (0, 0)), (11, (7, -3))]:
+        raster = np.zeros((120, 160), dtype=np.uint8)
+        for point in reference + shift:
+            cv.circle(raster, tuple(point), 2, 245, -1)
+        for point in [(93, 18), (108, 61), (135, 23), (110, 82), (142, 72), (80, 95)]:
+            cv.circle(raster, point, 2, 75, -1)
+        candidates, strong = _marker_observations(raster, None, 100, use_profile=True)
+        rows.append({"index": index, "marker_candidates_px": candidates, "marker_strong_candidates_px": strong})
+    tracked = match_profile_window(rows, [10, 11], {"club": "Synthetic iron", "reference_px": reference.tolist()})
+    assert len(tracked["marker_ids"]) == 5
+    for frame, shift in zip(tracked["frames"], [(0, 0), (7, -3)], strict=True):
+        assert frame["status"] == "matched_full"
+        assert frame["observed"] == [True] * 5
+        np.testing.assert_allclose(frame["positions_px"], reference + shift, atol=0.1)

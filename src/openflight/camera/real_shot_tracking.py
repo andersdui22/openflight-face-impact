@@ -462,7 +462,9 @@ def _profile_candidates(level, primary, strong, components):
                 if used not in reliable:
                     reliable.append(used)
             if len(combined) > 8:
-                return None, None
+                # A crowded weak tier adds no evidence. Keep the intact strong
+                # tier for the separate geometry matcher, never a ranked subset.
+                return (reliable, reliable) if factor < 1 and 4 <= len(reliable) <= 8 else (None, None)
     return combined, reliable
 
 
