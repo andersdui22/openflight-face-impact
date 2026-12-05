@@ -41,3 +41,35 @@
   cursor: pointer;
   font-weight: 600;
 }
+.club-studio-point-controls,
+.club-studio-point-review ul,
+.club-studio-point-review li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+}
+.club-studio-point-controls {
+  margin: 0;
+  padding: 0.25rem;
+}
+.club-studio-point-controls label {
+  display: grid;
+  gap: 0.125rem;
+}
+.club-studio-point-controls select {
+  min-height: 1.9rem;
+}
+.club-studio-point-review ul {
+  flex-direction: column;
+  padding-left: 0;
+  list-style: none;
+}
+.club-studio-point-review li {
+  align-items: center;
+}
+.club-studio-point-label {
+  font-size: 0.625rem;
+  paint-order: stroke;
+  stroke: #0f172a;
+  stroke-width: 2;
+}
