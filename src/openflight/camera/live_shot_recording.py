@@ -1,7 +1,8 @@
 """Opt-in live shot registration without retaining raw frames on disk."""
 
 from collections import deque
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from hashlib import blake2b, sha256
 from queue import Empty, Full, Queue
@@ -87,15 +88,15 @@ class _BallOnlyTracker(RealShotTracker):
 class LiveClubChange:
     """Reviewed club inputs for a later address, independent of in-flight observations."""
 
-    club_id: str
+    club_id: str | None
     calibration_id: str | None
-    club_profile: dict
+    club_profile: dict | None
     metric_profile: object | None
     metric_profile_error: str | None
 
 
 class LiveShotRecording:
-    """Drop optional analysis, not camera samples, when the observer falls behind."""
+    """Keep acquisition observation independent of full shot analysis and saving."""
 
     def __init__(self, metadata, size, *, observation, save_result):
         limits = {
@@ -114,10 +115,14 @@ class LiveShotRecording:
             raise ValueError("This camera mode is too large for a bounded automatic shot recording")
         self.metadata, self._save_result = metadata, save_result
         self.queue = Queue(maxsize=max(2, min(64, _QUEUE_BYTES // footprint)))
+        # Bound retained media to one executing and one waiting shot window.
+        self._analysis_jobs = Queue(maxsize=1)
+        self._observer_finished = Event()
+        self.analysis_backlog_rejections = 0
         self._ball_options = {"ball_threshold": observation["threshold"],
                               "ball_minimum_area": observation["minimum_area"]}
         self._club_options = {"marker_threshold": observation["marker_threshold"],
-                              "club_profile": observation.get("club_profile")}
+                              "club_profile": deepcopy(observation.get("club_profile"))}
         self._armed_club_label = (observation.get("club_profile") or {}).get("club")
         self._armed_club_id = metadata["club_id"]
         self._armed_calibration_id = metadata["calibration_id"]
@@ -138,7 +143,9 @@ class LiveShotRecording:
         self.latest_shot = None
         self.error = None
         self._tracker = _BallOnlyTracker(**self._ball_options)
+        self._analyzer = Thread(target=self._run_analysis, name="face-impact-live-shot-analysis", daemon=True)
         self._worker = Thread(target=self._run, name="face-impact-live-shot-detector", daemon=True)
+        self._analyzer.start()
         self._worker.start()
 
     def offer(self, frame):
@@ -163,11 +170,11 @@ class LiveShotRecording:
         with self._club_change_lock:
             if self.stopped.is_set():
                 raise ValueError("Automatic registration stopped before the club could be selected")
-            self._club_change = (self._offered, selection)
+            self._club_change = (self._offered, replace(selection, club_profile=deepcopy(selection.club_profile)))
 
     def _apply_club_change(self, index):
         # The camera thread never takes this lock. The old selection remains
-        # active from address lock through the synchronous save on this worker.
+        # active from address lock until its finished window is handed off.
         if self._club_change is None or self._pending is not None or self._tracker.phase != "seeking":
             return
         with self._club_change_lock:
@@ -202,8 +209,9 @@ class LiveShotRecording:
         phase = "collecting" if self._pending is not None else self._tracker.phase
         return {
             "state": ("error" if self.error else "stopped") if self.stopped.is_set()
-            else "analyzing" if self._saving else phase,
+            else "analyzing" if self._saving and phase == "seeking" else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
+            "analysis_backlog_rejections": self.analysis_backlog_rejections,
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
             "identical_luma_run": self._identical_luma_run,
             "error": self.error, "latest_shot": self.latest_shot,
@@ -249,14 +257,20 @@ class LiveShotRecording:
         observations.append(self._history[-1])
         if index == confirmed + self.post:
             self._pending = None
-            self._saving = True
             try:
-                self._commit(observations, bracket)
-            finally:
-                self._saving = False
+                self._analysis_jobs.put_nowait((
+                    observations, bracket, LiveClubChange(
+                        self._armed_club_id, self._armed_calibration_id, self._club_options["club_profile"],
+                        self._metric_profile, self._metric_profile_error,
+                    ),
+                ))
+            except Full:
+                # Do not stop or rewind the camera observer to wait for analysis.
+                self.analysis_backlog_rejections += 1
 
-    def _commit(self, observations, bracket):
-        tracker = RealShotTracker(**self._ball_options, **self._club_options)
+    def _commit(self, observations, bracket, selection):
+        tracker = RealShotTracker(**self._ball_options, marker_threshold=self._club_options["marker_threshold"],
+                                  club_profile=selection.club_profile)
         for index, frame, duplicate in observations:
             tracker.observe_image(frame.image, index, duplicate=duplicate)
         report = tracker.report()
@@ -267,23 +281,23 @@ class LiveShotRecording:
             return
         pose = shot["contact_pose_2d"] if shot else None
         estimate = pose["estimate"] if pose else None
-        blockers, reason = _metric_blockers(self._club_options["club_profile"], estimate, bracket)
+        blockers, reason = _metric_blockers(selection.club_profile, estimate, bracket)
         evidence = {
             "session_id": self.metadata["camera_session_id"],
             "shot_id": uuid4().hex,
-            "player_id": self.metadata["player_id"], "club_id": self._armed_club_id,
-            "calibration_id": self._armed_calibration_id, "algorithm_version": VERSION,
+            "player_id": self.metadata["player_id"], "club_id": selection.club_id,
+            "calibration_id": selection.calibration_id, "algorithm_version": VERSION,
             "created_utc": datetime.now(timezone.utc).isoformat(),
             "evidence_class": "unverified_image_sequence", "physically_validated": False,
             "departure_bracket_indexes": bracket, "sensor_exposure_timestamp": None,
             "contact_evidence": summarize_contact_evidence(
                 observations, report, shot, bracket,
-                metric_profile_ready=self._metric_profile is not None,
+                metric_profile_ready=selection.metric_profile is not None,
             ),
             "image_plane_contact_estimate": estimate,
             "measurement_status": "withheld", "failure_reason": reason,
             "player_label": self.metadata.get("player_label"),
-            "club_label": self._armed_club_label,
+            "club_label": (selection.club_profile or {}).get("club"),
             "measurement_blockers": blockers,
             "x_mm": None, "y_mm": None, "confidence": None, "uncertainty_mm": None,
             "heel_toe_offset_mm": None, "high_low_offset_mm": None,
@@ -296,15 +310,39 @@ class LiveShotRecording:
             "mode": self.metadata["mode"], "native_media_retained": False,
             "analyzed_frame_count": len(observations),
         }
-        if self._metric_profile_error:
+        if selection.metric_profile_error:
             evidence.update(
-                failure_reason=self._metric_profile_error, measurement_blockers=["live_calibration_invalid"],
+                failure_reason=selection.metric_profile_error, measurement_blockers=["live_calibration_invalid"],
             )
-        if self._metric_profile is not None and shot is not None:
-            _attach_live_estimate(evidence, provenance, self._metric_profile, (observations, report, shot))
+        if selection.metric_profile is not None and shot is not None:
+            _attach_live_estimate(evidence, provenance, selection.metric_profile, (observations, report, shot))
         self.latest_shot = {**self._save_result(evidence, provenance),
                             "recording_source": provenance["source"]}
         self.confirmed_count += 1
+
+    def _run_analysis(self):
+        try:
+            while True:
+                try:
+                    work = self._analysis_jobs.get(timeout=0.1)
+                except Empty:
+                    if self._observer_finished.is_set() and self._analysis_jobs.empty():
+                        break
+                    continue
+                self._saving = True
+                try:
+                    self._commit(*work)
+                finally:
+                    self._saving = False
+                    # Do not keep the previous window while waiting for the camera.
+                    del work
+        except Exception as error:
+            self.stop(str(error))
+        finally:
+            self._observer_finished.wait()
+            while not self._analysis_jobs.empty():
+                self._analysis_jobs.get_nowait()
+            self.finished.set()
 
     def _run(self):
         try:
@@ -323,7 +361,7 @@ class LiveShotRecording:
             self._identical_luma_run = 0
             while not self.queue.empty():
                 self.queue.get_nowait()
-            self.finished.set()
+            self._observer_finished.set()
 
 
 def _attach_live_estimate(evidence, provenance, profile, window):

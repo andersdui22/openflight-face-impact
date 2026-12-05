@@ -162,6 +162,8 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
             raster = pre.copy() if index <= 8 else np.roll(post, 20 * (index - 9), axis=1)
             raster[0, 0] = 4 + index
             recorder._observe(index, SimpleNamespace(image=raster, driver_sample=None))
+        recorder.stop()
+        assert recorder.finished.wait(2)
         assert recorder.confirmed_count == 1
         [saved] = archive.recent_shots("real_live")
         result = saved["evidence"]

@@ -1,6 +1,7 @@
 """Live registration uses the camera consumer without writing media."""
 
 from hashlib import sha256
+from threading import Event
 from time import monotonic, sleep
 
 import numpy as np
@@ -79,6 +80,81 @@ def test_two_live_shots_rearm_and_commit_metadata_without_media(tmp_path):
         assert "no_camera_mode_calibration_candidate" in evidence["measurement_blockers"]
         assert "no_observed_optical_ball_rim" in evidence["measurement_blockers"]
     assert not list(tmp_path.iterdir())
+
+
+def test_slow_save_does_not_block_observation_or_relabel_captured_shot():
+    first_saving, release_save = Event(), Event()
+    shots = []
+    markers = [[25, 30], [59, 35], [27, 44], [61, 52]]
+
+    def store(evidence, _provenance):
+        if not shots:
+            first_saving.set()
+            assert release_save.wait(6)
+        shots.append(evidence)
+        return evidence
+
+    live = _live(store, club_profile={"club": "Iron", "reference_px": markers})
+    images = synthetic_two_shot_sequence()["frames"]
+    try:
+        for index, image in enumerate(images[:19]):
+            live.offer(_frame(index, image, content_index=index))
+        assert first_saving.wait(2)
+        live.queue_club_change(LiveClubChange(
+            "driver", "driver-calibration", {"club": "Driver", "reference_px": markers}, None, None,
+        ))
+        for index, image in enumerate(images[19:], 19):
+            live.offer(_frame(index, image, content_index=index))
+        # A controlled stalled save must not stall observation or prevent the
+        # next departure from being retained under its own club binding.
+        _wait_for(lambda: live._last_frame == len(images) - 1)
+        assert live.status()["armed_club_id"] == "driver"
+        assert live.status()["confirmed_count"] == 0
+        assert live.status()["dropped_frames"] == 0
+        release_save.set()
+        _wait_for(lambda: live.confirmed_count == 2)
+        assert [row["departure_bracket_indexes"] for row in shots] == [[9, 10], [36, 37]]
+        assert [row["club_id"] for row in shots] == ["iron", "driver"]
+        assert len({row["session_id"] for row in shots}) == 1
+    finally:
+        release_save.set()
+        live.stop()
+        assert live.finished.wait(2)
+
+
+def test_slow_analysis_backlog_is_bounded_and_distinct_from_dropped_frames():
+    first_saving, release_save = Event(), Event()
+    shots = []
+
+    def store(evidence, _provenance):
+        if not shots:
+            first_saving.set()
+            assert release_save.wait(6)
+        shots.append(evidence)
+        return evidence
+
+    live = _live(store)
+    strike = [frame.image for frame in _reflection_sequence(0, 12, 218)]
+    empty = np.full((120, 160), 12, np.uint8)
+    try:
+        for index, image in enumerate(strike):
+            live._observe(index, _frame(index, image, content_index=index))
+        assert first_saving.wait(2)
+        ongoing = [empty] * 8 + strike
+        for index, image in enumerate(ongoing * 2, len(strike)):
+            live._observe(index, _frame(index, image, content_index=index))
+        assert live.status()["dropped_frames"] == 0
+        assert live.status()["analysis_backlog_rejections"] == 1
+        assert live.status()["confirmed_count"] == 0
+        live.stop()
+        assert not live.finished.is_set()
+        release_save.set()
+        assert live.finished.wait(2)
+        assert live.status()["confirmed_count"] == len(shots) == 2
+    finally:
+        release_save.set()
+        live.stop()
+        assert live.finished.wait(2)
 
 
 def test_next_club_waits_for_a_fresh_address_and_keeps_captured_ownership():
@@ -376,6 +452,7 @@ def test_tiny_dim_gapped_events_need_other_evidence_to_save(gap, radius, level, 
         # Keep the actual observer/replay logic but use deterministic frame delivery.
         for index, frame in enumerate(_reflection_sequence(gap, radius, level, add_markers=markers)):
             live._observe(index, frame)
+        _wait_for(lambda: live.confirmed_count + live.unconfirmed_ir_count == 1)
         status = live.status()
         assert bool(committed) is saved
         assert status["confirmed_count"] == int(saved)
@@ -401,6 +478,7 @@ def test_unconfirmed_faint_event_does_not_prevent_a_later_automatic_registration
     try:
         for index, image in enumerate(images):
             live._observe(index, _frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 1)
         status = live.status()
         assert status["unconfirmed_ir_count"] == 1
         assert status["confirmed_count"] == 1
