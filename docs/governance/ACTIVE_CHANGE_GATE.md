@@ -538,3 +538,11 @@ selection, existing candidate fit and held-out checks, in-session reuse
 on the same camera/mode, the guided replay UI and synthetic tests.
 No invented scale, permanent face/impact acceptance, physical testing,
 benchmark change or merge.
+
+## Autonomous full software: optional Club Engine foundation
+
+Scope from the owner: local static triangle mesh import and synthetic
+software tests; independently checked explicit metric spans, named face
+axes, held-out planar and two-radius candidates. No imported geometry
+becomes a physical measurement model. No real scans, capture, profile-storage
+or UI changes are part of this foundation.
