@@ -243,7 +243,7 @@ def _camera_action(action, server):
         return {"devices": scan_devices() if sys.platform == "win32" else [], "fixture_identity": FIXTURE_ID}
     if action in ("continuous-analyze", "continuous-calibrate", "continuous-setup-reference",
                   "continuous-impact-review", "multiview-board-annotation", "multiview-marker-calibration",
-                  "multiview-marker-correspondence"):
+                  "multiview-marker-correspondence", "continuous-metric-analytics"):
         return recording_action(action, None, data, physical_authorized=physical_camera_authorized())
     with _lock:
         if server.shutdown_cleanup_started or server.camera_capture_runtime is not None:

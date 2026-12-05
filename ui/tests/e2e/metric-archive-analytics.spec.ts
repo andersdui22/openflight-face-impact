@@ -1,0 +1,130 @@
+import { expect, test } from '@playwright/test';
+import type { ArchiveAnalytics } from '../../src/components/RealShotHistoryAnalytics';
+import { gotoApp, KIOSK_VIEWPORTS } from './helpers';
+
+test.use({ hasTouch: true });
+const summary: ArchiveAnalytics = {
+  schema: 'openflight-metric-analytics-v1',
+  scope: 'all_matching_archive_rows',
+  counts: { records: 207, eligible_estimates: 203, withheld: 1, ineligible: 2, repeat_evidence: 1 },
+  physical_statistics: null,
+  physical_statistics_status: 'no_physically_validated_admission_path',
+  estimate_group_count: 1,
+  estimate_groups_truncated: false,
+  estimate_groups: [
+    {
+      group_id: 'synthetic-group',
+      player_name: 'Synthetic golfer',
+      club_name: 'Fixture seven iron',
+      calibration_id: 'fixture-camera',
+      club_model_id: 'fixture-face',
+      geometryRevision: '1'.repeat(64),
+      recording_source: 'synthetic_fixture',
+      hypothesis_method: 'pose_ball_bracket',
+      evidence_class: 'calibrated_input_estimate',
+      physically_validated: false,
+      count: 203,
+      mean_xy_mm: [3, -1.5],
+      population_covariance_mm2: [
+        [4, 0.3],
+        [0.3, 2.25],
+      ],
+      rms_spread_mm: 2.5,
+      mean_radial_distance_mm: 4.0,
+      axis_population_std_mm: [2, 1.5],
+      spread_ellipse: { semi_axes_mm: [2.012, 1.483], major_angle_deg: 9.46 },
+      session_count: 2,
+      sessions_truncated: false,
+      sessions: [
+        { session_id: 'fixture-a', count: 1, mean_xy_mm: [3, 1], population_covariance_mm2: null, rms_spread_mm: null },
+        {
+          session_id: 'fixture-b',
+          count: 202,
+          mean_xy_mm: [3, -1.5],
+          population_covariance_mm2: [
+            [4, 0.3],
+            [0.3, 2.25],
+          ],
+          rms_spread_mm: 2.5,
+        },
+      ],
+      outline_xy_mm: [
+        [-24, -12],
+        [24, -12],
+        [24, 12],
+        [-24, 12],
+      ],
+      heatmap: {
+        origin_xy_mm: [-24, -12],
+        cell_size_xy_mm: [6, 4],
+        counts_low_to_high_y: [
+          [0, 0, 0, 0, 0, 0, 0, 0],
+          [0, 0, 2, 4, 8, 2, 0, 0],
+          [0, 0, 7, 32, 60, 18, 3, 0],
+          [0, 0, 2, 16, 34, 12, 1, 0],
+          [0, 0, 0, 0, 2, 0, 0, 0],
+          [0, 0, 0, 0, 0, 0, 0, 0],
+        ],
+      },
+    },
+  ],
+};
+
+for (const viewport of KIOSK_VIEWPORTS) {
+  test(`metric archive uses applied filters, not the current page (${viewport.width}×${viewport.height})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.route('**/continuous-metric-history', (route) =>
+      route.fulfill({
+        json: {
+          shots: [],
+          has_older: false,
+          options: {
+            player_id: ['fixture-player'],
+            club_id: ['fixture-iron'],
+            session_id: [],
+          },
+        },
+      })
+    );
+    await page.route('**/continuous-metric-analytics', (route) => route.fulfill({ json: summary }));
+    await gotoApp(page);
+    if (await page.getByRole('dialog', { name: 'Select club' }).isVisible()) {
+      await page.getByRole('button', { name: 'Close Select club' }).tap();
+    }
+    await page.getByRole('button', { name: 'OPEN FACE IMPACT DASHBOARD' }).tap();
+    await page.getByText('Continuous Recording and Frame Replay', { exact: true }).tap();
+    await page.getByText('Review calibrated contact evidence and metric history', { exact: true }).tap();
+    await page.getByRole('combobox', { name: /Review player/ }).selectOption('fixture-player');
+    const filtersApplied = page.waitForResponse((response) => response.url().endsWith('/continuous-metric-history'));
+    await page.getByRole('button', { name: 'Apply review filters' }).tap();
+    await filtersApplied;
+    await expect(page.getByText('No saved metric estimates on this page.')).toBeVisible();
+    await page.getByText('Impact heatmap and session comparison · full archive', { exact: true }).tap();
+    const requested = page.waitForRequest((request) => request.url().endsWith('/continuous-metric-analytics'));
+    await page.getByRole('button', { name: 'Load full archive analytics' }).tap();
+    expect((await requested).postDataJSON()).toEqual({
+      filters: {
+        player_id: 'fixture-player',
+        club_id: '',
+        session_id: '',
+        date_from: '',
+        date_to: '',
+      },
+    });
+    await expect(page.getByText(/207 matching archive reviews across all pages/)).toBeVisible();
+    await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
+    const heatmap = page.getByRole('img', { name: 'Full archive heatmap for selected estimate group' });
+    await expect(heatmap).toBeVisible();
+    await expect(heatmap.locator('ellipse')).toHaveCount(1);
+    if (process.env.OPENFLIGHT_ARCHIVE_SCREENSHOT && viewport.width === 1024) {
+      await heatmap.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_SCREENSHOT, type: 'jpeg' });
+    }
+    await page.getByRole('combobox', { name: /Compare archived session A/ }).selectOption('fixture-a');
+    await expect(page.getByText(/too few estimates for spread/)).toBeVisible();
+    await page.getByRole('combobox', { name: /Review club/ }).selectOption('fixture-iron');
+    await page.getByRole('button', { name: 'Apply review filters' }).tap();
+    await expect(page.getByText(/207 matching archive reviews across all pages/)).toHaveCount(0);
+  });
+}

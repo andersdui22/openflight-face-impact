@@ -36,6 +36,7 @@ _live = None
 _exports = {}
 _export_lock = Lock()
 _analysis_lock = Lock()
+_analytics_lock = Lock()
 
 
 def _root():
@@ -138,9 +139,28 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
     return {"live": _live.status() if _live else None}
 
 
+def _metric_analytics(data, *, physical_authorized):
+    from .offline_session_archive import OfflineSessionArchive
+    from .real_shot_metric_analytics import metric_archive_analytics
+
+    if not physical_authorized:
+        return {"error": "Metric analytics requires the portable desktop app"}, 403
+    if set(data) - {"filters"}:
+        raise ValueError("Metric analytics accepts history filters only")
+    if not _analytics_lock.acquire(blocking=False):
+        return {"error": "A metric analytics calculation is already running"}, 409
+    try:
+        archive = OfflineSessionArchive(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
+        return metric_archive_analytics(archive, data.get("filters"))
+    finally:
+        _analytics_lock.release()
+
+
 def recording_action(action, camera, data, *, physical_authorized):
     global _job  # pylint: disable=global-statement
     root = _root()
+    if action == "continuous-metric-analytics":
+        return _metric_analytics(data, physical_authorized=physical_authorized)
     if action.startswith("continuous-live-"):
         return _live_recording_action(action, camera, data, physical_authorized=physical_authorized)
     if action == "continuous-status":

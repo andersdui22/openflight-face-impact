@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -103,6 +103,30 @@ class OfflineSessionArchive:
                 ORDER BY saved_at DESC, session_id DESC, shot_id DESC LIMIT ? OFFSET ?
             """, (kind, *values, limit, offset)).fetchall()
         return [json.loads(row[0]) for row in reversed(rows)]
+
+    def iter_shots(self, kind: str, *, filters=None):
+        """Stream every visible row matching the same selectors as history pages."""
+        if kind not in _KINDS:
+            raise ValueError("Invalid Face Impact history query")
+        clauses, values = _selection({} if filters is None else filters)
+        where = " AND ".join([f"{_KIND} = ?", _VISIBLE, *clauses])
+        if not self.path.exists():
+            return
+        uri = f"{self.path.resolve().as_uri()}?mode=ro"
+        cursor = (None, None, None)
+        while True:
+            # Release the read lock between chunks so calculation cannot hold up live commits.
+            with closing(sqlite3.connect(uri, uri=True)) as connection:
+                rows = connection.execute(f"""
+                    SELECT saved_at, session_id, shot_id, document FROM offline_shots WHERE {where}
+                    AND (? IS NULL OR (saved_at, session_id, shot_id) < (?, ?, ?))
+                    ORDER BY saved_at DESC, session_id DESC, shot_id DESC LIMIT 128
+                """, (kind, *values, cursor[0], *cursor)).fetchall()
+            if not rows:
+                break
+            cursor = rows[-1][:3]
+            for row in rows:
+                yield json.loads(row[3])
 
     def outcome_filter_options(self, kind: str) -> dict:
         """List distinct saved outcome identities for local filter controls."""

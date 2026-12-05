@@ -1,0 +1,237 @@
+"""Full-archive summaries of separately labelled calibrated-input estimates."""
+
+from dataclasses import dataclass, field
+from itertools import islice
+from math import atan2, degrees, hypot, isfinite, sqrt
+from re import fullmatch
+
+import numpy as np
+
+from .real_shot_metric import _outline_vertices, _strictly_inside
+from .real_shot_metric_history import METRIC_REVIEW_KIND, _digest
+
+_COLS, _ROWS = 8, 6
+_MAX_REPORTED_GROUPS = 24
+_MAX_REPORTED_SESSIONS = 24
+_GROUP_FIELDS = ("calibration_id", "club_model_id", "geometryRevision", "recording_source",
+                 "hypothesis_method")
+_SOURCES = ("native_camera_diagnostic", "synthetic_camera_setup_fixture")
+_METHODS = ("bound_marker_and_silhouette_interpolation", "independent_3d_hypotheses")
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _sha(value):
+    return isinstance(value, str) and fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def _number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and abs(value) <= 1e4 and isfinite(value))
+
+
+def _position(impact):
+    if not isinstance(impact, dict) or impact.get("physically_validated") is not False:
+        return None
+    x, y = impact.get("x_mm"), impact.get("y_mm")
+    if not _number(x) or not _number(y):
+        return None
+    for axis, value in (("x_bounds_mm", x), ("y_bounds_mm", y)):
+        bounds = impact.get(axis)
+        if (not isinstance(bounds, list) or len(bounds) != 2 or not all(map(_number, bounds))
+                or not bounds[0] <= value <= bounds[1]):
+            return None
+    return float(x), float(y)
+
+
+def _identity(row):
+    evidence = row.get("evidence", {})
+    profile = evidence.get("profile")
+    fields = tuple(evidence.get(key) for key in _GROUP_FIELDS)
+    if (not isinstance(profile, dict) or profile.get("guest") is not False
+            or not all(_text(profile.get(key)) for key in ("playerId", "clubId"))
+            or not all(map(_text, fields)) or not _sha(evidence["geometryRevision"])):
+        return None
+    if (evidence["recording_source"] not in _SOURCES
+            or evidence["hypothesis_method"] not in _METHODS):
+        return None
+    return (profile["playerId"], profile["clubId"], *fields)
+
+
+def _frame_pair(row):
+    hashes = row.get("provenance", {}).get("frame_sha256")
+    if not isinstance(hashes, list) or len(hashes) != 2 or not all(map(_sha, hashes)):
+        return None
+    return tuple(hashes) if hashes[0] != hashes[1] else None
+
+
+def _spread_geometry(xx, yy, xy):
+    difference = hypot(xx - yy, 2 * xy)
+    major, minor = (xx + yy + difference) * .5, (xx + yy - difference) * .5
+    if major <= 0 or minor <= major * 1e-12:
+        return None
+    return {"semi_axes_mm": [sqrt(major), sqrt(minor)],
+            "major_angle_deg": .5 * degrees(atan2(2 * xy, xx - yy))}
+
+
+@dataclass
+class _Moments:
+    count: int = 0
+    x: float = 0.
+    y: float = 0.
+    xx: float = 0.
+    yy: float = 0.
+    xy: float = 0.
+    radial: float = 0.
+
+    def add(self, x, y):
+        """One-pass Welford accumulator for population covariance."""
+        self.count += 1
+        dx, dy = x - self.x, y - self.y
+        self.x += dx / self.count
+        self.y += dy / self.count
+        self.xx += dx * (x - self.x)
+        self.yy += dy * (y - self.y)
+        self.xy += dx * (y - self.y)
+        self.radial += hypot(x, y)
+
+    def report(self):
+        """Return the public summary representation."""
+        cov = None
+        spread = ellipse = axis_std = None
+        if self.count > 1:
+            xx = max(0., self.xx) / self.count
+            yy = max(0., self.yy) / self.count
+            xy = self.xy / self.count
+            cov = [[xx, xy], [xy, yy]]
+            spread = sqrt(xx + yy)
+            axis_std = [sqrt(xx), sqrt(yy)]
+            ellipse = _spread_geometry(xx, yy, xy)
+        return {"count": self.count, "mean_xy_mm": [self.x, self.y],
+                "population_covariance_mm2": cov, "rms_spread_mm": spread,
+                "mean_radial_distance_mm": self.radial / self.count,
+                "axis_population_std_mm": axis_std, "spread_ellipse": ellipse}
+
+
+@dataclass
+class _Group:
+    identity: tuple
+    outline: np.ndarray
+    labels: dict
+    moments: _Moments = field(default_factory=_Moments)
+    sessions: dict = field(default_factory=dict)
+    frames: set = field(default_factory=set)
+    histogram: np.ndarray = field(default_factory=lambda: np.zeros((_ROWS, _COLS), dtype=np.int64))
+
+    def add(self, session, frame_pair, point):
+        """Record one distinct estimate for this geometry and expose session subsets."""
+        if frame_pair in self.frames:
+            return False
+        self.frames.add(frame_pair)
+        x, y = point
+        self.moments.add(x, y)
+        self.sessions.setdefault(session, _Moments()).add(x, y)
+        low, high = self.outline.min(axis=0), self.outline.max(axis=0)
+        u, v = (point - low) / (high - low)
+        row = min(_ROWS - 1, int(v * _ROWS))
+        col = min(_COLS - 1, int(u * _COLS))
+        self.histogram[row, col] += 1
+        return True
+
+    def report(self):
+        """Return the public summary representation."""
+        low, high = self.outline.min(axis=0), self.outline.max(axis=0)
+        outline = self.outline.tolist()
+        return {
+            "group_id": _digest([self.identity, outline]),
+            **dict(zip(("player_id", "club_id", *_GROUP_FIELDS), self.identity)),
+            **self.labels,
+            **self.moments.report(),
+            "evidence_class": "calibrated_input_estimate",
+            "physically_validated": False,
+            "sessions": [
+                {"session_id": session, **moments.report()}
+                for session, moments in islice(self.sessions.items(), _MAX_REPORTED_SESSIONS)
+            ],
+            "session_count": len(self.sessions),
+            "sessions_truncated": len(self.sessions) > _MAX_REPORTED_SESSIONS,
+            "outline_xy_mm": outline,
+            "heatmap": {"columns": _COLS, "rows": _ROWS, "origin_xy_mm": low.tolist(),
+                        "cell_size_xy_mm": ((high - low) / [_COLS, _ROWS]).tolist(),
+                        "counts_low_to_high_y": self.histogram.tolist()},
+        }
+
+
+def _adjacent_bracket(bracket):
+    if not isinstance(bracket, list) or len(bracket) != 2:
+        return False
+    return (all(isinstance(index, int) and not isinstance(index, bool) and index >= 0
+                for index in bracket) and bracket[1] == bracket[0] + 1)
+
+
+def _eligible_estimate(row):
+    evidence = row["evidence"]
+    identity = _identity(row)
+    pair, point = _frame_pair(row), _position(evidence.get("impact"))
+    if identity is None or pair is None or point is None:
+        return None
+    if not _text(evidence.get("session_id")) or not _adjacent_bracket(
+        evidence.get("departure_bracket_indexes")
+    ):
+        return None
+    vertices = evidence.get("outline_xy_mm")
+    if (not isinstance(vertices, list) or not 3 <= len(vertices) <= 32
+            or not all(isinstance(vertex, list) and len(vertex) == 2 and all(map(_number, vertex))
+                       for vertex in vertices)):
+        return None
+    polygon = _outline_vertices(vertices)
+    if polygon is None or not _strictly_inside(polygon, np.array(point)):
+        return None
+    return identity, pair, point, polygon
+
+
+def metric_archive_analytics(archive, filters=None):
+    """Use every filtered archive row, without admitting anything to physical statistics."""
+    groups = {}
+    counts = {"records": 0, "withheld": 0, "ineligible": 0,
+              "repeat_evidence": 0, "eligible_estimates": 0}
+    for row in archive.iter_shots(METRIC_REVIEW_KIND, filters=filters):
+        counts["records"] += 1
+        evidence = row["evidence"]
+        if evidence.get("status") == "insufficient_contact_evidence":
+            counts["withheld"] += 1
+            continue
+        if (evidence.get("status") != "calibrated_input_estimate"
+                or evidence.get("physically_validated") is not False):
+            counts["ineligible"] += 1
+            continue
+        candidate = _eligible_estimate(row)
+        if candidate is None:
+            counts["ineligible"] += 1
+            continue
+        identity, pair, point, polygon = candidate
+        key = (identity, tuple(map(tuple, polygon)))
+        if key not in groups:
+            profile = evidence["profile"]
+            groups[key] = _Group(identity, polygon, {
+                "player_name": profile.get("playerName"), "club_name": profile.get("clubName"),
+            })
+        added = groups[key].add(evidence["session_id"], pair, point)
+        counts["eligible_estimates" if added else "repeat_evidence"] += 1
+
+    return {
+        "schema": "openflight-metric-analytics-v1",
+        "scope": "all_matching_archive_rows",
+        "physical_statistics": None,
+        "physical_statistics_status": "no_physically_validated_admission_path",
+        "counts": counts,
+        "estimate_group_count": len(groups),
+        "estimate_groups_truncated": len(groups) > _MAX_REPORTED_GROUPS,
+        "report_caps": {"estimate_groups": _MAX_REPORTED_GROUPS,
+                        "sessions_per_group": _MAX_REPORTED_SESSIONS},
+        "estimate_groups": [
+            group.report() for group in islice(groups.values(), _MAX_REPORTED_GROUPS)
+        ],
+    }

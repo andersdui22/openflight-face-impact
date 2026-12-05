@@ -1,0 +1,187 @@
+"""Full-archive calibrated-estimate aggregation (no physical validation claims)."""
+
+import json
+from hashlib import sha256
+
+import pytest
+
+from openflight.camera.offline_session_archive import OfflineSessionArchive
+from openflight.camera.real_shot_metric_analytics import metric_archive_analytics
+from openflight.camera.real_shot_metric_history import save_metric_review
+from openflight.camera.real_shot_metric_review import review_metric_impact
+
+
+def _pair(ordinal):
+    return [sha256(f"{ordinal}:{side}".encode()).hexdigest() for side in ("left", "right")]
+
+
+def _profile(player="player", club="club"):
+    return {"playerId": player, "playerName": "Test Player", "clubId": club,
+            "clubName": "Test Club", "guest": False}
+
+
+def _row(ordinal, *, point=(0., 0.), session="first", **changes):
+    x, y = point
+    return {
+        "shot_id": f"shot-{ordinal}", "session_id": session, "profile": _profile(),
+        "status": "calibrated_input_estimate", "physically_validated": False,
+        "recording_source": "native_camera_diagnostic", "calibration_id": "lens-A",
+        "club_model_id": "iron", "geometryRevision": "a" * 64,
+        "hypothesis_method": "bound_marker_and_silhouette_interpolation",
+        "outline_xy_mm": [[-40, -25], [40, -25], [40, 25], [-40, 25]],
+        "departure_bracket_indexes": [0, 1],
+        "impact": {"x_mm": x, "y_mm": y, "physically_validated": False,
+                   "x_bounds_mm": [x-1, x+1], "y_bounds_mm": [y-1, y+1]},
+        **changes,
+    }
+
+
+def _save(archive, row, pair=None):
+    if pair is None:
+        pair = _pair(row["shot_id"])
+    archive.save(row, {"frame_sha256": pair}, kind="real_metric_review")
+
+
+def test_full_archive_beyond_page_preserves_moments_histogram_and_filters(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    for ordinal in range(203):
+        _save(archive, _row(ordinal, point=(3., 6.) if ordinal < 200 else (1., 2.),
+                            session="first" if ordinal < 200 else "second"))
+    _save(archive, _row("other-player", profile=_profile(player="visitor")))
+    archive.save({"shot_id": "not-metric", "session_id": "first"}, {}, kind="real_live")
+    report = metric_archive_analytics(archive, {"player_id": "player", "club_id": "club"})
+    assert report["physical_statistics"] is None
+    assert report["counts"] == {"records": 203, "withheld": 0, "ineligible": 0,
+                                "repeat_evidence": 0, "eligible_estimates": 203}
+    group, = report["estimate_groups"]
+    assert group["physically_validated"] is False
+    assert group["count"] == 203
+    assert group["mean_xy_mm"] == pytest.approx([603 / 203, 1206 / 203])
+    var = 4 * (200 / 203) * (3 / 203)
+    assert group["population_covariance_mm2"][0] == pytest.approx([var, 2 * var])
+    assert group["population_covariance_mm2"][1] == pytest.approx([2 * var, 4 * var])
+    assert group["rms_spread_mm"] == pytest.approx((5 * var) ** .5)
+    assert group["axis_population_std_mm"] == pytest.approx([var ** .5, 2 * var ** .5])
+    assert group["mean_radial_distance_mm"] == pytest.approx((603 / 203) * 5 ** .5)
+    assert group["spread_ellipse"] is None
+    assert sum(map(sum, group["heatmap"]["counts_low_to_high_y"])) == 203
+    assert {sub["session_id"]: sub["count"] for sub in group["sessions"]} == {"first": 200, "second": 3}
+    assert metric_archive_analytics(archive, {"session_id": "second"})["counts"]["records"] == 3
+    assert metric_archive_analytics(archive, {"date_from": "2999-01-01"})["counts"]["records"] == 0
+    assert json.dumps(report, allow_nan=False)
+    with pytest.raises(ValueError, match="filters"):
+        metric_archive_analytics(archive, {"unrecognised": "filter"})
+
+
+def test_separates_methods_source_and_geometry_and_excludes_invalid_and_repeat_rows(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    accepted = _row(0)
+    _save(archive, accepted, _pair(0))
+    _save(archive, _row(1, recording_source="synthetic_camera_setup_fixture"))
+    _save(archive, _row(2, geometryRevision="b" * 64))
+    _save(archive, _row(3, hypothesis_method="independent_3d_hypotheses"))
+    _save(archive, _row(4, status="insufficient_contact_evidence", impact=None))
+    _save(archive, _row(5, physically_validated=True))
+    _save(archive, _row(6, point=(100., 100.)))
+    _save(archive, _row(7), ["a" * 64, "a" * 64])
+    _save(archive, _row(8), _pair(0))
+    report = metric_archive_analytics(archive)
+    assert report["counts"] == {"records": 9, "withheld": 1, "ineligible": 3,
+                                "repeat_evidence": 1, "eligible_estimates": 4}
+    groups = report["estimate_groups"]
+    assert len({group["group_id"] for group in groups}) == 4
+    assert all(group["population_covariance_mm2"] is None for group in groups)
+    assert all(group["rms_spread_mm"] is None for group in groups)
+
+
+def test_archived_solver_result_uses_current_production_dto(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    manifest = {"id": "test", "camera_session_id": "session", "source": "synthetic_camera_setup_fixture",
+                "mode": {"width": 640, "height": 480}, "frames": [
+                    {"index": index, "sha256": digest} for index, digest in enumerate(_pair(1))
+                ]}
+    document = {
+        "schema": "openflight-contact-evidence-v1", "recording_id": manifest["id"],
+        "departure_bracket_indexes": [0, 1], "frame_sha256": _pair(1), "calibration_id": "test-lens",
+        "pose_evidence": "synthetic pose", "ball_evidence": "synthetic tangent sphere",
+        "face": {"family": "iron", "model_id": "model", "surface": "planar",
+                 "width_mm": 80, "height_mm": 50, "evidence_source": "synthetic"},
+        "outline_xy_mm": [[-40, -25], [40, -25], [40, 25], [-40, 25]],
+        "ball_radius_mm": 21.335, "max_spread_mm": 2., "tangency_tolerance_mm": .1,
+        "hypotheses": [{"rotation": [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+                        "translation_mm": [10, 40, 300],
+                        "ball_center_camera_mm": [31.335, 40+x, 300+y]}
+                       for x, y in [(12, -9), (11, -9), (12, -8)]],
+    }
+    result = review_metric_impact(manifest, document)
+    save_metric_review(archive, manifest, document, {**result, "analysis_sha": "abc"}, _profile())
+    group, = metric_archive_analytics(archive)["estimate_groups"]
+    assert group["mean_xy_mm"] == pytest.approx([12., -9.])
+    assert group["recording_source"] == "synthetic_camera_setup_fixture"
+
+
+def test_caps_reported_groups_and_sessions_without_truncating_aggregation(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    # Newest group is the only one with more than 24 eligible sessions.
+    for index in range(25):
+        _save(archive, _row(f"group-{index}", profile=_profile(club=f"club-{index}")))
+    for index in range(25):
+        _save(archive, _row(f"session-{index}", session=f"session-{index}"))
+    report = metric_archive_analytics(archive)
+    assert report["counts"]["eligible_estimates"] == 50
+    assert report["estimate_group_count"] == 26
+    assert report["estimate_groups_truncated"]
+    assert len(report["estimate_groups"]) == report["report_caps"]["estimate_groups"]
+    group = report["estimate_groups"][0]
+    assert group["count"] == group["session_count"] == 25
+    assert group["sessions_truncated"]
+    assert len(group["sessions"]) == report["report_caps"]["sessions_per_group"]
+
+
+def test_protected_route_is_read_only_and_not_capped_like_history(tmp_path, monkeypatch):
+    from openflight import server
+    from openflight.camera.continuous_recording_routes import _analytics_lock
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    archive_path = tmp_path / "data" / "archive.sqlite3"
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", archive_path)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "test-portable")
+    client = server.app.test_client()
+    route = "/api/face-impact/camera-setup/continuous-metric-analytics"
+    local = {"X-OpenFlight-Camera-Setup": "1"}
+    desktop = {**local, "X-OpenFlight-Physical-Camera": "test-portable"}
+
+    assert client.post(route, json={}, headers=local).status_code == 403
+    assert client.post(route, json={}, headers={**desktop, "Origin": "https://unexpected.example"}).status_code == 403
+    assert client.post(route, json={}, headers=desktop, environ_overrides={"REMOTE_ADDR": "203.0.113.1"}).status_code == 403
+    assert not archive_path.parent.exists()
+    empty = client.post(route, json={}, headers=desktop)
+    assert empty.status_code == 200
+    assert empty.json["estimate_groups"] == []
+    assert not archive_path.parent.exists()
+    assert client.post(route, json={"offset": 3}, headers=desktop).status_code == 422
+    assert client.post(route, json={"filters": {"unknown": "value"}}, headers=desktop).status_code == 422
+    with _analytics_lock:
+        assert client.post(route, json={}, headers=desktop).status_code == 409
+
+    archive = OfflineSessionArchive(archive_path)
+    for index in range(201):
+        _save(archive, _row(index))
+    previous_bytes = archive_path.read_bytes()
+    report = client.post(route, json={"filters": {"club_id": "club"}}, headers=desktop)
+    assert report.status_code == 200
+    assert report.json["physical_statistics"] is None
+    group, = report.json["estimate_groups"]
+    assert group["count"] == 201
+    assert archive_path.read_bytes() == previous_bytes
+
+
+def test_nondegenerate_dispersion_is_not_a_confidence_region(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    for index, point in enumerate([(-3, -1), (-3, 1), (3, -1), (3, 1)]):
+        _save(archive, _row(index, point=point))
+    group, = metric_archive_analytics(archive)["estimate_groups"]
+    assert group["spread_ellipse"] == {"semi_axes_mm": [3., 1.], "major_angle_deg": 0.}
+    assert group["axis_population_std_mm"] == [3., 1.]
+    assert group["mean_radial_distance_mm"] == pytest.approx(10 ** .5)
+    assert group["physically_validated"] is False
