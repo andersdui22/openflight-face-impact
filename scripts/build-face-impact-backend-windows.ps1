@@ -42,6 +42,9 @@ if (!(Test-Path $exe -PathType Leaf)) { throw 'Missing backend EXE' }
 if (!(Test-Path (Join-Path (Split-Path -Parent $exe) '_internal') -PathType Container)) {
   throw 'Missing frozen backend dependencies'
 }
+$guard = Join-Path $nativeBuild 'Release/face_impact_exit_guard.exe'
+if (!(Test-Path -LiteralPath $guard -PathType Leaf)) { throw 'Missing native desktop exit guard' }
+Copy-Item -LiteralPath $guard -Destination (Join-Path (Split-Path -Parent $exe) '_internal/face_impact_exit_guard.exe')
 Write-Host "Backend EXE staged: $exe"
 Write-Host 'This build has NOT passed a runtime smoke or ELP camera validation.'
 Write-Host 'To include it in the portable UI build, set OPENFLIGHT_BACKEND_BUILD_EXE to this absolute path.'

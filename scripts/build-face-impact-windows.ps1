@@ -42,7 +42,7 @@ if ($backendSource) {
   New-Item -ItemType Directory -Force -Path $backendDir | Out-Null
   Copy-Item -LiteralPath $backendSource -Destination (Join-Path $backendDir 'OpenFlightFaceImpactBackend.exe')
   $dependencies = Join-Path (Split-Path -Parent $backendSource) '_internal'
-  foreach ($file in @('face_impact_mf.dll', 'cv2/cv2.pyd')) {
+  foreach ($file in @('face_impact_mf.dll', 'cv2/cv2.pyd', 'face_impact_exit_guard.exe')) {
     if (!(Test-Path -LiteralPath (Join-Path $dependencies $file) -PathType Leaf)) {
       throw "Incomplete Python camera backend: missing $file"
     }

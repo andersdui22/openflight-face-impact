@@ -15,17 +15,12 @@ test('Windows exit guard receives this process and arms only after exact acknowl
   const child = fakeChild();
   let directory;
   const result = armWindowsExitGuard({
-    imagePath: 'owned GUI', logPath: 'shutdown log',
+    guardPath: 'bundled native guard', imagePath: 'owned GUI', logPath: 'shutdown log',
     launch(exe, args, options) {
-      assert.match(exe, /powershell\.exe$/);
-      const command = Buffer.from(args.at(-1), 'base64').toString('utf16le');
-      assert.match(command, /\$handle = \$parent.Handle/);
-      assert.match(command, /TerminateProcess\(\$handle, 0\)/);
-      assert.equal(options.env.OPENFLIGHT_EXIT_PARENT, String(process.pid));
-      assert.equal(options.env.OPENFLIGHT_EXIT_IMAGE, 'owned GUI');
-      assert.equal(options.env.OPENFLIGHT_EXIT_LOG, 'shutdown log');
+      assert.equal(exe, 'bundled native guard');
+      assert.deepEqual(args.slice(0, 3), [String(process.pid), 'owned GUI', 'shutdown log']);
       assert.ok(options.windowsHide && options.detached);
-      directory = options.env.OPENFLIGHT_EXIT_HANDSHAKE;
+      directory = args[3];
       return child;
     },
   });
@@ -42,7 +37,7 @@ test('an unacknowledged or unavailable guard is never armed', async () => {
   const child = fakeChild();
   let directory;
   assert.equal(await armWindowsExitGuard({
-    launch(_exe, _args, options) { directory = options.env.OPENFLIGHT_EXIT_HANDSHAKE; return child; },
+    launch(_exe, args) { directory = args[3]; return child; },
     timeoutMs: 1,
   }), false);
   assert.equal(existsSync(directory), false);
