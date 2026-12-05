@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { RealShotInitialMarkerReview, type InitialMarkerReview } from './RealShotInitialMarkerReview';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 type Point = [number, number];
@@ -39,6 +40,9 @@ export function RealShotBoardAnnotation({
   optics,
   annotations,
   seedMarkerIds,
+  rigid,
+  assistedHashes,
+  onAssisted,
   onChange,
   disabled,
 }: {
@@ -47,6 +51,9 @@ export function RealShotBoardAnnotation({
   optics: File | null;
   annotations: AnnotationSplit;
   seedMarkerIds: string[] | null;
+  rigid: boolean;
+  assistedHashes: ReadonlySet<string>;
+  onAssisted: (hashes: string[]) => void;
   onChange: (views: AnnotationSplit) => void;
   disabled: boolean;
 }) {
@@ -59,12 +66,11 @@ export function RealShotBoardAnnotation({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
-  const [assistedHashes, setAssistedHashes] = useState<Set<string>>(() => new Set());
+  const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
   const [anchor, setAnchor] = useState('');
   const [threshold, setThreshold] = useState('100');
   const thresholdValue = Number(threshold);
   const validThreshold = Number.isInteger(thresholdValue) && thresholdValue >= 1 && thresholdValue <= 254;
-  const visibleSuggestions = seedMarkerIds ? suggestions : null;
   const anchors = [...annotations.fit_views, ...annotations.validation_views].filter((view) =>
     seedMarkerIds?.every((id) => id in view.marker_pixels_px)
   );
@@ -77,6 +83,32 @@ export function RealShotBoardAnnotation({
     };
   }, []);
   const choice = orientation !== '' ? preview?.detection.board_choices[Number(orientation)] : undefined;
+  const activeBoard =
+    preview && choice && confirmed
+      ? {
+          index: preview.detection.index,
+          frame_sha256: preview.detection.frame_sha256,
+          board_pixels_px: choice.board_pixels_px,
+        }
+      : null;
+  const initialTarget =
+    activeBoard &&
+    initialReview?.targets.find(
+      (target) =>
+        target.frame_sha256 === activeBoard.frame_sha256 &&
+        target.index === activeBoard.index &&
+        JSON.stringify(target.board_pixels_px) === JSON.stringify(activeBoard.board_pixels_px)
+    );
+  const initialOverlay =
+    initialTarget && initialReview && rigid && annotations.fit_views.includes(initialReview.anchor)
+      ? {
+          matches: initialReview.matches[initialTarget.frame_sha256],
+          abstentions: Object.keys(initialReview.anchor.marker_pixels_px)
+            .filter((id) => !initialReview.matches[initialTarget.frame_sha256].some((item) => item.marker_id === id))
+            .map((id) => initialReview.abstentions.find(([label]) => label === id) ?? [id, 'not_matched_in_this_view']),
+        }
+      : null;
+  const visibleSuggestions = (seedMarkerIds ? suggestions : null) ?? initialOverlay;
   const duplicate =
     preview &&
     [...annotations.fit_views, ...annotations.validation_views].some(
@@ -117,7 +149,10 @@ export function RealShotBoardAnnotation({
         !detection.board_choices.length
       )
         throw new Error('The board detection did not match the selected frame.');
-      if (mounted.current) setPreview({ detection, url: URL.createObjectURL(blob) });
+      if (mounted.current) {
+        setPreview({ detection, url: URL.createObjectURL(blob) });
+        if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
+      }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : 'Board detection failed.');
     } finally {
@@ -153,7 +188,7 @@ export function RealShotBoardAnnotation({
       }
       if (mounted.current) {
         setSuggestions(result);
-        setAssistedHashes((previous) => new Set([...previous, frame_sha256]));
+        onAssisted([frame_sha256]);
         setSplit('fit_views');
       }
     } catch (failure) {
@@ -438,6 +473,23 @@ export function RealShotBoardAnnotation({
           </button>
         </>
       )}
+      <RealShotInitialMarkerReview
+        recordingId={recordingId}
+        optics={optics}
+        annotations={annotations}
+        board={activeBoard}
+        enabled={rigid && !seedMarkerIds}
+        assistedHashes={assistedHashes}
+        disabled={disabled || busy}
+        onReview={(review) => {
+          if (!mounted.current) return;
+          setInitialReview(review);
+          if (review) {
+            onAssisted(review.targets.map(({ frame_sha256 }) => frame_sha256));
+            setSplit('fit_views');
+          }
+        }}
+      />
       <p>
         {annotations.fit_views.length} fit frames · {annotations.validation_views.length} held-out frames
       </p>

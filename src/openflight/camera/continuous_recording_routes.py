@@ -29,7 +29,8 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
             "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
-            "continuous-metric-history", "continuous-outcome-history", "continuous-exclude-outcome",
+            "multiview-marker-bootstrap", "continuous-metric-history",
+            "continuous-outcome-history", "continuous-exclude-outcome",
             "continuous-live-start", "continuous-live-status", "continuous-live-stop")
 _job = None
 _live = None
@@ -229,14 +230,20 @@ def recording_action(action, camera, data, *, physical_authorized):
 
         with (path / "frames.bin").open("rb") as stream:
             return fit_recording_multiview_markers(stream, manifest, data)
-    if action == "multiview-marker-correspondence":
-        from .real_shot_recorded_correspondence import suggest_recording_marker_correspondence
+    if action in ("multiview-marker-correspondence", "multiview-marker-bootstrap"):
+        if action == "multiview-marker-bootstrap":
+            from .real_shot_recorded_bootstrap import suggest_recording_marker_bootstrap
 
+            suggest = suggest_recording_marker_bootstrap
+        else:
+            from .real_shot_recorded_correspondence import suggest_recording_marker_correspondence
+
+            suggest = suggest_recording_marker_correspondence
         if not _analysis_lock.acquire(blocking=False):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
-                return suggest_recording_marker_correspondence(stream, manifest, data)
+                return suggest(stream, manifest, data)
         finally:
             _analysis_lock.release()
     if action == "continuous-impact-review":
