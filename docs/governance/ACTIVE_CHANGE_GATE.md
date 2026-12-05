@@ -593,3 +593,12 @@ on ambiguity, separate manual conclusions and independent held-out
 assessment. Do not fit, manufacture withheld coordinates, write recordings,
 promote profile geometry to measurements, change live tracking, tune private
 benchmarks, close physical gates, or merge.
+
+## Autonomous full software: annotate an optional Studio model
+
+Owner-authorized 3D software continuation: mark and review four or five
+individual dot positions and named face landmarks in the existing in-memory
+Studio. Only verified picked triangle points in source coordinates may be
+shown; replacing the source clears prior notes. Reduced previews cannot
+supply exact points. No registration, metric face inference, profile save,
+physical evidence, camera changes or merge.
