@@ -6,6 +6,7 @@ import {
   type MeshScaleInput,
 } from '../services/clubStudioMesh';
 import type { MeshPoint } from './clubStudioPreview';
+import ClubStudioOutlineReview from './ClubStudioOutlineReview';
 
 type Props = {
   centre?: MeshPoint;
@@ -14,6 +15,8 @@ type Props = {
   outward: MeshPoint | null;
   fit: MeshPoint[];
   heldOut: MeshPoint[];
+  perimeter: MeshPoint[];
+  sourceSha256: string;
   scale: MeshScaleInput | null;
 };
 type Result = { key: string; candidate?: ClubStudioFaceCandidate; error?: string };
@@ -47,7 +50,17 @@ function FaceCandidateResult({ result }: { result: ClubStudioFaceCandidate }) {
   );
 }
 
-export default function ClubStudioFaceReview({ centre, toe, top, outward, fit, heldOut, scale }: Props) {
+export default function ClubStudioFaceReview({
+  centre,
+  toe,
+  top,
+  outward,
+  fit,
+  heldOut,
+  perimeter,
+  sourceSha256,
+  scale,
+}: Props) {
   const [surface, setSurface] = useState<ClubStudioFaceInput['surface'] | ''>('');
   const [confirmed, setConfirmed] = useState('');
   const [result, setResult] = useState<Result | null>(null);
@@ -126,6 +139,9 @@ export default function ClubStudioFaceReview({ centre, toe, top, outward, fit, h
           {displayed?.candidate && <FaceCandidateResult result={displayed.candidate} />}
         </div>
       </form>
+      {input && displayed?.candidate && (
+        <ClubStudioOutlineReview input={input} sourceSha256={sourceSha256} perimeter={perimeter} />
+      )}
     </details>
   );
 }

@@ -1,12 +1,16 @@
 """Review a transient Studio surface candidate without registering it."""
 
+import re
 from math import dist, isclose, isfinite
 
 from .club_mesh_face_geometry import MeshFaceAxes, estimate_mesh_face_geometry
 from .club_mesh_scale_review import _span
+from .club_studio_outline import review_studio_outline
 
 _FIT_MAX = 32
 _CHECK_MAX = 16
+_OUTLINE_MAX = 24
+_FACE_FIELDS = {"axes", "fit", "held_out", "scale", "surface", "confirmed_review"}
 
 
 def _xyz(value):
@@ -48,9 +52,20 @@ def _scale_spans(value):
     return reference, check
 
 
+def _outline_input(value):
+    if not isinstance(value, dict) or set(value) != {"source_sha256", "perimeter"}:
+        raise ValueError("A current mesh digest and manually picked perimeter are required")
+    digest, raw_points = value["source_sha256"], value["perimeter"]
+    if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
+        raise ValueError("A current mesh SHA-256 is required")
+    if not isinstance(raw_points, list) or not 4 <= len(raw_points) <= _OUTLINE_MAX:
+        raise ValueError("Pick 4 to 24 separate perimeter points in order")
+    return digest, [_xyz(point) for point in raw_points]
+
+
 def review_club_studio_face(data):
     """Reuse the bounded face candidate solver and expose only review data."""
-    if set(data) != {"axes", "fit", "held_out", "scale", "surface", "confirmed_review"}:
+    if set(data) not in (_FACE_FIELDS, _FACE_FIELDS | {"outline"}):
         raise ValueError("Axis, measured scale and separate surface picks are required")
     if data["confirmed_review"] is not True:
         raise ValueError("Confirm the face side and the separation of held-out points")
@@ -65,7 +80,7 @@ def review_club_studio_face(data):
         fit, held, axes=axes, reference_span=reference, check_span=check,
         surface=data["surface"], max_error_mm=data["scale"]["max_error_mm"],
     )
-    return {
+    reply = {
         "surface": result.surface,
         "axes_in_source_coordinates": result.model_to_face_after_scaling.rotation.tolist(),
         "fit_count": len(fit),
@@ -76,4 +91,17 @@ def review_club_studio_face(data):
         "roll_radius_mm": result.roll_radius_mm,
         "max_error_mm": float(data["scale"]["max_error_mm"]),
         "physically_validated": False,
-    }, 200, {"Cache-Control": "no-store"}
+    }
+    if "outline" in data:
+        digest, perimeter = _outline_input(data["outline"])
+        if set(perimeter).intersection(fit + held):
+            raise ValueError("Perimeter points cannot also be fit or held-out points")
+        reply["outline_review"] = {
+            **review_studio_outline(result, perimeter, fit + held, reply["max_error_mm"]),
+            "source_sha256": digest,
+            "vertex_count": len(perimeter),
+            "proposed_centre_source_xyz": list(axes.origin_xyz),
+            "surface": result.surface,
+            "physically_validated": False,
+        }
+    return reply, 200, {"Cache-Control": "no-store"}

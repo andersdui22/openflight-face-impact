@@ -102,3 +102,83 @@ def test_invalid_or_ambiguous_review_withholds_candidate(client, change, message
 def test_existing_local_guard_is_applied(client):
     """The new dispatch path inherits the usual local setup protection."""
     assert client.post(URL, json=_payload()).status_code == 403
+
+
+def _outline(curved=False):
+    radii = np.array([240., 190.])
+    return {
+        "source_sha256": "a" * 64,
+        "perimeter": [
+            [x, y, _sag(np.array([x, y]), radii)[0] if curved else 0]
+            for x, y in [(-42, -28), (42, -28), (42, 28), (-42, 28)]
+        ],
+    }
+
+
+@pytest.mark.parametrize("curved", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_outline_returns_only_digest_linked_model_bounds(client, curved, reverse):
+    """Store no profile, and report projected chord dimensions for either winding."""
+    payload = _payload(curved)
+    payload["outline"] = _outline(curved)
+    if reverse:
+        payload["outline"]["perimeter"].reverse()
+    response = client.post(URL, json=payload, headers=HEADERS)
+    assert response.status_code == 200, response.json
+    assert response.headers["Cache-Control"] == "no-store"
+    result = response.json["outline_review"]
+    assert result["physically_validated"] is False
+    assert result["source_sha256"] == "a" * 64
+    assert result["proposed_centre_source_xyz"] == [0, 0, 0]
+    assert result["vertex_count"] == 4
+    assert result["heel_to_toe_chord_mm"] == pytest.approx(84)
+    assert result["bottom_to_top_chord_mm"] == pytest.approx(56)
+    assert result["max_perimeter_residual_mm"] < .001
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ("crossing", "non-crossing"),
+    ("centre_outside", "centre"),
+    ("centre_edge", "centre"),
+    ("samples_outside", "enclose all"),
+    ("duplicate", "non-crossing"),
+    ("off_surface", "disagree"),
+    ("reuse_held", "cannot also be"),
+    ("over_limit", "24"),
+    ("invalid_digest", "SHA-256"),
+])
+def test_outline_refuses_ambiguous_or_unbound_evidence(client, change, message):
+    """An invalid perimeter cannot produce an outline result."""
+    payload = _payload()
+    outline = payload["outline"] = _outline()
+    points = outline["perimeter"]
+    if change == "crossing":
+        points[1], points[2] = points[2], points[1]
+    elif change in ("centre_outside", "centre_edge"):
+        points[0][0] = points[3][0] = 1 if change == "centre_outside" else 0
+    elif change == "samples_outside":
+        points[0][0] = points[3][0] = -25
+    elif change == "duplicate":
+        points[1] = points[0]
+    elif change == "off_surface":
+        points[0][2] = 0.2
+    elif change == "reuse_held":
+        points[0] = payload["held_out"][0]
+    elif change == "over_limit":
+        outline["perimeter"] = points * 7
+    else:
+        outline["source_sha256"] = "not a digest"
+    response = client.post(URL, json=payload, headers=HEADERS)
+    assert response.status_code == 422
+    assert message in response.json["error"]
+    assert "outline_review" not in response.json
+
+
+def test_curve_outline_refuses_extrapolation_beyond_radius_domain(client):
+    """Model checks do not extrapolate a perimeter beyond the reviewed sag domain."""
+    payload = _payload(True)
+    outline = payload["outline"] = _outline(True)
+    outline["perimeter"][1][0] = outline["perimeter"][2][0] = 260
+    response = client.post(URL, json=payload, headers=HEADERS)
+    assert response.status_code == 422
+    assert "curved surface domain" in response.json["error"]

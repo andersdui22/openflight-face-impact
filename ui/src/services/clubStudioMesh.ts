@@ -46,6 +46,18 @@ export type ClubStudioFaceInput = {
   fit: MeshPoint[];
   held_out: MeshPoint[];
   confirmed_review: true;
+  outline?: { source_sha256: string; perimeter: MeshPoint[] };
+};
+
+export type ClubStudioOutlineCandidate = {
+  source_sha256: string;
+  vertex_count: number;
+  surface: ClubStudioFaceInput['surface'];
+  proposed_centre_source_xyz: MeshPoint;
+  heel_to_toe_chord_mm: number;
+  bottom_to_top_chord_mm: number;
+  max_perimeter_residual_mm: number;
+  physically_validated: false;
 };
 
 export type ClubStudioFaceCandidate = {
@@ -59,6 +71,7 @@ export type ClubStudioFaceCandidate = {
   roll_radius_mm: number | null;
   max_error_mm: number;
   physically_validated: false;
+  outline_review?: ClubStudioOutlineCandidate;
 };
 
 export async function reviewLocalClubStudioFace(input: ClubStudioFaceInput): Promise<ClubStudioFaceCandidate> {

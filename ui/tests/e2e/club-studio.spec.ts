@@ -230,6 +230,34 @@ test('reviews a synthetic face using disjoint fit and held-out surface points', 
   await expect(face.getByText('Candidate bulge radius', { exact: false })).toHaveCount(0);
   await face.getByRole('status').screenshot({ path: info.outputPath('synthetic-planar-face-candidate.png') });
 
+  const outline = face.getByRole('region', { name: 'Face outline review' });
+  const checkOutline = outline.getByRole('button', { name: 'Check candidate outline' });
+  await expect(checkOutline).toBeDisabled();
+  await mode.selectOption('outline');
+  await pick(-26, -20);
+  await pick(6.5, 12.8);
+  await pick(6.5, -20);
+  await pick(-26, 12.8);
+  await checkOutline.click();
+  await expect(outline.getByText('Pick a convex, non-crossing perimeter', { exact: false })).toBeVisible();
+  await studio.getByRole('button', { name: 'Clear outline points' }).click();
+
+  await pick(-26, -20);
+  await pick(6.5, -20);
+  await pick(6.5, 12.8);
+  await pick(-26, 12.8);
+  await expect(studio.getByText('Outline points: 4', { exact: true })).toBeVisible();
+  await expect(svg.getByLabel('Manually picked outline preview')).toBeVisible();
+  await svg.screenshot({ path: info.outputPath('synthetic-face-outline-preview.png') });
+  await checkOutline.click();
+  await expect(outline.getByText('Model-only outline candidate (planar)', { exact: false })).toBeVisible();
+  await expect(outline.getByText('Not a physical measurement or registered club boundary.')).toBeVisible();
+  await expect(outline.locator('code')).toHaveText(createHash('sha256').update(mesh).digest('hex'));
+  await outline.locator('[aria-live]').screenshot({ path: info.outputPath('synthetic-face-outline-result.png') });
+  await studio.getByRole('button', { name: 'Undo outline point' }).click();
+  await expect(outline.getByText('Model-only outline candidate (planar)', { exact: false })).toHaveCount(0);
+  await expect(checkOutline).toBeDisabled();
+
   await studio.getByRole('button', { name: 'Undo held-out point' }).click();
   await expect(face.getByText('Model-only candidate: planar.', { exact: false })).toHaveCount(0);
   await expect(submit).toBeDisabled();

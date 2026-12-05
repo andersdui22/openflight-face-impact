@@ -67,3 +67,27 @@ entered error budget. Curved mode only gives candidate bulge and roll
 when both radii are resolvable. A planar candidate has no radii. No metric
 profile, camera registration, tracking binding, physical activation or
 saved calibration is created. Editing inputs hides a prior result.
+
+## Optional striking-face outline
+
+Once the axes, entered scale and face surface have been reviewed, select
+Outline edge mode and pick 4–24 separate points in order along the striking
+face edge. The dashed cyan overlay joins the model picks and closes the
+last edge for preview; it is not an automatic edge detection. Avoid
+crossed or collinear edges. Outline points must be separate from fit
+and held-out surface points. Undo and clear affect the outline only.
+
+The review checks a convex simple outline in the reviewed face coordinates,
+requires the proposed Face centre and all fit/check points to be strictly
+inside it, and checks the perimeter against the selected planar/curved model
+at the entered tolerance. The result links to the currently loaded mesh
+digest; this identifies the file, not an independent verification of the
+manual picks. The proposed centre is the selected annotation, not an
+inferred or measured sweet spot. Displayed chord extents are projections
+of the model in the reviewed heel–toe and bottom–top axes, not arc lengths
+or verified real-world club dimensions.
+
+Changing the outline, reviewed axes, samples, scale or mesh invalidates the
+current candidate. Unknown physical centre, boundary accuracy and registration
+remain withheld. Nothing is stored or used for guest/camera-only operation,
+live tracking or impact measurement.
