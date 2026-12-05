@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 type Point = [number, number];
 type GeneratedReplay = {
@@ -7,7 +7,14 @@ type GeneratedReplay = {
   mode: { width: number; height: number };
   board: [number, number, number];
   frames: { markers: Point[]; rim: Point[] }[];
-  face: { marker_xy_mm: Point[]; face_outline_xy_mm: Point[] };
+  face: {
+    marker_xy_mm?: Point[];
+    marker_xyz_mm?: [number, number, number][];
+    face_outline_xy_mm: Point[];
+    bulge_radius_mm?: number;
+    roll_radius_mm?: number;
+  };
+  phase_hypotheses: number[];
   ball_radius_mm: number;
   contact_xy_mm: Point;
 };
@@ -16,12 +23,12 @@ async function openDetails(summary: Locator) {
   if (!(await summary.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
 }
 
-test('fits actual optics and reviews contact through Flask after reopening a saved club', async ({ page, request }) => {
-  test.setTimeout(60_000);
+async function exerciseGuidedReplay(page: Page, request: APIRequestContext, family: 'iron' | 'wood') {
   await page.setViewportSize({ width: 800, height: 480 });
   const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
   const seeded = await request.post(`${backend}/api/test/synthetic-guided-replay`, {
     headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+    data: { family },
   });
   expect(seeded.ok()).toBeTruthy();
   const fixture = (await seeded.json()) as GeneratedReplay;
@@ -72,35 +79,45 @@ test('fits actual optics and reviews contact through Flask after reopening a sav
   const profile = page.getByLabel('Club marker profiles');
   const profilePanel = profile.getByText('Club marker profiles · four or five dots', { exact: true });
   await openDetails(profilePanel);
-  await profile.getByLabel('Club name').fill('Synthetic calibrated iron');
+  await profile.getByLabel('Club name').fill('Synthetic calibrated ' + family);
   await profile.getByLabel('Reference pixels').fill(fixture.frames[0].markers.map((p) => p.join(' ')).join('\n'));
   await profile.getByRole('button', { name: 'Use session optics in this club draft' }).click();
   await profile.getByRole('button', { name: 'Save and select club profile' }).click();
   await expect(profile.getByLabel('Profile for this recording').locator('option:checked')).toContainText(
-    'Synthetic calibrated iron'
+    'Synthetic calibrated ' + family
   );
 
   await page.reload();
   await enterReplay();
   await open(fixture.shot_id);
   await openDetails(profilePanel);
-  await profile.getByLabel('Profile for this recording').selectOption({ label: 'Synthetic calibrated iron · 4 dots' });
-  const review = page.getByLabel('Guided planar contact review');
-  await openDetails(review.getByText('Build a planar contact review from original frames', { exact: true }));
-  await expect(review).toContainText('Saved optics from Synthetic calibrated iron');
+  await profile
+    .getByLabel('Profile for this recording')
+    .selectOption({ label: 'Synthetic calibrated ' + family + (family === 'wood' ? ' · 5 dots' : ' · 4 dots') });
+  const review = page.getByLabel('Guided contact review');
+  await openDetails(review.getByText('Build a contact review from original frames', { exact: true }));
+  await expect(review).toContainText('Saved optics from Synthetic calibrated ' + family);
+  await review.getByLabel('Club and face type').selectOption(family);
+  if (family === 'wood') {
+    await review.getByLabel('Number of physical markers').selectOption('5');
+    await review.getByLabel('Measured bulge radius in mm').fill(String(fixture.face.bulge_radius_mm));
+    await review.getByLabel('Measured roll radius in mm').fill(String(fixture.face.roll_radius_mm));
+  }
   await review.getByLabel('Last stationary ball frame').fill('0');
   await review.getByRole('button', { name: 'Load original contact frames' }).click();
 
   const fields = {
     'Calibration ID': 'generated-checkerboard',
-    'Face model ID': 'generated-plane',
+    'Face model ID': 'generated-' + family,
     'Independent face measurement source': 'Independent virtual face geometry',
-    'Measured marker centers': fixture.face.marker_xy_mm.map((point) => point.join(',')).join('; '),
+    'Measured marker centers': (fixture.face.marker_xyz_mm ?? fixture.face.marker_xy_mm!)
+      .map((point) => point.join(','))
+      .join('; '),
     'Measured face outline': fixture.face.face_outline_xy_mm.map((point) => point.join(',')).join('; '),
     'Marker identity evidence': 'Synthetic renderer dot identity',
     'Ball radius in mm': String(fixture.ball_radius_mm),
     'Independent ball radius source': 'Virtual sphere radius',
-    'Contact fractions (nominal first, then alternatives from 0 to 1)': '0.5, 0.3, 0.7',
+    'Contact fractions (nominal first, then alternatives from 0 to 1)': fixture.phase_hypotheses.join(', '),
     'Independent basis': 'Generated phase hypotheses',
     'Tangency tolerance in mm': '1',
     'Maximum spread in mm': '2',
@@ -111,7 +128,8 @@ test('fits actual optics and reviews contact through Flask after reopening a sav
     const preview = review.getByRole('img', { name: `Annotate original frame ${index}` });
     await preview.scrollIntoViewIfNeeded();
     const raster = (await preview.boundingBox())!;
-    for (const [x, y] of [...markers, ...rim]) {
+    for (const [j, [x, y]] of [...markers, ...rim].entries()) {
+      if (j === markers.length) await review.getByLabel('Point type for frame ' + index).selectOption('rim');
       await preview.click({
         position: { x: (x * raster.width) / fixture.mode.width, y: (y * raster.height) / fixture.mode.height },
       });
@@ -125,6 +143,14 @@ test('fits actual optics and reviews contact through Flask after reopening a sav
   const result = await impact.json();
   const submitted = impact.request().postDataJSON();
   expect(JSON.parse(submitted.optics_candidate_json)).toEqual(fitted);
+  expect(submitted.face_reference).toMatchObject({ family, surface: family === 'wood' ? 'curved' : 'planar' });
+  if (family === 'wood') {
+    expect(submitted.face_reference.marker_xyz_mm).toEqual(fixture.face.marker_xyz_mm);
+    expect(submitted.face_reference.bulge_radius_mm).toBe(fixture.face.bulge_radius_mm);
+    expect(submitted.face_reference.roll_radius_mm).toBe(fixture.face.roll_radius_mm);
+    expect(submitted.marker_ids_in_face_order).toHaveLength(5);
+    expect(Object.keys(submitted.annotations[1].marker_xy_px_by_id)).toHaveLength(4);
+  }
   expect(result.frame_sha256).toEqual(submitted.annotations.map((row: { frame_sha256: string }) => row.frame_sha256));
   expect(result).toMatchObject({
     recording_id: fixture.shot_id,
@@ -139,7 +165,7 @@ test('fits actual optics and reviews contact through Flask after reopening a sav
   expect(result.impact.x_bounds_mm[0]).toBeLessThan(result.impact.x_bounds_mm[1]);
   await expect(review.getByRole('status')).toContainText('not saved or physically validated');
   await expect(review.getByRole('img', { name: 'Estimated clubface impact and uncertainty bounds' })).toBeVisible();
-  if (process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT) {
+  if (family === 'wood' && process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT) {
     await review.getByRole('status').scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT, type: 'jpeg' });
   }
@@ -167,4 +193,14 @@ test('fits actual optics and reviews contact through Flask after reopening a sav
   });
   expect(history.ok()).toBeTruthy();
   expect((await history.json()).shots).toEqual([]);
-});
+}
+
+for (const family of ['iron', 'wood'] as const) {
+  test(
+    'fits actual optics and reviews ' + family + ' contact through Flask after reopening a saved club',
+    async ({ page, request }) => {
+      test.setTimeout(60_000);
+      await exerciseGuidedReplay(page, request, family);
+    }
+  );
+}

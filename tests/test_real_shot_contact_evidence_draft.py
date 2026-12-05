@@ -168,7 +168,7 @@ def test_draft_rejects_incompatible_optics(mutation, message):
         ("phase_model_evidence", " ", "phase_model_evidence"),
         ("ball_radius_source", "", "ball_radius_source"),
         ("ball_radius_mm", True, "finite and positive"),
-        ("face_reference", {"surface": "curved"}, "face-local planar"),
+        ("face_reference", {"surface": "curved"}, "matching the measured planar or curved face"),
         (
             "face_reference",
             {"surface": "planar", "evidence_class": "studio_candidate"},
@@ -228,3 +228,97 @@ def test_guided_contact_review_uses_local_route_and_never_writes_archive(tmp_pat
     _estimate(response.json)
     assert response.json["analysis_sha"] == "a" * 40
     assert not archive.exists()
+
+
+def _curved_draft(family, *, hide_fifth=False):
+    from test_real_shot_metric_sensitivity import _scene
+
+    manifest, curved = _scene(True, rotate_delta=np.deg2rad(4), ball_step_mm=8.0)
+    manifest["mode"].update(numerator=210, denominator=1, format=2)
+    _, _, data = _draft()
+    optics = curved["bound_image_evidence"]["optics_candidate"]
+    candidate = {
+        **optics,
+        "recording_id": "separate-curved-optics",
+        "board": {"columns": 7, "rows": 5, "square_size_mm": 20},
+    }
+    evidence = curved["bound_image_evidence"]
+    markers = evidence["measured_marker_xyz_mm"]
+    data.update(
+        optics_candidate_json=json.dumps(candidate),
+        face_reference={
+            "surface": "curved",
+            "family": family,
+            "model_id": "synthetic-curved",
+            "evidence_source": "independent two-radius virtual surface",
+            "marker_xyz_mm": list(markers.values()),
+            "face_outline_xy_mm": [[-42, -24], [42, -24], [42, 24], [-42, 24]],
+            "bulge_radius_mm": 270.0,
+            "roll_radius_mm": 240.0,
+        },
+        marker_ids_in_face_order=list(markers),
+        annotations=[],
+        ball_radius_mm=curved["ball_radius_mm"],
+        phase_hypotheses=evidence["phase_hypotheses"],
+        tangency_tolerance_mm=0.25,
+        max_spread_mm=1.5,
+    )
+    mode = manifest["mode"]
+    manifest.update(id=_RECORDING, frames=[])
+    data["id"] = _RECORDING
+    raw = io.BytesIO()
+    for index, endpoint in enumerate(evidence["endpoints"]):
+        rim = endpoint["silhouette_rim_px"]
+        observed = endpoint["markers"][:4] if hide_fifth and index == 1 else endpoint["markers"]
+        image = np.full((mode["height"], mode["width"]), 40, np.uint8)
+        cv.fillConvexPoly(image, np.rint(rim).astype(np.int32), 130)
+        for marker in observed:
+            cv.circle(image, tuple(np.rint(marker["xy_px"]).astype(int)), 2, 248, -1)
+        bytes_nv12 = image.tobytes() + bytes([128]) * (image.size // 2)
+        digest = sha256(bytes_nv12).hexdigest()
+        manifest["frames"].append(
+            {
+                "index": index,
+                "offset": raw.tell(),
+                "size": len(bytes_nv12),
+                "sha256": digest,
+            }
+        )
+        raw.write(bytes_nv12)
+        data["annotations"].append(
+            {
+                "source": "operator_manual_visual_annotation",
+                "index": index,
+                "frame_sha256": digest,
+                "marker_xy_px_by_id": {p["id"]: p["xy_px"] for p in observed},
+                "rim_xy_px": rim,
+            }
+        )
+    return raw, manifest, data
+
+
+@pytest.mark.parametrize("family,hide_fifth", [("driver", False), ("wood", True)])
+def test_guided_curved_draft_uses_measured_xyz_and_radii(family, hide_fifth):
+    frames, manifest, data = _curved_draft(family, hide_fifth=hide_fifth)
+    result = review_recorded_contact_draft(frames, manifest, data)
+    assert result["status"] == "calibrated_input_estimate"
+    assert result["impact"]["x_mm"] == pytest.approx(12, abs=1e-3)
+    assert result["impact"]["y_mm"] == pytest.approx(-9, abs=1e-3)
+    assert not result["archived"] and not result["physically_validated"]
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        ({"bulge_radius_mm": None}, "bulge_radius_mm"),
+        ({"roll_radius_mm": 0}, "roll_radius_mm"),
+        ({"bulge_radius_mm": 30}, "radii do not cover"),
+        ({"marker_xyz_mm": [[-41, -21], [40, -20], [39, 21], [-36, 20]]}, "3D points"),
+        ({"family": "iron"}, "matching the measured planar or curved face"),
+    ],
+)
+def test_guided_curved_draft_does_not_infer_missing_or_incompatible_geometry(change, message):
+    frames, manifest, data = _curved_draft("driver")
+    data["face_reference"].update(change)
+    with pytest.raises(ValueError, match=message):
+        review_recorded_contact_draft(frames, manifest, data)

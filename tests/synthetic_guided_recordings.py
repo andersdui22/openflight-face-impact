@@ -13,7 +13,7 @@ from test_checkerboard_calibration import (
     checkerboard_renderer,
     checkerboard_views,
 )
-from test_real_shot_contact_evidence_draft import _draft
+from test_real_shot_contact_evidence_draft import _curved_draft, _draft
 
 # pylint: disable=no-member,protected-access
 
@@ -69,11 +69,11 @@ def _reproject(points, original_matrix):
     return projected.reshape(-1, 2).tolist()
 
 
-def make_guided_recordings(archive):
+def make_guided_recordings(archive, family):
     """Seed exact independent optics and contact inputs; return the synthetic click oracle."""
     root = archive.with_suffix(".recordings")
     _write_recording(root, BOARD_ID, checkerboard_views(checkerboard_renderer()))
-    _, _, evidence = _draft()
+    _, _, evidence = _curved_draft(family, hide_fifth=True) if family == "wood" else _draft()
     original_matrix = np.asarray(json.loads(evidence["optics_candidate_json"])["optics"]["camera_matrix"])
     shot_images, points = [], []
     for row in evidence["annotations"]:
@@ -90,5 +90,7 @@ def make_guided_recordings(archive):
         "board_id": BOARD_ID, "shot_id": SHOT_ID, "mode": MODE,
         "board": [BOARD.columns, BOARD.rows, BOARD.square_size_mm],
         "frames": points, "face": evidence["face_reference"],
-        "ball_radius_mm": evidence["ball_radius_mm"], "contact_xy_mm": [9, 6],
+        "ball_radius_mm": evidence["ball_radius_mm"],
+        "phase_hypotheses": evidence["phase_hypotheses"],
+        "contact_xy_mm": [12, -9] if family == "wood" else [9, 6],
     }

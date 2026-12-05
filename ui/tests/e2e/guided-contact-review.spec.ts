@@ -163,8 +163,8 @@ for (const useSaved of [false, true]) {
         await open(calibration);
         await profile.getByText('Club marker profiles · four or five dots', { exact: true }).click();
         await profile.getByLabel('Profile for this recording').selectOption({ label: 'Saved seven iron · 4 dots' });
-        await page.getByText('Build a planar contact review from original frames').click();
-        await expect(page.getByLabel('Guided planar contact review')).not.toContainText('Saved optics from');
+        await page.getByText('Build a contact review from original frames').click();
+        await expect(page.getByLabel('Guided contact review')).not.toContainText('Saved optics from');
       }
       await open(shot);
       if (useSaved) {
@@ -172,8 +172,8 @@ for (const useSaved of [false, true]) {
         await profile.getByText('Club marker profiles · four or five dots', { exact: true }).click();
         await profile.getByLabel('Profile for this recording').selectOption({ label: 'Saved seven iron · 4 dots' });
       }
-      await page.getByText('Build a planar contact review from original frames').click();
-      const review = page.getByLabel('Guided planar contact review');
+      await page.getByText('Build a contact review from original frames').click();
+      const review = page.getByLabel('Guided contact review');
       await expect(review).toContainText(
         useSaved ? 'Saved optics from Saved seven iron' : 'Optics fitted in this session'
       );
@@ -216,7 +216,7 @@ for (const useSaved of [false, true]) {
           await page.screenshot({ path: process.env.OPENFLIGHT_GUIDED_SCREENSHOT });
         }
         await page.getByLabel('Profile for this recording').selectOption('');
-        await page.getByText('Build a planar contact review from original frames').click();
+        await page.getByText('Build a contact review from original frames').click();
         await expect(review).not.toContainText('Saved optics from');
         await expect(review.getByLabel('Last stationary ball frame')).toHaveCount(0);
       } else {
