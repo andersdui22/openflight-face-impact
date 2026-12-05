@@ -1,3 +1,4 @@
+import { savedContactOptics } from '../utils/savedContactOptics';
 import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
@@ -149,6 +150,18 @@ export function FaceImpactContinuousRecording({
     Object.entries(recording.mode).every(([key, value]) => lastOptics.mode[key] === value)
       ? lastOptics
       : null;
+  const savedOptics =
+    recording && metricProfile?.guest === false ? savedContactOptics(clubProfile?.calibration_json, recording) : null;
+  const guidedOptics =
+    savedOptics && metricProfile
+      ? { ...savedOptics, source: 'Saved optics from ' + metricProfile.clubName }
+      : matchingOptics
+        ? {
+            raw: JSON.stringify(matchingOptics),
+            digest: matchingOptics.candidate_sha256,
+            source: 'Optics fitted in this session',
+          }
+        : null;
   const observation = analysis?.frames[index];
   const profileCamera = recording?.identity?.opened
     ? { identity: recording.identity.opened, mode: recording.mode }
@@ -468,7 +481,10 @@ export function FaceImpactContinuousRecording({
         <RealShotClubProfiles
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
-          key={recording?.id ?? `club-live-${profileCamera.identity}-${JSON.stringify(profileCamera.mode)}`}
+          key={
+            'club-profile-' +
+            (recording?.id ?? `club-live-${profileCamera.identity}-${JSON.stringify(profileCamera.mode)}`)
+          }
           cameraIdentity={profileCamera.identity}
           mode={profileCamera.mode}
           disabled={busy || active}
@@ -497,12 +513,12 @@ export function FaceImpactContinuousRecording({
           }}
         />
       )}
-      {recording && <RealShotOpticalRimReview key={recording.id} recording={recording} />}
+      {recording && <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} />}
       {recording && (
         <RealShotContactEvidenceDraft
-          key={`guided-contact-${recording.id}-${matchingOptics?.candidate_sha256 ?? ''}`}
+          key={JSON.stringify([recording.id, metricProfile?.playerId, metricProfile?.clubId, guidedOptics?.raw])}
           recording={recording}
-          optics={matchingOptics}
+          optics={guidedOptics}
         />
       )}
       <RealShotMetricReview

@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { makeMetricShot, type MetricPoint as Point, type MetricShot } from '../utils/realShotMetricHistory';
 import { RealShotImpactDiagram } from './RealShotImpactDiagram';
-import type { OpticsCandidate } from './RealShotCalibration';
 
 export type ContactRecording = {
   id: string;
@@ -137,7 +136,7 @@ export function RealShotContactEvidenceDraft({
   optics,
 }: {
   recording: ContactRecording;
-  optics: OpticsCandidate | null;
+  optics: { raw: string; digest: string; source: string } | null;
 }) {
   const [first, setFirst] = useState('');
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
@@ -205,7 +204,7 @@ export function RealShotContactEvidenceDraft({
         throw new Error(`Enter ${count} measured marker centers in A–${markerIds.at(-1)} order.`);
       const response = await setupRequest('continuous-impact-draft-review', {
         id: recording.id,
-        optics_candidate_json: JSON.stringify(optics),
+        optics_candidate_json: optics.raw,
         calibration_id: value('calibration'),
         face_reference: {
           surface: 'planar',
@@ -256,10 +255,15 @@ export function RealShotContactEvidenceDraft({
         accuracy.
       </p>
       {!optics ? (
-        <p>First review camera optics on a separate calibration recording from this exact camera and recording mode.</p>
+        <p>
+          Select a club with compatible saved optics, or review camera optics on a separate calibration recording from
+          this exact camera and recording mode.
+        </p>
       ) : (
         <>
-          <p>Independent optics candidate: {optics.candidate_sha256.slice(0, 12)}</p>
+          <p>
+            {optics.source} · independent candidate {optics.digest.slice(0, 12)}
+          </p>
           <label>
             Last stationary ball frame{' '}
             <input
