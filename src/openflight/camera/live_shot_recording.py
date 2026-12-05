@@ -247,6 +247,8 @@ class LiveShotRecording:
         self.metadata, self._save_result = metadata, save_result
         self._retain_window = retain_window
         self._retain_diagnostic = retain_diagnostic
+        self._diagnostic_jobs = Queue(maxsize=1) if retain_diagnostic is not None else None
+        self._diagnostic_missed = 0
         self._diagnostic_count = 0
         self._diagnostic_error = None
         self.queue = Queue(maxsize=max(2, min(64, _QUEUE_BYTES // footprint)))
@@ -366,6 +368,7 @@ class LiveShotRecording:
             "retain_original_clips": self._retain_window is not None,
             "retain_candidate_diagnostics": self._retain_diagnostic is not None,
             "candidate_diagnostic_count": self._diagnostic_count,
+            "candidate_diagnostic_missed": self._diagnostic_missed,
             "candidate_diagnostic_error": self._diagnostic_error,
             "input_diagnostics": {
                 "offered_frames": self._offered, "queue_skipped_frames": self.dropped_frames,
@@ -404,6 +407,7 @@ class LiveShotRecording:
             "unconfirmed_motion_count": state["unconfirmed_motion_count"],
             "native_media_included": False,
             "candidate_diagnostic_recordings": self._diagnostic_count,
+            "candidate_diagnostic_queue_skips": self._diagnostic_missed,
             "candidate_diagnostic_error": self._diagnostic_error,
             "sensor_timing_verified": False,
             **self._run_diagnostics.snapshot(),
@@ -419,7 +423,8 @@ class LiveShotRecording:
         if index != self._last_frame + 1 or sample.get("discontinuity") or sequence_gap:
             self._tracker = _BallOnlyTracker(**self._ball_options)
             if self._pending is not None:
-                self._run_diagnostics.record("capture_window_interrupted", self._pending[1], index)
+                observations, bracket, confirmed, _ = self._pending
+                self._capture_incomplete(observations, bracket, confirmed, "capture_window_interrupted", index)
                 self._interrupted_windows += 1
                 self._pending = None
             self._history.clear()
@@ -445,7 +450,7 @@ class LiveShotRecording:
         if bracket is None:
             return
         if self._pending is not None:
-            self._run_diagnostics.record("previous_window_still_collecting", bracket, index)
+            self._capture_incomplete(self._history, bracket, index, "previous_window_still_collecting", index)
             self._overlapping_departures += 1
             return
         first = self._history[0][0]
@@ -463,7 +468,15 @@ class LiveShotRecording:
             rows = [row for row in self._history if row[0] >= oldest_needed]
             self._pending = (rows, bracket, index, selection)
         else:
-            self._run_diagnostics.record("pretrigger_original_unavailable", bracket, index)
+            self._capture_incomplete(self._history, bracket, index, "pretrigger_original_unavailable", index)
+
+    def _capture_incomplete(self, prepared, bracket, confirmed, reason, index):
+        self._run_diagnostics.record(reason, bracket, index)
+        if self._diagnostic_jobs is not None and prepared:
+            try:
+                self._diagnostic_jobs.put_nowait((tuple(prepared), bracket, confirmed, reason, index))
+            except Full:
+                self._diagnostic_missed += 1
 
     def _collect_tail(self, index):
         if self._pending is None:
@@ -476,7 +489,7 @@ class LiveShotRecording:
                 self._analysis_jobs.put_nowait((observations, bracket, selection, confirmed))
             except Full:
                 # Do not stop or rewind the camera observer to wait for analysis.
-                self._run_diagnostics.record("analysis_queue_busy", bracket, index)
+                self._capture_incomplete(observations, bracket, confirmed, "analysis_queue_busy", index)
                 self.analysis_backlog_rejections += 1
 
     def _commit(self, prepared, bracket, selection, confirmed):
@@ -601,6 +614,28 @@ class LiveShotRecording:
             "stages": ["stationary_ball_seen", "departure_candidate", "classified_after_window"],
             "tracking_trace": trace, "physically_validated": False, "sensor_exposure_timing_verified": False,
         }
+        self._write_candidate_evidence(rows, event)
+
+    def _retain_incomplete_evidence(self, prepared, bracket, confirmed, reason, decision_index):
+        rows = [(index, frame, duplicate) for index, frame, duplicate, _ in prepared]
+        frames = [
+            {"index": index, "ball": localization[0], "ball_source": localization[1]}
+            for index, _, duplicate, localization in prepared if not duplicate and localization is not None
+        ]
+        trace = saved_tracking_trace(rows, {"frames": frames}, None)
+        for frame in trace["frames"]:
+            frame["marker_analysis_performed"] = False
+        self._write_candidate_evidence(rows, {
+            "schema": "openflight-live-candidate-diagnostic-v1", "run_id": self.run_id,
+            "decision": "not_analyzed", "reason": reason, "live_shot_id": None,
+            "departure_bracket_indexes": bracket, "confirmation_frame_index": confirmed,
+            "decision_frame_index": decision_index, "analysis_wall_ns_before_diagnostic_write": None,
+            "detection_settings": self._detection_settings.copy(), "algorithm_version": VERSION,
+            "stages": ["departure_candidate", "capture_or_analysis_unavailable"],
+            "tracking_trace": trace, "physically_validated": False, "sensor_exposure_timing_verified": False,
+        })
+
+    def _write_candidate_evidence(self, rows, event):
         try:
             self._retain_diagnostic(self.metadata, rows, event)
         except (ValueError, OSError) as exc:
@@ -633,6 +668,17 @@ class LiveShotRecording:
                 try:
                     work = self._analysis_jobs.get(timeout=0.1)
                 except Empty:
+                    # Complete analysis always has priority over best-effort
+                    # undiagnosed evidence. No extra storage in normal mode.
+                    if self._diagnostic_jobs is not None:
+                        try:
+                            diagnostic = self._diagnostic_jobs.get_nowait()
+                        except Empty:
+                            pass
+                        else:
+                            self._retain_incomplete_evidence(*diagnostic)
+                            del diagnostic
+                            continue
                     if self._observer_finished.is_set() and self._analysis_jobs.empty():
                         break
                     continue
@@ -649,6 +695,9 @@ class LiveShotRecording:
             self._observer_finished.wait()
             while not self._analysis_jobs.empty():
                 self._analysis_jobs.get_nowait()
+            if self._diagnostic_jobs is not None:
+                while not self._diagnostic_jobs.empty():
+                    self._diagnostic_jobs.get_nowait()
             self.finished.set()
 
     def _run(self):
@@ -663,7 +712,10 @@ class LiveShotRecording:
             self.stop(str(error))
         finally:
             if self._pending is not None:
-                self._run_diagnostics.record("capture_ended_before_window_complete", self._pending[1], self._last_frame)
+                observations, bracket, confirmed, _ = self._pending
+                self._capture_incomplete(
+                    observations, bracket, confirmed, "capture_ended_before_window_complete", self._last_frame,
+                )
             self._pending = None
             self._history.clear()
             self._digests.clear()

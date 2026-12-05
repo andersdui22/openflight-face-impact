@@ -73,6 +73,7 @@ type Frame = {
 };
 
 const candidateReviewLabels = { true_hit: 'Real shot', false_trigger: 'False trigger', uncertain: 'Uncertain' };
+const candidateDecisions = { accepted: 'Accepted', rejected: 'Rejected', not_analyzed: 'Not analyzed' };
 type CandidateClassification = keyof typeof candidateReviewLabels;
 
 type Recording = {
@@ -90,7 +91,7 @@ type Recording = {
     calibration_id?: string | null;
   };
   import_provenance?: { original_first_index: number; original_last_index: number };
-  candidate_diagnostic?: { decision: 'accepted' | 'rejected'; reason: string };
+  candidate_diagnostic?: { decision: keyof typeof candidateDecisions; reason: string };
   candidate_review?: { classification: CandidateClassification } | null;
 };
 
@@ -1173,7 +1174,7 @@ export function FaceImpactContinuousRecording({
         <section className="impact-controls" hidden={replayHidden} aria-label="Candidate diagnostic review">
           <h2>Candidate diagnostic review</h2>
           <p>
-            Detector: {candidateDiagnostic.decision === 'accepted' ? 'Accepted' : 'Rejected'}
+            Detector: {candidateDecisions[candidateDiagnostic.decision]}
             {' · '}
             {candidateDiagnostic.reason.replaceAll('_', ' ')}
           </p>

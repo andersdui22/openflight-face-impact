@@ -113,6 +113,7 @@ test('leaving Replay stops image requests while live monitoring continues', asyn
 
 test('candidate Replay keeps the operator label separate from the detector decision', async ({ page }) => {
   const id = 'a'.repeat(32);
+  const queuedId = 'b'.repeat(32);
   await page.addInitScript(() => {
     Object.defineProperty(window, 'openFlightDesktop', {
       value: { workspace: 'desktop', backendAvailable: true, quit() {} },
@@ -120,25 +121,30 @@ test('candidate Replay keeps the operator label separate from the detector decis
   });
   let review: { classification: string } | null = null;
   await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
-    route.fulfill({ json: { recordings: [id] } })
+    route.fulfill({ json: { recordings: [id, queuedId] } })
   );
-  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) =>
-    route.fulfill({
+  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) => {
+    const requested = route.request().postDataJSON().id;
+    const queued = requested === queuedId;
+    return route.fulfill({
       json: {
-        id,
+        id: requested,
         state: 'complete',
         mode: { width: 640, height: 480, pixel_format: 'NV12' },
         capture_purpose: 'automatic_candidate_diagnostic',
-        candidate_diagnostic: { decision: 'accepted', reason: 'departure_confirmed' },
-        candidate_review: review,
+        candidate_diagnostic: {
+          decision: queued ? 'not_analyzed' : 'accepted',
+          reason: queued ? 'analysis_queue_busy' : 'departure_confirmed',
+        },
+        candidate_review: queued ? null : review,
         frames: Array.from({ length: 4 }, (_, index) => ({
           index,
           host_timestamp_ns: index * 6_000_000,
           driver_sample: null,
         })),
       },
-    })
-  );
+    });
+  });
   await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) =>
     route.fulfill({
       contentType: 'image/svg+xml',
@@ -173,6 +179,11 @@ test('candidate Replay keeps the operator label separate from the detector decis
   await page.reload();
   await openClip();
   await expect(status).toContainText('Operator: False trigger');
+  await expect(status).toContainText('Detector: Accepted');
+  await page.getByLabel('Saved recording').selectOption(queuedId);
+  await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  await expect(status).toContainText('Detector: Not analyzed');
+  await expect(status).toContainText('Operator: Not reviewed');
   await expect(status.getByRole('button', { name: 'Export candidate ZIP' })).toBeVisible();
   if (process.env.OPENFLIGHT_CANDIDATE_REVIEW_SCREENSHOT) {
     await page.setViewportSize({ width: 1440, height: 900 });
