@@ -210,3 +210,33 @@ def test_club_preview_reuses_the_existing_camera_and_rejects_stale_binding(monke
         assert not owner.ring.capture_busy and owner.ring.pop_capture() is None
     finally:
         assert client.post(BASE + "stop", json={}, headers=HEADERS).status_code == 200
+
+
+def test_desktop_diagnostic_keeps_twenty_each_side_and_one_explicit_anchor(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    monkeypatch.setattr("openflight.camera.camera_setup_routes._producer_sha", lambda: "a" * 40)
+    client = server.app.test_client()
+    settings = {"identity": "fixture:camera-setup-v1", "width": 320, "height": 200, "fps": 120}
+    assert client.post(BASE + "start", json=settings, headers=HEADERS).status_code == 200
+    try:
+        deadline = monotonic() + 2
+        owner = server.windows_usb_runtime
+        while owner.ring.buffered_frames < 20 and monotonic() < deadline:
+            sleep(.01)
+        response = client.post(BASE + "record", json={"pre_frames": 20, "post_frames": 20,
+                               "include_trigger_frame": True}, headers=HEADERS)
+        assert response.status_code == 200, response.json
+        assert response.headers["X-OpenFlight-Exported-Frames"] == "41"
+        with ZipFile(io.BytesIO(response.data)) as package:
+            diagnostic = json.loads(package.read("diagnostic.json"))
+            inner = Path(tmp_path) / "diagnostic.zip"
+            inner.write_bytes(package.read("capture.zip"))
+        assert diagnostic["trigger_frame"] == {"index": 20, "source": "first_delivery_after_application_trigger"}
+        assert diagnostic["sensor_exposure_timestamp"] is None
+        assert diagnostic["recording_window"] == {"pre_frames": 20, "post_frames": 20, "requested_ms": None}
+        frames = load_offline_capture(inner).capture.frames
+        assert len(frames[:20]) == 20 and len(frames[21:]) == 20
+        assert frames[19].host_timestamp_ns < frames[20].host_timestamp_ns < frames[21].host_timestamp_ns
+    finally:
+        assert client.post(BASE + "stop", json={}, headers=HEADERS).status_code == 200
