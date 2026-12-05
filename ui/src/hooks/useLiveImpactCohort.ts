@@ -22,12 +22,19 @@ export type LiveImpactCohortEvidence = {
   };
 };
 
+export type LiveReviewTarget = { session_id: string; shot_id: string; replay_recording_id: string | null };
+
 export type LiveImpactCohort = {
   group_id: string;
   count: number;
   outline_xy_mm: MetricPoint[];
   heatmap: { origin_xy_mm: MetricPoint; cell_size_xy_mm: MetricPoint; counts_low_to_high_y: number[][] };
-  plotted_estimates: { points_xy_mm_newest_saved_first: MetricPoint[]; limit: number; truncated: boolean };
+  plotted_estimates: {
+    points_xy_mm_newest_saved_first: MetricPoint[];
+    review_targets?: LiveReviewTarget[];
+    limit: number;
+    truncated: boolean;
+  };
 };
 
 const method = 'automatic_optical_rim_and_approach_crossing';
@@ -87,7 +94,11 @@ function cross(a: MetricPoint, b: MetricPoint, p: MetricPoint) {
   return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
 }
 
-function validatePlots(group: Record<string, unknown>, expectedOutline: MetricPoint[]): LiveImpactCohort {
+function validatePlots(
+  group: Record<string, unknown>,
+  expectedOutline: MetricPoint[],
+  sessionId: string
+): LiveImpactCohort {
   const polygon = group.outline_xy_mm;
   const count = group.count;
   const heat = group.heatmap;
@@ -142,12 +153,36 @@ function validatePlots(group: Record<string, unknown>, expectedOutline: MetricPo
     !points.every((p) => point(p) && inside(p))
   )
     throw new Error('Invalid saved estimate plot bounds or counts.');
+  const review = positions.review_targets;
+  const uuid = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+  let targets: LiveReviewTarget[] | undefined;
+  if (review !== undefined) {
+    if (
+      !Array.isArray(review) ||
+      review.length !== points.length ||
+      !review.every(
+        (row) =>
+          record(row) &&
+          row.session_id === sessionId &&
+          uuid(row.shot_id) &&
+          (row.replay_recording_id === null || uuid(row.replay_recording_id))
+      ) ||
+      new Set(review.map((row) => row.shot_id)).size !== review.length
+    )
+      throw new Error('Review targets do not match the saved estimates.');
+    targets = review as LiveReviewTarget[];
+  }
   return {
     group_id: group.group_id,
     count,
     outline_xy_mm: polygon,
     heatmap: { origin_xy_mm: origin, cell_size_xy_mm: cell, counts_low_to_high_y: bins },
-    plotted_estimates: { points_xy_mm_newest_saved_first: points, limit, truncated: count > limit },
+    plotted_estimates: {
+      points_xy_mm_newest_saved_first: points,
+      ...(targets && { review_targets: targets }),
+      limit,
+      truncated: count > limit,
+    },
   };
 }
 
@@ -189,7 +224,7 @@ export function selectLiveImpactCohort(
     group.sessions[0].count !== group.count
   )
     throw new Error('Saved estimates do not match one compatible live-session group.');
-  return validatePlots(group, target.outline);
+  return validatePlots(group, target.outline, target.filters.session_id);
 }
 
 type Result = { group: LiveImpactCohort | null; pending: boolean; error: string | null };

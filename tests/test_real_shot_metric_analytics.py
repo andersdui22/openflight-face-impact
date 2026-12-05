@@ -307,3 +307,29 @@ def test_session_maps_share_group_grid_and_deduplicate_across_sessions(tmp_path)
         for row_a, row_b in zip(first, second, strict=True)
     ]
     assert report["physical_statistics"] is None
+
+
+def test_live_plot_review_references_keep_exact_point_order_and_skip_excluded_rows(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    for index in range(4):
+        shot = f"{index:032x}"
+        result = _row(index, point=(float(index), 0.0), session="live")
+        result["hypothesis_method"] = "automatic_optical_rim_and_approach_crossing"
+        result["sensor_contact_time_known"] = False
+        result["geometry_revision"] = result["geometryRevision"]
+        fields = {"session_id": "live", "shot_id": shot, "player_id": "player", "club_id": "club",
+                  "calibration_id": "lens-A", "measurement_status": "calibrated_input_estimate",
+                  "physically_validated": False, "live_metric": result}
+        if index != 2:
+            fields["replay_recording_id"] = f"{index + 10:032x}"
+        archive.save(fields, {"source": "media_foundation_live", "original_luma_sha256": _pair(index)},
+                     kind="real_live")
+        if index == 3:
+            archive.exclude_false_live_registration("live", shot)
+    [group] = metric_archive_analytics(archive, {"session_id": "live"})["estimate_groups"]
+    plot = group["plotted_estimates"]
+    assert plot["points_xy_mm_newest_saved_first"] == [[2., 0.], [1., 0.], [0., 0.]]
+    assert plot["review_targets"] == [
+        {"session_id": "live", "shot_id": f"{i:032x}", "replay_recording_id": None if i == 2 else f"{i+10:032x}"}
+        for i in [2, 1, 0]
+    ]
