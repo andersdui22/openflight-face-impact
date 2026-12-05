@@ -504,6 +504,13 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         from .offline_marker_tracking import MarkerTracker, reference_geometry
         from .recording_observations import analyze_recording, compact_report
 
+        center = data.get("original_center_frame")
+        if "original_center_frame" in data and (
+            data.get("report_zip") is not True
+            or type(center) is not int
+            or not 0 <= center < len(manifest["frames"])
+        ):
+            raise ValueError("Choose an existing frame for an analysis ZIP with originals")
         threshold, minimum_area, count = (data.get(key) for key in ("threshold", "minimum_area", "marker_count"))
         if (type(threshold) is not int or not 0 <= threshold <= 254
                 or type(minimum_area) is not int or not 25 <= minimum_area <= 100_000
@@ -544,7 +551,8 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
                 )
                 report["analysis_sha"] = _producer_sha()
                 if data.get("report_zip") is True:
-                    return send_file(compact_report(stream, manifest, report), mimetype="application/zip",
+                    return send_file(compact_report(stream, manifest, report, original_center_frame=center),
+                                     mimetype="application/zip",
                                      as_attachment=True, download_name=f"face-impact-{manifest['id']}-analysis.zip")
                 return report
         finally:

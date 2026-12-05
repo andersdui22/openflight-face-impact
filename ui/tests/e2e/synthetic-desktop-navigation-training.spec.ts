@@ -445,6 +445,19 @@ test('explicitly retains original shot clips and opens one directly in desktop r
       marker_threshold: 96,
     });
     expect(analyzed.ok(), await analyzed.text()).toBe(true);
+    const rawAnalysisDownload = page.waitForEvent('download');
+    const originalCenter = manifest.automatic_shot.replay_departure_bracket_indexes[0];
+    const exportWithOriginals = page.getByRole('button', {
+      name: `Export analysis with originals around frame ${originalCenter}`,
+    });
+    if (process.env.OPENFLIGHT_ORIGINAL_ANALYSIS_SCREENSHOT) {
+      await exportWithOriginals.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_ORIGINAL_ANALYSIS_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    await exportWithOriginals.click();
+    const rawAnalysis = await rawAnalysisDownload;
+    expect(rawAnalysis.suggestedFilename()).toBe(`face-impact-${manifest.id}-analysis-originals-${originalCenter}.zip`);
+    expect((await readFile(await rawAnalysis.path())).subarray(0, 4).toString('hex')).toBe('504b0304');
     await page.reload();
     await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
     const history = page.getByLabel('Automatic shot history', { exact: true });

@@ -151,6 +151,40 @@ def test_fixture_archive_replay_and_interval_download(tmp_path, monkeypatch):
         with ZipFile(io.BytesIO(compact.data)) as archive:
             assert {"analysis.json", "observations.csv", "contact-sheet.png"} <= set(archive.namelist())
             assert json.loads(archive.read("analysis.json"))["recording_id"] == recording_id
+            assert "original-window.json" not in archive.namelist()
+        options = {
+            "id": recording_id, "threshold": 220, "minimum_area": 200, "marker_count": 4,
+            "report_zip": True, "original_center_frame": 0,
+        }
+        with_originals = action("continuous-analyze", options)
+        assert with_originals.status_code == 200
+        with ZipFile(io.BytesIO(with_originals.data)) as archive:
+            assert archive.testzip() is None
+            windows = json.loads(archive.read("original-window.json"))
+            assert windows["complete_original_recording"] is False
+            assert windows["selected_frame_index"] == 0
+            assert windows["source_recording"]["mode"] == manifest["mode"]
+            frames = windows["frames"]
+            assert len(frames) == min(5, len(manifest["frames"]))
+            for entry, source in zip(frames, manifest["frames"], strict=False):
+                assert entry["index"] == source["index"]
+                assert entry["driver_sample"] == source["driver_sample"]
+                assert entry["host_timestamp_ns"] == source["host_timestamp_ns"]
+                assert sha256(archive.read(entry["file"])).hexdigest() == entry["sha256"] == source["sha256"]
+        for invalid_center in (False, None, -1, len(manifest["frames"])):
+            response = client.post(
+                base + "continuous-analyze",
+                json={**options, "original_center_frame": invalid_center},
+                headers={"X-OpenFlight-Camera-Setup": "1"},
+            )
+            assert response.status_code == 422
+        from openflight.camera import recording_observations
+
+        with monkeypatch.context() as limit:
+            limit.setattr(recording_observations, "MAX_COMPACT_ORIGINAL_BYTES", 1)
+            too_large = client.post(base + "continuous-analyze", json=options,
+                                    headers={"X-OpenFlight-Camera-Setup": "1"})
+            assert too_large.status_code == 422 and "36 MiB" in too_large.json["error"]
         ticket = action("continuous-export", {"id": recording_id, "first": 1, "last": 2}).json["download"]
         exported = client.get(ticket)
         assert exported.status_code == 200
