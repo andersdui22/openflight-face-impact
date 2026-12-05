@@ -24,6 +24,7 @@ export type LiveInputDiagnostics = {
 type LiveState = {
   capture_window?: LiveCaptureWindow;
   input_diagnostics?: LiveInputDiagnostics;
+  retain_original_clips?: boolean;
   state: string;
   confirmed_count: number;
   dropped_frames: number;
@@ -45,6 +46,8 @@ type LiveState = {
         failure_reason: string | null;
         club_label?: string | null;
         live_metric?: LiveImpact;
+        replay_recording_id?: string;
+        replay_retention_error?: string;
       })
     | null;
 };
@@ -67,6 +70,9 @@ export function FaceImpactAutomaticShots({
   profile,
   manualActive,
   captureWindow,
+  retentionLimit,
+  onRetentionStarted,
+  onOpenReplay,
   onInputDiagnostics,
   desktop = false,
   artworkSide,
@@ -81,6 +87,9 @@ export function FaceImpactAutomaticShots({
   profile: MetricProfile | null;
   manualActive: boolean;
   captureWindow?: LiveCaptureWindow;
+  retentionLimit?: number;
+  onRetentionStarted?: () => void;
+  onOpenReplay?: (recordingId: string) => void;
   onInputDiagnostics?: (value: LiveInputDiagnostics | undefined) => void;
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
@@ -96,6 +105,7 @@ export function FaceImpactAutomaticShots({
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
+  const replayId = latest?.replay_recording_id;
   const inputDiagnostics = live?.input_diagnostics;
   const unconfirmed = live?.unconfirmed_ir_count ?? 0;
   const missingMotion = live?.unconfirmed_motion_count ?? 0;
@@ -176,6 +186,7 @@ export function FaceImpactAutomaticShots({
               minimum_area: minimumArea,
               marker_threshold: markerThreshold,
               capture_window: captureWindow,
+              retention_limit_mib: retentionLimit,
               player_id: chosenProfile?.guest === false ? chosenProfile.playerId : undefined,
               player_label:
                 chosenProfile?.guest === false && chosenClub?.live_metric_setup ? chosenProfile.playerName : undefined,
@@ -187,6 +198,7 @@ export function FaceImpactAutomaticShots({
       const body = await response.json();
       ++generation.current;
       setLive(body.live);
+      if (start && retentionLimit !== undefined && body.live?.retain_original_clips) onRetentionStarted?.();
       resolved?.adopt();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Automatic camera capture unavailable');
@@ -326,6 +338,7 @@ export function FaceImpactAutomaticShots({
             </button>
           </>
         )}
+        {running && live?.retain_original_clips && <p>Original clip retention is on for this run.</p>}
         {running && live?.capture_window && (
           <p aria-label="Active recording window">
             Window: {live.capture_window.pre_frames} before and {live.capture_window.post_frames} after confirmation.
@@ -363,6 +376,14 @@ export function FaceImpactAutomaticShots({
               Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}.
               {!live.latest_shot.live_metric && <> Physical impact withheld: {live.latest_shot.failure_reason}.</>}
             </p>
+            {replayId && onOpenReplay && (
+              <button type="button" onClick={() => onOpenReplay(replayId)}>
+                Replay latest original clip
+              </button>
+            )}
+            {latest?.replay_retention_error && (
+              <p role="alert">Original clip not saved: {latest.replay_retention_error}.</p>
+            )}
             {!desktop && live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
           </>
         )}

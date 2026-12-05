@@ -111,6 +111,9 @@ export function FaceImpactContinuousRecording({
   artworkSide,
   studioSole,
   captureWindow,
+  retentionLimit,
+  onRetentionStarted,
+  onOpenSavedReplay,
   onInputDiagnostics,
   onRemoveStudioSole,
 }: {
@@ -119,6 +122,9 @@ export function FaceImpactContinuousRecording({
   artworkSide?: 'left' | 'right';
   studioSole?: BoundStudioSole;
   captureWindow?: LiveCaptureWindow;
+  retentionLimit?: number;
+  onRetentionStarted?: () => void;
+  onOpenSavedReplay?: () => void;
   onInputDiagnostics?: (value: LiveInputDiagnostics | undefined) => void;
   onRemoveStudioSole?: () => void;
 }) {
@@ -461,6 +467,23 @@ export function FaceImpactContinuousRecording({
     };
   }
 
+  async function openSavedRecording(recordingId: string): Promise<boolean> {
+    const version = ++openVersion.current;
+    const value: Recording = await (await setupRequest('continuous-open', { id: recordingId })).json();
+    if (openVersion.current !== version) return false;
+    setSelected(recordingId);
+    setRecordings((entries) => [recordingId, ...entries.filter((entry) => entry !== recordingId)]);
+    setPlaying(false);
+    setIndex(0);
+    setImage(null);
+    setLast(Math.max(0, value.frames.length - 1));
+    setClubProfile(null);
+    setMetricProfile(null);
+    setRecording(value);
+    setAnalysis(null);
+    return true;
+  }
+
   async function download(first: number, end: number) {
     const result = await (await setupRequest('continuous-export', { id, first, last: end })).json();
     const anchor = document.createElement('a');
@@ -486,6 +509,18 @@ export function FaceImpactContinuousRecording({
             profile={liveClub ? liveIdentity : null}
             manualActive={active}
             captureWindow={captureWindow}
+            retentionLimit={retentionLimit}
+            onRetentionStarted={onRetentionStarted}
+            onOpenReplay={
+              onOpenSavedReplay
+                ? (recordingId) => {
+                    onOpenSavedReplay();
+                    void run(async () => {
+                      await openSavedRecording(recordingId);
+                    });
+                  }
+                : undefined
+            }
             onInputDiagnostics={onInputDiagnostics}
             desktop={desktop}
             artworkSide={artworkSide}
@@ -613,17 +648,7 @@ export function FaceImpactContinuousRecording({
           disabled={busy || !selected}
           onClick={() =>
             void run(async () => {
-              const version = ++openVersion.current;
-              const value: Recording = await (await setupRequest('continuous-open', { id: selected })).json();
-              if (openVersion.current !== version) return;
-              setPlaying(false);
-              setIndex(0);
-              setImage(null);
-              setLast(Math.max(0, value.frames.length - 1));
-              setClubProfile(null);
-              setMetricProfile(null);
-              setRecording(value);
-              setAnalysis(null);
+              await openSavedRecording(selected);
             })
           }
         >

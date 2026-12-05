@@ -289,3 +289,76 @@ test('desktop navigation and club changes keep one synthetic capture and the cor
   }
   await expect(live.getByRole('status')).toContainText('Automatic capture stopped');
 });
+
+test('explicitly retains original shot clips and opens one directly in desktop replay', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const log = (action: string) =>
+    request.post(`${backend}/api/test/usb-training/${action}`, {
+      headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+    });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' },
+    })
+  );
+  expect((await log('connect')).ok()).toBeTruthy();
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Recording & trigger', exact: true }).click();
+  const options = page.getByLabel('Original shot clips');
+  await expect(options.getByText('Next start: do not save original clips.')).toBeVisible();
+  await options.getByLabel('Clip storage limit per run (MiB)').fill('16');
+  await options.getByRole('button', { name: 'Keep clips on next start' }).click();
+  await expect(options.getByText('Next start: keep original clips, up to 16 MiB in this run.')).toBeVisible();
+  if (process.env.OPENFLIGHT_RETAIN_CLIPS_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OPENFLIGHT_RETAIN_CLIPS_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+
+  await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+  const live = page.getByLabel('Automatic shot registration', { exact: true });
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  try {
+    await expect(live.getByText('Original clip retention is on for this run.')).toBeVisible();
+    await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Recording & trigger', exact: true }).click();
+    await expect(options.getByText('Next start: do not save original clips.')).toBeVisible();
+    await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+    expect((await log('hold-address')).ok()).toBeTruthy();
+    await expect(live.getByRole('status')).toContainText('Ball locked');
+    expect((await log('play')).ok()).toBeTruthy();
+    await expect(live.getByRole('status')).toContainText('2 saved', { timeout: 15_000 });
+    const opening = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
+    await live.getByRole('button', { name: 'Replay latest original clip' }).click();
+    const response = await opening;
+    expect(response.ok()).toBeTruthy();
+    const manifest = await response.json();
+    expect(manifest).toMatchObject({
+      physically_validated: false,
+      capture_purpose: 'automatic_shot_window',
+      state: 'complete',
+      automatic_shot: { measurement_status: 'withheld' },
+    });
+    expect(manifest.frames).toHaveLength(41);
+    const start = manifest.frames[0].live_frame_index;
+    for (const [index, frame] of manifest.frames.entries()) {
+      expect(frame.index).toBe(index);
+      expect(frame.live_frame_index).toBe(start + index);
+      expect(frame.sha256).toBe(frame.driver_sample.python_received_sha256);
+    }
+    await expect(page.getByRole('heading', { name: 'Replay & recordings', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Saved recording')).toHaveValue(manifest.id);
+    await expect(page.getByRole('button', { name: 'Export complete ZIP' })).toBeVisible();
+  } finally {
+    await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+    if (await live.getByRole('button', { name: 'Stop automatic shots' }).count()) {
+      await live.getByRole('button', { name: 'Stop automatic shots' }).click();
+    }
+  }
+});

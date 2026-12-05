@@ -30,6 +30,11 @@ const pages: { id: FaceImpactPage; label: string; detail: string }[] = [
   { id: 'clubs', label: 'Club library', detail: 'Manage club references, marker profiles and measured setup.' },
   { id: 'studio', label: '3D Club Studio', detail: 'Inspect and annotate an optional club model.' },
   { id: 'settings', label: 'Settings', detail: 'Change general preferences and app settings.' },
+  {
+    id: 'recording',
+    label: 'Recording & trigger',
+    detail: 'Set the automatic capture window and choose whether to retain raw clips.',
+  },
   { id: 'diagnostics', label: 'Diagnostics', detail: 'Inspect acquisition, timing and synthetic test tools.' },
 ];
 
@@ -52,7 +57,7 @@ const groups: { id: string; label: string; views: FaceImpactPage[]; icon: string
   {
     id: 'settings',
     label: 'Settings',
-    views: ['settings', 'camera', 'vision', 'calibration', 'diagnostics'],
+    views: ['settings', 'camera', 'vision', 'calibration', 'recording', 'diagnostics'],
     icon: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
   },
 ];
@@ -109,6 +114,7 @@ export function FaceImpactDesktop({
   const navigationDrag = useDragScroll(navigation);
   const contentDrag = useDragScroll(content);
   const [captureWindow, setCaptureWindow] = useState<LiveCaptureWindow>();
+  const [retentionLimit, setRetentionLimit] = useState<number>();
   const [inputDiagnostics, setInputDiagnostics] = useState<LiveInputDiagnostics>();
   const [diagnostics, setDiagnostics] = useState<CameraDiagnostics | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>('on');
@@ -236,13 +242,16 @@ export function FaceImpactDesktop({
           <div className={page === 'live' ? 'impact-desktop__live' : 'impact-desktop__columns'}>
             <div
               className="impact-desktop__operations"
-              hidden={['camera', 'vision', 'studio', 'settings', 'diagnostics'].includes(page)}
+              hidden={['camera', 'vision', 'studio', 'settings', 'recording', 'diagnostics'].includes(page)}
             >
               <FaceImpactContinuousRecording
                 liveCamera={liveCamera}
                 page={page}
                 artworkSide={artSide}
                 captureWindow={captureWindow}
+                retentionLimit={retentionLimit}
+                onRetentionStarted={() => setRetentionLimit(undefined)}
+                onOpenSavedReplay={() => select('replay')}
                 onInputDiagnostics={page === 'diagnostics' ? setInputDiagnostics : undefined}
                 studioSole={studioSole}
                 onRemoveStudioSole={() => setStudioSole(undefined)}
@@ -323,8 +332,8 @@ export function FaceImpactDesktop({
               {artSaveError && <p role="status">Preference applied for this session; it could not be saved.</p>}
             </section>
           </FaceImpactDesktopArea>
-          <FaceImpactDesktopArea page={page} area="diagnostics">
-            <details>
+          <FaceImpactDesktopArea page={page} area="recording">
+            <details className="impact-controls">
               <summary>Advanced automatic recording window</summary>
               <p>
                 By default, analyze up to 20 camera frames before shot confirmation, the confirmation frame, and the
@@ -357,6 +366,35 @@ export function FaceImpactDesktop({
                 </output>
               </form>
             </details>
+            <section className="impact-controls" aria-label="Original shot clips">
+              <h2>Original shot clips</h2>
+              <p>
+                Normal training saves results only. Opt in before starting automatic shots to keep unmodified frames for
+                replay and export. The configured limit applies to each run. Existing recordings are never deleted.
+              </p>
+              <form
+                className="impact-controls__fields"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setRetentionLimit(Number(new FormData(event.currentTarget).get('limit')));
+                }}
+                onReset={() => setRetentionLimit(undefined)}
+              >
+                <label>
+                  Clip storage limit per run (MiB)
+                  <input type="number" name="limit" min={1} max={4096} step={1} defaultValue={512} required />
+                </label>
+                <button type="submit">Keep clips on next start</button>
+                <button type="reset">Use normal training</button>
+                <output>
+                  {retentionLimit
+                    ? `Next start: keep original clips, up to ${retentionLimit} MiB in this run.`
+                    : 'Next start: do not save original clips.'}
+                </output>
+              </form>
+            </section>
+          </FaceImpactDesktopArea>
+          <FaceImpactDesktopArea page={page} area="diagnostics">
             <details className="impact-controls">
               <summary>Automatic shot input diagnostics</summary>
               {inputDiagnostics ? (

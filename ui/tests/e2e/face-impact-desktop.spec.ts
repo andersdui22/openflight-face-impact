@@ -10,7 +10,7 @@ const groups = [
     id: 'settings',
     label: 'Settings',
     title: 'Settings',
-    pages: ['settings', 'camera', 'vision', 'calibration', 'diagnostics'],
+    pages: ['settings', 'camera', 'vision', 'calibration', 'recording', 'diagnostics'],
   },
 ] as const;
 
@@ -23,6 +23,7 @@ const titles: Record<string, string> = {
   camera: 'Camera setup',
   vision: 'Image quality & profiles',
   calibration: 'Calibration',
+  recording: 'Recording & trigger',
   diagnostics: 'Diagnostics',
 };
 
@@ -38,7 +39,7 @@ async function openDesktop(page: Page) {
   return nav;
 }
 
-test('desktop has six primary groups, twelve distinct pages, and accessible focus', async ({ page }) => {
+test('desktop has six primary groups, thirteen distinct pages, and accessible focus', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const nav = await openDesktop(page);
   const title = page.getByRole('heading', { level: 1 });
@@ -87,7 +88,7 @@ test('desktop has six primary groups, twelve distinct pages, and accessible focu
       await expect(sectionNav).toHaveCount(0);
     }
   }
-  expect(visited.size).toBe(12);
+  expect(visited.size).toBe(13);
   await nav.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(title).toHaveText('Settings');
   await expect(sectionNav.locator('[data-impact-page="settings"]')).toHaveAttribute('aria-current', 'page');

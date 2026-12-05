@@ -132,6 +132,7 @@ def _live_profile_configuration(metadata, data):
 
 
 def _live_recording_action(action, camera, data, *, physical_authorized):
+    from .continuous_recording import LiveWindowRetention
     from .live_shot_recording import LiveClubChange, LiveShotRecording
     from .offline_session_archive import OfflineSessionArchive
 
@@ -166,9 +167,14 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         if not isinstance(player_label, str) or not 1 <= len(player_label.strip()) <= 80:
             player_label = ids["player_id"]
         live_metadata = {**metadata, **ids, "player_label": player_label}
+        limit = data.get("retention_limit_mib")
+        if limit is not None and not physical_authorized:
+            return {"error": "Automatic original clips require the portable desktop app"}, 403
+        retention = LiveWindowRetention(_root(), limit, size) if limit is not None else None
         _live = LiveShotRecording(
             live_metadata, size, observation=observation,
             capture_window=data.get("capture_window"),
+            retain_window=retention.save if retention else None,
             save_result=lambda evidence, provenance: archive.save(evidence, provenance, kind="real_live"),
         )
         camera.continuous_recording = _live

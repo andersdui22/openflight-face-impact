@@ -8,6 +8,7 @@ export type FaceImpactPage =
   | 'camera'
   | 'vision'
   | 'calibration'
+  | 'recording'
   | 'players'
   | 'clubs'
   | 'studio'
