@@ -1,15 +1,23 @@
 """The protected Club Studio API reads bytes only, with no registration."""
 
 from hashlib import sha256
+from struct import pack
 
 import pytest
 
 from openflight import server
+from openflight.camera.club_mesh_candidate import import_club_mesh_candidate
 from openflight.camera.club_mesh_import import MAX_MESH_BYTES
 
 ROUTE = "/api/face-impact/camera-setup/club-mesh-preview?format=obj"
 SETUP = {"X-OpenFlight-Camera-Setup": "1", "Content-Type": "application/octet-stream"}
 TRIANGLE = b"v 0 0 0\nv 2 0 0\nv 0 3 0\nf 1 2 3\n"
+PLY_FORMAT = (
+    "ply\nformat {format} 1.0\nelement vertex 3\n"
+    "property uchar blue\nproperty float x\nproperty uchar red\n"
+    "property float y\nproperty uchar green\nproperty float z\n"
+    "element face 1\nproperty list uchar int vertex_indices\nend_header\n"
+)
 
 
 @pytest.fixture(name="preview_client")
@@ -32,6 +40,35 @@ def test_local_preview_preserves_geometry_and_provenance(preview_client):
         "triangles": [[0, 1, 2]],
         "physicallyValidated": False,
     }
+
+
+@pytest.mark.parametrize("fmt,endian", (("ascii", ""), ("binary_little_endian", "<"), ("binary_big_endian", ">")))
+def test_ply_preview_reads_source_8bit_rgb_without_changing_geometry(preview_client, fmt, endian):
+    rows = [(30, 0, 10, 0, 20, 0), (60, 2, 40, 0, 50, 0), (90, 0, 70, 3, 80, 0)]
+    header = PLY_FORMAT.format(format=fmt).encode()
+    if endian:
+        body = b"".join(pack(endian + "BfBfBf", *row) for row in rows) + pack(endian + "Biii", 3, 0, 1, 2)
+    else:
+        body = ("\n".join(" ".join(map(str, row)) for row in rows) + "\n3 0 1 2\n").encode()
+    raw = header + body
+    response = preview_client.post(ROUTE.replace("format=obj", "format=ply"), data=raw, headers=SETUP)
+    assert response.status_code == 200
+    assert response.json["vertexRgb"] == [[10, 20, 30], [40, 50, 60], [70, 80, 90]]
+    assert response.json["sourceSha256"] == sha256(raw).hexdigest()
+    assert response.json["physicallyValidated"] is False
+    base = import_club_mesh_candidate(raw, "ply")
+    appearance = import_club_mesh_candidate(raw, "ply", visual_colors=True)
+    assert base.geometry == appearance.geometry
+    assert base.source_sha256 == appearance.source_sha256
+    assert base.preview_rgb is None
+
+
+def test_unrecognized_ply_color_encodings_do_not_change_mesh_support(preview_client):
+    header = PLY_FORMAT.format(format="ascii").replace("property uchar red", "property float red").encode()
+    raw = header + b"30 0 0.1 0 20 0\n60 2 0.4 0 50 0\n90 0 0.7 3 80 0\n3 0 1 2\n"
+    response = preview_client.post(ROUTE.replace("format=obj", "format=ply"), data=raw, headers=SETUP)
+    assert response.status_code == 200
+    assert "vertexRgb" not in response.json
 
 
 def test_enforces_camera_setup_guard(preview_client, monkeypatch):

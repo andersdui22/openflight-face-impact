@@ -26,6 +26,7 @@ _MAX_PLY_PROPERTIES = 16
 Point3 = tuple[float, float, float]
 Triangle = tuple[int, int, int]
 MeshUnits = Literal["unknown", "metres"]
+VertexRgb = tuple[int, int, int]
 
 
 @dataclass(frozen=True)
@@ -200,6 +201,7 @@ class _PlyHeader:
     vertex_count: int
     triangle_count: int
     coordinates: tuple[int, int, int]
+    color_channels: tuple[int, int, int] | None
     vertex_format: str
     face_format: str
 
@@ -238,9 +240,12 @@ def _ply_header(raw: bytes) -> _PlyHeader:
     } or next(records, None) is not None:
         raise ValueError("unsupported PLY face records")
     keys = list(columns)
+    colors = ("red", "green", "blue")
     return _PlyHeader(
         _PLY_FORMATS[spec[1]], vertex_count, triangle_count,
         (keys.index("x"), keys.index("y"), keys.index("z")),
+        (keys.index("red"), keys.index("green"), keys.index("blue"))
+        if all(columns.get(channel) == "B" for channel in colors) else None,
         "".join(columns.values()), count_type + index_type * 3,
     )
 
@@ -265,7 +270,7 @@ def _ply_ascii_row(records: Iterator[list[str]], fmt: str) -> tuple[float | int,
     return tuple(_ply_scalar(code, token) for code, token in zip(fmt, row))
 
 
-def _parse_ply(data: bytes) -> TriangleMesh:
+def _parse_ply(data: bytes, *, include_rgb=False) -> tuple[TriangleMesh, tuple[VertexRgb, ...] | None]:
     raw_header = data[:_MAX_PLY_HEADER]
     eol = b"\r\n" if raw_header.startswith(b"ply\r\n") else b"\n"
     header, delimiter, _ = raw_header.partition(eol + b"end_header" + eol)
@@ -290,20 +295,44 @@ def _parse_ply(data: bytes) -> TriangleMesh:
         if next(records, None) is not None:
             raise ValueError("unexpected ASCII PLY records")
     x, y, z = spec.coordinates
-    vertices = ((row[x], row[y], row[z]) for row in vertex_rows)
+    vertex_rgb = None
+    if include_rgb and spec.color_channels is not None:
+        r, g, b = spec.color_channels
+        rgb = []
+        positions = []
+        for row in vertex_rows:
+            positions.append((row[x], row[y], row[z]))
+            rgb.append((row[r], row[g], row[b]))
+        vertices = positions
+        vertex_rgb = tuple(rgb)
+    else:
+        vertices = ((row[x], row[y], row[z]) for row in vertex_rows)
     triangles = []
     for count, i, j, k in face_rows:
         if count != 3:
             raise ValueError("PLY only supports triangular faces")
         triangles.append((i, j, k))
-    return validated_triangle_mesh(vertices, triangles, source_format="ply")
+    return validated_triangle_mesh(vertices, triangles, source_format="ply"), vertex_rgb
+
+
+def _check_mesh_bytes(data):
+    if not isinstance(data, bytes) or not 0 < len(data) <= MAX_MESH_BYTES:
+        raise ValueError("mesh input must be nonempty bytes within the size limit")
+
+
+def parse_club_ply_preview(data: bytes) -> tuple[TriangleMesh, tuple[VertexRgb, ...] | None]:
+    """Return optional native 8-bit RGB separately from source-space geometry."""
+    _check_mesh_bytes(data)
+    return _parse_ply(data, include_rgb=True)
 
 
 def parse_club_mesh(data: bytes, source_format: str) -> TriangleMesh:
     """Parse bytes with an explicit format; no files, textures or URLs are opened."""
-    if not isinstance(data, bytes) or not 0 < len(data) <= MAX_MESH_BYTES:
-        raise ValueError("mesh input must be nonempty bytes within the size limit")
-    parser = {"obj": _parse_obj, "stl": _parse_stl, "ply": _parse_ply}.get(source_format.lower())
+    _check_mesh_bytes(data)
+    normalized = source_format.lower()
+    if normalized == "ply":
+        return _parse_ply(data)[0]
+    parser = {"obj": _parse_obj, "stl": _parse_stl}.get(normalized)
     if parser is None:
         raise ValueError("unsupported mesh format")
     return parser(data)

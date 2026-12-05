@@ -68,6 +68,7 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
         $result.restored_session -ne ($launch -gt 1) -or $result.exported_session -ne ($launch -gt 1) -or
         $result.restored_rejection -ne ($launch -eq 4) -or [bool]$result.recording_import -ne ($launch -eq 4) -or $result.close_mode -ne $closeMode -or
         $result.reconnected -ne ($WithBackend -and $launch -eq 1) -or
+        $result.colored_ply_checked -ne $cameraLauncher -or
         $result.usb_fixture -ne [bool]$UsbFixtureExecutable) {
       throw 'Unexpected dashboard or backend state'
     }
@@ -80,7 +81,7 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
       if (Get-Process -Id $result.backend_pid -ErrorAction SilentlyContinue) { throw 'Owned backend process still running' }
     }
     Wait-BackendPortReleased
-    Write-Host "Packaged Electron launch ${launch}: six menu groups and twelve desktop pages, mock backend ready=$($result.backend_ready), $($result.camera), restored session=$($result.restored_session), exported session=$($result.exported_session), reconnected=$($result.reconnected), close=$closeMode, backend shutdown=$($result.backend_shutdown), port 8080 released."
+    Write-Host "Packaged Electron launch ${launch}: six menu groups and twelve desktop pages, mock backend ready=$($result.backend_ready), $($result.camera), restored session=$($result.restored_session), exported session=$($result.exported_session), reconnected=$($result.reconnected), original PLY colors checked=$($result.colored_ply_checked), close=$closeMode, backend shutdown=$($result.backend_shutdown), port 8080 released."
   } finally {
     if (!$process.HasExited) { taskkill.exe /PID $process.Id /T /F }
     $process.Dispose()

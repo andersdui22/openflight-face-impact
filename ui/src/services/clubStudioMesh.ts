@@ -17,7 +17,19 @@ export async function loadLocalClubMesh(file: File): Promise<ClubStudioMesh> {
     const result = await response.json().catch(() => null);
     throw new Error(typeof result?.error === 'string' ? result.error : 'Local mesh preview unavailable');
   }
-  return response.json();
+  const result: ClubStudioMesh = await response.json();
+  if (
+    result.vertexRgb &&
+    (!Array.isArray(result.vertexRgb) ||
+      result.vertexRgb.length !== result.vertices.length ||
+      !result.vertexRgb.every(
+        (row) => Array.isArray(row) && row.length === 3 && row.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)
+      ))
+  ) {
+    // Appearance has no role in geometry or triangle picking.
+    return { ...result, vertexRgb: undefined };
+  }
+  return result;
 }
 
 export type MeshScaleSpan = { endpoints: [MeshPoint, MeshPoint]; measured_mm: number };

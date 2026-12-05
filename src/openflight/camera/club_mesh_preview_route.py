@@ -22,7 +22,7 @@ def club_mesh_preview():
         return {"error": "Mesh exceeds the 8 MiB limit"}, 413
     payload = request.stream.read(length)
     try:
-        candidate = import_club_mesh_candidate(payload, media_format)
+        candidate = import_club_mesh_candidate(payload, media_format, visual_colors=True)
     except (ValueError, OverflowError):
         return {"error": "Unsupported or invalid static triangle mesh"}, 422
     return {
@@ -31,5 +31,6 @@ def club_mesh_preview():
         "units": candidate.geometry.units,
         "vertices": candidate.geometry.vertices,
         "triangles": candidate.geometry.triangles,
+        **({"vertexRgb": candidate.preview_rgb} if candidate.preview_rgb is not None else {}),
         "physicallyValidated": candidate.physically_validated,
     }, 200, {"Cache-Control": "no-store"}

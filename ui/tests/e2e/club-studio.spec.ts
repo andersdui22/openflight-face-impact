@@ -28,6 +28,60 @@ async function pickOnTriangle(page: Page, svg: Locator, weights: [number, number
   else await page.mouse.click(x, y);
 }
 
+test('switches PLY source colors without changing the model or visual picks', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const ply = Buffer.from(
+    'ply\nformat ascii 1.0\nelement vertex 6\nproperty float x\nproperty float y\nproperty float z\n' +
+      'property uchar red\nproperty uchar green\nproperty uchar blue\nelement face 2\n' +
+      'property list uchar int vertex_indices\nend_header\n' +
+      '0 0 0 214 126 36\n3 0 0 214 126 36\n0 2 0 214 126 36\n' +
+      '0 2 0 28 130 170\n3 0 0 28 130 170\n3 2 0 28 130 170\n3 0 1 2\n3 3 4 5\n'
+  );
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'My clubs' })
+    .click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: '3D Club Studio' })
+    .click();
+  await page.getByText('3D Club Studio (optional)', { exact: true }).click();
+  const studio = page.getByLabel('Club Studio', { exact: true });
+  await studio.getByLabel('Open local club mesh', { exact: false }).setInputFiles({
+    name: 'synthetic-color-swatches.ply',
+    mimeType: 'application/octet-stream',
+    buffer: ply,
+  });
+  const svg = studio.locator('svg');
+  const face = svg.locator('polygon').first();
+  const colors = studio.getByLabel('Show source vertex colors');
+  await expect(colors).toBeChecked();
+  await expect(face).toHaveAttribute('fill', 'rgb(214, 126, 36)');
+  await expect(svg.locator('polygon').nth(1)).toHaveAttribute('fill', 'rgb(28, 130, 170)');
+  const points = await face.getAttribute('points');
+  await pickOnTriangle(page, svg, [0.35, 0.3, 0.35], false);
+  const review = studio.getByRole('region', { name: 'Visual point review' });
+  await expect(review.getByRole('button', { name: 'Clear Dot 1' })).toBeVisible();
+  const original = await review.innerText();
+  await colors.uncheck();
+  await expect(face).toHaveAttribute('fill', '#22547e');
+  await expect(face).toHaveAttribute('points', points!);
+  await expect(review).toHaveText(original, { useInnerText: true });
+  await colors.check();
+  await expect(face).toHaveAttribute('fill', 'rgb(214, 126, 36)');
+  await expect(studio.locator('code')).toHaveText(createHash('sha256').update(ply).digest('hex'));
+  if (process.env.OPENFLIGHT_PLY_COLORS_SCREENSHOT) {
+    await colors.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_PLY_COLORS_SCREENSHOT, type: 'jpeg' });
+  }
+});
+
 for (const viewport of [
   { width: 800, height: 400, touch: true },
   { width: 1024, height: 600, touch: false },

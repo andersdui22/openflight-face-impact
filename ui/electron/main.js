@@ -339,11 +339,37 @@ async function runDashboardSmoke(win) {
           throw new Error('Optional Club Studio mounted before it was opened');
         }
         const titles = [pageHeading().textContent.trim()];
+        let coloredPly = false;
         for (const page of pages.slice(1)) {
           titles.push(await navigate(page, titles.at(-1)));
           if (page === 'studio') {
-            await waitFor(() => visible(dashboard.querySelector('[aria-label="Club Studio"]')),
-              'Packaged optional Club Studio did not load when opened');
+            const studio = await waitFor(() => {
+              const section = dashboard.querySelector('[aria-label="Club Studio"]');
+              return visible(section) && section;
+            }, 'Packaged optional Club Studio did not load when opened');
+            if (expectsBackend && !expectsSavedSession && !usbFixture) {
+              studio.open = true;
+              const picker = studio.querySelector('input[type="file"]');
+              const ply = [
+                'ply', 'format ascii 1.0', 'element vertex 3', 'property float x', 'property float y',
+                'property float z', 'property uchar red', 'property uchar green', 'property uchar blue',
+                'element face 1', 'property list uchar int vertex_indices', 'end_header',
+                '0 0 0 214 126 36', '3 0 0 214 126 36', '0 2 0 214 126 36', '3 0 1 2', '',
+              ].join(String.fromCharCode(10));
+              const transfer = new DataTransfer();
+              transfer.items.add(new File([ply], 'synthetic-packaged-colors.ply', {type: 'application/octet-stream'}));
+              picker.files = transfer.files;
+              picker.dispatchEvent(new Event('change', {bubbles: true}));
+              await waitFor(() => studio.querySelector('svg polygon[fill="rgb(214, 126, 36)"]'),
+                'Packaged original PLY colors did not render');
+              const checkbox = [...studio.querySelectorAll('label')].find((label) =>
+                label.textContent.includes('Show source vertex colors'))?.querySelector('input');
+              if (!checkbox?.checked) throw new Error('Packaged PLY color toggle unavailable');
+              checkbox.click();
+              await waitFor(() => studio.querySelector('svg polygon[fill="#22547e"]'),
+                'Packaged PLY neutral view did not render');
+              coloredPly = true;
+            }
           }
         }
         if (new Set(titles).size !== pages.length) throw new Error('Desktop page headings were not unique');
@@ -473,7 +499,7 @@ async function runDashboardSmoke(win) {
         }
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         return { ok: true, groups: groups.length, pages: pages.length, backend_ready: expectsBackend, usb_fixture: usbFixture,
-          camera: cameraStatus, restored_session: expectsSavedSession };
+          camera: cameraStatus, restored_session: expectsSavedSession, colored_ply_checked: coloredPly };
       })(${JSON.stringify(expectsBackend)}, ${JSON.stringify(expectsSavedSession)}, ${JSON.stringify(expectsRejectedShot)}, ${JSON.stringify(usbFixture)})
     `);
     if (expectsSavedSession) {

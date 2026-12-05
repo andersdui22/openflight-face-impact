@@ -3,6 +3,7 @@ type Triangle = readonly [number, number, number];
 export type ClubStudioMesh = {
   vertices: readonly MeshPoint[];
   triangles: readonly Triangle[];
+  vertexRgb?: readonly MeshPoint[];
   sourceSha256: string;
   sourceFormat: string;
   units: 'unknown' | 'metres';
@@ -24,6 +25,15 @@ export type MeshPick = {
   triangleIndex: number;
   modelPoint: MeshPoint;
 };
+
+export function studioTriangleColor(mesh: ClubStudioMesh, triangle: number): string | undefined {
+  const indexes = mesh.triangles[triangle];
+  if (!indexes || !mesh.vertexRgb) return undefined;
+  const [a, b, c] = indexes.map((index) => mesh.vertexRgb?.[index]);
+  if (!a || !b || !c) return undefined;
+  const color = a.map((value, channel) => Math.round((value + b[channel] + c[channel]) / 3));
+  return `rgb(${color.join(', ')})`;
+}
 
 /** The source-space direction toward the orthographic viewer, not a mesh point. */
 export function studioViewOutward({ yaw, pitch }: PreviewView): MeshPoint {

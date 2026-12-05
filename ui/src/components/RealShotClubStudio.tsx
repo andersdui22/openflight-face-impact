@@ -13,6 +13,7 @@ import {
   PREVIEW_SIZE,
   pickStudioPoint,
   projectStudioMesh,
+  studioTriangleColor,
   studioViewOutward,
   type ClubStudioMesh,
   type MeshPoint,
@@ -48,6 +49,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh, onGro
   const [mesh, setMesh] = useState<ClubStudioMesh | null>(null);
   const [sourceFile, setSourceFile] = useState<File>();
   const [view, setView] = useState(INITIAL_MESH_VIEW);
+  const [showColors, setShowColors] = useState(true);
   const [dotCount, setDotCount] = useState<4 | 5>(4);
   const [label, setLabel] = useState<PointLabel>('Dot 1');
   const [points, setPoints] = useState<VisualPoints>({});
@@ -118,6 +120,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh, onGro
     setDotCount(4);
     setLabel('Dot 1');
     setView(INITIAL_MESH_VIEW);
+    setShowColors(true);
     if (file.size === 0 || file.size > MAX_VISUAL_MESH_BYTES) {
       setMessage('Choose a nonempty mesh file of at most 8 MiB.');
       return;
@@ -146,8 +149,9 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh, onGro
     <details aria-label="Club Studio" className="club-studio">
       <summary className="club-studio-title">3D Club Studio (optional)</summary>
       <p className="club-studio-note">
-        Visual preview only. No textures or materials are rendered. Saved visual files and landmark reviews are
-        separate. Neither registers a model to the camera or validates physical impact.
+        Visual preview only. Source PLY vertex colors may be shown, but textures and materials are not rendered. Saved
+        visual files and landmark reviews are separate. Neither registers a model to the camera or validates physical
+        impact.
       </p>
       <label className="club-studio-label">
         Open local club mesh (OBJ, STL, PLY, GLB, GLTF)
@@ -209,6 +213,12 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh, onGro
               Reset view
             </button>
           </div>
+          {mesh.vertexRgb && (
+            <label className="club-studio-label">
+              <input type="checkbox" checked={showColors} onChange={(event) => setShowColors(event.target.checked)} />
+              Show source vertex colors
+            </label>
+          )}
           {!preview.sampled && (
             <div className="club-studio-label">
               <label>
@@ -365,9 +375,11 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh, onGro
               <polygon
                 key={index}
                 points={projected.map(([x, y]) => `${x},${y}`).join(' ')}
-                fill={soleSelection.has(index) ? '#db922b' : '#22547e'}
+                fill={
+                  soleSelection.has(index) ? '#db922b' : (showColors && studioTriangleColor(mesh, index)) || '#22547e'
+                }
                 data-selected-sole={soleSelection.has(index) ? index : undefined}
-                stroke="#8bbfdb"
+                stroke={showColors && mesh.vertexRgb && !soleSelection.has(index) ? '#8bbfdb66' : '#8bbfdb'}
                 strokeWidth={0.8}
               />
             ))}
