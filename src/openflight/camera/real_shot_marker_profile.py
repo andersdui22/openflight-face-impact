@@ -1,5 +1,6 @@
 """Profile-based four/five dot association, confined to the real-shot replay."""
 
+from functools import lru_cache
 from itertools import combinations, permutations
 
 import cv2 as cv
@@ -36,9 +37,17 @@ def _angle(delta):
     return float((delta + 180) % 360 - 180)
 
 
+@lru_cache(maxsize=15)
+def _candidate_order_indices(candidate_count, count):
+    """Reuse the bounded permutation layout without caching any frame data."""
+    indices = np.asarray(list(permutations(range(candidate_count), count)), dtype=np.uint8)
+    indices.flags.writeable = False
+    return indices
+
+
 def _template_matches(ref, candidates, count, previous, strong):
-    # Batch over orders of the observed candidates; dimensions are capped in the caller.
-    orders = np.asarray(list(permutations(candidates, count)))
+    # Index the current frame in the same order as permutations(candidates, count).
+    orders = candidates[_candidate_order_indices(len(candidates), count)]
     if strong is not None:
         orders = orders[np.count_nonzero(np.isin(orders, strong), axis=1) >= 3]
         if orders.size == 0:
