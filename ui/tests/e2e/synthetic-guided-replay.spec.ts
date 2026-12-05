@@ -6,6 +6,9 @@ type GeneratedReplay = {
   shot_id: string;
   ground_board_id: string;
   ground_board_endpoints_px: [Point, Point];
+  ground_address_id: string;
+  ground_address_center_px: Point;
+  ground_address_radius_px: number;
   mode: { width: number; height: number };
   board: [number, number, number];
   frames: { markers: Point[]; rim: Point[] }[];
@@ -67,6 +70,56 @@ async function exerciseGroundBoard(page: Page, fixture: GeneratedReplay) {
     await page.screenshot({ path: process.env.OPENFLIGHT_GROUND_BOARD_SCREENSHOT, type: 'jpeg' });
     await page.setViewportSize(originalViewport);
   }
+}
+
+async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
+  const panel = page.getByLabel('Ground stationary ball review');
+  await openDetails(panel.getByText('Review the stationary ball for Ground Impact', { exact: true }));
+  const load = panel.getByRole('button', { name: 'Load original ball frames' });
+  await expect(load).toBeDisabled();
+  await panel.getByLabel('Frame spacing').selectOption('2');
+  await load.click();
+  const original = panel.getByRole('img', { name: 'Original stationary ball frame', exact: true });
+  await expect(original).toBeVisible();
+  await expect(panel.getByRole('img', { name: 'Original stationary-ball frame 0' })).toBeVisible();
+  await expect(panel.getByRole('img', { name: 'Original stationary-ball frame 4' })).toBeVisible();
+  const [x, y] = fixture.ground_address_center_px;
+  await original.scrollIntoViewIfNeeded();
+  const position = (left: number, top: number) =>
+    original.evaluate(
+      (svg, point) => {
+        const rect = svg.getBoundingClientRect();
+        const screen = new DOMPoint(...point).matrixTransform((svg as unknown as SVGSVGElement).getScreenCTM()!);
+        return { x: screen.x - rect.left, y: screen.y - rect.top };
+      },
+      [left, top] as Point
+    );
+  await original.click({ position: await position(x, y) });
+  await original.click({ position: await position(x + fixture.ground_address_radius_px, y) });
+  const button = panel.getByRole('button', { name: 'Review stationary ball without saving' });
+  await panel.getByLabel('Measured ball diameter (mm)').fill('42.6');
+  await panel.getByLabel('I checked that the ball was stationary').check();
+  await expect(button).toBeDisabled();
+  await panel.getByLabel('The camera position and optics were unchanged').check();
+  const resultPromise = page.waitForResponse('**/api/face-impact/camera-setup/continuous-ground-address-review');
+  await button.click();
+  const result = await resultPromise;
+  expect(result.ok(), await result.text()).toBeTruthy();
+  expect(await result.json()).toMatchObject({
+    recording_id: fixture.ground_address_id,
+    board_recording_id: fixture.ground_board_id,
+    frame_indexes: [0, 2, 4],
+    physically_validated: false,
+    archived: false,
+  });
+  const status = panel.getByRole('status');
+  await expect(status).toContainText('This does not calculate ground contact or low point.');
+  if (process.env.OPENFLIGHT_GROUND_ADDRESS_SCREENSHOT) {
+    await panel.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_GROUND_ADDRESS_SCREENSHOT, type: 'jpeg' });
+  }
+  await panel.getByRole('button', { name: 'Clear selected board' }).click();
+  await expect(panel).toHaveCount(0);
 }
 
 async function exerciseGuidedReplay(page: Page, request: APIRequestContext, family: 'iron' | 'wood') {
@@ -279,6 +332,15 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
     await desktopNav.getByRole('button', { name: 'Settings', exact: true }).click();
     await sectionNav.getByRole('button', { name: 'Calibration', exact: true }).click();
     await exerciseGroundBoard(page, fixture);
+    await page.getByRole('button', { name: 'Use reviewed board for stationary ball' }).click();
+    await desktopNav.getByRole('button', { name: 'History & replay' }).click();
+    await sectionNav.getByRole('button', { name: 'Replay & recordings' }).click();
+    await open(fixture.ground_address_id);
+    await page.getByRole('button', { name: 'Next frame' }).click();
+    await page.getByRole('button', { name: 'Next frame' }).click();
+    await desktopNav.getByRole('button', { name: 'Settings', exact: true }).click();
+    await sectionNav.getByRole('button', { name: 'Calibration', exact: true }).click();
+    await exerciseGroundAddress(page, fixture);
   }
 }
 

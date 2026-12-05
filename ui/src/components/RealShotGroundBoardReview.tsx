@@ -4,6 +4,18 @@ import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 type Point = [number, number];
 type Orientation = { origin_px: Point; positive_x_corner_px: Point; positive_y_corner_px: Point };
 type Detection = { index: number; frame_sha256: string; image_size: Point; board_choices: Orientation[] };
+export type ReviewedGroundBoard = {
+  source: {
+    id: string;
+    index: number;
+    frame_sha256: string;
+    orientation_choice: number;
+    board_surface_offset_mm: number;
+    surface_and_target_confirmed: true;
+  };
+  optics: string;
+};
+
 type Review = {
   schema: 'openflight-ground-board-plane-review-v1';
   recording_id: string;
@@ -21,11 +33,13 @@ export function RealShotGroundBoardReview({
   frameIndex,
   frameSha,
   optics,
+  onUse,
 }: {
   recordingId: string;
   frameIndex: number;
   frameSha?: string;
   optics?: { raw: string } | null;
+  onUse?: (board: ReviewedGroundBoard) => void;
 }) {
   const [preview, setPreview] = useState<{ detection: Detection; uri: string }>();
   const [orientation, setOrientation] = useState('');
@@ -228,6 +242,26 @@ export function RealShotGroundBoardReview({
           <p>
             A separate ball and club sole reference is still required. No ground contact or low point was calculated.
           </p>
+          {onUse && optics && frameSha && canReview && (
+            <button
+              type="button"
+              onClick={() =>
+                onUse({
+                  source: {
+                    id: recordingId,
+                    index: frameIndex,
+                    frame_sha256: frameSha,
+                    orientation_choice: Number(orientation),
+                    board_surface_offset_mm: Number(height),
+                    surface_and_target_confirmed: true,
+                  },
+                  optics: optics.raw,
+                })
+              }
+            >
+              Use reviewed board for stationary ball
+            </button>
+          )}
         </div>
       )}
     </details>
