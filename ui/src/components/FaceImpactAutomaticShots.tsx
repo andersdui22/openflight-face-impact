@@ -8,6 +8,7 @@ import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import {
   downloadLiveResultsCsv,
+  downloadLiveDiagnosticBundle,
   downloadLiveRunDiagnostics,
   downloadLiveSessionBundle,
   downloadRecordingZip,
@@ -150,6 +151,7 @@ export function FaceImpactAutomaticShots({
   const [exportingClip, setExportingClip] = useState(false);
   const [exportError, setExportError] = useState('');
   const [exportOriginals, setExportOriginals] = useState(false);
+  const [candidateOriginalsRun, setCandidateOriginalsRun] = useState<string>();
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
@@ -332,6 +334,18 @@ export function FaceImpactAutomaticShots({
     }
   }
 
+  async function exportDiagnosticBundle(run: string) {
+    setExportingClip(true);
+    setExportError('');
+    try {
+      await downloadLiveDiagnosticBundle(run, candidateOriginalsRun === run);
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : 'Run diagnostic ZIP unavailable.');
+    } finally {
+      setExportingClip(false);
+    }
+  }
+
   async function queueClubForNextAddress(recognize = false) {
     const run = live?.run_id;
     if (!run || !running || busy || (!recognize && !canQueueClub)) return;
@@ -440,9 +454,28 @@ export function FaceImpactAutomaticShots({
                   <div className="live-stage__export-menu">
                     {!runId && !latest && <p>No data from this run yet. Start shots or open Shot history.</p>}
                     {runId && (
-                      <button type="button" disabled={exportingClip} onClick={() => void exportRunDiagnostics(runId)}>
-                        Download run diagnostics
-                      </button>
+                      <>
+                        <button type="button" disabled={exportingClip} onClick={() => void exportRunDiagnostics(runId)}>
+                          Download run diagnostics
+                        </button>
+                        {Boolean(live?.candidate_diagnostic_count) && (
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={candidateOriginalsRun === runId}
+                              onChange={(event) => setCandidateOriginalsRun(event.target.checked ? runId : undefined)}
+                            />
+                            Include original candidate clips
+                          </label>
+                        )}
+                        <button
+                          type="button"
+                          disabled={exportingClip}
+                          onClick={() => void exportDiagnosticBundle(runId)}
+                        >
+                          Download diagnostic ZIP
+                        </button>
+                      </>
                     )}
                     {latest && (
                       <>

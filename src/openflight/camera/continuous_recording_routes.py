@@ -340,6 +340,17 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if current is None or data.get("run_id") != current.run_id:
             return {"error": "The requested automatic run is no longer available"}, 409
         return current.diagnostics(), 200, {"Cache-Control": "no-store"}
+    if action == "continuous-live-diagnostic-bundle":
+        if not physical_authorized:
+            return {"error": "Exporting run evidence requires the portable desktop app"}, 403
+        current = _live
+        if current is None or data.get("run_id") != current.run_id:
+            return {"error": "The requested automatic run is no longer available"}, 409
+        include = data.get("include_originals", False)
+        if type(include) is not bool:
+            raise ValueError("Choose whether to export retained candidate originals")
+        report, recordings = current.diagnostic_export_snapshot(include)
+        return _issue_export_ticket("run-diagnostics", (root, report, recordings), None)
     if action == "continuous-live-session-export":
         from .live_result_csv import selected_live_rows
         from .offline_session_archive import OfflineSessionArchive
@@ -716,6 +727,21 @@ def recording_download(token):
             return Response(str(error), status=422)
         except OSError:
             return Response("Unable to write the session ZIP. Check available disk space.", status=507)
+    if path == "run-diagnostics":
+        from .live_session_bundle import diagnostic_run_bundle
+
+        root, report, recordings = first
+        try:
+            output, size = diagnostic_run_bundle(root, report, recordings)
+            response = send_file(output, mimetype="application/zip", as_attachment=True,
+                                 download_name=f"openflight-run-{report['run_id']}.zip")
+            response.content_length = size
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except ValueError as error:
+            return Response(str(error), status=422)
+        except OSError:
+            return Response("Unable to write the diagnostic ZIP. Check available disk space.", status=507)
     manifest = _load_index(path)
     if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE:
         manifest = {**manifest, "candidate_review": read_live_candidate_review(path)}

@@ -400,3 +400,27 @@ def test_operator_candidate_review_is_exported_without_rewriting_originals(local
         assert stored["candidate_review"]["classification"] == "false_trigger"
         assert not stored["physically_validated"]
         assert archive.read("frames/00000.bin") == rows[0][1].native_payload
+
+
+def test_run_diagnostic_bundle_joins_exact_originals_and_latest_operator_review(tmp_path):
+    from openflight.camera.live_session_bundle import diagnostic_run_bundle
+
+    retain = storage.LiveWindowRetention(tmp_path, 64, 12)
+    rows = [(index, _frame(index), False) for index in range(3)]
+    metadata = {"mode": {"width": 4, "height": 2, "pixel_format": "NV12"}, "source": "native_camera_diagnostic"}
+    run_id = "a" * 32
+    event = {"run_id": run_id, "departure_bracket_indexes": [0, 1], "decision": "rejected"}
+    clip = retain.save_diagnostic(metadata, rows, event)
+    wrong = retain.save_diagnostic(metadata, rows, {**event, "run_id": "b" * 32})
+    storage.review_live_candidate(tmp_path / clip, "true_hit")
+    report = {"run_id": run_id, "schema": "openflight-live-run-diagnostics-v1", "native_media_included": False}
+    with pytest.raises(ValueError, match="different run"):
+        diagnostic_run_bundle(tmp_path, report, [wrong])
+    with diagnostic_run_bundle(tmp_path, report, [clip])[0] as raw, ZipFile(raw) as bundle:
+        assert bundle.testzip() is None
+        assert json.loads(bundle.read("run-diagnostics.json")) == report
+        assert json.loads(bundle.read("manifest.json"))["candidate_recordings"] == 1
+        candidate = json.loads(bundle.read(f"originals/{clip}/shot-metadata.json"))
+        assert candidate["candidate_diagnostic"]["decision"] == "rejected"
+        assert candidate["candidate_review"]["classification"] == "true_hit"
+        assert bundle.read(f"originals/{clip}/frames/00000.bin") == rows[0][1].native_payload

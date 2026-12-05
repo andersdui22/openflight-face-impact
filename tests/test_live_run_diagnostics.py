@@ -38,3 +38,34 @@ def test_diagnostics_endpoint_requires_portable_authorization_and_exact_run(
     result = call(action, {"run_id": "current"})
     assert result.status_code == 200 and result.json == {"run_id": "current"}
     assert result.headers["Cache-Control"] == "no-store"
+
+
+def test_run_bundle_ticket_is_bound_to_desktop_run_and_only_downloads_once(local_review, monkeypatch):  # noqa: F811
+    import io
+    import json
+    from zipfile import ZipFile
+
+    from openflight.server import app
+
+    _, _, call, _ = local_review
+
+    class Run:
+        run_id = "a" * 32
+
+        def diagnostic_export_snapshot(self, include):
+            assert not include
+            return {"run_id": self.run_id, "candidate_diagnostic_recordings": 0}, ()
+
+    monkeypatch.setattr(continuous_recording_routes, "_live", Run())
+    action = "continuous-live-diagnostic-bundle"
+    body = {"run_id": Run.run_id, "include_originals": False}
+    assert call(action, body, desktop=False).status_code == 403
+    assert call(action, {**body, "run_id": "other"}).status_code == 409
+    ticket = call(action, body).json["download"]
+    client = app.test_client()
+    result = client.get(ticket)
+    assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
+    with ZipFile(io.BytesIO(result.data)) as archive:
+        assert set(archive.namelist()) == {"run-diagnostics.json", "manifest.json"}
+        assert json.loads(archive.read("manifest.json"))["candidate_recordings"] == 0
+    assert client.get(ticket).status_code == 404
