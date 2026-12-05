@@ -141,6 +141,7 @@ for (const [width, height] of sizes) {
     );
     let latest: ReturnType<typeof syntheticShot> | null = null;
     let withholdLatest = false;
+    let showEarlier = false;
     let aggregateRequests = 0;
     await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
       route.request().method() === 'POST'
@@ -153,9 +154,11 @@ for (const [width, height] of sizes) {
                 confirmed_count: latest ? 5 : 0,
                 armed_club_label: latest?.club_label,
                 error: null,
+                latest_eligible_shot: !withholdLatest || showEarlier ? latest : null,
                 latest_shot: withholdLatest
                   ? {
                       ...latest,
+                      shot_id: 'withheld-three',
                       live_metric: undefined,
                       measurement_status: 'withheld',
                       failure_reason: 'No usable contact evidence',
@@ -284,6 +287,16 @@ for (const [width, height] of sizes) {
     await expect(stage.getByTestId('live-latest-spot')).toHaveCount(0);
     await expect(sensitivity).toHaveCount(0);
     await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);
+    showEarlier = true;
+    await expect(
+      stage.getByText('Showing the previous eligible impact, not the latest registered shot.')
+    ).toBeVisible();
+    await expect(stage.getByTestId('live-latest-spot')).toBeVisible();
+    await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['6.0 mm', '8.0 mm', '10.0 mm']);
+    await expect(stage.getByLabel('Latest shot withholding reason')).toContainText('No usable contact evidence');
+    if (width === 1280 && process.env.OPENFLIGHT_LATEST_ELIGIBLE_SCREENSHOT) {
+      await page.screenshot({ path: process.env.OPENFLIGHT_LATEST_ELIGIBLE_SCREENSHOT, type: 'jpeg' });
+    }
     await nav.getByRole('button', { name: 'Settings', exact: true }).click();
     await page
       .getByRole('navigation', { name: 'Face Impact section' })

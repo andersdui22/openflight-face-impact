@@ -180,3 +180,63 @@ def test_selected_session_zip_keeps_exact_originals_only_on_request(tmp_path, mo
     (clip_path / "frames.bin").write_bytes(bytes(48))
     with pytest.raises(ValueError, match="SHA-256"):
         session_bundle(archive, root, {"session_id": _SESSION, "shot_ids": [shot]}, True)
+
+
+def test_latest_eligible_impact_keeps_exact_saved_binding_and_exclusions(tmp_path):
+    from openflight.camera.real_shot_metric_history import latest_eligible_live_impact
+
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    eligible = "calibrated_input_estimate"
+    good = _save(archive, 270, outcome=eligible, supported=True)
+    dismissed = _save(archive, 271, outcome=eligible, supported=True, exclude=True)
+    _save(archive, 272, session=_OTHER, outcome=eligible, supported=True)
+    reference = {
+        "shot_id": dismissed, "session_id": _SESSION, "player_id": "player", "club_id": "club",
+        "recording_source": "synthetic_camera_setup_fixture", "calibration_revision": "a" * 64,
+    }
+    selected = latest_eligible_live_impact(archive, reference)
+    assert selected["shot_id"] == good
+    assert selected["measurement_status"] == eligible
+    assert not selected["physically_validated"]
+    for field, value in (("club_id", "another"), ("player_id", "another"), ("calibration_revision", "b" * 64),
+                         ("recording_source", "media_foundation_live"), ("session_id", None)):
+        assert latest_eligible_live_impact(archive, {**reference, field: value}) is None
+    archive.exclude_false_live_registration(_SESSION, good)
+    assert latest_eligible_live_impact(archive, reference) is None
+    archive.exclude_false_live_registration(_SESSION, dismissed, restore=True)
+    assert latest_eligible_live_impact(archive, reference)["shot_id"] == dismissed
+
+
+def test_live_status_supplies_existing_estimate_without_changing_latest_departure(tmp_path, monkeypatch):
+    from openflight import server
+    from openflight.camera import continuous_recording_routes as routes
+
+    archive_path = tmp_path / "shots.sqlite3"
+    archive = OfflineSessionArchive(archive_path)
+    eligible = "calibrated_input_estimate"
+    good = _save(archive, 270, outcome=eligible, supported=True)
+    withheld = _save(archive, 271)
+    latest = {
+        "shot_id": withheld, "session_id": _SESSION, "player_id": "player", "club_id": "club",
+        "recording_source": "synthetic_camera_setup_fixture", "calibration_revision": "a" * 64,
+        "failure_reason": "No independent rim",
+    }
+
+    class ActiveRun:
+        metadata = {"source": "synthetic_camera_setup_fixture"}
+
+        def status(self):
+            return {"latest_shot": latest}
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", archive_path)
+    monkeypatch.setattr(routes, "_live", ActiveRun())
+    with server.app.test_request_context():
+        status = routes.recording_action("continuous-live-status", None, {}, physical_authorized=True)
+        assert status["live"]["latest_shot"] == latest
+        assert status["live"]["latest_eligible_shot"]["shot_id"] == good
+        assert archive.exclude_false_live_registration(_SESSION, good)
+        status = routes.recording_action("continuous-live-status", None, {}, physical_authorized=True)
+        assert status["live"]["latest_shot"] == latest
+        assert status["live"]["latest_eligible_shot"] is None

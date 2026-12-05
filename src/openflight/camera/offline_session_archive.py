@@ -137,6 +137,27 @@ class OfflineSessionArchive:
             for row in rows:
                 yield json.loads(row[3])
 
+    def live_impact_candidates(self, session, shot, player, club, revision, source):
+        """Read only visible calibrated candidates at or before one live result."""
+        if not self.path.exists():
+            return
+        uri = f"{self.path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
+            rows = connection.execute(f"""
+                SELECT document FROM offline_shots
+                WHERE session_id = ? AND {_VISIBLE} AND {_KIND} = 'real_live'
+                AND {_PLAYER} = ? AND {_CLUB} = ?
+                AND json_extract(document, '$.provenance.source') = ?
+                AND json_extract(document, '$.evidence.live_metric.geometry_revision') = ?
+                AND json_extract(document, '$.evidence.measurement_status') = 'calibrated_input_estimate'
+                AND (saved_at, shot_id) <= (
+                    SELECT saved_at, shot_id FROM offline_shots WHERE session_id = ? AND shot_id = ?
+                )
+                ORDER BY saved_at DESC, shot_id DESC
+            """, (session, player, club, source, revision, session, shot))
+            for row in rows:
+                yield json.loads(row[0])
+
     def outcome_filter_options(self, kind: str, *, excluded=False) -> dict:
         """List distinct saved outcome identities for local filter controls."""
         if kind not in ("real_live", "real_metric_review"):

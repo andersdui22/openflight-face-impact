@@ -116,6 +116,8 @@ export function LiveImpactStage({
   handedness = 'right',
   latest,
   hasSavedShot = false,
+  earlierImpact = false,
+  latestWithheldReason,
   view,
   setView,
   cohort,
@@ -130,6 +132,8 @@ export function LiveImpactStage({
   handedness?: 'left' | 'right';
   latest?: LiveImpact;
   hasSavedShot?: boolean;
+  earlierImpact?: boolean;
+  latestWithheldReason?: string | null;
   view: LivePlotView;
   setView: (mode: LivePlotView) => void;
   cohort?: LiveStageCohort;
@@ -298,6 +302,10 @@ export function LiveImpactStage({
             : hasSavedShot
               ? 'Shot saved without a supported impact point. Club illustration only.'
               : 'No measured impacts yet. Club illustration only.'}
+          {earlierImpact && <span>Showing the previous eligible impact, not the latest registered shot.</span>}
+          {latestWithheldReason && (
+            <span aria-label="Latest shot withholding reason">Latest shot: {latestWithheldReason}</span>
+          )}
           {view === 'latest' && impact && (
             <span aria-label="Model sensitivity range">
               Box: X {rangeText(impact.x_bounds_mm, true)} · Y {rangeText(impact.y_bounds_mm, true)}

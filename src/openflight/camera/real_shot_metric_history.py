@@ -80,3 +80,19 @@ def recent_live_outcomes(archive: OfflineSessionArchive, offset, filters=None, *
                   for row in rows[-200:]],
         "options": archive.outcome_filter_options("real_live", excluded=excluded),
     }
+
+
+def latest_eligible_live_impact(archive: OfflineSessionArchive, reference):
+    """Reuse the archive's plotted-estimate eligibility in the same live binding."""
+    from .real_shot_metric_analytics import live_estimate_export_check
+
+    keys = ("session_id", "shot_id", "player_id", "club_id", "calibration_revision", "recording_source")
+    if not isinstance(reference, dict) or not all(
+        isinstance(reference.get(key), str) and reference[key] for key in keys
+    ):
+        return None
+    eligible = live_estimate_export_check()
+    for row in archive.live_impact_candidates(*(reference[key] for key in keys)):
+        if eligible(row) is not None:
+            return {**row["evidence"], "recording_source": row["provenance"]["source"]}
+    return None
