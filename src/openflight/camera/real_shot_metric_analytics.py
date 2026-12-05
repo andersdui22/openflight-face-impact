@@ -1,7 +1,7 @@
 """Full-archive summaries of separately labelled calibrated-input estimates."""
 
 from dataclasses import dataclass, field
-from itertools import islice
+from itertools import chain, islice
 from math import atan2, degrees, hypot, isfinite, sqrt
 from re import fullmatch
 
@@ -16,7 +16,8 @@ _MAX_REPORTED_SESSIONS = 24
 _GROUP_FIELDS = ("calibration_id", "club_model_id", "geometryRevision", "recording_source",
                  "hypothesis_method")
 _SOURCES = ("native_camera_diagnostic", "synthetic_camera_setup_fixture")
-_METHODS = ("bound_marker_and_silhouette_interpolation", "independent_3d_hypotheses")
+_LIVE_METHOD = "automatic_optical_rim_and_approach_crossing"
+_METHODS = ("bound_marker_and_silhouette_interpolation", "independent_3d_hypotheses", _LIVE_METHOD)
 
 
 def _text(value):
@@ -192,12 +193,42 @@ def _eligible_estimate(row):
     return identity, pair, point, polygon
 
 
+def _live_estimate_rows(archive, filters):
+    for row in archive.iter_shots("real_live", filters=filters):
+        source = row["evidence"]
+        metric = source.get("live_metric")
+        if (not isinstance(metric, dict) or metric.get("hypothesis_method") != _LIVE_METHOD
+                or source.get("measurement_status") != "calibrated_input_estimate"
+                or source.get("physically_validated") is not False
+                or metric.get("sensor_contact_time_known") is not False):
+            continue
+        provenance = row["provenance"]
+        yield {
+            "evidence": {
+                **metric, "session_id": source.get("session_id"),
+                "profile": {"guest": False, "playerId": source.get("player_id"),
+                            "clubId": source.get("club_id"),
+                            "playerName": source.get("player_label") or source.get("player_id"),
+                            "clubName": source.get("club_label")},
+                "calibration_id": source.get("calibration_id"),
+                "geometryRevision": metric.get("geometry_revision"),
+                "recording_source": (
+                    "native_camera_diagnostic"
+                    if provenance.get("source") == "media_foundation_live"
+                    else provenance.get("source")
+                ),
+            },
+            "provenance": {"frame_sha256": provenance.get("original_luma_sha256")},
+        }
+
+
 def metric_archive_analytics(archive, filters=None):
     """Use every filtered archive row, without admitting anything to physical statistics."""
     groups = {}
     counts = {"records": 0, "withheld": 0, "ineligible": 0,
               "repeat_evidence": 0, "eligible_estimates": 0}
-    for row in archive.iter_shots(METRIC_REVIEW_KIND, filters=filters):
+    rows = chain(archive.iter_shots(METRIC_REVIEW_KIND, filters=filters), _live_estimate_rows(archive, filters))
+    for row in rows:
         counts["records"] += 1
         evidence = row["evidence"]
         if evidence.get("status") == "insufficient_contact_evidence":

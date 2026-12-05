@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { RealShotLiveMetricSetup, type LiveMetricSetup } from './RealShotLiveMetricSetup';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
@@ -9,6 +10,7 @@ export type ClubMarkerProfile = {
   reference_px: [number, number][];
   camera_identity: string;
   calibration_json?: string;
+  live_metric_setup?: LiveMetricSetup;
   mode: Record<string, unknown> & { width: number; height: number };
 };
 
@@ -91,6 +93,7 @@ function replayProfile(entry: Entry): ClubMarkerProfile {
     camera_identity: entry.camera_identity,
     mode: entry.mode,
     calibration_json: entry.calibration_json,
+    live_metric_setup: entry.live_metric_setup,
   };
 }
 
@@ -159,6 +162,7 @@ export function RealShotClubProfiles({
   const current = available.find((entry) => entry.id === selected);
   const locked = busy || disabled;
   const reviewProfile = current ? replayProfile(current) : null;
+  const selectionRevision = draftRevision.current;
   const reviewDraftChanged =
     !!current &&
     (club !== current.club ||
@@ -260,6 +264,7 @@ export function RealShotClubProfiles({
         mode,
         calibration_json: calibration,
         marker_geometry_review: current?.marker_geometry_review,
+        live_metric_setup: reviewDraftChanged ? undefined : current?.live_metric_setup,
       };
       persistProfiles(
         current ? entries.map((entry) => (entry.id === current.id ? result : entry)) : [...entries, result]
@@ -477,6 +482,25 @@ export function RealShotClubProfiles({
           sessionCandidate={sessionMarkerGeometry}
           disabled={locked || reviewDraftChanged}
           onSave={(sidecar) => persistReview(current, sidecar)}
+        />
+      )}
+      {!guest && current && reviewProfile && (
+        <RealShotLiveMetricSetup
+          key={JSON.stringify([current.playerId, current.id, current.reference_px, current.calibration_json])}
+          profile={reviewProfile}
+          disabled={locked || reviewDraftChanged}
+          onSave={(setup) => {
+            const latest = storedBag();
+            const previous = latest.profiles.find(
+              (item) => item.id === current.id && item.playerId === current.playerId
+            );
+            if (!previous || JSON.stringify(previous) !== JSON.stringify(current)) {
+              throw new Error('This club profile changed before the live setup could be saved.');
+            }
+            const next = { ...previous, live_metric_setup: setup };
+            persistBag({ ...latest, profiles: latest.profiles.map((item) => (item === previous ? next : item)) });
+            if (draftRevision.current === selectionRevision) select(next);
+          }}
         />
       )}
       {!guest && current && reviewDraftChanged && (

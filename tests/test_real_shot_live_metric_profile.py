@@ -1,0 +1,80 @@
+"""Check 2D-to-3D live binding without promoting profile geometry to truth."""
+
+import json
+
+import pytest
+from test_real_shot_contact_evidence_draft import _curved_draft, _draft
+
+from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
+
+
+def _setup(curved=False):
+    _, manifest, evidence = _curved_draft("wood") if curved else _draft()
+    observations = evidence["annotations"][0]["marker_xy_px_by_id"]
+    order = evidence["marker_ids_in_face_order"][::-1]
+    club = {
+        "club": "fixture",
+        "camera_identity": manifest["identity"]["opened"],
+        "mode": manifest["mode"],
+        "calibration_json": evidence["optics_candidate_json"],
+        "reference_px": [observations[name] for name in order],
+    }
+    setup = {
+        "schema": "openflight-live-metric-setup-v1",
+        "face_reference": evidence["face_reference"],
+        "marker_ids_in_face_order": evidence["marker_ids_in_face_order"],
+        "reference_marker_ids": order,
+        "reference_confirmed": True,
+        "marker_binding_source": "independent synthetic landmark identity",
+        "ball_radius_mm": 21.3,
+        "ball_radius_source": "known synthetic sphere",
+    }
+    return manifest, club, setup
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_prepare_requires_a_correct_one_time_measured_correspondence(curved):
+    manifest, club, setup = _setup(curved)
+    profile = prepare_live_metric_profile(manifest, club, setup)
+    assert profile.reference_fit_rms_px < 0.001
+    assert profile.marker_ids == tuple(setup["reference_marker_ids"])
+    assert profile.face.surface.value == ("curved" if curved else "planar")
+    assert len(set(profile.marker_xyz_mm)) == (5 if curved else 4)
+    assert profile.revision == prepare_live_metric_profile(manifest, club, setup).revision
+    assert (
+        profile.revision
+        != prepare_live_metric_profile(
+            manifest,
+            club,
+            {**setup, "ball_radius_mm": 21.31},
+        ).revision
+    )
+
+
+@pytest.mark.parametrize(
+    "change,error",
+    [
+        ({"reference_confirmed": False}, "Confirm the visible"),
+        ({"reference_marker_ids": ["0", "0", "1", "3"]}, "distinct measured"),
+        ({"reference_marker_ids": ["0", "2", "1", "3"]}, "pose"),
+        ({"marker_binding_source": ""}, "marker_binding_source"),
+        ({"ball_radius_source": ""}, "ball_radius_source"),
+        ({"ball_radius_mm": None}, "positive"),
+    ],
+)
+def test_prepare_refuses_missing_or_wrong_binding(change, error):
+    manifest, club, setup = _setup()
+    with pytest.raises(ValueError, match=error):
+        prepare_live_metric_profile(manifest, club, {**setup, **change})
+
+
+def test_prepare_refuses_stale_optics_camera_and_mode():
+    manifest, club, setup = _setup()
+    with pytest.raises(ValueError, match="same camera and exact native mode"):
+        prepare_live_metric_profile({**manifest, "identity": {"opened": "other"}}, club, setup)
+    optics = json.loads(club["calibration_json"])
+    optics["mode"] = {**optics["mode"], "numerator": 120}
+    with pytest.raises(ValueError, match="native mode"):
+        prepare_live_metric_profile(
+            manifest, {**club, "calibration_json": json.dumps(optics)}, setup
+        )

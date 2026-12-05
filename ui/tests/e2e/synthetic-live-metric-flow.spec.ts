@@ -1,0 +1,100 @@
+import { expect, test, type Locator } from '@playwright/test';
+
+async function openDetails(summary: Locator) {
+  if (!(await summary.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
+}
+
+test('saves and shows a conditional live wood result and includes it in archive heatmaps', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 800, height: 480 });
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const fixture = (action: string) =>
+    request.post(`${backend}/api/test/usb-training/${action}`, {
+      headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+    });
+  const connected = await fixture('connect-metric');
+  expect(connected.ok()).toBeTruthy();
+  const { club, setup } = await connected.json();
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' },
+    })
+  );
+
+  const showTraining = async () => {
+    const close = page.getByRole('button', { name: 'Close Select club' });
+    if (await close.isVisible()) await close.click();
+    const dashboard = page.getByRole('button', { name: 'Open Face Impact dashboard' });
+    if (await dashboard.isVisible()) await dashboard.click();
+    await openDetails(page.getByText('Continuous Recording and Frame Replay', { exact: true }));
+  };
+
+  await page.goto('/');
+  await showTraining();
+  const profiles = page.getByLabel('Club marker profiles');
+  await openDetails(profiles.getByText('Club marker profiles · four or five dots', { exact: true }));
+  await profiles.getByLabel('New player name').fill('Synthetic measured player');
+  await profiles.getByRole('button', { name: 'Add player' }).click();
+  await profiles.getByLabel('Club name').fill('Synthetic measured wood');
+  await profiles
+    .getByLabel('Reference pixels')
+    .fill(club.reference_px.map((point: number[]) => point.join(' ')).join('\n'));
+  await profiles.getByLabel('Camera and measured club geometry candidate').setInputFiles({
+    name: 'generated-wood-optics.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(club.calibration_json),
+  });
+  await expect(profiles.getByRole('button', { name: 'Remove attached candidate' })).toBeVisible();
+  await profiles.getByRole('button', { name: 'Save and select club profile' }).click();
+
+  const ready = page.getByLabel('Live Face Impact setup');
+  await openDetails(ready.getByText('Live Face Impact setup for this club', { exact: true }));
+  await ready.getByLabel('Live face type').selectOption('wood');
+  const labels = ['A', 'B', 'C', 'D', 'E'];
+  const { face_reference: face } = setup;
+  const inputs = {
+    'Live face measurement source': face.evidence_source,
+    'Live measured markers': face.marker_xyz_mm.map((point: number[]) => point.join(', ')).join('\n'),
+    'Live measured outline': face.face_outline_xy_mm.map((point: number[]) => point.join(', ')).join('\n'),
+    'Live measured bulge': String(face.bulge_radius_mm),
+    'Live measured roll': String(face.roll_radius_mm),
+    'Physical labels in saved pixel order': setup.reference_marker_ids
+      .map((id: string) => labels[setup.marker_ids_in_face_order.indexOf(id)])
+      .join(', '),
+    'Live marker identity source': setup.marker_binding_source,
+    'Live measured ball radius': String(setup.ball_radius_mm),
+    'Live ball radius source': setup.ball_radius_source,
+  };
+  for (const [label, value] of Object.entries(inputs)) await ready.getByLabel(label).fill(value as string);
+  await ready.getByRole('checkbox').check();
+  await ready.getByRole('button', { name: 'Verify and save live setup' }).click();
+  await expect(ready.getByRole('status')).toContainText('Saved live reference');
+
+  const live = page.getByLabel('Automatic shot registration');
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  await expect(live.getByRole('status')).toContainText('Ball locked');
+  expect((await fixture('play')).ok()).toBeTruthy();
+  await expect(live.getByRole('status')).toContainText('1 saved', { timeout: 15_000 });
+  await expect(live.getByLabel('Conditional live Face Impact')).toBeVisible();
+  await live.getByRole('button', { name: 'Stop automatic shots' }).click();
+  await expect(live.getByRole('status')).toContainText('Automatic capture stopped');
+
+  await page.reload();
+  await showTraining();
+  const history = page.getByLabel('Automatic shot history', { exact: true });
+  await openDetails(history.getByText('Automatic shot history', { exact: true }));
+  await expect(history.getByLabel('Conditional live Face Impact')).toBeVisible();
+  await openDetails(page.getByText('Review calibrated contact evidence and metric history', { exact: true }));
+  await openDetails(page.getByText('Impact heatmap and session comparison · full archive', { exact: true }));
+  await page.getByRole('button', { name: 'Load full archive analytics' }).click();
+  await expect(page.getByText(/1 matching archive reviews across all pages: 1 eligible estimate/)).toBeVisible();
+  await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Full archive heatmap for selected estimate group' })).toBeVisible();
+  if (process.env.OPENFLIGHT_LIVE_METRIC_SCREENSHOT) {
+    await history.getByLabel('Conditional live Face Impact').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_METRIC_SCREENSHOT });
+  }
+});

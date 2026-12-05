@@ -32,7 +32,8 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
-            "continuous-live-start", "continuous-live-status", "continuous-live-stop")
+            "live-metric-profile-review", "continuous-live-start", "continuous-live-status",
+            "continuous-live-stop")
 _job = None
 _live = None
 _exports = {}
@@ -113,6 +114,17 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
     global _live  # pylint: disable=global-statement
     if (_live and _live.metadata["source"] == "native_camera_diagnostic" and not physical_authorized):
         return {"error": "Native recording access requires the portable desktop app"}, 403
+    if action == "live-metric-profile-review":
+        from .real_shot_live_metric_profile import prepare_live_metric_profile
+
+        metadata, _, _ = _recording_config(camera)
+        if metadata["source"] == "native_camera_diagnostic" and not physical_authorized:
+            return {"error": "Native calibration review requires the portable desktop app"}, 403
+        prepared = prepare_live_metric_profile(metadata, data.get("club_profile"), data.get("setup"))
+        return {
+            "revision": prepared.revision, "reference_fit_rms_px": prepared.reference_fit_rms_px,
+            "physically_validated": False,
+        }
     if action == "continuous-live-start":
         if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
             raise ValueError("A recording mode is already active")
@@ -126,13 +138,29 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         profile = _matching_profile(metadata, data.get("club_profile"))
         if profile is not None and ids["club_id"] is None:
             raise ValueError("Select the active club identity for live shot registration")
+        metric_profile = metric_profile_error = None
+        raw_profile = data.get("club_profile") or {}
+        if raw_profile.get("live_metric_setup") is not None and ids["player_id"] is not None:
+            from .real_shot_live_metric_profile import prepare_live_metric_profile
+
+            try:
+                metric_profile = prepare_live_metric_profile(
+                    metadata, raw_profile, raw_profile["live_metric_setup"],
+                )
+            except ValueError as error:
+                metric_profile_error = str(error)
         archive = OfflineSessionArchive(Path(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"]))
         observation = {
             "threshold": data.get("threshold"), "minimum_area": data.get("minimum_area"),
             "marker_threshold": data.get("marker_threshold", 200), "club_profile": profile,
+            "metric_profile": metric_profile, "metric_profile_error": metric_profile_error,
         }
+        player_label = data.get("player_label")
+        if not isinstance(player_label, str) or not 1 <= len(player_label.strip()) <= 80:
+            player_label = ids["player_id"]
+        live_metadata = {**metadata, **ids, "player_label": player_label}
         _live = LiveShotRecording(
-            {**metadata, **ids}, size, observation=observation,
+            live_metadata, size, observation=observation,
             save_result=lambda evidence, provenance: archive.save(evidence, provenance, kind="real_live"),
         )
         camera.continuous_recording = _live
@@ -186,7 +214,7 @@ def recording_action(action, camera, data, *, physical_authorized):
         return _history_transfer(action, data, physical_authorized=physical_authorized)
     if action == "continuous-metric-analytics":
         return _metric_analytics(data, physical_authorized=physical_authorized)
-    if action.startswith("continuous-live-"):
+    if action == "live-metric-profile-review" or action.startswith("continuous-live-"):
         return _live_recording_action(action, camera, data, physical_authorized=physical_authorized)
     if action == "continuous-status":
         status = _job.status() if _job else None

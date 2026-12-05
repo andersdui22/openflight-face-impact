@@ -1,5 +1,6 @@
 """Loopback-only backend entry point for hardware-free browser and Windows smoke tests."""
 
+import json
 import os
 import sys
 from hashlib import sha256
@@ -94,6 +95,9 @@ class TrainingDevice(FixtureDevice):
         image = np.full((self._height, self._width), 12, np.uint8)
         image[30:150, 50:210] = scene
         image[image == 180] = 230
+        return self._publish(image)
+
+    def _publish(self, image):
         self.sequence += 1
         image[0, 0] = self.sequence % 251
         self.native_payload = image.tobytes() + bytes(image.size // 2)
@@ -102,6 +106,32 @@ class TrainingDevice(FixtureDevice):
             "python_received_sha256": sha256(self.native_payload).hexdigest(),
         }
         return True, image
+
+
+class MetricTrainingDevice(TrainingDevice):
+    """Emit the synthetic measured planar/curved contact scene in live order."""
+
+    _width = 640
+    _height = 480
+
+    def __init__(self, curved):
+        from test_real_shot_live_metric import _scene
+        from test_real_shot_live_metric_profile import _setup
+
+        super().__init__()
+        manifest, self.club, self.metric_setup = _setup(curved)
+        self.opened_identity = manifest["identity"]["opened"]
+        calibration = json.loads(self.club["calibration_json"])
+        self.club["mode"] = calibration["mode"] = self.mode_diagnostics()
+        self.club["calibration_json"] = json.dumps(calibration)
+        _, frames, _, _ = _scene(curved, fast=True)
+        self.setup, post = (item[1].image for item in frames)
+        self.scene = iter([self.setup] * 4 + [np.roll(post, n * 20, axis=1) for n in range(6)])
+
+    def read(self):
+        sleep(1 / self._fps)
+        image = next(self.scene, np.full_like(self.setup, 12)) if self.play.is_set() else self.setup
+        return self._publish(image.copy())
 
 
 def install_fixture(directory):
@@ -151,19 +181,20 @@ def install_fixture(directory):
         ) != "usb-fixture":
             return {"error": "fixture control unavailable"}, 404
         with lifecycle:
-            if action == "connect":
+            if action in ("connect", "connect-metric"):
                 current = server.windows_usb_runtime
                 if current is not None:
                     current.stop()
                     recording = current.continuous_recording
                     if recording is not None and not recording.finished.wait(2):
                         return {"error": "previous training observer still active"}, 409
-                training = TrainingDevice()
+                training = MetricTrainingDevice(True) if action == "connect-metric" else TrainingDevice()
+                mode = training.mode_diagnostics()
                 os.environ["OPENFLIGHT_PHYSICAL_CAMERA_TOKEN"] = "synthetic-training-authorization"
                 archive = directory / f"training-{uuid4().hex}.sqlite3"
                 server.app.config["OFFLINE_IMPACT_ARCHIVE_PATH"] = archive
                 training_camera = WindowsUsbCamera(
-                    UsbCameraSettings(width=320, height=200, requested_fps=30),
+                    UsbCameraSettings(width=mode["width"], height=mode["height"], requested_fps=30),
                     selected_identity=training.opened_identity,
                     identity_factory=lambda _, device=training: device,
                 )
@@ -171,6 +202,8 @@ def install_fixture(directory):
                 setup_routes._managed = training_camera  # pylint: disable=protected-access
                 server.windows_usb_runtime = training_camera
                 training_camera.start()
+                if isinstance(training, MetricTrainingDevice):
+                    return {"connected": True, "club": training.club, "setup": training.metric_setup}
                 return {"connected": True}
             if action == "play" and training is not None and not training.released:
                 training.play.set()

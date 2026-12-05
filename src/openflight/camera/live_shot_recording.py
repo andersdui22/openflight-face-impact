@@ -2,7 +2,7 @@
 
 from collections import deque
 from datetime import datetime, timezone
-from hashlib import blake2b
+from hashlib import blake2b, sha256
 from queue import Empty, Full, Queue
 from threading import Event, Thread
 from uuid import uuid4
@@ -91,6 +91,8 @@ class LiveShotRecording:
                               "ball_minimum_area": observation["minimum_area"]}
         self._club_options = {"marker_threshold": observation["marker_threshold"],
                               "club_profile": observation.get("club_profile")}
+        self._metric_profile = observation.get("metric_profile")
+        self._metric_profile_error = observation.get("metric_profile_error")
         self.stopped, self.finished = Event(), Event()
         self.confirmed_count = self.dropped_frames = self._offered = 0
         self._last_frame = -1
@@ -129,6 +131,8 @@ class LiveShotRecording:
             else "analyzing" if self._saving else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "error": self.error, "latest_shot": self.latest_shot,
+            "metric_profile_ready": self._metric_profile is not None,
+            "metric_profile_error": self._metric_profile_error,
         }
 
     def _observe(self, index, frame):
@@ -176,7 +180,8 @@ class LiveShotRecording:
         tracker = RealShotTracker(**self._ball_options, **self._club_options)
         for index, frame, duplicate in observations:
             tracker.observe_image(frame.image, index, duplicate=duplicate)
-        shot = next((shot for shot in tracker.report()["shots"]
+        report = tracker.report()
+        shot = next((shot for shot in report["shots"]
                      if shot["departure_bracket_indexes"] == bracket), None)
         pose = shot["contact_pose_2d"] if shot else None
         estimate = pose["estimate"] if pose else None
@@ -191,6 +196,8 @@ class LiveShotRecording:
             "departure_bracket_indexes": bracket, "sensor_exposure_timestamp": None,
             "image_plane_contact_estimate": estimate,
             "measurement_status": "withheld", "failure_reason": reason,
+            "player_label": self.metadata.get("player_label"),
+            "club_label": (self._club_options["club_profile"] or {}).get("club"),
             "measurement_blockers": blockers,
             "x_mm": None, "y_mm": None, "confidence": None, "uncertainty_mm": None,
             "heel_toe_offset_mm": None, "high_low_offset_mm": None,
@@ -203,6 +210,12 @@ class LiveShotRecording:
             "mode": self.metadata["mode"], "native_media_retained": False,
             "analyzed_frame_count": len(observations),
         }
+        if self._metric_profile_error:
+            evidence.update(
+                failure_reason=self._metric_profile_error, measurement_blockers=["live_calibration_invalid"],
+            )
+        if self._metric_profile is not None and shot is not None:
+            _attach_live_estimate(evidence, provenance, self._metric_profile, (observations, report, shot))
         self.latest_shot = self._save_result(evidence, provenance)
         self.confirmed_count += 1
 
@@ -223,3 +236,30 @@ class LiveShotRecording:
             while not self.queue.empty():
                 self.queue.get_nowait()
             self.finished.set()
+
+
+def _attach_live_estimate(evidence, provenance, profile, window):
+    from .real_shot_live_metric import estimate_live_metric
+
+    observations = window[0]
+    try:
+        metric = estimate_live_metric(profile, *window)
+    except ValueError as error:
+        evidence.update(
+            failure_reason=str(error), measurement_blockers=["unsupported_live_contact_evidence"],
+        )
+        return
+    impact = metric["impact"]
+    evidence.update(
+        calibration_id=profile.revision, evidence_class="conditional_live_metric_estimate",
+        measurement_status=metric["status"], failure_reason=None, measurement_blockers=[],
+        x_mm=impact["x_mm"], y_mm=impact["y_mm"],
+        heel_toe_offset_mm=impact["x_mm"], high_low_offset_mm=impact["y_mm"],
+        live_metric=metric,
+    )
+    selected = {i: sha256(frame.image).hexdigest() for i, frame, duplicate in observations
+                if not duplicate and i in evidence["departure_bracket_indexes"]}
+    provenance.update(
+        original_luma_sha256=[selected[i] for i in evidence["departure_bracket_indexes"]],
+        contact_method=metric["hypothesis_method"],
+    )

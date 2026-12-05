@@ -1,0 +1,168 @@
+"""Feed actual live contact math and raw optical evidence on generated images."""
+
+from types import SimpleNamespace
+
+import cv2 as cv
+import numpy as np
+import pytest
+from test_real_shot_live_metric_profile import _setup
+from test_real_shot_pose_3d import ROTATION, TRANSLATION
+
+from openflight.camera.live_shot_recording import LiveShotRecording
+from openflight.camera.offline_session_archive import OfflineSessionArchive
+from openflight.camera.real_shot_live_metric import estimate_live_metric
+from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
+from openflight.camera.real_shot_metric_analytics import metric_archive_analytics
+from openflight.camera.real_shot_tracking import _shot_ball
+
+# pylint: disable=no-member,protected-access
+
+
+def _scene(curved, distortion=None, fast=False):
+    manifest, club, setup = _setup(curved)
+    profile = prepare_live_metric_profile(manifest, club, setup)
+    x, y = (0.0, 5.0) if fast else (12.0, -9.0)
+    if curved:
+        rx, ry = profile.face.bulge_radius_mm, profile.face.roll_radius_mm
+        qx, qy = np.sqrt(rx**2 - x**2), np.sqrt(ry**2 - y**2)
+        point = np.array([x, y, qx - rx + qy - ry])
+        normal = np.array([x / qx, y / qy, 1.0])
+        normal /= np.linalg.norm(normal)
+    else:
+        point = np.array([x, y, 0.0])
+        normal = np.array([0.0, 0.0, 1.0])
+    radius = profile.ball_radius_mm
+    globe = ROTATION @ (point + radius * normal) + TRANSLATION
+    camera = profile.calibration.camera_matrix
+    lens = profile.calibration.distortion
+    rows, optical_tracks, matches = [], [], []
+    for index, phase in [(8, -1), (9, 1)]:
+        shift = float(phase if distortion != "no_crossing" else phase / 2 - 2)
+        t = TRANSLATION + ROTATION @ np.array(
+            [shift * (14 if fast else 4), 0.0, shift * (8 if fast else 3)]
+        )
+        center = globe + ROTATION @ np.array([phase * (12 if fast else 2.0), 0.0, 0.0])
+        axis = center / np.linalg.norm(center)
+        right = np.cross([0, 1, 0], axis)
+        right /= np.linalg.norm(right)
+        down = np.cross(axis, right)
+        arc = np.linspace(0, 2 * np.pi, 96, endpoint=False)
+        half = np.arcsin(radius / np.linalg.norm(center))
+        rays = np.cos(half) * axis + np.sin(half) * (
+            np.cos(arc)[:, None] * right + np.sin(arc)[:, None] * down
+        )
+        rim = cv.projectPoints(rays, np.zeros(3), np.zeros(3), camera, lens)[0].reshape(-1, 2)
+        pose = cv.Rodrigues(ROTATION)[0]
+        landmarks = cv.projectPoints(
+            np.asarray(profile.marker_xyz_mm, dtype=float),
+            pose,
+            t,
+            camera,
+            lens,
+        )[0].reshape(-1, 2)
+        image = np.full((480, 640), 26, np.uint8)
+        cv.fillConvexPoly(image, np.rint(rim).astype(np.int32), 195)
+        seen = len(landmarks)
+        if index == 9 and ((curved and not fast) or distortion == "missing"):
+            seen -= 1
+        for landmark in landmarks[:seen]:
+            cv.circle(image, tuple(np.rint(landmark).astype(int)), 2, 245, -1)
+        if distortion == "blur" and index == 9:
+            image = cv.GaussianBlur(image, (45, 9), 15, 2)
+        ball, source = _shot_ball(image, 100, 160)
+        optical_tracks.append(
+            {"index": index, "ball": ball, "ball_source": source, "duplicate": False}
+        )
+        rows.append((index, SimpleNamespace(image=image), False))
+        matches.append(
+            {
+                "index": index,
+                "marker_evidence": ["observed"] * seen + ["estimated"] * (len(landmarks) - seen),
+                "observed": [True] * seen + [False] * (len(landmarks) - seen),
+                "positions_px": landmarks.tolist(),
+            }
+        )
+    shot = {
+        "departure_bracket_indexes": [8, 9],
+        "lock_frame_index": 5,
+        "ball_lock_radius_px": optical_tracks[0]["ball"]["radius"],
+        "local_clubhead": {"frames": matches},
+    }
+    return profile, rows, {"frames": optical_tracks}, shot
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_automatic_live_contact_uses_raw_optical_rim_and_measured_front_face(curved):
+    result = estimate_live_metric(*_scene(curved))
+    assert result["status"] == "calibrated_input_estimate"
+    assert result["impact"]["x_mm"] == pytest.approx(12, abs=2.0)
+    assert result["impact"]["y_mm"] == pytest.approx(-9, abs=2.0)
+    assert not result["physically_validated"]
+    assert not result["sensor_contact_time_known"]
+
+
+@pytest.mark.parametrize(
+    "distortion,error",
+    [
+        ("blur", "boundary|elongated|circular|radius|directly localized"),
+        ("missing", "strong observed dots"),
+        ("no_crossing", "unique approaching"),
+    ],
+)
+def test_automatic_live_estimator_abstains_instead_of_filling_missing_geometry(distortion, error):
+    with pytest.raises(ValueError, match=error):
+        estimate_live_metric(*_scene(False, distortion))
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_path, curved):
+    profile, frames, _, _ = _scene(curved, fast=True)
+    pre, post = (item[1].image for item in frames)
+    archive = OfflineSessionArchive(tmp_path / "session.sqlite3")
+    recorder = LiveShotRecording(
+        {
+            "requested_fps": 30,
+            "mode": {"width": 640, "height": 480},
+            "camera_session_id": "generated-session",
+            "source": "synthetic_camera_setup_fixture",
+            "app_sha": "synthetic",
+            "player_id": "generated-player",
+            "club_id": "generated-club",
+            "calibration_id": None,
+        },
+        640 * 480 * 3 // 2,
+        observation={
+            "threshold": 100,
+            "minimum_area": 160,
+            "marker_threshold": 210,
+            "metric_profile": profile,
+            "club_profile": {"club": "fixture", "reference_px": profile.reference_xy_px},
+        },
+        save_result=lambda evidence, provenance: archive.save(
+            evidence, provenance, kind="real_live"
+        ),
+    )
+    try:
+        for index in range(15):
+            raster = pre.copy() if index <= 8 else np.roll(post, 20 * (index - 9), axis=1)
+            raster[0, 0] = 4 + index
+            recorder._observe(index, SimpleNamespace(image=raster, driver_sample=None))
+        assert recorder.confirmed_count == 1
+        [saved] = archive.recent_shots("real_live")
+        result = saved["evidence"]
+        assert result["departure_bracket_indexes"] == [8, 9]
+        assert result["measurement_status"] == "calibrated_input_estimate", result["failure_reason"]
+        assert result["live_metric"]["impact"]["x_mm"] == pytest.approx(0, abs=2)
+        assert not result["physically_validated"]
+        assert not saved["provenance"]["native_media_retained"]
+        assert len(set(saved["provenance"]["original_luma_sha256"])) == 2
+        summary = metric_archive_analytics(archive)
+        assert summary["counts"]["eligible_estimates"] == 1
+        assert summary["physical_statistics"] is None
+        heatmap = summary["estimate_groups"][0]["heatmap"]["counts_low_to_high_y"]
+        assert sum(map(sum, heatmap)) == 1
+        assert archive.exclude_false_live_registration(result["session_id"], result["shot_id"])
+        assert metric_archive_analytics(archive)["counts"]["eligible_estimates"] == 0
+    finally:
+        recorder.stop()
+        recorder.finished.wait(2)

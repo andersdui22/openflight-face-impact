@@ -771,3 +771,24 @@ assembler, guided UI and synthetic tests. Reuse existing calibrated solver
 and curvature validation, preserve planar review and actual observed pixels,
 withhold unsupported estimates. No automatic model promotion, new physical
 evidence, history write, capture/tracking or benchmarks, merge or release.
+
+## Autonomous full software: prepare calibrated live contact evidence
+
+The owner renewed authorization for continuous functional development
+after draft #100. Base: `d5080cc42a884de35f7773b33101947ad0a73055`.
+This stage prepares ordered measured marker binding with saved native-mode
+camera optics, and independent automatic support for an original-frame
+optical ball boundary. Keep geometry and inferred values separate;
+reject incompatible reference, ambiguous pose, blur, clipping and merging.
+Use generated cases and existing code; do not activate unqualified metric
+results, change acquisition or benchmarks, save camera pixels, test hardware,
+release or merge.
+
+This stage also wires the qualified software estimate into the existing
+live worker, single automatic outcome row, face diagram and separately
+grouped estimate heatmaps. Native optical identity is not assumed:
+estimates require a confirmed stationary lock and two distinct adjacent
+images with directly detected ball positions, multiple threshold support,
+four strong assigned dots at both endpoints, and one supported approaching
+crossing. Run with independently entered geometry once per setup; do not
+save pixels or include software estimates in physical statistics.
