@@ -1,0 +1,214 @@
+"""Recompute a ground review through the protected route and original stored bytes."""
+
+from copy import deepcopy
+from hashlib import sha256
+from io import BytesIO
+from json import dumps
+from pathlib import Path
+
+import cv2 as cv
+import numpy as np
+import pytest
+from test_checkerboard_calibration import DISTORTION, MATRIX, SIZE
+from test_real_shot_live_metric_profile import _setup
+from test_real_shot_pose_3d import ROTATION
+from test_recorded_ground_board_plane import original as original  # noqa: F401
+
+from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
+from openflight.camera.recorded_ground_address_ball import (
+    GroundBallReviewInputs,
+    review_recorded_ground_address_ball,
+)
+from openflight.camera.recorded_ground_board_plane import review_recorded_ground_board_plane
+
+_BOARD_ID = "b" * 32
+_ADDRESS_ID = "c" * 32
+_STRIKE_ID = "d" * 32
+_FRAME = "generated face frame"
+
+
+def _pack(raster):
+    return raster.tobytes() + bytes([128]) * (raster.size // 2)
+
+
+def _record(root, recording_id, mode, identity, payloads, *, native=False):
+    path = root / recording_id
+    path.mkdir(parents=True)
+    records, offset = [], 0
+    for i, payload in enumerate(payloads):
+        records.append({
+            "index": i, "offset": offset, "size": len(payload),
+            "sha256": sha256(payload).hexdigest(),
+            "driver_sample": {"delivery_sequence": i + 1, "discontinuity": False},
+        })
+        offset += len(payload)
+    meta = {
+        "schema": "openflight-continuous-v1", "id": recording_id, "mode": mode,
+        "identity": identity,
+        "source": "native_camera_diagnostic" if native else "synthetic_camera_setup_fixture",
+    }
+    (path / "recording.json").write_text(dumps(meta), encoding="utf-8")
+    (path / "frames.bin").write_bytes(b"".join(payloads))
+    (path / "frames.jsonl").write_text(
+        "".join(dumps(row) + "\n" for row in records), encoding="utf-8"
+    )
+    (path / "result.json").write_text(
+        dumps({"state": "complete", "written": len(records)}), encoding="utf-8"
+    )
+    return {**meta, "state": "complete", "frames": records}
+
+
+@pytest.fixture
+def case(original, tmp_path, monkeypatch):
+    from openflight import server
+
+    raw, board_manifest, board_request, *_ = original
+    archive = tmp_path / "session.sqlite3"
+    root = archive.with_suffix(".recordings")
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", archive)
+    mode, identity = (board_manifest[key] for key in ("mode", "identity"))
+    board = _record(root, _BOARD_ID, mode, identity, [raw])
+    board_request = {**board_request, "index": 0}
+    plane = review_recorded_ground_board_plane(BytesIO(raw), board, board_request)
+    optics = board_request.pop("optics_candidate_json")
+    needed = 21.3
+    x, y = map(int, MATRIX[:2, 2])
+    address_payloads = []
+    for value in (155, 159, 163):
+        raster = np.full(SIZE[::-1], 28, np.uint8)
+        cv.circle(raster, (x, y), 37, value, -1)  # pylint: disable=no-member
+        address_payloads.append(_pack(raster))
+    address = _record(root, _ADDRESS_ID, mode, identity, address_payloads)
+    address_input = {
+        "frame_indexes": [0, 1, 2], "frame_sha256": [row["sha256"] for row in address["frames"]],
+        "center_hint_xy_px": [x, y], "stationary_radius_hint_px": 37,
+        "measured_ball_radius_mm": needed, "max_center_disagreement_mm": 4,
+        "max_plane_penetration_mm": 2, "near_ball_mm": 1,
+        "stationary_ball_confirmed": True, "unchanged_fixed_camera_confirmed": True,
+    }
+    ball = review_recorded_ground_address_ball(
+        BytesIO(b"".join(address_payloads)), address, plane,
+        GroundBallReviewInputs(**{
+            key: tuple(value) if isinstance(value, list) else value
+            for key, value in address_input.items()
+        }, optics_candidate_json=optics),
+    )
+
+    _, club, setup = _setup()
+    club.update(mode=mode, camera_identity=identity["opened"], calibration_json=optics)
+    names = setup["reference_marker_ids"]
+    landmarks = dict(zip(
+        setup["marker_ids_in_face_order"], setup["face_reference"]["marker_xy_mm"], strict=True
+    ))
+    points = np.array([(*landmarks[name], 0) for name in names], dtype=float)
+    sole = np.array([[0, -8, 0], [1, 3, 5], [12, 1, 7]], dtype=float)
+    ref = ball.reference
+    normal, target = ref.outward_normal, ref.target_forward
+    center = ref.stationary_ball_center_mm
+    projection = center - normal * ((center - ref.plane_origin_mm) @ normal)
+    sole_camera = sole @ ROTATION.T
+    extreme = sole_camera[np.argmin(sole_camera @ normal)]
+    rotation = cv.Rodrigues(ROTATION)[0]  # pylint: disable=no-member
+    annotations, strike_payloads = [], []
+    for i, (offset, clearance) in enumerate(((-15, 5), (-5, -5), (5, -10), (15, 10))):
+        translation = projection + target * offset + normal * clearance - extreme
+        image_pts = cv.projectPoints(  # pylint: disable=no-member
+            points, rotation, translation, MATRIX, DISTORTION
+        )[0].reshape(-1, 2).tolist()
+        if i == 0:
+            club["reference_px"] = image_pts
+        raster = np.full(SIZE[::-1], 28 + i, np.uint8)
+        for pixel in image_pts:
+            cv.circle(raster, tuple(np.rint(pixel).astype(int)), 2, 240, -1)  # pylint: disable=no-member
+        payload = _pack(raster)
+        strike_payloads.append(payload)
+        annotations.append({
+            "origin": {
+                "recording_id": _STRIKE_ID, "frame_index": i, "delivery_sequence": i + 1,
+                "payload_sha256": sha256(payload).hexdigest(),
+                "luminance_sha256": sha256(raster.tobytes()).hexdigest(), "duplicate_of_index": None,
+            },
+            "markers": [
+                {"identity": name, "xy_px": pixel, "evidence": "observed"}
+                for name, pixel in zip(names, image_pts, strict=True)
+            ],
+        })
+    strike = _record(root, _STRIKE_ID, mode, identity, strike_payloads)
+    measured = [{"point_id": str(i), "xyz_face_mm": coords.tolist()} for i, coords in enumerate(sole)]
+    profile = prepare_live_metric_profile(strike, club, setup)
+    request = {
+        "id": _STRIKE_ID, "board": {"id": _BOARD_ID, **board_request},
+        "address": {"id": _ADDRESS_ID, **address_input}, "strike_window": [0, 3],
+        "club_profile": club, "metric_setup": setup, "annotations": annotations,
+        "marker_measurement_frame_id": _FRAME,
+        "expected_club_calibration_revision": profile.revision,
+        "fixed_camera_and_club_geometry_confirmed": True,
+        "sole": {
+            "primary": measured, "independent_repeat": measured,
+            "protocol": {
+                "measurement_frame_id": _FRAME, "primary_evidence_id": "initial synthetic set",
+                "repeat_evidence_id": "repeat synthetic set", "max_point_disagreement_mm": .1,
+                "contact_region_confirmed": True,
+            },
+        },
+    }
+    return server.app.test_client(), request, root, archive
+
+
+def _post(client, request):
+    return client.post("/api/face-impact/camera-setup/continuous-ground-replay-review",
+                       json=request, headers={"X-OpenFlight-Camera-Setup": "1"})
+
+
+def test_ground_replay_recomputes_each_reference_from_local_recordings(case):
+    client, request, root, archive = case
+    original_files = {file: file.read_bytes() for file in root.glob("*/*")}
+    response = _post(client, request)
+    assert response.status_code == 200, response.json
+    assert response.headers["Cache-Control"] == "no-store"
+    output = response.json
+    assert output["schema"] == "openflight-ground-replay-review-v1"
+    assert output["archived"] is output["physically_validated"] is False
+    result = output["result"]
+    assert result["sensor_timing_verified"] is False
+    assert result["analysis"]["first_contact"]["ball_relative_mm"] == pytest.approx(-10, abs=.1)
+    assert result["analysis"]["low_point"]["ball_relative_mm"] == pytest.approx(5, abs=.1)
+    assert output["address_recording_id"] == _ADDRESS_ID
+    assert output["ground_board_recording_id"] == _BOARD_ID
+    assert not archive.exists()
+    assert {file: file.read_bytes() for file in root.glob("*/*")} == original_files
+
+
+def test_replay_does_not_accept_preapproved_geometry_or_other_recording_sources(case):
+    client, request, root, archive = case
+    for role, key, value in (
+        ("board", "plane", [0, 1, 0]),
+        ("address", "frame_sha256", ["b" * 64] * 3),
+        ("board", "id", "../not-an-id"),
+    ):
+        edit = deepcopy(request)
+        edit[role][key] = value
+        assert _post(client, edit).status_code == 422
+    address_meta = Path(root / _ADDRESS_ID / "recording.json")
+    import json
+    manifest = json.loads(address_meta.read_text())
+    manifest["source"] = "native_camera_diagnostic"
+    address_meta.write_text(dumps(manifest))
+    from openflight.camera.continuous_recording_routes import _load_index
+    _load_index.cache_clear()
+    assert _post(client, request).status_code == 403
+    assert not archive.exists()
+
+
+def test_replay_preserves_a_withheld_outcome_for_weak_marker_evidence(case):
+    client, request, _, archive = case
+    request["annotations"][1]["markers"][0]["evidence"] = "weak_observed"
+    response = _post(client, request)
+    assert response.status_code == 200
+    output = response.json["result"]
+    assert output["pose_frames"][1]["status"] == "less_than_four_strong_observations"
+    for observation in output["analysis"].values():
+        assert observation["status"] == "withheld"
+        assert observation["ball_relative_mm"] is None
+    assert not archive.exists()

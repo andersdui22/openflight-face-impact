@@ -261,6 +261,7 @@ def _camera_action(action, server):
         return {"devices": scan_devices() if sys.platform == "win32" else [], "fixture_identity": FIXTURE_ID}
     if action in ("continuous-analyze", "continuous-calibrate", "continuous-setup-reference",
                   "continuous-impact-draft-review", "continuous-ground-board-plane",
+                  "continuous-ground-replay-review",
                   "continuous-impact-review", "multiview-board-annotation", "multiview-marker-calibration",
                   "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics",
                   "history-transfer-preview", "history-transfer-restore",
