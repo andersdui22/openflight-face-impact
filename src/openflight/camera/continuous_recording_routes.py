@@ -26,6 +26,7 @@ from .continuous_recording import (
     read_payload,
     shot_metadata,
 )
+from .continuous_recording_import import IMPORTED_RECORDING_SOURCE, import_original_recording
 from .offline_recording_routes import _producer_sha
 
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
@@ -42,6 +43,7 @@ _live = None
 _exports = {}
 _export_lock = Lock()
 _analysis_lock = Lock()
+_original_import_lock = Lock()
 _analytics_lock = Lock()
 
 
@@ -50,6 +52,18 @@ def _root():
     if archive is None:
         raise ValueError("Camera recording storage is not configured")
     return Path(archive).with_suffix(".recordings")
+
+
+def original_recording_upload():
+    if not _original_import_lock.acquire(blocking=False):
+        return {"error": "Another original recording import is already running"}, 409
+    try:
+        if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
+            return {"error": "Stop recording before importing original footage"}, 409
+        result = import_original_recording(_root(), request.stream, request.content_length)
+        return result, 201, {"Cache-Control": "no-store"}
+    finally:
+        _original_import_lock.release()
 
 
 def _select(root, recording_id):
@@ -165,6 +179,8 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
             "physically_validated": False,
         }
     if action == "continuous-live-start":
+        if _original_import_lock.locked():
+            return {"error": "Wait for the original recording import to finish"}, 409
         if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
             raise ValueError("A recording mode is already active")
         metadata, size, _ = _recording_config(camera)
@@ -332,6 +348,8 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
                                                reverse=True)[:100]
         ]}
     if action == "continuous-start":
+        if _original_import_lock.locked():
+            return {"error": "Wait for the original recording import to finish"}, 409
         if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
             raise ValueError("A recording mode is already active")
         seconds, countdown = data.get("seconds"), data.get("countdown", 0)
@@ -368,8 +386,12 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         )
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
-    if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
+    if manifest["source"] in ("native_camera_diagnostic", IMPORTED_RECORDING_SOURCE) and not physical_authorized:
         return {"error": "Native recording access requires the portable desktop app"}, 403
+    if manifest["source"] == IMPORTED_RECORDING_SOURCE and action not in (
+        "continuous-open", "continuous-luma-window", "continuous-analyze", "continuous-frame", "continuous-export",
+    ):
+        raise ValueError("Imported originals are for Replay and image diagnostics, not the live calibration workflow")
     if manifest.get("capture_purpose") == CHECKERBOARD_PURPOSE and action in (
         "continuous-analyze", "continuous-impact-review", "continuous-impact-draft-review",
     ):

@@ -17,6 +17,34 @@ function downloadJson(value: unknown, name: string) {
   }
 }
 
+export async function uploadOriginalRecording(file: File) {
+  const maximum = 2 * 1024 ** 3 + 40 * 1024 ** 2;
+  if (!file.name.toLowerCase().endsWith('.zip') || !file.size || file.size > maximum) {
+    throw new Error('Choose an original OpenFlight recording ZIP up to 2 GiB plus its manifest.');
+  }
+  const origin = new URL(getServerOrigin());
+  if (
+    origin.protocol !== 'http:' ||
+    !['127.0.0.1', 'localhost'].includes(origin.hostname) ||
+    origin.port !== '8080' ||
+    origin.username ||
+    origin.password
+  ) {
+    throw new Error('Original footage is only imported into this app’s local backend.');
+  }
+  const response = await fetch(`${origin.origin}/api/face-impact/camera-setup/continuous-original-import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip', 'X-OpenFlight-Camera-Setup': '1' },
+    body: file,
+  });
+  const reply = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(reply?.error ?? 'Original recording import unavailable.');
+  if (!/^[a-f0-9]{32}$/.test(reply?.recording_id) || !Number.isInteger(reply?.frames) || reply.frames < 1) {
+    throw new Error('The saved original recording could not be identified.');
+  }
+  return reply as { recording_id: string; frames: number };
+}
+
 export async function downloadRecordingZip(id: string, interval?: { first: number; last: number }) {
   const response = await setupRequest('continuous-export', { id, ...interval });
   const result = await response.json();

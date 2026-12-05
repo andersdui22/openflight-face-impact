@@ -513,6 +513,37 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     const [before, after] = manifest.automatic_shot.replay_departure_bracket_indexes;
     await expect(page.getByLabel('Saved departure bracket')).toContainText(`clip frames ${before} → ${after}`);
     await expect(page.getByText(`Frame ${before} · driver`, { exact: false })).toBeVisible();
+    const upload = page.getByLabel('Import original frames', { exact: true });
+    await expect(upload.getByRole('button', { name: 'Import original recording ZIP' })).toBeDisabled();
+    await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+    await live.getByRole('button', { name: 'Stop automatic shots' }).click();
+    await expect(live.getByRole('status')).toContainText('Automatic capture stopped');
+    await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
+    await page.getByRole('button', { name: 'Replay & recordings', exact: true }).click();
+    await upload.getByLabel('Original OpenFlight recording ZIP').setInputFiles({
+      name: downloadedZip.suggestedFilename(),
+      mimeType: 'application/zip',
+      buffer: await readFile(await downloadedZip.path()),
+    });
+    const importedResponse = page.waitForResponse('**/api/face-impact/camera-setup/continuous-original-import');
+    const importedCopy = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
+    await upload.getByRole('button', { name: 'Import original recording ZIP' }).click();
+    const imported = await importedResponse;
+    expect(imported.status(), await imported.text()).toBe(201);
+    const copied = await (await importedCopy).json();
+    expect(copied.id).not.toBe(manifest.id);
+    expect(copied.import_provenance.source_recording_id).toBe(manifest.id);
+    expect(copied.physically_validated).toBe(false);
+    expect(copied.frames.map((frame: { sha256: string }) => frame.sha256)).toEqual(
+      manifest.frames.map((frame: { sha256: string }) => frame.sha256)
+    );
+    await expect(upload.getByRole('status')).toContainText('41 original frames verified and opened for Replay.');
+    await expect(page.getByLabel('Imported recording provenance')).toContainText('original frames 0–40');
+    await expect(page.getByText(`Frame ${before} · original frame ${before}`, { exact: false })).toBeVisible();
+    if (process.env.OPENFLIGHT_ORIGINAL_IMPORT_SCREENSHOT) {
+      await upload.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_ORIGINAL_IMPORT_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
   } finally {
     await nav.getByRole('button', { name: 'Live training', exact: true }).click();
     if (await live.getByRole('button', { name: 'Stop automatic shots' }).count()) {
