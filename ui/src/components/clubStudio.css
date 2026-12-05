@@ -1,0 +1,43 @@
+.club-studio {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.club-studio-title,
+.club-studio-note,
+.club-studio-metadata {
+  margin: 0;
+}
+.club-studio-note,
+.club-studio-metadata {
+  font-size: 0.75rem;
+}
+.club-studio-metadata {
+  overflow-wrap: anywhere;
+}
+.club-studio-label,
+.club-studio-input {
+  display: block;
+  max-width: 100%;
+}
+.club-studio-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.club-studio button {
+  min-height: 1.9rem;
+  padding-inline: 0.35rem;
+}
+.club-studio-preview {
+  display: block;
+  width: min(100%, 18rem);
+  height: auto;
+  background: #0f172a;
+  border: 1px solid #8bbfdb;
+  border-radius: 0.25rem;
+}
+.club-studio-title {
+  cursor: pointer;
+  font-weight: 600;
+}
