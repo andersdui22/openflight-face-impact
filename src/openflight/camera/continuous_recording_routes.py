@@ -28,6 +28,7 @@ from .offline_recording_routes import _producer_sha
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
+            "continuous-rim-review",
             "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
@@ -246,6 +247,11 @@ def recording_action(action, camera, data, *, physical_authorized):
                 return suggest(stream, manifest, data)
         finally:
             _analysis_lock.release()
+    if action == "continuous-rim-review":
+        from .recorded_rim_review import review_recorded_rim_pair
+
+        with (path / "frames.bin").open("rb") as stream:
+            return review_recorded_rim_pair(stream, manifest, data)
     if action == "continuous-impact-review":
         from .real_shot_metric_review import review_metric_impact
 

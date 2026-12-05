@@ -653,3 +653,12 @@ and outward directions, distinct fit and held-out mesh points, reuse of the
 existing surface solver and synthetic software evidence. No camera
 registration, automatic face recognition, calibration attachment, metric
 activation, benchmark changes, physical tests, release or merge.
+
+## Autonomous full software: inspect two saved optical rim candidates
+
+The owner authorizes review-only diagnostics on a saved adjacent frame pair
+using exact recorded mode, distinct verified payloads and luminance rasters,
+separately supplied ball regions and an independent expected radius range.
+Scope: raster overlays, reasons for withholding and synthetic regression
+coverage. No change to live acquisition, ball-departure or tracking decisions,
+recordings, metric eligibility, benchmark data, physical gates or release.
