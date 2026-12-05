@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { RealShotLiveMetricSetup, type LiveMetricSetup } from './RealShotLiveMetricSetup';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
+import { ClubCalibrationPreview } from './ClubCalibrationPreview';
 import { LiveClubQuickPicker } from './LiveClubQuickPicker';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -119,6 +120,9 @@ export function RealShotClubProfiles({
   page,
   onChange,
   onDetectReference,
+  liveMarkerThreshold,
+  livePreviewPaused = false,
+  onOpenCalibration,
   onRecognizeProfile,
   sessionMarkerGeometry,
   sessionOpticsJson,
@@ -134,6 +138,9 @@ export function RealShotClubProfiles({
   cameraIdentity?: string;
   mode?: ClubMarkerProfile['mode'];
   onChange: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
+  liveMarkerThreshold?: number;
+  livePreviewPaused?: boolean;
+  onOpenCalibration?: () => void;
   onDetectReference?: () => Promise<Point[]>;
   onRecognizeProfile?: (profiles: ClubMarkerProfile[]) => Promise<number | null>;
   sessionMarkerGeometry?: string | null;
@@ -558,6 +565,42 @@ export function RealShotClubProfiles({
             </button>
           )}
         </div>
+      )}
+      {page === 'clubs' && (
+        <section aria-label="Club calibration progress">
+          <h3>Club calibration progress</h3>
+          <ol>
+            <li>Marker reference: {current ? `${current.reference_px.length} saved 2D points` : 'Not saved'}</li>
+            <li>Camera optics: {current?.calibration_json ? 'Candidate attached' : 'Not linked to this club'}</li>
+            <li>Face geometry and live setup: {current?.live_metric_setup ? 'Candidate saved' : 'Not ready'}</li>
+            <li>Physical accuracy: Not established by this guide</li>
+          </ol>
+          {onOpenCalibration && (
+            <button type="button" disabled={locked} onClick={onOpenCalibration}>
+              Open camera calibration guide
+            </button>
+          )}
+        </section>
+      )}
+      {page === 'clubs' && mode && cameraIdentity && liveMarkerThreshold !== undefined && (
+        <ClubCalibrationPreview
+          key={JSON.stringify([playerId, selected, draftClubId, cameraIdentity, mode])}
+          identity={cameraIdentity}
+          mode={mode}
+          threshold={liveMarkerThreshold}
+          disabled={locked || livePreviewPaused}
+          onUse={(reviewed) => {
+            try {
+              const reference = formatPoints(reviewed);
+              parsePoints(reference, mode);
+              setNotice('Reviewed 2D points are in the club draft. Save the club to keep them.');
+              replaceReference(reference);
+              setError('');
+            } catch (failure) {
+              setError(failure instanceof Error ? failure.message : 'Could not use these points.');
+            }
+          }}
+        />
       )}
       <p hidden={clubsHidden || !mode}>
         Show all dots clearly on a head-on reference view. Replay does not require every dot to be visible.

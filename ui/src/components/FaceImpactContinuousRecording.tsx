@@ -309,9 +309,11 @@ export function FaceImpactContinuousRecording({
       ? replayProfileObservation(analysis?.real_shot_tracking, index, profileReplayCount)
       : null;
   const profileDots = profileObservation?.dots;
-  const profileCamera = recording?.identity?.opened
-    ? { identity: recording.identity.opened, mode: recording.mode }
-    : liveCamera;
+  const profileFromRecording = !!recording && !!recording.identity?.opened && !(page === 'clubs' && liveCamera);
+  const profileCamera =
+    profileFromRecording && recording?.identity?.opened
+      ? { identity: recording.identity.opened, mode: recording.mode }
+      : liveCamera;
   const profileMode = profileCamera?.mode;
   const profileIdentity = profileCamera?.identity;
   const profileOpticsJson =
@@ -796,6 +798,7 @@ export function FaceImpactContinuousRecording({
             setSelectedLiveProfile({ club, identity });
           }}
           onQuickClubRecognize={liveCamera && !liveShotsRunning ? recognizeLiveClub : undefined}
+          liveMarkerThreshold={liveCamera ? (liveDetection?.marker_threshold ?? markerThreshold) : undefined}
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={
@@ -806,17 +809,19 @@ export function FaceImpactContinuousRecording({
           page={page}
           cameraIdentity={profileCamera?.identity}
           mode={profileCamera?.mode}
+          onOpenCalibration={onOpenSetup ? () => onOpenSetup('calibration') : undefined}
+          livePreviewPaused={liveShotsRunning}
           disabled={busy || active}
           onDetectReference={
             profileCamera
               ? async () => {
                   setPlaying(false);
                   const response = await setupRequest(
-                    recording ? 'continuous-setup-reference' : 'live-setup-reference',
+                    profileFromRecording ? 'continuous-setup-reference' : 'live-setup-reference',
                     {
                       id: recording?.id,
                       index,
-                      marker_threshold: recording
+                      marker_threshold: profileFromRecording
                         ? markerThreshold
                         : (liveDetection?.marker_threshold ?? markerThreshold),
                     }
@@ -830,11 +835,11 @@ export function FaceImpactContinuousRecording({
               ? async (profiles) => {
                   setPlaying(false);
                   const response = await setupRequest(
-                    recording ? 'continuous-setup-reference' : 'live-setup-reference',
+                    profileFromRecording ? 'continuous-setup-reference' : 'live-setup-reference',
                     {
                       id: recording?.id,
                       index,
-                      marker_threshold: recording
+                      marker_threshold: profileFromRecording
                         ? markerThreshold
                         : (liveDetection?.marker_threshold ?? markerThreshold),
                       profiles: profiles.map(({ reference_px }) => ({ reference_px })),
@@ -845,11 +850,21 @@ export function FaceImpactContinuousRecording({
               : undefined
           }
           onChange={(profile, identity) => {
-            if (recording && (profile?.reference_px.length === 4 || profile?.reference_px.length === 5))
-              setMarkerCount(profile.reference_px.length);
-            setClubProfile(profile);
-            setMetricProfile(identity);
-            if (desktop && (matchesLive(profile) || (!profile && !recording))) {
+            const editingLive = page === 'clubs' && !!liveCamera;
+            const canUseForReplay =
+              !editingLive ||
+              !recording ||
+              (profile &&
+                profile.camera_identity === recording.identity?.opened &&
+                Object.keys(profile.mode).length === Object.keys(recording.mode).length &&
+                Object.entries(profile.mode).every(([key, value]) => recording.mode[key] === value));
+            if (canUseForReplay) {
+              if (recording && (profile?.reference_px.length === 4 || profile?.reference_px.length === 5))
+                setMarkerCount(profile.reference_px.length);
+              setClubProfile(profile);
+              setMetricProfile(identity);
+            }
+            if (desktop && (matchesLive(profile) || (!profile && (!recording || editingLive)))) {
               liveSelectionRevision.current += 1;
               setSelectedLiveProfile({ club: profile, identity });
             }

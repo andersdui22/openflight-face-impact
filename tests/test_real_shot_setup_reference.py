@@ -156,3 +156,21 @@ def test_replay_setup_looks_past_repeated_luma_with_different_chroma(with_third_
         assert result["frame_indexes"] == [1, 2, 3]
         assert result["frame_sha256"] == [manifest["frames"][i]["sha256"] for i in [1, 2, 3]]
         assert not result["physically_validated"]
+
+
+@pytest.mark.parametrize("count", (0, 4, 5, 6))
+def test_preview_coordinates_match_the_same_image_without_claiming_identity(count):
+    from base64 import b64decode
+
+    from openflight.camera.real_shot_setup_reference import setup_preview
+    from openflight.camera.triggered_buffer import CameraFrame
+
+    points = [(45, 37), (100, 39), (46, 70), (104, 76), (76, 29), (68, 61)][:count]
+    image = _images(points)[1]
+    result = setup_preview(CameraFrame(image, 1, 1, 0, 0), {})
+    assert (result["width"], result["height"], result["count"]) == (160, 120, count)
+    assert {(p["x"], p["y"]) for p in result["points"]} == {(x+1, y) for x, y in points}
+    displayed = cv.imdecode(np.frombuffer(b64decode(result["jpeg_base64"]), np.uint8), cv.IMREAD_GRAYSCALE)
+    assert displayed.shape == image.shape
+    assert all(displayed[y, x+1] > 220 for x, y in points)
+    assert "reference_px" not in result

@@ -185,3 +185,28 @@ def test_saved_physical_camera_reconnects_only_to_exact_identity(monkeypatch):
     finally:
         assert client.post(BASE + "stop", json={}, headers=installed).status_code == 200
     assert handles[-1].released and not owner.reconnect_enabled
+
+
+def test_club_preview_reuses_the_existing_camera_and_rejects_stale_binding(monkeypatch):
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    client = server.app.test_client()
+    identity = "fixture:camera-setup-v1"
+    settings = {"identity": identity, "width": 320, "height": 200, "fps": 60}
+    assert client.post(BASE + "start", json=settings, headers=HEADERS).status_code == 200
+    owner = server.windows_usb_runtime
+    try:
+        deadline = monotonic() + 2
+        while not owner.ring.recent_setup_frames() and monotonic() < deadline:
+            sleep(.01)
+        assert client.post(BASE + "live-club-preview", json={"identity": "stale"}, headers=HEADERS).status_code == 409
+        assert client.post(BASE + "live-club-preview", json={"identity": identity, "mode": {}},
+                           headers=HEADERS).status_code == 409
+        response = client.post(BASE + "live-club-preview", json={"identity": identity, "mode": None}, headers=HEADERS)
+        assert response.status_code == 200, response.json
+        assert response.headers["Cache-Control"] == "no-store"
+        assert (response.json["width"], response.json["height"], response.json["count"]) == (320, 200, 0)
+        assert owner is server.windows_usb_runtime and owner.is_running
+        assert not owner.ring.capture_busy and owner.ring.pop_capture() is None
+    finally:
+        assert client.post(BASE + "stop", json={}, headers=HEADERS).status_code == 200

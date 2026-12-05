@@ -705,3 +705,75 @@ test('captures original checkerboard sample views directly from Calibration', as
   await expect(panel.getByText('Checkerboard clip open.', { exact: false })).toBeVisible();
   await expect(page.getByText('Prepare camera and clubface calibration', { exact: true })).toBeVisible();
 });
+
+test('club library previews and corrects one bound synthetic camera image', async ({ page, request }) => {
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' },
+    })
+  );
+  expect(
+    (
+      await request.post(`${backend}/api/test/usb-training/connect`, {
+        headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+      })
+    ).ok()
+  ).toBeTruthy();
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await nav.getByRole('button', { name: 'My clubs', exact: true }).click();
+  await page.getByLabel('Club name').fill('Synthetic club preview iron');
+  const clubPreview = page.getByRole('region', { name: 'Live club calibration' });
+  await expect(clubPreview.getByRole('status')).toHaveText('4 marker candidates');
+  await expect(clubPreview.locator('[data-marker]')).toHaveCount(4);
+  const image = clubPreview.getByRole('img', { name: 'Current club camera frame' });
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
+  await clubPreview.getByRole('button', { name: 'Freeze club image' }).click();
+  const frozen = await image.getAttribute('src');
+  await clubPreview.getByLabel('Club image zoom').selectOption('2');
+  await clubPreview.getByRole('button', { name: 'Remove 4' }).click();
+  await expect(clubPreview.getByRole('button', { name: 'Use reviewed points in club draft' })).toBeDisabled();
+  await clubPreview.getByRole('button', { name: 'Add next dot' }).click();
+  const overlay = clubPreview.getByRole('img', { name: 'Numbered marker candidates' });
+  const bounds = await overlay.boundingBox();
+  expect(bounds).not.toBeNull();
+  await overlay.click({ position: { x: (bounds!.width * 154) / 320, y: (bounds!.height * 105) / 200 } });
+  await expect(clubPreview.locator('[data-marker]')).toHaveCount(4);
+  await clubPreview.getByRole('button', { name: 'Use reviewed points in club draft' }).click();
+  await expect(page.getByLabel('Reference pixels', { exact: false })).toHaveValue(/110 75\n150 75\n106 105\n15/);
+  await expect(image).toHaveAttribute('src', frozen!);
+  await clubPreview.getByLabel('Club image zoom').selectOption('1');
+  if (process.env.OPENFLIGHT_CLUB_PREVIEW_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 1080 });
+    await clubPreview.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_CLUB_PREVIEW_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await clubPreview.getByRole('button', { name: 'Resume live image' }).click();
+  await page.getByRole('button', { name: 'Save and select club profile' }).click();
+  await expect(page.getByRole('region', { name: 'Club calibration progress' })).toContainText('4 saved 2D points');
+  await expect(page.getByRole('region', { name: 'Club calibration progress' })).toContainText(
+    'Physical accuracy: Not established'
+  );
+  for (const [width, height] of [
+    [1920, 1080],
+    [2560, 1440],
+    [3840, 2160],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const frame = await clubPreview.getByRole('img', { name: 'Numbered marker candidates' }).boundingBox();
+    expect(frame).not.toBeNull();
+    expect(frame!.width).toBeLessThan(width);
+    expect(frame!.height).toBeLessThan(height / 2);
+  }
+  await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+  await expect(clubPreview).toHaveCount(0);
+  const camera = await request.get(`${backend}/api/camera/usb/status`);
+  expect(await camera.json()).toMatchObject({ state: 'running', identity: { opened: 'synthetic-training-camera' } });
+});

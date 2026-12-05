@@ -375,15 +375,24 @@ def _camera_action(action, server):
             if not physical_owner:
                 raise ValueError("Start a physical Media Foundation camera first")
             return current.change_native_controls(data)
-        if action == "live-setup-reference":
-            from .real_shot_setup_reference import live_setup_reference
+        if action in ("live-setup-reference", "live-club-preview"):
+            from .real_shot_setup_reference import live_setup_reference, setup_preview
 
             if physical_owner and not physical_camera_authorized():
                 return {"error": "Physical camera setup requires the portable desktop app"}, 403
             if (current is None or not current.is_running or current.delivery_stale
                     or current.identity_diagnostics["status"] not in ("handle_match", "fixture_match")):
                 raise ValueError("Wait for a live preview and hold the club steady")
-            return live_setup_reference(current.ring.recent_setup_frames(), data)
+            frames = current.ring.recent_setup_frames()
+            if action == "live-club-preview":
+                if data.get("identity") != current.identity_diagnostics["opened"]:
+                    return {"error": "Waiting for the selected camera identity"}, 409
+                if data.get("mode") != current.reported_native_mode:
+                    return {"error": "Waiting for the selected camera mode"}, 409
+                if not frames:
+                    raise ValueError("Camera is running; waiting for the first image")
+                return setup_preview(frames[-1], data), 200, {"Cache-Control": "no-store"}
+            return live_setup_reference(frames, data)
         if action in _ALLOWED:
             if physical_owner and not physical_camera_authorized():
                 return {"error": "Physical camera controls require the portable desktop app"}, 403

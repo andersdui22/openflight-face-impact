@@ -1,6 +1,7 @@
 """Generate an uncalibrated club marker reference from steady setup frames."""
 
 import json
+from base64 import b64encode
 from hashlib import sha256
 from itertools import combinations
 
@@ -26,7 +27,7 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _detect(image, threshold):
+def _setup_components(image, threshold):
     height, width = image.shape
     x, y = width // 8, height // 8
     crop = image[y:height - y, x:width - x]
@@ -40,12 +41,40 @@ def _detect(image, threshold):
             if np.hypot(shape.weighted_centroid_px[0] + x - ball["x"],
                         shape.weighted_centroid_px[1] + y - ball["y"]) > ball["radius"] + 4
         ]
+    return shapes, x, y
+
+
+def _detect(image, threshold):
+    shapes, x, y = _setup_components(image, threshold)
     if len(shapes) not in (4, 5):
         raise ValueError(f"Expected 4 or 5 isolated dots in the guide area; found {len(shapes)}")
     if any(max(shape.bounds_px[2:]) > 15 or shape.local_contrast < 25 for shape in shapes):
         raise ValueError("A reflection is too broad or faint. Hold only the club steady in view.")
     measured = [(cx + x, cy + y) for cx, cy in (shape.weighted_centroid_px for shape in shapes)]
     return np.asarray(sorted(measured, key=lambda point: (point[1], point[0])))
+
+
+def setup_preview(frame, data):
+    """Image and candidates from one delivered frame; never a stable identification."""
+    threshold = data.get("marker_threshold", 100)
+    if not _is_int(threshold) or not 1 <= threshold <= 254:
+        raise ValueError("Marker threshold must be between 1 and 254")
+    image = frame.image
+    height, width = image.shape
+    shapes, x, y = _setup_components(image, threshold)
+    ordered = sorted(shapes, key=lambda shape: shape.weighted_centroid_px[::-1])
+    points = []
+    for shape in ordered[:32]:
+        cx, cy = shape.weighted_centroid_px
+        points.append({"x": float(cx + x), "y": float(cy + y),
+                       "clear": bool(max(shape.bounds_px[2:]) <= 15 and shape.local_contrast >= 25)})
+    if width > 800:
+        image = cv.resize(image, (800, max(1, round(height * 800 / width))), interpolation=cv.INTER_AREA)
+    encoded, buffer = cv.imencode(".jpg", image, [cv.IMWRITE_JPEG_QUALITY, 85])
+    if not encoded:
+        raise ValueError("Live club frame could not be displayed")
+    return {"width": width, "height": height, "count": len(shapes), "points": points,
+            "jpeg_base64": b64encode(buffer).decode("ascii")}
 
 
 def _template_geometry(reference):

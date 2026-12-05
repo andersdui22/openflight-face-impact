@@ -1,0 +1,42 @@
+.club-calibration-preview {
+  margin-block: 1rem;
+  max-width: 62rem;
+}
+.club-calibration-preview__scroll {
+  overflow: auto;
+  max-height: 52vh;
+  background: #111827;
+  touch-action: pan-x pan-y;
+}
+.club-calibration-preview__scroll * {
+  touch-action: pan-x pan-y;
+}
+.club-calibration-preview__frame {
+  position: relative;
+  min-width: 0;
+  margin-inline: auto;
+}
+.club-calibration-preview__frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.club-calibration-preview__frame svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.club-calibration-preview__frame text {
+  font:
+    bold 15px system-ui,
+    sans-serif;
+  fill: white;
+  paint-order: stroke;
+  stroke: #111827;
+  stroke-width: 3px;
+  pointer-events: none;
+}
+.club-calibration-preview__edit {
+  cursor: crosshair;
+}
