@@ -5,7 +5,7 @@ import { currentScanCandidate, observeClubBag, readClubBag } from '../utils/real
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { replayContactBrackets } from '../utils/replayContactBrackets';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
-import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
+import { validLiveDetection, type LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import { downloadRecordingZip } from '../utils/faceImpactRecordingDownload';
 import {
   OfflineRealShotProfileBackup,
@@ -75,7 +75,7 @@ type Recording = {
   capture_purpose?: string;
   mode: ClubMarkerProfile['mode'];
   identity?: { opened?: string };
-  automatic_shot?: { replay_departure_bracket_indexes?: [number, number] };
+  automatic_shot?: { replay_departure_bracket_indexes?: [number, number]; detection_settings?: unknown };
 };
 
 function savedDeparture(recording: Recording | null) {
@@ -195,6 +195,8 @@ export function FaceImpactContinuousRecording({
   const [view, setView] = useState('raw');
   const [threshold, setThreshold] = useState(220);
   const [markerThreshold, setMarkerThreshold] = useState(100);
+  const recordedSettings = recording?.automatic_shot?.detection_settings;
+  const savedDetection = validLiveDetection(recordedSettings) ? recordedSettings : null;
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
   const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
@@ -948,6 +950,28 @@ export function FaceImpactContinuousRecording({
       )}
       {recording && recording.capture_purpose !== 'optics_checkerboard' && (
         <div className="impact-controls__fields" hidden={replayHidden}>
+          {savedDetection && (
+            <section aria-label="Original live detection settings">
+              <p>
+                Recorded live settings: Ball luminance {savedDetection.threshold} · minimum ball area{' '}
+                {savedDetection.minimum_area} px² · marker luminance {savedDetection.marker_threshold}.
+              </p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setThreshold(savedDetection.threshold);
+                  setMinimumArea(savedDetection.minimum_area);
+                  setMarkerThreshold(savedDetection.marker_threshold);
+                  setAnalysis(null);
+                  if (view === 'observations') setView('raw');
+                }}
+              >
+                Copy recorded settings to Replay
+              </button>
+              <p>Changes Replay only. Offline analysis is not the original live analysis.</p>
+            </section>
+          )}
           <label>
             Expected markers
             <select value={markerCount} onChange={(event) => setMarkerCount(Number(event.target.value))}>
