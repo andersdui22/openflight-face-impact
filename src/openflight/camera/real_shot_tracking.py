@@ -17,7 +17,7 @@ from .experimental_face_markers import (
     extract_unlabelled_bright_markers,
 )
 from .offline_marker_tracking import MarkerTracker, TrackingConfig
-from .real_shot_marker_profile import match_profile_window
+from .real_shot_marker_profile import contact_marker_window, match_profile_window
 
 # OpenCV's native members are not visible to pylint.
 # pylint: disable=no-member
@@ -86,17 +86,19 @@ class RealShotTracker:
         self._open = None
         self._previous_distinct_index = None
 
-    def observe_image(self, image, index, *, duplicate=False, localized_ball=None):
+    def observe_image(self, image, index, *, duplicate=False, localized_ball=None, detect_clubhead=True):
         """Update pose; live replay may reuse the same detector's original result."""
         if duplicate:
             ball, ball_source, exclusion, points, strong = None, "duplicate", None, None, None
         else:
             ball, ball_source = (localized_ball if localized_ball is not None
                                  else _shot_ball(image, self.ball_threshold, self.ball_minimum_area))
-            exclusion = ball if ball is not None else self._flight_exclusion(index)
-            points, strong = _marker_observations(
-                image, exclusion, self.marker_threshold, use_profile=self.club_profile is not None
-            )
+            exclusion, points, strong = None, None, None
+            if detect_clubhead:
+                exclusion = ball if ball is not None else self._flight_exclusion(index)
+                points, strong = _marker_observations(
+                    image, exclusion, self.marker_threshold, use_profile=self.club_profile is not None
+                )
         tracking = self.clubhead.update(
             points if self.club_profile is None else None, duplicate=duplicate
         )
@@ -542,8 +544,9 @@ def _local_match(tracker, frame):
 
 def _local_clubhead(frames, bracket):
     # Reacquire within a short post-shot neighborhood without transferring setup IDs.
-    before, first_motion = bracket
-    nearby = [f for f in frames if before - 2 <= f["index"] <= first_motion + 5]
+    before = bracket[0]
+    first, last = contact_marker_window(bracket)
+    nearby = [f for f in frames if first <= f["index"] <= last]
     anchors = [f for f in nearby if _plausible_local_anchor(f["marker_candidates_px"])]
     if not anchors:
         return {"anchor_index": None, "frames": []}

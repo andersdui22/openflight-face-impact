@@ -6,7 +6,10 @@ they do not establish physical face-impact accuracy.
 
 import cv2 as cv
 import numpy as np
+import pytest
 
+from openflight.camera import real_shot_tracking
+from openflight.camera.real_shot_marker_profile import contact_marker_window
 from openflight.camera.real_shot_tracking import (
     RealShotTracker,
     _shot_ball,
@@ -26,6 +29,36 @@ def test_live_prepared_ball_results_produce_the_same_complete_report():
         prepared.observe_image(image, index, duplicate=duplicate, localized_ball=localization)
     assert prepared.report() == ordinary.report()
     assert len(prepared.report()["shots"]) == 2
+
+
+@pytest.mark.parametrize("markers", [None, 4, 5])
+def test_contact_window_only_extraction_preserves_target_shot(monkeypatch, markers):
+    scene = synthetic_two_shot_sequence()
+    images = [im.copy() for im in scene["frames"]]
+    reference = scene["truth"]["marker_quads"][0].tolist()
+    if markers == 5:
+        reference.append([79, 32])
+        for index, image in enumerate(images):
+            cv.circle(image, (round(79 + 0.35 * index), 32), 2, 255, -1)
+    config = {"club_profile": {"club": "fixture", "reference_px": reference}} if markers else {}
+    full, local = RealShotTracker(**config), RealShotTracker(**config)
+    for index, image in enumerate(images):
+        full.observe_image(image, index)
+    target = full.report()["shots"][0]
+    first, last = contact_marker_window(target["departure_bracket_indexes"])
+    extract = real_shot_tracking._marker_observations
+    evaluated = []
+
+    def observe(*args, **kwargs):
+        evaluated.append(True)
+        return extract(*args, **kwargs)
+
+    monkeypatch.setattr(real_shot_tracking, "_marker_observations", observe)
+    for index, image in enumerate(images):
+        local.observe_image(image, index, detect_clubhead=(first if markers else 0) <= index <= last)
+    assert local.report()["shots"][0] == target
+    assert len(evaluated) == last - (first if markers else 0) + 1
+    assert len(evaluated) < len(images)
 
 
 def test_synthetic_tracker_improves_legacy_diagnostics_without_physical_claim():
