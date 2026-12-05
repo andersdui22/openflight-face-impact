@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 
 const Studio = lazy(() => import('./RealShotClubStudio'));
 
@@ -17,11 +17,19 @@ class StudioBoundary extends Component<{ children: ReactNode }, { failed: boolea
   }
 }
 
-export function LazyRealShotClubStudio() {
+function StudioReady({ notify }: { notify: () => void }) {
+  useEffect(() => {
+    notify();
+  }, [notify]);
+  return null;
+}
+
+export function LazyRealShotClubStudio({ onReady }: { onReady?: () => void }) {
   return (
     <StudioBoundary>
       <Suspense fallback={<p role="status">Opening 3D Club Studio…</p>}>
         <Studio />
+        {onReady && <StudioReady notify={onReady} />}
       </Suspense>
     </StudioBoundary>
   );
