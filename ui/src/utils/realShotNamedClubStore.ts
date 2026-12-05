@@ -1,3 +1,4 @@
+import type { ClubCatalogDetails } from './clubCatalogDetails';
 import type { ClubMarkerProfile } from '../components/RealShotClubProfiles';
 import type { MarkerGeometrySidecar } from '../components/RealShotMarkerGeometryReview';
 
@@ -25,7 +26,7 @@ export type NamedClub = ClubMarkerProfile & {
   studio_registration_candidate?: ScanCandidate;
 };
 export type Player = { id: string; name: string };
-export type TrainingClub = { id: string; playerId: string; club: string };
+export type TrainingClub = { id: string; playerId: string; club: string; club_details?: ClubCatalogDetails };
 export type NamedClubBag = { players: Player[]; profiles: NamedClub[]; uncalibrated?: TrainingClub[] };
 
 const oldKey = 'openflight.face-impact.club-marker-profiles.v1';

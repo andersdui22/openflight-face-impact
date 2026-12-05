@@ -21,12 +21,14 @@ export function ClubCalibrationPreview({
   identity,
   mode,
   threshold,
+  savedCount,
   disabled,
   onUse,
 }: {
   identity: string;
   mode: Record<string, unknown> & { width: number; height: number };
   threshold: number;
+  savedCount?: number;
   disabled: boolean;
   onUse: (points: Point[]) => void;
 }) {
@@ -36,6 +38,7 @@ export function ClubCalibrationPreview({
   const [error, setError] = useState('');
   const [frozen, setFrozen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [expected, setExpected] = useState(savedCount === 4 || savedCount === 5 ? String(savedCount) : 'auto');
   const [draft, setDraft] = useState<Point[]>([]);
   const [target, setTarget] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
@@ -68,7 +71,8 @@ export function ClubCalibrationPreview({
   }, [frozen, requestBody, width, height, disabled]);
 
   const marks = frozen ? draft.map(([x, y]) => ({ x, y, clear: true })) : (sample?.points ?? []);
-  const correctCount = draft.length === 4 || draft.length === 5;
+  const correctCount =
+    expected === 'auto' ? draft.length === 4 || draft.length === 5 : draft.length === Number(expected);
   const distinct = new Set(draft.map((point) => point.join(','))).size === draft.length;
   function place(event: MouseEvent<SVGSVGElement>) {
     if (!frozen || !editing || disabled || (target === null && draft.length >= 5)) return;
@@ -118,6 +122,14 @@ export function ClubCalibrationPreview({
             >
               {frozen ? 'Resume live image' : 'Freeze club image'}
             </button>
+            <label>
+              Marker count for this reference
+              <select value={expected} disabled={disabled} onChange={(event) => setExpected(event.target.value)}>
+                <option value="auto">Auto (4 or 5)</option>
+                <option value="4">4 dots</option>
+                <option value="5">5 dots</option>
+              </select>
+            </label>
             <label>
               Club image zoom
               <select value={zoom} onChange={(event) => setZoom(Number(event.target.value))}>
@@ -225,7 +237,14 @@ export function ClubCalibrationPreview({
               <button type="button" disabled={disabled || !correctCount || !distinct} onClick={() => onUse(draft)}>
                 Use reviewed points in club draft
               </button>
-              <p>A reviewed image supplies a 2D reference only. It is not a metric calibration.</p>
+              {expected !== 'auto' && !correctCount && <p>Select exactly {expected} clearly visible dots.</p>}
+              <a href={`data:image/jpeg;base64,${sample.jpeg_base64}`} download="openflight-club-reference.jpg">
+                Download this frozen reference image
+              </a>
+              <p>
+                A reviewed preview image supplies a 2D reference only. It is not raw camera data or a metric
+                calibration.
+              </p>
             </>
           )}
         </>

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { RealShotLiveMetricSetup, type LiveMetricSetup } from './RealShotLiveMetricSetup';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
+import { clubTypeChoices, parseClubCatalogDetails, type ClubCatalogDetails } from '../utils/clubCatalogDetails';
 import { ClubCalibrationPreview } from './ClubCalibrationPreview';
 import { LiveClubQuickPicker } from './LiveClubQuickPicker';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
@@ -23,6 +24,7 @@ import {
 
 export type ClubMarkerProfile = {
   club: string;
+  club_details?: ClubCatalogDetails;
   reference_px: [number, number][];
   camera_identity: string;
   calibration_json?: string;
@@ -164,6 +166,7 @@ export function RealShotClubProfiles({
   const [selected, setSelected] = useState('');
   const [draftClubId, setDraftClubId] = useState(initialDraft?.id ?? '');
   const [club, setClub] = useState(initialDraft?.club ?? '');
+  const [details, setDetails] = useState<ClubCatalogDetails>(initialDraft?.club_details ?? {});
   const [points, setPoints] = useState('');
   const [playerName, setPlayerName] = useState('');
   const [error, setError] = useState('');
@@ -227,6 +230,8 @@ export function RealShotClubProfiles({
   });
 
   const current = available.find((entry) => entry.id === selected);
+  const catalogSelection = entries.find((entry) => entry.id === selected && entry.playerId === playerId);
+  const offlineCatalog = entries.filter((entry) => entry.playerId === playerId && !available.includes(entry));
   const locked = busy || disabled;
   const desktop = page !== undefined;
   const clubsHidden = desktop && page !== 'clubs';
@@ -254,6 +259,7 @@ export function RealShotClubProfiles({
     setSelected(entry?.id ?? '');
     setDraftClubId('');
     setClub(entry?.club ?? '');
+    setDetails(entry?.club_details ?? {});
     setPoints(entry ? formatPoints(entry.reference_px) : '');
     setCalibration(entry?.calibration_json);
     setError('');
@@ -299,6 +305,7 @@ export function RealShotClubProfiles({
     select(null);
     setDraftClubId(entry.id);
     setClub(entry.club);
+    setDetails(entry.club_details ?? {});
     onQuickClubChange?.(null, identityFor(entry));
   }
 
@@ -313,7 +320,12 @@ export function RealShotClubProfiles({
         )
       )
         throw new Error('This player already has a club with that name.');
-      const entry = { id: draftClub?.id ?? crypto.randomUUID(), playerId, club: name };
+      const entry = {
+        id: draftClub?.id ?? crypto.randomUUID(),
+        playerId,
+        club: name,
+        club_details: parseClubCatalogDetails(details),
+      };
       const next = [...drafts.filter((item) => item.id !== entry.id), entry];
       if (guest) persistSession({ ...session, uncalibrated: next });
       else persistBag({ ...bag, uncalibrated: next });
@@ -321,6 +333,25 @@ export function RealShotClubProfiles({
       setNotice('Club saved without calibration. Select it in Live training to label your shots.');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save this club');
+    }
+  }
+
+  function saveCatalogDetails(entry: Entry) {
+    try {
+      const updated = { ...entry, club_details: parseClubCatalogDetails(details) };
+      if (guest) persistProfiles(entries.map((item) => (item.id === entry.id ? updated : item)));
+      else {
+        const latest = readClubBag();
+        const saved = latest.profiles.find((item) => item.id === entry.id && item.playerId === playerId);
+        if (!saved || JSON.stringify(saved) !== JSON.stringify(entry))
+          throw new Error('The saved club changed. Select it again before updating its details.');
+        persistBag({ ...latest, profiles: latest.profiles.map((item) => (item === saved ? updated : item)) });
+      }
+      setDetails(updated.club_details ?? {});
+      setError('');
+      setNotice('Club details saved. The calibration was not changed.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save this club’s details.');
     }
   }
 
@@ -363,6 +394,7 @@ export function RealShotClubProfiles({
       }
       const result: Entry = {
         club: name,
+        club_details: parseClubCatalogDetails(details),
         id: current?.id ?? draftClub?.id ?? crypto.randomUUID(),
         playerId,
         reference_px: parsePoints(points, mode),
@@ -531,11 +563,99 @@ export function RealShotClubProfiles({
           </button>
         </FaceImpactDesktopArea>
       )}
+      {desktop && !clubsHidden && offlineCatalog.length > 0 && (
+        <label>
+          Saved clubs for a different or disconnected camera
+          <select
+            value={catalogSelection && !current ? catalogSelection.id : ''}
+            disabled={locked}
+            onChange={(event) => {
+              const entry = offlineCatalog.find((item) => item.id === event.target.value);
+              select(null);
+              if (!entry) return;
+              setSelected(entry.id);
+              setClub(entry.club);
+              setDetails(entry.club_details ?? {});
+            }}
+          >
+            <option value="">Select a saved club</option>
+            {offlineCatalog.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.club}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label hidden={clubsHidden || (!mode && !desktop)}>
         Club name{' '}
-        <input maxLength={80} disabled={locked} value={club} onChange={(event) => setClub(event.target.value)} />
+        <input
+          maxLength={80}
+          disabled={locked || (!!catalogSelection && !current)}
+          value={club}
+          onChange={(event) => setClub(event.target.value)}
+        />
       </label>
-      {desktop && !current && !clubsHidden && (
+      {desktop && !clubsHidden && (
+        <fieldset className="impact-controls__fields">
+          <legend>Club details (optional)</legend>
+          <label>
+            Manufacturer
+            <input
+              maxLength={60}
+              disabled={locked}
+              value={details.manufacturer ?? ''}
+              onChange={(event) => setDetails({ ...details, manufacturer: event.target.value })}
+            />
+          </label>
+          <label>
+            Model
+            <input
+              maxLength={80}
+              disabled={locked}
+              value={details.model ?? ''}
+              onChange={(event) => setDetails({ ...details, model: event.target.value })}
+            />
+          </label>
+          <label>
+            Club type
+            <select
+              aria-label="Club type"
+              disabled={locked}
+              value={details.club_type ?? ''}
+              onChange={(event) =>
+                setDetails({
+                  ...details,
+                  club_type: (event.target.value || undefined) as ClubCatalogDetails['club_type'],
+                })
+              }
+            >
+              <option value="">Not specified</option>
+              {Object.entries(clubTypeChoices).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Club number or loft label
+            <input
+              maxLength={12}
+              disabled={locked}
+              value={details.number ?? ''}
+              onChange={(event) => setDetails({ ...details, number: event.target.value })}
+            />
+          </label>
+          <p>These details describe the club. They do not set its measured geometry.</p>
+          {catalogSelection && (
+            <button type="button" disabled={locked} onClick={() => saveCatalogDetails(catalogSelection)}>
+              Save club details
+            </button>
+          )}
+        </fieldset>
+      )}
+      {desktop && !catalogSelection && !clubsHidden && (
         <button type="button" disabled={locked || !club.trim()} onClick={saveUncalibrated}>
           {draftClub ? 'Save uncalibrated club name' : 'Add club without calibration'}
         </button>
@@ -590,6 +710,7 @@ export function RealShotClubProfiles({
           identity={cameraIdentity}
           mode={mode}
           threshold={liveMarkerThreshold}
+          savedCount={current?.reference_px.length}
           disabled={locked || livePreviewPaused}
           onUse={(reviewed) => {
             try {

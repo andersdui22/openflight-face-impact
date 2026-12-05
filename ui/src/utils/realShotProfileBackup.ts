@@ -1,4 +1,5 @@
 import type { ClubMarkerProfile } from '../components/RealShotClubProfiles';
+import { parseClubCatalogDetails } from './clubCatalogDetails';
 import type { TrainingClub } from './realShotNamedClubStore';
 
 type NamedPlayer = { id: string; name: string };
@@ -81,7 +82,7 @@ function player(value: unknown): NamedPlayer {
 
 function club(value: unknown): ClubReference {
   const input = record(value);
-  exactKeys(input, ['id', 'playerId', 'club', 'reference_px', 'camera_identity', 'mode']);
+  exactKeys(input, ['id', 'playerId', 'club', 'reference_px', 'camera_identity', 'mode', 'club_details']);
   const mode = backupMode(input.mode);
   if (!Array.isArray(input.reference_px) || ![4, 5].includes(input.reference_px.length)) {
     throw new Error('Expected four or five backup marker references.');
@@ -103,7 +104,9 @@ function club(value: unknown): ClubReference {
   if (new Set(points.map((point) => point.join(','))).size !== points.length) {
     throw new Error('Backup marker references must be distinct.');
   }
+  const details = parseClubCatalogDetails(input.club_details);
   return {
+    ...(details && { club_details: details }),
     id: text(input.id, 128),
     playerId: text(input.playerId, 128),
     club: text(input.club, 80),
@@ -115,8 +118,14 @@ function club(value: unknown): ClubReference {
 
 function trainingClub(value: unknown): TrainingClub {
   const input = record(value);
-  exactKeys(input, ['id', 'playerId', 'club']);
-  return { id: text(input.id, 128), playerId: text(input.playerId, 128), club: text(input.club, 80) };
+  exactKeys(input, ['id', 'playerId', 'club', 'club_details']);
+  const details = parseClubCatalogDetails(input.club_details);
+  return {
+    id: text(input.id, 128),
+    playerId: text(input.playerId, 128),
+    club: text(input.club, 80),
+    ...(details && { club_details: details }),
+  };
 }
 
 function trainingName(row: TrainingClub) {
@@ -173,7 +182,7 @@ export function encodeNamedProfileBackup(bag: ProfileBag): string {
   const profiles = bag.profiles.filter((row) => row.playerId !== 'guest').map(referenceOnly);
   const uncalibrated = bag.uncalibrated
     ?.filter((row) => row.playerId !== 'guest')
-    .map(({ id, playerId, club: name }) => ({ id, playerId, club: name }));
+    .map(({ id, playerId, club: name, club_details }) => ({ id, playerId, club: name, club_details }));
   const result = JSON.stringify(validate({ schema, players, profiles, uncalibrated }));
   if (new TextEncoder().encode(result).length > MAX_BACKUP_BYTES) throw new Error('Named profile backup is too large.');
   return result;
@@ -184,12 +193,23 @@ export function parseNamedProfileBackup(input: string): ProfileBackup {
   return validate(JSON.parse(input));
 }
 
-function referenceOnly({ id, playerId, club: name, camera_identity, mode, reference_px }: NamedClub): ClubReference {
-  return { id, playerId, club: name, camera_identity, mode, reference_px };
+function referenceOnly({
+  id,
+  playerId,
+  club: name,
+  camera_identity,
+  mode,
+  reference_px,
+  club_details,
+}: NamedClub): ClubReference {
+  return { id, playerId, club: name, camera_identity, mode, reference_px, club_details };
 }
 
 function sameReference(a: ClubReference, b: ClubReference) {
-  return JSON.stringify([nameKey(a), a.club, a.reference_px]) === JSON.stringify([nameKey(b), b.club, b.reference_px]);
+  return (
+    JSON.stringify([nameKey(a), a.club, a.reference_px, a.club_details]) ===
+    JSON.stringify([nameKey(b), b.club, b.reference_px, b.club_details])
+  );
 }
 
 export function planNamedProfileRestore(current: ProfileBag, backup: ProfileBackup) {
@@ -226,7 +246,12 @@ export function planNamedProfileRestore(current: ProfileBag, backup: ProfileBack
     const identityUsed = same || profiles.some((entry) => entry.id === row.id);
     const nameUsed = [...profiles, ...uncalibrated].some((entry) => trainingName(entry) === trainingName(row));
     if (blockedOwners.has(row.playerId)) conflicts.push({ kind: 'club', id: row.id, cause: 'owner_conflict' });
-    else if (same?.playerId === row.playerId && same.club === row.club) unchanged += 1;
+    else if (
+      same?.playerId === row.playerId &&
+      same.club === row.club &&
+      JSON.stringify(same.club_details) === JSON.stringify(row.club_details)
+    )
+      unchanged += 1;
     else if (identityUsed || nameUsed)
       conflicts.push({ kind: 'club', id: row.id, cause: identityUsed ? 'different_value' : 'matching_name' });
     else uncalibrated.push(row);
