@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { request } from 'node:http';
+import { createConnection } from 'node:net';
 import { randomUUID } from 'node:crypto';
 
 export function resolveBackendExecutable(env = process.env, resourcesPath = null) {
@@ -29,9 +30,15 @@ export function startBackend(executable, options = {}) {
     windowsHide: true,
     shell: false,
     env: { ...process.env, OPENFLIGHT_DESKTOP_INSTANCE: instance, OPENFLIGHT_PHYSICAL_CAMERA_TOKEN: options.cameraToken ?? '' },
-    stdio: ['pipe', 'ignore', 'ignore'],
+    stdio: ['pipe', options.onOutput ? 'pipe' : 'ignore', options.onOutput ? 'pipe' : 'ignore'],
   });
   child.openFlightInstance = instance;
+  if (options.onOutput) {
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8');
+      stream.on('data', options.onOutput);
+    }
+  }
   // The pipe can close when a child exits during startup.
   child.stdin.on('error', () => {});
   child.on('error', (error) => {
@@ -68,6 +75,27 @@ export async function stopBackend(child, { graceMs = 4500, forceMs = 2500 } = {}
   return (await forcedExit) ? 'forced' : 'timeout';
 }
 
+export async function recoverFailedStartup({ child, stop = stopBackend, schedule, canRecover = () => true }) {
+  if (!child || !canRecover()) return 'not-requested';
+  const outcome = await stop(child);
+  if (outcome !== 'timeout' && canRecover()) schedule();
+  return outcome;
+}
+
+export function loopbackBackendPortResponds({ port = 8080, timeoutMs = 400 } = {}) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const finish = (result) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
 
 export function probeBackendHealth({
   host = '127.0.0.1', port = 8080,
@@ -83,28 +111,39 @@ export function probeBackendHealth({
     return Promise.reject(new Error('Unexpected backend health path'));
   }
   return new Promise((resolve) => {
-    const req = request({ hostname: host, port, path, method: 'GET',
-      timeout: timeoutMs }, (response) => {
+    const finish = (ready) => {
+      clearTimeout(timer);
+      resolve(ready);
+    };
+    const req = request({ hostname: host, port, path, method: 'GET' }, (response) => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', (chunk) => {
         body += chunk;
-        if (body.length > 4096) req.destroy();
+        if (body.length > 4096) {
+          finish(false);
+          req.destroy();
+        }
       });
+      response.on('error', () => finish(false));
+      response.on('aborted', () => finish(false));
       response.on('end', () => {
         try {
           const data = JSON.parse(body);
-          resolve(response.statusCode === 200 &&
+          finish(response.statusCode === 200 &&
             data.service === 'openflight-face-impact' &&
             data.protocol_version === 1 && data.status === 'ready' &&
             data.camera_validated === false && (instance === undefined || data.desktop_instance === instance));
         } catch {
-          resolve(false);
+          finish(false);
         }
       });
     });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(false));
+    const timer = setTimeout(() => {
+      finish(false);
+      req.destroy();
+    }, timeoutMs);
+    req.on('error', () => finish(false));
     req.end();
   });
 }

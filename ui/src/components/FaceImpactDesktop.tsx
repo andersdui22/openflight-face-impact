@@ -11,6 +11,7 @@ import { OfflineImpactReview } from './OfflineImpactReview';
 import { SyntheticFaceImpactDemo } from './SyntheticFaceImpactDemo';
 import { SyntheticMotionDiagnostics } from './SyntheticMotionDiagnostics';
 import { LazyRealShotClubStudio } from './LazyRealShotClubStudio';
+import { DesktopStartupDiagnostics } from './DesktopStartupDiagnostics';
 import './faceImpactDesktop.css';
 
 const artSideKey = 'openflight.face-impact.club-artwork-side.v1';
@@ -256,6 +257,7 @@ export function FaceImpactDesktop({
             </section>
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="diagnostics">
+            <DesktopStartupDiagnostics />
             <details className="impact-controls" open>
               <summary>Synthetic impact demo</summary>
               <SyntheticFaceImpactDemo />
