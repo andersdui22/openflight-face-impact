@@ -11,7 +11,7 @@ import {
 import { RealShotOutcomeHistory } from './RealShotOutcomeHistory';
 import { RealShotMetricReview } from './RealShotMetricReview';
 import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
-import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
+import { RealShotOpticalRimReview, type OpticalRimGuide } from './RealShotOpticalRimReview';
 import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
 import { RealShotGroundBoardReview, type ReviewedGroundBoard } from './RealShotGroundBoardReview';
 import { RealShotGroundAddressReview, type GroundAddressInput } from './RealShotGroundAddressReview';
@@ -139,6 +139,7 @@ export function FaceImpactContinuousRecording({
     mode: ClubMarkerProfile['mode'];
   } | null>(null);
   const [lastOptics, setLastOptics] = useState<OpticsCandidate | null>(null);
+  const [opticalRimGuide, setOpticalRimGuide] = useState<OpticalRimGuide>();
   const [reviewedGroundBoard, setReviewedGroundBoard] = useState<ReviewedGroundBoard>();
   const [reviewedGroundAddress, setReviewedGroundAddress] = useState<GroundAddressInput>();
   const [reviewedGroundSole, setReviewedGroundSole] = useState<{ clubKey: string; input: GroundSoleInput }>();
@@ -201,6 +202,10 @@ export function FaceImpactContinuousRecording({
       : null;
   const savedOptics =
     recording && metricProfile?.guest === false ? savedContactOptics(clubProfile?.calibration_json, recording) : null;
+  const savedFaceGeometry =
+    savedOptics && clubProfile?.live_metric_setup && metricProfile
+      ? { setup: clubProfile.live_metric_setup, clubName: metricProfile.clubName }
+      : undefined;
   const guidedOptics =
     savedOptics && metricProfile
       ? { ...savedOptics, source: 'Saved optics from ' + metricProfile.clubName }
@@ -657,7 +662,9 @@ export function FaceImpactContinuousRecording({
       )}
       <FaceImpactDesktopArea page={page} area="calibration">
         {desktop && !recording && <p>Open a saved recording on Replay &amp; Recordings to review its calibration.</p>}
-        {recording && <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} />}
+        {recording && (
+          <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} onGuide={setOpticalRimGuide} />
+        )}
         {recording && <RealShotOpticalEdgeSupportReview key={'optical-edges-' + recording.id} recording={recording} />}
         {recording && (
           <RealShotGroundBoardReview
@@ -693,9 +700,17 @@ export function FaceImpactContinuousRecording({
         )}
         {recording && (
           <RealShotContactEvidenceDraft
-            key={JSON.stringify([recording.id, metricProfile?.playerId, metricProfile?.clubId, guidedOptics?.raw])}
+            key={JSON.stringify([
+              recording.id,
+              metricProfile?.playerId,
+              metricProfile?.clubId,
+              guidedOptics?.raw,
+              savedFaceGeometry,
+            ])}
             recording={recording}
             optics={guidedOptics}
+            savedGeometry={savedFaceGeometry}
+            rimGuide={opticalRimGuide}
           />
         )}
         {recording && (
