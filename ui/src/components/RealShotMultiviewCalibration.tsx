@@ -152,6 +152,7 @@ export function RealShotMultiviewCalibration({
         frameIndex={frameIndex}
         optics={optics}
         annotations={collected}
+        seedMarkerIds={source === 'collected' && rigid && candidate ? candidate.geometry.marker_ids : null}
         disabled={disabled || busy}
         onChange={(views) => {
           setCollected(views);

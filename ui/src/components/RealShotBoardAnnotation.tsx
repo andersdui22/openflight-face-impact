@@ -22,6 +22,15 @@ export type BoardView = {
   marker_pixels_px: Record<string, Point>;
 };
 export type AnnotationSplit = { fit_views: BoardView[]; validation_views: BoardView[] };
+type SuggestedMatch = { marker_id: string; pixel_xy: Point };
+type Suggestions = {
+  frame_sha256: string;
+  matches: SuggestedMatch[];
+  abstentions: [string, string][];
+  physically_validated: false;
+  evidence_class: 'suggested_correspondence_requires_review';
+};
+
 const ids = ['A', 'B', 'C', 'D', 'E'] as const;
 
 export function RealShotBoardAnnotation({
@@ -29,6 +38,7 @@ export function RealShotBoardAnnotation({
   frameIndex,
   optics,
   annotations,
+  seedMarkerIds,
   onChange,
   disabled,
 }: {
@@ -36,6 +46,7 @@ export function RealShotBoardAnnotation({
   frameIndex: number;
   optics: File | null;
   annotations: AnnotationSplit;
+  seedMarkerIds: string[] | null;
   onChange: (views: AnnotationSplit) => void;
   disabled: boolean;
 }) {
@@ -47,6 +58,17 @@ export function RealShotBoardAnnotation({
   const [split, setSplit] = useState<keyof AnnotationSplit>('fit_views');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
+  const [assistedHashes, setAssistedHashes] = useState<Set<string>>(() => new Set());
+  const [anchor, setAnchor] = useState('');
+  const [threshold, setThreshold] = useState('100');
+  const thresholdValue = Number(threshold);
+  const validThreshold = Number.isInteger(thresholdValue) && thresholdValue >= 1 && thresholdValue <= 254;
+  const visibleSuggestions = seedMarkerIds ? suggestions : null;
+  const anchors = [...annotations.fit_views, ...annotations.validation_views].filter((view) =>
+    seedMarkerIds?.every((id) => id in view.marker_pixels_px)
+  );
+  const assisted = !!preview && assistedHashes.has(preview.detection.frame_sha256);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -70,6 +92,7 @@ export function RealShotBoardAnnotation({
   async function load() {
     if (!optics) return;
     setPreview(null);
+    setSuggestions(null);
     setError('');
     setOrientation('');
     setConfirmed(false);
@@ -102,12 +125,51 @@ export function RealShotBoardAnnotation({
     }
   }
 
+  async function suggest() {
+    if (!optics || !preview || !choice || !confirmed || duplicate || !seedMarkerIds || !validThreshold) return;
+    const chosen = anchors.find((view) => view.frame_sha256 === anchor);
+    if (!chosen) return;
+    const { index, frame_sha256 } = preview.detection;
+    setError('');
+    setSuggestions(null);
+    setBusy(true);
+    try {
+      const response = await setupRequest('multiview-marker-correspondence', {
+        id: recordingId,
+        optics_candidate_json: await optics.text(),
+        rigid_board_attachment_confirmed: true,
+        annotations,
+        anchor_index: chosen.index,
+        marker_threshold: thresholdValue,
+        target: { index, frame_sha256, board_pixels_px: choice.board_pixels_px },
+      });
+      const result = (await response.json()) as Suggestions;
+      if (
+        result.frame_sha256 !== frame_sha256 ||
+        result.evidence_class !== 'suggested_correspondence_requires_review' ||
+        result.physically_validated !== false
+      ) {
+        throw new Error('The returned suggestions did not match this recorded frame.');
+      }
+      if (mounted.current) {
+        setSuggestions(result);
+        setAssistedHashes((previous) => new Set([...previous, frame_sha256]));
+        setSplit('fit_views');
+      }
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : 'Marker suggestions failed.');
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
   function add() {
     if (
       !preview ||
       !choice ||
       !confirmed ||
       duplicate ||
+      (assisted && split === 'validation_views') ||
       !Object.keys(points).length ||
       annotations[split].length >= 24
     )
@@ -147,10 +209,11 @@ export function RealShotBoardAnnotation({
               Board orientation
               <select
                 value={orientation}
-                disabled={disabled}
+                disabled={disabled || busy}
                 onChange={(e) => {
                   setOrientation(e.target.value);
                   setConfirmed(false);
+                  setSuggestions(null);
                 }}
               >
                 <option value="">Select an orientation to inspect</option>
@@ -165,8 +228,11 @@ export function RealShotBoardAnnotation({
               <input
                 type="checkbox"
                 checked={confirmed}
-                disabled={disabled || !choice}
-                onChange={(e) => setConfirmed(e.target.checked)}
+                disabled={disabled || busy || !choice}
+                onChange={(e) => {
+                  setConfirmed(e.target.checked);
+                  setSuggestions(null);
+                }}
               />
               I confirm the physical board origin and both axes
             </label>
@@ -188,17 +254,71 @@ export function RealShotBoardAnnotation({
                 onChange={(e) => setSplit(e.target.value as keyof AnnotationSplit)}
               >
                 <option value="fit_views">Fitting</option>
-                <option value="validation_views">Held-out validation</option>
+                <option value="validation_views" disabled={assisted}>
+                  Held-out validation
+                </option>
               </select>
             </label>
           </div>
+          {seedMarkerIds && !duplicate && (
+            <div className="impact-controls__fields">
+              <label>
+                Confirmed marker anchor
+                <select value={anchor} disabled={disabled || busy} onChange={(e) => setAnchor(e.target.value)}>
+                  <option value="">Select a fully labelled frame</option>
+                  {anchors.map((view) => (
+                    <option key={view.frame_sha256} value={view.frame_sha256}>
+                      Frame {view.index}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Marker suggestion luminance threshold
+                <input
+                  type="number"
+                  min="1"
+                  max="254"
+                  step="1"
+                  value={threshold}
+                  disabled={disabled || busy}
+                  onChange={(event) => {
+                    setThreshold(event.target.value);
+                    setSuggestions(null);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={
+                  disabled ||
+                  busy ||
+                  !confirmed ||
+                  !validThreshold ||
+                  !anchors.some((view) => view.frame_sha256 === anchor)
+                }
+                onClick={() => void suggest()}
+              >
+                {busy ? 'Reviewing reflections…' : 'Suggest marker identities'}
+              </button>
+            </div>
+          )}
+          {assisted && <p>This reviewed frame is not independent held-out evidence.</p>}
+          {visibleSuggestions && (
+            <p role="status">
+              Suggested matches: {visibleSuggestions.matches.length} · {visibleSuggestions.abstentions.length}{' '}
+              unresolved. Suggestions are not observations. Click only dots you can verify.
+              {visibleSuggestions.abstentions.length > 0 &&
+                ` Unresolved IDs: ${visibleSuggestions.abstentions.map(([id]) => id).join(', ')}.`}
+            </p>
+          )}
           <div style={{ position: 'relative', width: '100%', maxWidth: '36rem' }}>
             <img
               alt="Raw saved frame for marker annotation"
               src={preview.url}
               style={{ display: 'block', width: '100%' }}
               onClick={(event) => {
-                if (disabled) return;
+                if (disabled || busy) return;
                 const bounds = event.currentTarget.getBoundingClientRect();
                 const [w, h] = preview.detection.image_size;
                 const x = ((event.clientX - bounds.left) * w) / bounds.width;
@@ -251,6 +371,22 @@ export function RealShotBoardAnnotation({
                   ))}
                 </>
               )}
+              {visibleSuggestions?.matches.map(({ marker_id, pixel_xy: [x, y] }) => (
+                <g key={marker_id}>
+                  <circle cx={x} cy={y} r={8} fill="none" stroke="#49eaff" strokeWidth="2" strokeDasharray="3 2" />
+                  <text
+                    x={x + 10}
+                    y={y - 7}
+                    fill="white"
+                    stroke="black"
+                    strokeWidth="2"
+                    paintOrder="stroke"
+                    fontSize="18"
+                  >
+                    {marker_id}?
+                  </text>
+                </g>
+              ))}
               {Object.entries(points).map(([label, [x, y]]) => (
                 <g key={label}>
                   <circle cx={x} cy={y} r={5} fill="none" stroke="#ff63cf" strokeWidth="2" />
@@ -288,7 +424,13 @@ export function RealShotBoardAnnotation({
           <button
             type="button"
             disabled={
-              disabled || !confirmed || !Object.keys(points).length || !!duplicate || annotations[split].length >= 24
+              disabled ||
+              busy ||
+              !confirmed ||
+              !Object.keys(points).length ||
+              !!duplicate ||
+              (assisted && split === 'validation_views') ||
+              annotations[split].length >= 24
             }
             onClick={add}
           >

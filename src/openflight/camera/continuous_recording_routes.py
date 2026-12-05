@@ -28,7 +28,8 @@ from .offline_recording_routes import _producer_sha
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
-            "multiview-board-annotation", "multiview-marker-calibration", "continuous-metric-history", "continuous-outcome-history", "continuous-exclude-outcome",
+            "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
+            "continuous-metric-history", "continuous-outcome-history", "continuous-exclude-outcome",
             "continuous-live-start", "continuous-live-status", "continuous-live-stop")
 _job = None
 _live = None
@@ -208,6 +209,16 @@ def recording_action(action, camera, data, *, physical_authorized):
 
         with (path / "frames.bin").open("rb") as stream:
             return fit_recording_multiview_markers(stream, manifest, data)
+    if action == "multiview-marker-correspondence":
+        from .real_shot_recorded_correspondence import suggest_recording_marker_correspondence
+
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return suggest_recording_marker_correspondence(stream, manifest, data)
+        finally:
+            _analysis_lock.release()
     if action == "continuous-impact-review":
         from .real_shot_metric_review import review_metric_impact
 

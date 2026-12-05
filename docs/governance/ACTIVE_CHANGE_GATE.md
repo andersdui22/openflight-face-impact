@@ -546,3 +546,16 @@ software tests; independently checked explicit metric spans, named face
 axes, held-out planar and two-radius candidates. No imported geometry
 becomes a physical measurement model. No real scans, capture, profile-storage
 or UI changes are part of this foundation.
+
+## Autonomous full software: review board-registered marker matches
+
+The owner's consolidated full-software instruction authorizes optical marker
+matching in the existing replay calibration UI. Base: Club Engine foundation
+`1c2650ed55fc8cc558e9d7970b6b17ff31c6e5ea` (draft #79).
+Allowed: protected recording-analysis action, raw-luma candidate selection,
+board-relative association, separate suggestions, click correction, evidence
+and focused software tests. Acceptance: match only verified target pixels
+with a compatible separately checked seed; abstain on missing/competing dots;
+never accept model-assisted views as independent held-out inputs in this
+review. Stop short of physical qualification, automatic initial seed
+creation, production threshold changes, benchmark changes and merge.

@@ -1,0 +1,108 @@
+"""Suggest labelled matches for an independent saved calibration view."""
+
+from dataclasses import asdict
+
+import numpy as np
+
+from .continuous_recording import read_payload
+from .experimental_face_markers import extract_offline_marker_components
+from .real_shot_marker_correspondence import UnlabelledMarkerView, associate_registered_candidates
+from .real_shot_multiview_calibration import (
+    MarkerCalibrationQuality,
+    MultiviewMarkerGeometry,
+    RegisteredMarkerView,
+    _recording_candidate,
+    fit_recording_multiview_markers,
+)
+from .recording_observations import decode_recorded_luma
+
+
+def _int_exact(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _target_frame(manifest, raw_target):
+    if not isinstance(raw_target, dict) or set(raw_target) != {
+        "index", "frame_sha256", "board_pixels_px",
+    } or not _int_exact(raw_target.get("index")):
+        raise ValueError("Supply the target frame index, payload hash, and confirmed board order")
+    index = raw_target["index"]
+    entry = next((frame for frame in manifest["frames"] if frame["index"] == index), None)
+    if entry is None or raw_target["frame_sha256"] != entry["sha256"]:
+        raise ValueError("Target annotation must match the saved frame payload")
+    return entry
+
+
+def _candidate_pixels(image, threshold):
+    shapes = extract_offline_marker_components(
+        image, threshold=threshold, min_area_px=4, max_area_px=80,
+    )
+    pixels = [
+        shape.weighted_centroid_px for shape in shapes
+        if max(shape.bounds_px[2:]) <= 15 and shape.local_contrast >= 25
+    ]
+    if len(pixels) > 12:
+        raise ValueError(
+            "Too many competing reflections; use a clearer view or adjust the marker threshold"
+        )
+    return np.asarray(pixels, dtype=np.float64).reshape(-1, 2)
+
+
+def _confirmed_anchor(annotations, index, image_size):
+    for split in ("fit_views", "validation_views"):
+        for existing in annotations[split]:
+            if existing["index"] == index:
+                return RegisteredMarkerView(
+                    str(index), image_size, np.asarray(existing["board_pixels_px"]),
+                    existing["marker_pixels_px"],
+                )
+    raise ValueError("Select a fully labelled anchor from the fit or held-out views")
+
+
+def _seed_geometry(candidate):
+    geometry = candidate["geometry"]
+    return MultiviewMarkerGeometry(**{
+        **geometry, "marker_quality": tuple(
+            MarkerCalibrationQuality(**quality) for quality in geometry["marker_quality"]
+        ),
+    })
+
+
+def suggest_recording_marker_correspondence(stream, manifest, data):
+    """Rebuild checked seed geometry and detect target pixels from the saved luma.
+
+    Resulting suggestions neither change the input annotations nor replace
+    the operator's review of the target image, IDs and board orientation.
+    """
+    target = data.get("target")
+    entry = _target_frame(manifest, target)
+    threshold, anchor_index = data.get("marker_threshold", 100), data.get("anchor_index")
+    if not _int_exact(threshold) or not 1 <= threshold <= 254:
+        raise ValueError("Marker threshold must be between 1 and 254")
+    if not _int_exact(anchor_index):
+        raise ValueError("Select an integer anchor frame index")
+    if anchor_index == entry["index"]:
+        raise ValueError("Target must be distinct from the anchor and fitted reference views")
+    seed = fit_recording_multiview_markers(stream, manifest, data)
+    if any(
+        frame["sha256"] == entry["sha256"]
+        for frame in seed["fit_images"] + seed["validation_images"]
+    ):
+        raise ValueError("Target must have a different payload from all fit and held-out views")
+    board, calibration = _recording_candidate(data.get("optics_candidate_json"), manifest)
+    image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
+    pixels = _candidate_pixels(image, threshold)
+    anchor = _confirmed_anchor(data["annotations"], anchor_index, calibration.image_size)
+    result = associate_registered_candidates(
+        calibration, board, _seed_geometry(seed), anchor,
+        UnlabelledMarkerView(str(entry["index"]), calibration.image_size,
+                             np.asarray(target["board_pixels_px"]), pixels),
+        max_board_rms_px=1.0, max_assignment_error_px=2.0, min_assignment_margin_px=0.5,
+    )
+    return {
+        **asdict(result),
+        "frame_sha256": entry["sha256"],
+        "candidate_pixels_px": pixels.tolist(),
+        "marker_threshold": threshold,
+        "evidence_class": "suggested_correspondence_requires_review",
+    }
