@@ -29,6 +29,7 @@ import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 import { replayFiveProfileDots } from '../utils/replayFiveProfileDots';
+import { replayPlaybackStep, type ReplayPacing } from '../utils/replayPlaybackTiming';
 
 interface RecordingStatus {
   id?: string;
@@ -53,6 +54,7 @@ type Frame = {
   host_timestamp_ns: number;
   driver_sample: {
     discontinuity?: boolean;
+    delivery_sequence?: number | null;
     sample_time_100ns?: number | null;
     native_callback_qpc_ticks?: number | null;
     qpc_frequency_hz?: number | null;
@@ -99,22 +101,6 @@ type Analysis = {
   real_shot_tracking?: RealShotReport;
 };
 
-function recordedDelay(left: Frame, right: Frame): number | null {
-  const first = left.driver_sample;
-  const second = right.driver_sample;
-  if (
-    first?.native_callback_qpc_ticks != null &&
-    second?.native_callback_qpc_ticks != null &&
-    first.qpc_frequency_hz &&
-    first.qpc_frequency_hz === second.qpc_frequency_hz
-  ) {
-    const delta = second.native_callback_qpc_ticks - first.native_callback_qpc_ticks;
-    if (delta > 0) return (delta * 1000) / first.qpc_frequency_hz;
-  }
-  const hostDelta = right.host_timestamp_ns - left.host_timestamp_ns;
-  return hostDelta > 0 ? hostDelta / 1e6 : null;
-}
-
 export function FaceImpactContinuousRecording({
   liveCamera,
   page,
@@ -155,7 +141,7 @@ export function FaceImpactContinuousRecording({
   const [reviewedGroundAddress, setReviewedGroundAddress] = useState<GroundAddressInput>();
   const [reviewedGroundSole, setReviewedGroundSole] = useState<{ clubKey: string; input: GroundSoleInput }>();
   const [image, setImage] = useState<{ index: number; url: string } | null>(null);
-  const [playing, setPlaying] = useState(false);
+  const [playRequested, setPlaying] = useState(false);
   const [liveShotsRunning, setLiveShotsRunning] = useState(false);
   const [previousReplayHidden, setPreviousReplayHidden] = useState(replayHidden);
   if (previousReplayHidden !== replayHidden) {
@@ -164,6 +150,7 @@ export function FaceImpactContinuousRecording({
   }
 
   const [speed, setSpeed] = useState(1);
+  const [pacing, setPacing] = useState<ReplayPacing>('recorded');
   const [zoom, setZoom] = useState(1);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [minimumArea, setMinimumArea] = useState(200);
@@ -219,6 +206,9 @@ export function FaceImpactContinuousRecording({
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
   const id = recording?.id;
   const frame = recording?.frames[index];
+  const nextFrame = recording?.frames[index + 1];
+  const step = replayPlaybackStep(frame, nextFrame, pacing);
+  const playing = playRequested && step.delayMs !== null;
   const matchingOptics =
     lastOptics &&
     recording?.identity?.opened === lastOptics.camera_identity &&
@@ -395,14 +385,10 @@ export function FaceImpactContinuousRecording({
   }, [recording, index, expanded, replayHidden, view, threshold, markerCount]);
 
   useEffect(() => {
-    if (replayHidden || !playing || !recording || !image || image.index !== index) return;
-    const next = recording.frames[index + 1];
-    if (!next) return;
-    const delay = recordedDelay(recording.frames[index], next);
-    if (delay === null) return;
-    const timer = window.setTimeout(() => setIndex(index + 1), delay / speed);
+    if (replayHidden || !playing || !image || image.index !== index || step.delayMs === null) return;
+    const timer = window.setTimeout(() => setIndex(index + 1), step.delayMs / speed);
     return () => window.clearTimeout(timer);
-  }, [replayHidden, playing, recording, image, index, speed]);
+  }, [replayHidden, playing, image, index, step.delayMs, speed]);
 
   async function run(action: () => Promise<void>) {
     setError('');
@@ -989,7 +975,28 @@ export function FaceImpactContinuousRecording({
             >
               Next frame
             </button>
-            <button onClick={() => setPlaying(!playing)}>{playing ? 'Pause replay' : 'Play replay'}</button>
+            <button
+              disabled={recording.frames.length < 2 || (!!nextFrame && step.delayMs === null)}
+              onClick={() => {
+                if (!nextFrame) setIndex(0);
+                setPlaying(!playing);
+              }}
+            >
+              {playing ? 'Pause replay' : nextFrame ? 'Play replay' : 'Replay from start'}
+            </button>
+            <label>
+              Playback timing
+              <select
+                value={pacing}
+                onChange={(event) => {
+                  setPlaying(false);
+                  setPacing(event.target.value === 'fixed' ? 'fixed' : 'recorded');
+                }}
+              >
+                <option value="recorded">Recorded delivery intervals</option>
+                <option value="fixed">Fixed frame pace</option>
+              </select>
+            </label>
             <label>
               Replay speed
               <select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}>
@@ -1050,9 +1057,17 @@ export function FaceImpactContinuousRecording({
               </label>
             )}
           </div>
-          {playing && recording.frames[index + 1] && recordedDelay(frame, recording.frames[index + 1]) === null && (
-            <p>Playback stopped at an unavailable frame interval. Use frame stepping.</p>
-          )}
+          <p aria-label="Replay timing status">
+            {step.source === 'end'
+              ? 'End of recording.'
+              : step.source === 'gap'
+                ? 'A delivery gap is marked here. Step manually or choose Fixed frame pace to continue.'
+                : step.source === 'unavailable'
+                  ? 'No positive delivery interval is recorded here. Step manually or choose Fixed frame pace.'
+                  : step.source === 'fixed'
+                    ? 'Fixed display pace (8 frames per second at 1×), not recorded timing.'
+                    : `Display paced by ${step.source === 'callback' ? 'driver callback' : 'host arrival'} intervals, not sensor exposure times.`}
+          </p>
           <div style={{ overflow: 'auto', maxHeight: '50vh' }}>
             {image?.index === index && (
               <div style={{ position: 'relative', width: `${zoom * 100}%` }}>

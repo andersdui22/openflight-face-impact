@@ -18,8 +18,8 @@ test('leaving Replay stops image requests while live monitoring continues', asyn
     mode: { width: 640, height: 480, pixel_format: 'NV12', numerator: 210, denominator: 1, format: 2 },
     frames: Array.from({ length: 64 }, (_, index) => ({
       index,
-      host_timestamp_ns: index * 190_000_000,
-      driver_sample: null,
+      host_timestamp_ns: (index === 61 ? 60 : index) * 190_000_000,
+      driver_sample: index === 62 ? { discontinuity: true } : null,
     })),
   });
   const images: number[] = [];
@@ -77,4 +77,36 @@ test('leaving Replay stops image requests while live monitoring continues', asyn
 
   await page.getByRole('button', { name: 'Play replay' }).click();
   await expect.poll(() => images.at(-1)).toBeGreaterThan(heldIndex);
+
+  const timeline = page.getByLabel('Timeline');
+  await timeline.focus();
+  await timeline.press('End');
+  await timeline.press('ArrowLeft');
+  await timeline.press('ArrowLeft');
+  await timeline.press('ArrowLeft');
+  await expect(timeline).toHaveValue('60');
+  const timing = page.getByLabel('Replay timing status');
+  await expect(timing).toContainText('No positive delivery interval is recorded here');
+  await expect(page.getByRole('button', { name: 'Play replay' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Next frame' }).click();
+  await expect(timing).toContainText('A delivery gap is marked here');
+  await page.getByRole('button', { name: 'Previous frame' }).click();
+  await expect(timeline).toHaveValue('60');
+  await expect.poll(() => images.at(-1)).toBe(60);
+  if (process.env.OPENFLIGHT_REPLAY_TIMING_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await timing.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_REPLAY_TIMING_SCREENSHOT, type: 'jpeg' });
+  }
+  const resumeAt = images.length;
+  await page.getByLabel('Playback timing').selectOption('fixed');
+  await expect(timing).toContainText('not recorded timing');
+  await page.getByRole('button', { name: 'Play replay' }).click();
+  await expect(page.getByRole('button', { name: 'Replay from start' })).toBeEnabled();
+  await expect.poll(() => images.at(-1)).toBe(63);
+  expect(images.slice(resumeAt)).toEqual([61, 62, 63]);
+  await expect(timeline).toHaveValue('63');
+  const restartAt = images.length;
+  await page.getByRole('button', { name: 'Replay from start' }).click();
+  await expect.poll(() => images[restartAt]).toBe(0);
 });
