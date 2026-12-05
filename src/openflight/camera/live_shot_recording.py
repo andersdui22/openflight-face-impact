@@ -17,6 +17,7 @@ from .live_contact_evidence_summary import (
     saved_tracking_trace,
     summarize_contact_evidence,
 )
+from .live_processing_diagnostics import LiveProcessingDiagnostics
 from .live_run_diagnostics import LiveRunDiagnostics
 from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
 from .real_shot_marker_profile import contact_marker_window
@@ -258,6 +259,7 @@ class LiveShotRecording:
         self.analysis_backlog_rejections = 0
         self._delivery_audit = _DeliveryAudit()
         self._run_diagnostics = LiveRunDiagnostics()
+        self._processing = LiveProcessingDiagnostics()
         self._observed = 0
         self._repeat_luma = 0
         self._interrupted_windows = 0
@@ -307,6 +309,7 @@ class LiveShotRecording:
             self.queue.put_nowait((index, frame))
         except Full:
             self.dropped_frames += 1
+            self._processing.detector_queue_peak = self.queue.maxsize
 
     def stop(self, error=None):
         """Disarm without blocking the camera reader."""
@@ -380,6 +383,7 @@ class LiveShotRecording:
                 "interrupted_windows": self._interrupted_windows,
                 "overlapping_departures": self._overlapping_departures,
             },
+            "processing_diagnostics": self._processing.snapshot(),
             "analysis_backlog_rejections": self.analysis_backlog_rejections,
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
             "unconfirmed_motion_count": self.unconfirmed_motion_count,
@@ -401,6 +405,7 @@ class LiveShotRecording:
             "capture_window": state["capture_window"],
             "detection_settings": state["detection_settings"],
             "input_diagnostics": state["input_diagnostics"],
+            "processing_diagnostics": state["processing_diagnostics"],
             "confirmed_count": state["confirmed_count"],
             "analysis_backlog_rejections": state["analysis_backlog_rejections"],
             "unconfirmed_ir_count": state["unconfirmed_ir_count"],
@@ -686,9 +691,11 @@ class LiveShotRecording:
                         break
                     continue
                 self._saving = True
+                started = perf_counter_ns()
                 try:
                     self._commit(*work)
                 finally:
+                    self._processing.analysis_and_save.append(perf_counter_ns() - started)
                     self._saving = False
                     # Do not keep the previous window while waiting for the camera.
                     del work
@@ -710,7 +717,15 @@ class LiveShotRecording:
                     index, frame = self.queue.get(timeout=0.1)
                 except Empty:
                     continue
-                self._observe(index, frame)
+                self._processing.detector_queue_peak = max(
+                    self._processing.detector_queue_peak,
+                    min(self.queue.qsize() + 1, self.queue.maxsize),
+                )
+                started = perf_counter_ns()
+                try:
+                    self._observe(index, frame)
+                finally:
+                    self._processing.detector.append(perf_counter_ns() - started)
         except Exception as error:
             self.stop(str(error))
         finally:

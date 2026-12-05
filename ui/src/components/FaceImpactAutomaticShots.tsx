@@ -18,6 +18,13 @@ import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfile
 
 export type LiveCaptureWindow = { pre_frames: number; post_frames: number };
 
+type LiveProcessingTiming = { samples: number; mean_ns: number | null; p95_ns: number | null; max_ns: number | null };
+type LiveProcessingDiagnostics = {
+  clock: 'process_monotonic_wall';
+  detector_queue_peak: number;
+  detector: LiveProcessingTiming;
+  analysis_and_save: LiveProcessingTiming;
+};
 export type LiveInputDiagnostics = {
   offered_frames: number;
   queue_skipped_frames: number;
@@ -29,6 +36,7 @@ export type LiveInputDiagnostics = {
   nonforward_sequences: number;
   interrupted_windows: number;
   overlapping_departures: number;
+  processing?: LiveProcessingDiagnostics;
 };
 
 type LiveShot = LiveImpactCohortEvidence & {
@@ -47,6 +55,7 @@ type LiveState = {
   capture_window?: LiveCaptureWindow;
   detection_settings?: LiveDetectionSettings;
   input_diagnostics?: LiveInputDiagnostics;
+  processing_diagnostics?: LiveProcessingDiagnostics;
   retain_original_clips?: boolean;
   retain_candidate_diagnostics?: boolean;
   candidate_diagnostic_count?: number;
@@ -215,7 +224,10 @@ export function FaceImpactAutomaticShots({
       : (club?.club ?? profile?.clubName ?? 'Training club');
 
   useEffect(() => onRunningChange?.(running), [running, onRunningChange]);
-  useEffect(() => onInputDiagnostics?.(inputDiagnostics), [inputDiagnostics, onInputDiagnostics]);
+  const processing = live?.processing_diagnostics;
+  useEffect(() => {
+    onInputDiagnostics?.(inputDiagnostics ? { ...inputDiagnostics, processing } : undefined);
+  }, [inputDiagnostics, processing, onInputDiagnostics]);
 
   useEffect(() => {
     let closed = false;
