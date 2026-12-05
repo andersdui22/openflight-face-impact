@@ -11,6 +11,7 @@ type Endpoint = {
   roi_xyxy: [number, number, number, number];
   samples_xy_px: [number, number][];
   original_png_base64: string;
+  occlusion_xyxy?: [number, number, number, number];
 };
 type Review = {
   recording_id: string;
@@ -83,6 +84,7 @@ function RimFrame({
       ? values
       : null;
   const rectangle = draft ?? selected;
+  const occlusion = reviewed?.occlusion_xyxy;
   function cancel() {
     start.current = null;
     setDraft(null);
@@ -136,6 +138,17 @@ function RimFrame({
             stroke="#54acf8"
           />
         )}
+        {!draft && occlusion && (
+          <rect
+            x={occlusion[0]}
+            y={occlusion[1]}
+            width={occlusion[2] - occlusion[0]}
+            height={occlusion[3] - occlusion[1]}
+            fill="none"
+            stroke="#e99036"
+            strokeDasharray="4 2"
+          />
+        )}
         {!draft &&
           reviewed?.samples_xy_px.map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r="1.5" fill="#e6cf42" />)}
       </svg>
@@ -143,11 +156,53 @@ function RimFrame({
         Frame {preview.index} · SHA-256 {preview.sha256.slice(0, 12)}
         {' · '}
         {reviewed
-          ? (reviewed.reason ?? `${reviewed.samples_xy_px.length} candidate raster samples`)
+          ? (reviewed.reason ??
+            (occlusion
+              ? `${reviewed.samples_xy_px.length} visible partial rim samples; amber is the excluded box`
+              : `${reviewed.samples_xy_px.length} candidate raster samples`))
           : 'Drag to set the blue box'}
       </figcaption>
       {selectionError && <p role="status">{selectionError}</p>}
     </figure>
+  );
+}
+
+function readPartial(fields: FormData, prefix: string) {
+  if (!fields.has(`${prefix}-visible-occluder`)) return null;
+  return {
+    center_radius_px: numbers(fields.get(`${prefix}-center-radius`), 3),
+    occlusion_xyxy: numbers(fields.get(`${prefix}-occlusion`), 4),
+    confirmed_visible_occluder: true,
+  };
+}
+
+function PartialFields({ endpoint, prefix }: { endpoint: string; prefix: string }) {
+  const [enabled, setEnabled] = useState(false);
+  return (
+    <fieldset>
+      <legend>{endpoint} frame</legend>
+      <label>
+        <input
+          type="checkbox"
+          name={`${prefix}-visible-occluder`}
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+        />
+        I can identify the visible obstruction in the {endpoint.toLowerCase()} frame
+      </label>
+      {enabled && (
+        <>
+          <label>
+            {endpoint} frame independent center X, Y, radius (px)
+            <input name={`${prefix}-center-radius`} required />
+          </label>
+          <label>
+            {endpoint} frame occlusion box X0, Y0, X1, Y1
+            <input name={`${prefix}-occlusion`} required />
+          </label>
+        </>
+      )}
+    </fieldset>
   );
 }
 
@@ -233,6 +288,7 @@ export function RealShotOpticalRimReview({ recording }: { recording: { id: strin
     setBusy(true);
     try {
       const entries = chosenFrames();
+      const partial = ['left', 'right'].map((prefix) => readPartial(fields, prefix));
       const reply: Review = await (
         await setupRequest('continuous-rim-review', {
           id: recording.id,
@@ -243,6 +299,7 @@ export function RealShotOpticalRimReview({ recording }: { recording: { id: strin
           thresholds: numbers(fields.get('levels'), 3),
           radius_range_px: numbers(fields.get('radii'), 2),
           clip_level: numbers(fields.get('clip'), 1)[0],
+          ...(partial.some(Boolean) ? { partial_endpoints: partial } : {}),
         })
       ).json();
       if (
@@ -309,6 +366,15 @@ export function RealShotOpticalRimReview({ recording }: { recording: { id: strin
           <label>
             Clipping code for the saved raster <input name="clip" type="number" min="1" max="255" required />
           </label>
+          <details>
+            <summary>Review visible edges around a known obstruction</summary>
+            <p>
+              Optional. Use a center and radius from an independent reference, and mark only an obstruction you can
+              actually identify in the original frame. Do not mask an area merely because it is dark.
+            </p>
+            <PartialFields key={`left-${first}`} endpoint="First" prefix="left" />
+            <PartialFields key={`right-${first}`} endpoint="Next" prefix="right" />
+          </details>
           <button type="submit">{busy ? 'Inspecting saved pair' : 'Inspect saved pair'}</button>
         </fieldset>
       </form>

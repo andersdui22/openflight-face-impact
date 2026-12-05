@@ -9,7 +9,10 @@ test('compares two saved frames without promoting a rim candidate to physical ev
     [62, 16, 151, 97],
     [65, 16, 154, 97],
   ];
-  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const png = [
+    'iVBORw0KGgoAAAANSUhEUgAAALQAAAB4CAAAAAB+jIchAAAA7klEQVR42u3cwQmDQBAFUJWUkcJSypQwpaTMnAIhJniQ2eyENxdRBJ+fWcVdcL0u/WpboKGhoaGhoaGhoaeoy0+uej8846Y9oKGhoaGhoaGhoaGhoaFPV/aaQsjXTbRA5/tuTI/OT4di7p7Okvbeugy+Yegicym6ylyJLjMXouvMXuOjgpb0qKAlDQ39x+jsiA7tAQ0NPeHjQ9Kjopb0qKgLk46W7REtezpaDsToiP6iPnsv1ZPqsf8emH8lYMfusebydGZ06emaQek1Dg0NDQ0NDQ0NDQ0NXVKrn5JAQ0NDQ0NDQ0NDQ0NDQ0Mf1wP+vRY1P6x0owAAAABJRU5ErkJggg==',
+    'iVBORw0KGgoAAAANSUhEUgAAALQAAAB4CAAAAAB+jIchAAAA50lEQVR42u3bwQ3DIAwFUMIcGdQjMHZvvbRJI0qDUZ/PCD19GYiC2PayXtUCDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDf37akNm2fYZ3FgC/ZJwpEe/bYrI3dNtdHvXeYuvJUa38VtJnWfuV9eJ5m51nWnuVTvGO4Jskr7r86hJGhoaum9jaLnQMXCU9oCG/it0DBoj6QExhp6+J+rIiP6gipRJn7uiJEWfyKKkRR/aoiRGH+i++D/tJuAye407lyc9RsyyeXAGDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDX29Hsm9GlGupX+HAAAAAElFTkSuQmCC',
+  ];
   await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
     route.fulfill({ json: { recordings: [id] } })
   );
@@ -26,8 +29,17 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   const previewRequests: unknown[] = [];
   await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) => {
     previewRequests.push(route.request().postDataJSON());
-    return route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
+    return route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(png[route.request().postDataJSON().index], 'base64'),
+    });
   });
+  let usePartial = false;
+  const partial = {
+    center_radius_px: [105, 57, 19],
+    occlusion_xyxy: [117, 16, 151, 97],
+    confirmed_visible_occluder: true,
+  };
   await page.route('**/api/face-impact/camera-setup/continuous-rim-review', (route) => {
     expect(route.request().postDataJSON()).toEqual({
       id,
@@ -38,6 +50,7 @@ test('compares two saved frames without promoting a rim candidate to physical ev
       thresholds: [70, 100, 132],
       radius_range_px: [16, 22],
       clip_level: 230,
+      ...(usePartial ? { partial_endpoints: [partial, null] } : {}),
     });
     return route.fulfill({
       json: {
@@ -48,14 +61,20 @@ test('compares two saved frames without promoting a rim candidate to physical ev
           sha256,
           index,
           roi_xyxy: boxes[index],
-          original_png_base64: png,
-          status: index === 0 ? 'candidate_requires_optical_review' : 'withheld',
+          original_png_base64: png[index],
+          status:
+            index === 0
+              ? usePartial
+                ? 'partial_candidate_requires_optical_review'
+                : 'candidate_requires_optical_review'
+              : 'withheld',
+          ...(index === 0 && usePartial ? { occlusion_xyxy: partial.occlusion_xyxy } : {}),
           reason: index === 0 ? null : 'contour touches or crosses image border margin',
           samples_xy_px:
             index === 0
               ? [
-                  [105, 41],
-                  [106, 41],
+                  [105, 38],
+                  [87, 57],
                 ]
               : [],
         })),
@@ -96,6 +115,16 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await expect(review.getByRole('img', { name: /Original frame/ })).toHaveCount(2);
   await expect(review.getByText(/2 candidate raster samples/)).toBeVisible();
   await expect(review.getByText(/contour touches or crosses image border margin/)).toBeVisible();
+  usePartial = true;
+  await review.getByText('Review visible edges around a known obstruction', { exact: true }).click();
+  await review.getByLabel('I can identify the visible obstruction in the first frame').check();
+  await review.getByLabel('First frame independent center X, Y, radius (px)').fill('105, 57, 19');
+  await review.getByLabel('First frame occlusion box X0, Y0, X1, Y1').fill('117, 16, 151, 97');
+  await review.getByRole('button', { name: 'Inspect saved pair' }).click();
+  await expect(review.getByText(/2 visible partial rim samples/)).toBeVisible();
+  await expect(original.locator('rect[stroke-dasharray]')).toHaveCount(1);
+  await original.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('partial-rim-browser.jpg'), type: 'jpeg', quality: 72 });
   await expect(
     review.getByRole('button', { name: /save|archive/i, exact: false }).filter({
       hasNotText: 'Inspect saved pair',
@@ -105,4 +134,6 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await expect(review.getByRole('img', { name: /Original frame/ })).toHaveCount(0);
   await expect(review.getByLabel('First frame box X0, Y0, X1, Y1')).toHaveValue('');
   await expect(review.getByLabel('Next frame box X0, Y0, X1, Y1')).toHaveValue('');
+  await expect(review.getByLabel('I can identify the visible obstruction in the first frame')).not.toBeChecked();
+  await expect(review.getByLabel('First frame independent center X, Y, radius (px)')).toHaveCount(0);
 });

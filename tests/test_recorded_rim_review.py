@@ -102,3 +102,46 @@ def test_distinct_native_payload_hashes_do_not_hide_duplicate_luminance(local_re
     ), encoding="utf-8")
     response = call("continuous-rim-review", {**request, "frame_sha256": hashes})
     assert response.status_code == 422 and "identical original luminance" in response.json["error"]
+
+
+def test_known_occlusion_retains_visible_original_partial_samples_without_metric_write(local_review):  # noqa: F811
+    call, data, path, rasters = _setup(local_review)
+    rasters[0][16:97, 117:151] = 196
+    payloads = [image.tobytes() for image in rasters]
+    hashes = [sha256(payload).hexdigest() for payload in payloads]
+    (path / "frames.bin").write_bytes(b"".join(payloads))
+    (path / "frames.jsonl").write_text("".join(
+        json.dumps({"index": index, "offset": index * len(payload), "size": len(payload), "sha256": digest}) + "\n"
+        for index, (payload, digest) in enumerate(zip(payloads, hashes))
+    ), encoding="utf-8")
+    data["frame_sha256"] = hashes
+    assert call("continuous-rim-review", data).json["status"] == "pair_withheld"
+    data["partial_endpoints"] = [
+        {"center_radius_px": [105, 57, 19], "occlusion_xyxy": [117, 16, 151, 97], "confirmed_visible_occluder": True},
+        None,
+    ]
+    reply = call("continuous-rim-review", data)
+    assert reply.status_code == 200, reply.json
+    result = reply.json
+    assert result["status"] == "pair_candidates_only"
+    assert result["physically_validated"] is result["sensor_contact_time_known"] is False
+    partial, intact = result["endpoints"]
+    assert partial["status"] == "partial_candidate_requires_optical_review"
+    assert intact["status"] == "candidate_requires_optical_review"
+    assert partial["supported_angular_span_deg"] >= 210
+    assert all(x < 117 and rasters[0][y, x] == 164 for x, y in partial["samples_xy_px"])
+    assert "ball_pixel_evidence" not in partial
+    assert call("continuous-metric-history").json["shots"] == []
+
+
+@pytest.mark.parametrize(("setting", "value", "reason"), [
+    ("confirmed_visible_occluder", False, "Confirm"),
+    ("occlusion_xyxy", [0, 0, 180, 120], "inside"),
+    ("center_radius_px", [105, True, 19], "finite"),
+])
+def test_partial_review_requires_known_occlusion_and_independent_geometry(local_review, setting, value, reason):  # noqa: F811
+    call, data, _, _ = _setup(local_review)
+    option = {"center_radius_px": [105, 57, 19], "occlusion_xyxy": [117, 16, 151, 97], "confirmed_visible_occluder": True}
+    data["partial_endpoints"] = [{**option, setting: value}, None]
+    response = call("continuous-rim-review", data)
+    assert response.status_code == 422 and reason in response.json["error"]
