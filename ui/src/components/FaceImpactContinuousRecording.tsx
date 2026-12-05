@@ -33,7 +33,7 @@ import {
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
-import { replayFiveProfileDots } from '../utils/replayFiveProfileDots';
+import { replayProfileDots } from '../utils/replayProfileDots';
 import { replayPlaybackStep, type ReplayPacing } from '../utils/replayPlaybackTiming';
 
 interface RecordingStatus {
@@ -279,9 +279,20 @@ export function FaceImpactContinuousRecording({
     [recording, analysis]
   );
   const observation = analysis?.frames[index];
-  const fiveMarkerReplay = analysis?.expected_markers === 5;
+  const profileReplayCount =
+    analysis?.expected_markers === 5
+      ? 5
+      : analysis?.expected_markers === 4 &&
+          !analysis.marker_tracking?.reference &&
+          (analyzedClub?.reference_px.length === 4 ||
+            analysis.real_shot_tracking?.shots.some((shot) => shot.local_clubhead?.angle_reference === 'club_profile'))
+        ? 4
+        : undefined;
+  const profileReplayName = profileReplayCount === 5 ? 'five-dot' : 'four-dot';
   const profileDots =
-    fiveMarkerReplay && view === 'tracking' ? replayFiveProfileDots(analysis?.real_shot_tracking, index) : null;
+    profileReplayCount && view === 'tracking'
+      ? replayProfileDots(analysis?.real_shot_tracking, index, profileReplayCount)
+      : null;
   const profileCamera = recording?.identity?.opened
     ? { identity: recording.identity.opened, mode: recording.mode }
     : liveCamera;
@@ -1259,7 +1270,7 @@ export function FaceImpactContinuousRecording({
                         <circle key={`${x}:${y}`} cx={x} cy={y} r={5} fill="none" stroke="#ffdc55" strokeWidth="2" />
                       ))}
                     {view === 'tracking' &&
-                      !fiveMarkerReplay &&
+                      !profileReplayCount &&
                       observation.marker_tracking?.tracks.map((track) => {
                         if (!track.position_px) return null;
                         const [x, y] = track.position_px;
@@ -1322,14 +1333,14 @@ export function FaceImpactContinuousRecording({
               <RealShotTrackingSummary report={analysis.real_shot_tracking} />
             </div>
           )}
-          {view === 'tracking' && fiveMarkerReplay && (
+          {view === 'tracking' && profileReplayCount && (
             <p role="status">
               {profileDots
-                ? `Five-dot profile · ${profileDots.filter((dot) => dot.state === 'observed').length} observed · ${profileDots.filter((dot) => dot.state === 'weak_observed').length} weak · ${profileDots.filter((dot) => dot.state === 'estimated').length} estimated. Colours: yellow observed, orange weak, dashed blue estimated. M1–M5 are local profile slots, not verified physical identities.`
-                : 'No unambiguous five-dot profile match for this frame. Switch to Observations to see unlabelled candidates.'}
+                ? `${profileReplayName[0].toUpperCase()}${profileReplayName.slice(1)} profile · ${profileDots.filter((dot) => dot.state === 'observed').length} observed · ${profileDots.filter((dot) => dot.state === 'weak_observed').length} weak · ${profileDots.filter((dot) => dot.state === 'estimated').length} estimated. Colours: yellow observed, orange weak, dashed blue estimated. M1–M${profileReplayCount} are local profile slots, not verified physical identities.`
+                : `No unambiguous ${profileReplayName} profile match for this frame. Switch to Observations to see unlabelled candidates.`}
             </p>
           )}
-          {view === 'tracking' && !fiveMarkerReplay && observation?.marker_tracking && (
+          {view === 'tracking' && !profileReplayCount && observation?.marker_tracking && (
             <p role="status">
               Marker tracking {observation.marker_tracking.status}
               {analysis?.marker_tracking.reference
