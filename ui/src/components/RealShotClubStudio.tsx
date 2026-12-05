@@ -122,8 +122,8 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     <details aria-label="Club Studio" className="club-studio">
       <summary className="club-studio-title">3D Club Studio (optional)</summary>
       <p className="club-studio-note">
-        Visual preview only. No textures or materials are rendered, and nothing is saved to the club profile. This model
-        is not registered to the camera or validated for physical impact.
+        Visual preview only. No textures or materials are rendered. An optional reviewed landmark result can be saved
+        without saving the mesh itself. This model is not registered to the camera or validated for physical impact.
       </p>
       <label className="club-studio-label">
         Open local club mesh (OBJ, STL, PLY, GLB, GLTF)

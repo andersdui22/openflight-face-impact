@@ -30,3 +30,19 @@ The browser fixture picks points on a generated mesh with two noncoplanar
 panels, uses analytically known measurements for its fixture, receives the
 real local Python solver response, then changes a held-out reading and the
 scale and replaces the mesh. It does not establish accuracy on any real club.
+
+## Optional named-club attachment
+
+After a successful check of the **current** evidence, choose a saved club
+belonging to a named player and explicitly save the scan review. The previous
+review can be replaced only by selecting its club and pressing the replace
+button. The attachment survives a restart and does not change the active
+club, arm the camera, or change any saved optics, marker mapping or impact
+setting.
+
+The local club record holds the reviewed pairs, source digest, entered evidence,
+and the fit and held-out residuals. It does not hold mesh bytes, textures or a
+promoted measurement model. A different mesh digest does not reuse this
+review. A changed marker reference, camera mode, attached calibration, marker
+geometry or live setup invalidates the association. Guest state and the
+portable profile reference backup do not contain this evidence.

@@ -1,21 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MeshScaleInput } from '../services/clubStudioMesh';
+import { isRegistrationReview, type RegistrationReview } from '../utils/realShotNamedClubStore';
+import { ClubStudioCandidateSave } from './ClubStudioCandidateSave';
 import type { MeshPick, MeshPoint } from './clubStudioPreview';
 
 type Group = '' | 'fit' | 'held_out';
 type PointForm = { group: Group; axes: [string, string, string] };
 type Pair = { landmark_id: string; source_xyz: MeshPoint; face_xyz_mm: MeshPoint };
-type Result = {
-  mesh_sha256: string;
-  fit_rms_mm: number;
-  fit_max_error_mm: number;
-  held_out_rms_mm: number;
-  held_out_max_error_mm: number;
-  physically_validated: false;
-  metric_impact_ready: false;
-};
-type Outcome = { key: string; result?: Result; error?: string };
+type Outcome = { key: string; result?: RegistrationReview; error?: string };
 type Props = {
   sourceSha256: string;
   labels: readonly string[];
@@ -29,19 +22,6 @@ function toPoint(axes: PointForm['axes']): MeshPoint | null {
   if (axes.some((axis) => axis.trim() === '')) return null;
   const point: MeshPoint = [Number(axes[0]), Number(axes[1]), Number(axes[2])];
   return point.every((axis) => Number.isFinite(axis) && Math.abs(axis) <= 1e9) ? point : null;
-}
-
-function isReview(result: unknown, digest: string): result is Result {
-  if (!result || typeof result !== 'object') return false;
-  const value = result as Partial<Result>;
-  return (
-    value.mesh_sha256 === digest &&
-    value.physically_validated === false &&
-    value.metric_impact_ready === false &&
-    [value.fit_rms_mm, value.fit_max_error_mm, value.held_out_rms_mm, value.held_out_max_error_mm].every(
-      (number) => typeof number === 'number' && Number.isFinite(number) && number >= 0
-    )
-  );
 }
 
 export default function ClubStudioRegistrationReview({ sourceSha256, labels, points, scale }: Props) {
@@ -107,7 +87,7 @@ export default function ClubStudioRegistrationReview({ sourceSha256, labels, poi
     try {
       const response = await setupRequest('club-studio-registration-review', input);
       const result: unknown = await response.json();
-      if (!isReview(result, sourceSha256)) throw new Error('Review did not identify the current mesh.');
+      if (!isRegistrationReview(result, sourceSha256)) throw new Error('Review did not identify the current mesh.');
       setOutcome({ key, result });
     } catch (error) {
       setOutcome({ key, error: error instanceof Error ? error.message : 'Registration review unavailable.' });
@@ -219,8 +199,10 @@ export default function ClubStudioRegistrationReview({ sourceSha256, labels, poi
           </p>
         </form>
       )}
+      {shown?.result && <ClubStudioCandidateSave key={key} input={key} review={shown.result} />}
       <p className="club-studio-note">
-        Not physically validated. No profile is saved and no camera registration or live impact estimate is enabled.
+        Not physically validated. A profile attachment is optional and does not enable camera registration or live
+        impact.
       </p>
     </details>
   );
