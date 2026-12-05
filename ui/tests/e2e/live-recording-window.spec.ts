@@ -89,3 +89,43 @@ test('desktop diagnostic starts at 20 plus the trigger, and saved training windo
   await expect(page.getByLabel('Frames before confirmation')).toHaveValue('20');
   await expect(page.getByLabel('Frames after confirmation')).toHaveValue('20');
 });
+
+test('Diagnostics remembers its independent trigger window after restarting', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const openDiagnostics = async () => {
+    await page
+      .getByRole('navigation', { name: 'Face Impact navigation' })
+      .getByRole('button', { name: 'Settings', exact: true })
+      .click();
+    await page.locator('[data-impact-page="diagnostics"]').click();
+  };
+  await page.goto('/');
+  await openDiagnostics();
+  await expect(page.getByLabel('Frames before trigger')).toHaveValue('20');
+  await page.getByLabel('Frames before trigger').fill('12');
+  await page.getByLabel('Frames after trigger').fill('31');
+  await page.getByLabel('Capture purpose').selectOption('golf_diagnostic');
+  await page.reload();
+  await openDiagnostics();
+  await expect(page.getByLabel('Frames before trigger')).toHaveValue('12');
+  await expect(page.getByLabel('Frames after trigger')).toHaveValue('31');
+  await expect(page.getByLabel('Capture purpose')).toHaveValue('golf_diagnostic');
+  await page.getByLabel('Recording window units').selectOption('ms');
+  await page.getByLabel('Milliseconds before trigger').fill('120');
+  await page.getByLabel('Milliseconds after trigger').fill('90');
+  await page.reload();
+  await openDiagnostics();
+  await expect(page.getByLabel('Milliseconds before trigger')).toHaveValue('120');
+  await expect(page.getByLabel('Milliseconds after trigger')).toHaveValue('90');
+  await page.getByRole('button', { name: 'Reset diagnostic window' }).click();
+  await expect(page.getByLabel('Frames before trigger')).toHaveValue('20');
+  await expect(page.getByLabel('Frames after trigger')).toHaveValue('20');
+  await page.reload();
+  await openDiagnostics();
+  await expect(page.getByLabel('Frames before trigger')).toHaveValue('20');
+  await expect(page.getByLabel('Frames after trigger')).toHaveValue('20');
+});
