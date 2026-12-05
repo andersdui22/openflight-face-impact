@@ -581,3 +581,15 @@ no prior mesh shown as the replacement, the collapsed Studio leaves
 camera-only operation unchanged, and picks never enter metric evidence.
 No camera changes, mesh registration, automatic loading, data persistence,
 physical measurement, benchmark change, merge or release.
+
+## Autonomous full software: suggest identities before the first marker fit
+
+Owner-authorized calibration continuation on draft #82 at
+`9d7d9082c6b6821a36071b64f4533af82725386a`. Scope: replay-only
+fit suggestions from one explicit four- or five-dot anchor, two to eight
+other confirmed board views, protected analysis and the existing click
+editor. Acceptance: distinct verified luma and board parallax, abstention
+on ambiguity, separate manual conclusions and independent held-out
+assessment. Do not fit, manufacture withheld coordinates, write recordings,
+promote profile geometry to measurements, change live tracking, tune private
+benchmarks, close physical gates, or merge.

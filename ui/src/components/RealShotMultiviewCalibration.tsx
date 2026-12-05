@@ -29,6 +29,7 @@ export function RealShotMultiviewCalibration({
   const [optics, setOptics] = useState<File | null>(null);
   const [observations, setObservations] = useState<File | null>(null);
   const [collected, setCollected] = useState<AnnotationSplit>({ fit_views: [], validation_views: [] });
+  const [assistedHashes, setAssistedHashes] = useState<Set<string>>(() => new Set());
   const [opticsRevision, setOpticsRevision] = useState(0);
   const [source, setSource] = useState<'import' | 'collected'>('import');
   const ready =
@@ -48,6 +49,14 @@ export function RealShotMultiviewCalibration({
         throw new Error('Choose JSON files up to 64 KiB each.');
       }
       const annotations = source === 'import' && observations ? JSON.parse(await observations.text()) : collected;
+      if (
+        Array.isArray(annotations?.validation_views) &&
+        annotations.validation_views.some(
+          (view: { frame_sha256?: string } | null) => view?.frame_sha256 && assistedHashes.has(view.frame_sha256)
+        )
+      ) {
+        throw new Error('A model-assisted view from this review cannot be used for independent validation.');
+      }
       const payload = {
         id: recordingId,
         rigid_board_attachment_confirmed: rigid,
@@ -152,6 +161,9 @@ export function RealShotMultiviewCalibration({
         frameIndex={frameIndex}
         optics={optics}
         annotations={collected}
+        rigid={rigid}
+        assistedHashes={assistedHashes}
+        onAssisted={(hashes) => setAssistedHashes((current) => new Set([...current, ...hashes]))}
         seedMarkerIds={source === 'collected' && rigid && candidate ? candidate.geometry.marker_ids : null}
         disabled={disabled || busy}
         onChange={(views) => {

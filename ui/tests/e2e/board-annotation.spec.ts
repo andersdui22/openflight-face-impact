@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { gotoApp } from './helpers';
 
-test('keeps model-assisted marker suggestions separate from clicked and held-out observations', async ({ page }) => {
+test('keeps first-fit and later marker suggestions separate from clicked and held-out observations', async ({
+  page,
+}) => {
   test.setTimeout(75_000);
   await page.setViewportSize({ width: 800, height: 480 });
   const id = 'a'.repeat(32);
@@ -60,6 +62,40 @@ test('keeps model-assisted marker suggestions separate from clicked and held-out
     expect(annotations.validation_views).toHaveLength(2);
     return route.fulfill({
       json: { geometry: { marker_ids: ['A', 'B', 'C', 'D'], marker_quality: [] }, physically_validated: false },
+    });
+  });
+  let requestedInitial = 0;
+  await page.route('**/api/face-impact/camera-setup/multiview-marker-bootstrap', (route) => {
+    requestedInitial++;
+    const data = route.request().postDataJSON();
+    expect(data).toMatchObject({
+      id,
+      anchor: { index: 0, frame_sha256: '1'.repeat(64) },
+      rigid_board_attachment_confirmed: true,
+      target_fit_views: [
+        { index: 1, frame_sha256: '2'.repeat(64) },
+        { index: 2, frame_sha256: '3'.repeat(64) },
+      ],
+    });
+    expect(data).not.toHaveProperty('validation_views');
+    expect(data.target_fit_views[0]).not.toHaveProperty('marker_pixels_px');
+    return route.fulfill({
+      json: {
+        anchor_index: 0,
+        anchor_frame_sha256: '1'.repeat(64),
+        physically_validated: false,
+        independent_held_out_required: true,
+        evidence_class: 'bootstrap_fit_suggestion_requires_review',
+        target_frames: [
+          { index: 1, frame_sha256: '2'.repeat(64), candidate_pixels_px: [[321, 264]] },
+          { index: 2, frame_sha256: '3'.repeat(64), candidate_pixels_px: [[321, 264]] },
+        ],
+        suggested_observations: [
+          { marker_id: 'A', view_id: '1', candidate_index: 0, pixel_xy: [321, 264] },
+          { marker_id: 'A', view_id: '2', candidate_index: 0, pixel_xy: [321, 264] },
+        ],
+        abstentions: [['B', 'ambiguous']],
+      },
     });
   });
   let requestedSuggestions = 0;
@@ -129,6 +165,14 @@ test('keeps model-assisted marker suggestions separate from clicked and held-out
   await editor.getByRole('button', { name: 'Remove frame 0' }).click();
   await expect(editor.getByText('0 fit frames · 0 held-out frames')).toBeVisible();
 
+  const next = page.getByRole('button', { name: 'Next frame', exact: true });
+  const previous = page.getByRole('button', { name: 'Previous frame', exact: true });
+  await panel.getByLabel('The board was rigidly fixed to the club throughout all views').check();
+  await editor.getByText('Suggest markers before the first fit', { exact: true }).click();
+  const initial = editor.getByLabel('Suggest markers before the first fit');
+  const runFirst = initial.getByRole('button', { name: 'Find first-fit suggestions' });
+  const queue = initial.getByRole('button', { name: 'Queue current frame for fit suggestions' });
+  const fit = panel.getByRole('button', { name: 'Fit and check multi-view marker candidate' });
   for (let index = 0; index < 5; index++) {
     if (index > 0) await page.getByRole('button', { name: 'Next frame', exact: true }).click();
     await editor.getByRole('button', { name: `Detect board on replay frame ${index}` }).click();
@@ -145,8 +189,42 @@ test('keeps model-assisted marker suggestions separate from clicked and held-out
       await clickImage(x, y);
     }
     await add.click();
+    if (index !== 0) continue;
+    await initial.getByLabel('First-fit anchor').selectOption('1'.repeat(64));
+    await expect(runFirst).toBeDisabled();
+    for (const target of [1, 2]) {
+      await next.click();
+      await editor.getByRole('button', { name: `Detect board on replay frame ${target}` }).click();
+      await editor.getByLabel('Board orientation').selectOption('0');
+      await expect(queue).toBeDisabled();
+      await confirm.check();
+      await queue.click();
+      await expect(queue).toBeDisabled();
+    }
+    await runFirst.click();
+    await expect(editor.getByRole('status')).toContainText('Suggested matches: 1 · 3 unresolved');
+    await expect(editor.getByRole('option', { name: 'Held-out validation' })).toHaveAttribute('disabled', '');
+    await expect(editor.getByLabel('Clicked marker coordinates').locator('li')).toHaveCount(0);
+    await expect(add).toBeDisabled();
+    await expect(fit).toBeDisabled();
+    if (process.env.OPENFLIGHT_FIRST_FIT_SCREENSHOT) {
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await raw.locator('..').screenshot({ path: process.env.OPENFLIGHT_FIRST_FIT_SCREENSHOT, type: 'jpeg' });
+      await page.setViewportSize({ width: 800, height: 480 });
+    }
+    // The same payload may not be reclassified by importing annotations during this review.
+    await panel.getByLabel('View annotations JSON').setInputFiles({
+      name: 'recording-review.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ fit_views: [], validation_views: [{ frame_sha256: '2'.repeat(64) }] })),
+    });
+    await fit.click();
+    await expect(panel.getByRole('alert')).toContainText('model-assisted view from this review');
+    await panel.getByLabel('Evidence source').selectOption('collected');
+    await previous.click();
+    await previous.click();
   }
-  await panel.getByLabel('The board was rigidly fixed to the club throughout all views').check();
+  expect(requestedInitial).toBe(1);
   await panel.getByRole('button', { name: 'Fit and check multi-view marker candidate' }).click();
   await expect(panel.getByText(/4 candidate markers/)).toBeVisible();
   await page.getByRole('button', { name: 'Next frame', exact: true }).click();
