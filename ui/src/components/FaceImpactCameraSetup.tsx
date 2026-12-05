@@ -1,4 +1,10 @@
-import { defaultCaptureFrames } from '../utils/liveCaptureWindowPreference';
+import {
+  defaultDiagnosticWindow,
+  readDiagnosticWindow,
+  saveDiagnosticWindow,
+  validDiagnosticWindow,
+  type DiagnosticCapturePreference,
+} from '../utils/liveCaptureWindowPreference';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactNativeControls } from './FaceImpactNativeControls';
@@ -223,10 +229,13 @@ export function FaceImpactCameraSetup({
     diagnostics?.identity?.backend === 'media_foundation' && diagnostics.identity.status === 'handle_match';
   const [resolution, setResolution] = useState('320x200');
   const [fps, setFps] = useState('30');
-  const [windowUnit, setWindowUnit] = useState('frames');
-  const [preFrames, setPreFrames] = useState(String(defaultCaptureFrames));
-  const [postFrames, setPostFrames] = useState(String(defaultCaptureFrames));
-  const [purpose, setPurpose] = useState('diagnostic');
+  const [diagnosticWindow, setDiagnosticWindow] = useState(readDiagnosticWindow);
+  const [diagnosticWindowNotSaved, setDiagnosticWindowNotSaved] = useState(false);
+  const { unit: windowUnit, before: preFrames, after: postFrames, purpose } = diagnosticWindow;
+  function changeDiagnosticWindow(next: DiagnosticCapturePreference) {
+    setDiagnosticWindow(next);
+    if (validDiagnosticWindow(next)) setDiagnosticWindowNotSaved(!saveDiagnosticWindow(next));
+  }
   const [exposure, setExposure] = useState('');
   const [gain, setGain] = useState('');
   const [profile, setProfile] = useState<File | null>(null);
@@ -528,10 +537,7 @@ export function FaceImpactCameraSetup({
                   setExposureMode('manual');
                   setExposure(preset.exposure);
                   setGain(preset.gain);
-                  setWindowUnit('frames');
                   setApplyProposedProfile(true);
-                  setPreFrames(String(defaultCaptureFrames));
-                  setPostFrames(String(defaultCaptureFrames));
                   setStatus(
                     presetIndex === '0'
                       ? 'Provisional IR profile. Use IR illumination and check driver readback after start.'
@@ -783,7 +789,15 @@ export function FaceImpactCameraSetup({
         </button>
         <label {...diagnosticsOnly}>
           Recording window units
-          <select value={windowUnit} onChange={(event) => setWindowUnit(event.target.value)}>
+          <select
+            value={windowUnit}
+            onChange={(event) =>
+              changeDiagnosticWindow({
+                ...diagnosticWindow,
+                unit: event.target.value === 'ms' ? 'ms' : 'frames',
+              })
+            }
+          >
             <option value="frames">Frames</option>
             <option value="ms">Milliseconds (nominal)</option>
           </select>
@@ -795,7 +809,7 @@ export function FaceImpactCameraSetup({
             min="1"
             max={windowUnit === 'frames' ? (capture?.buffer.capture_capacity ?? 512) - 1 : 20000}
             value={preFrames}
-            onChange={(event) => setPreFrames(event.target.value)}
+            onChange={(event) => changeDiagnosticWindow({ ...diagnosticWindow, before: event.target.value })}
           />
         </label>
         <label {...diagnosticsOnly}>
@@ -805,7 +819,7 @@ export function FaceImpactCameraSetup({
             min="1"
             max={windowUnit === 'frames' ? (capture?.buffer.capture_capacity ?? 512) - 1 : 20000}
             value={postFrames}
-            onChange={(event) => setPostFrames(event.target.value)}
+            onChange={(event) => changeDiagnosticWindow({ ...diagnosticWindow, after: event.target.value })}
           />
         </label>
         {capture?.buffer.capture_capacity != null && (
@@ -819,7 +833,15 @@ export function FaceImpactCameraSetup({
         )}
         <label {...diagnosticsOnly}>
           Capture purpose
-          <select value={purpose} onChange={(event) => setPurpose(event.target.value)}>
+          <select
+            value={purpose}
+            onChange={(event) =>
+              changeDiagnosticWindow({
+                ...diagnosticWindow,
+                purpose: event.target.value as DiagnosticCapturePreference['purpose'],
+              })
+            }
+          >
             <option value="diagnostic">General diagnostics</option>
             <option value="checkerboard">Checkerboard reference</option>
             <option value="club_landmarks">Club landmark reference</option>
@@ -829,7 +851,24 @@ export function FaceImpactCameraSetup({
         </label>
         <button
           {...diagnosticsOnly}
-          disabled={busy || !diagnostics?.delivered_size || (physicalSelected && !physicalRunning)}
+          type="button"
+          onClick={() => changeDiagnosticWindow({ ...defaultDiagnosticWindow, purpose })}
+        >
+          Reset diagnostic window
+        </button>
+        {diagnosticWindowNotSaved && (
+          <p {...diagnosticsOnly} role="status">
+            The diagnostic window could not be saved.
+          </p>
+        )}
+        <button
+          {...diagnosticsOnly}
+          disabled={
+            busy ||
+            !diagnostics?.delivered_size ||
+            (physicalSelected && !physicalRunning) ||
+            !validDiagnosticWindow(diagnosticWindow)
+          }
           onClick={() =>
             void run(async () => {
               const windowSettings =
