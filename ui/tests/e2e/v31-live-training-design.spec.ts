@@ -1,0 +1,265 @@
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+const generatedFrame = readFileSync(new URL('./fixtures/v31-preview.jpg', import.meta.url));
+const sizes = [
+  [1280, 720],
+  [1920, 1080],
+  [2560, 1440],
+] as const;
+const mode = { width: 640, height: 480, pixel_format: 'NV12', numerator: 210, denominator: 1, format: 2 };
+const revision = 'a'.repeat(64);
+const outline = [
+  [-40, -22],
+  [-40, 22],
+  [40, 22],
+  [40, -22],
+];
+const points = [
+  [6, 8],
+  [5, 6],
+  [0, 0],
+  [-4, 3],
+  [3, 5],
+];
+const hypothesis_method = 'automatic_optical_rim_and_approach_crossing';
+const identity = 'synthetic-visual-camera';
+
+function syntheticShot(club_label: string, club_id: string, shot_id: string) {
+  return {
+    session_id: 'visual-session',
+    shot_id,
+    player_id: 'default',
+    club_id,
+    calibration_id: 'test-calibration',
+    measurement_status: 'calibrated_input_estimate',
+    recording_source: 'synthetic_camera_setup_fixture',
+    physically_validated: false,
+    departure_bracket_indexes: [350, 351],
+    failure_reason: null,
+    club_label,
+    live_metric: {
+      status: 'calibrated_input_estimate',
+      physically_validated: false,
+      sensor_contact_time_known: false,
+      hypothesis_method,
+      club_model_id: 'visual-model',
+      geometry_revision: revision,
+      outline_xy_mm: outline,
+      impact: { x_mm: 6, y_mm: 8, radial_mm: 10, x_bounds_mm: [5, 7], y_bounds_mm: [7, 9] },
+    },
+  };
+}
+
+for (const [width, height] of sizes) {
+  test(`V3.1 live training visual cases ${width}×${height}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(
+      ({ identity, mode }) => {
+        Object.defineProperty(window, 'openFlightDesktop', {
+          value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+        });
+        localStorage.setItem(
+          'openflight.face-impact.player-club-profiles.v2',
+          JSON.stringify({
+            players: [{ id: 'default', name: 'Synthetic visual example' }],
+            profiles: [
+              {
+                id: 'iron',
+                playerId: 'default',
+                club: '7 iron',
+                camera_identity: identity,
+                mode,
+                reference_px: [
+                  [1, 1],
+                  [9, 1],
+                  [1, 8],
+                  [9, 8],
+                ],
+              },
+            ],
+          })
+        );
+      },
+      { identity, mode }
+    );
+    await page.route('**/api/camera/usb/status', (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          state: 'running',
+          native_mode: mode,
+          identity: { opened: identity, status: 'handle_match', backend: 'media_foundation' },
+        },
+      })
+    );
+    // The latest backend recording belongs to a different camera and native mode.
+    // Auto-open it without granting it ownership of the live club selection.
+    const olderRecording = {
+      id: 'd'.repeat(32),
+      state: 'complete',
+      identity: { opened: 'synthetic-older-camera' },
+      mode: { ...mode, numerator: 120 },
+      frames: [],
+    };
+    let completed = false;
+    await page.route('**/api/face-impact/camera-setup/continuous-status', (route) =>
+      route.fulfill({
+        json: {
+          recording: completed
+            ? {
+                id: olderRecording.id,
+                state: olderRecording.state,
+                elapsed_seconds: 1,
+                countdown_remaining: 0,
+                received: 0,
+                written: 0,
+                queue_depth: 0,
+                queue_capacity: 32,
+                rejected: 0,
+                estimated_bytes: 0,
+                free_bytes_at_start: 100_000_000,
+              }
+            : null,
+        },
+      })
+    );
+    await page.route('**/api/face-impact/camera-setup/continuous-open', (route) => {
+      expect(route.request().postDataJSON()).toEqual({ id: olderRecording.id });
+      return route.fulfill({ json: olderRecording });
+    });
+    await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
+      route.fulfill({ json: { recordings: [olderRecording.id] } })
+    );
+    let latest: ReturnType<typeof syntheticShot> | null = null;
+    let aggregateRequests = 0;
+    await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            json: {
+              live: {
+                state: latest ? 'locked' : 'stopped',
+                dropped_frames: 0,
+                confirmed_count: latest ? 5 : 0,
+                armed_club_label: latest?.club_label,
+                error: null,
+                latest_shot: latest,
+              },
+            },
+          })
+        : route.fallback()
+    );
+    await page.route('**/api/face-impact/camera-setup/continuous-metric-analytics', (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      aggregateRequests++;
+      expect(route.request().postDataJSON().filters).toEqual({
+        session_id: 'visual-session',
+        player_id: 'default',
+        club_id: 'driver',
+      });
+      return route.fulfill({
+        json: {
+          schema: 'openflight-metric-analytics-v1',
+          scope: 'all_matching_archive_rows',
+          physical_statistics: null,
+          physical_statistics_status: 'no_physically_validated_admission_path',
+          estimate_group_count: 1,
+          estimate_groups_truncated: false,
+          estimate_groups: [
+            {
+              group_id: 'c'.repeat(64),
+              player_id: 'default',
+              club_id: 'driver',
+              calibration_id: 'test-calibration',
+              club_model_id: 'visual-model',
+              geometryRevision: revision,
+              recording_source: 'synthetic_camera_setup_fixture',
+              hypothesis_method,
+              evidence_class: 'calibrated_input_estimate',
+              physically_validated: false,
+              session_count: 1,
+              sessions_truncated: false,
+              sessions: [{ session_id: 'visual-session', count: 5 }],
+              count: 5,
+              outline_xy_mm: [...outline].reverse(),
+              plotted_estimates: { points_xy_mm_newest_saved_first: points, limit: 256, truncated: false },
+              heatmap: {
+                origin_xy_mm: [-40, -22],
+                cell_size_xy_mm: [10, 44 / 6],
+                counts_low_to_high_y: Array.from({ length: 6 }, (_, i) =>
+                  Array.from({ length: 8 }, (_, j) => (i === 3 && j === 4 ? 4 : i === 2 && j === 3 ? 1 : 0))
+                ),
+              },
+            },
+          ],
+        },
+      });
+    });
+    await page.route(/\/api\/camera\/preview\.jpg\?frame=/, (route) =>
+      route.fulfill({ contentType: 'image/jpeg', body: generatedFrame })
+    );
+    await page.goto('/');
+    const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+    const stage = page.getByRole('region', { name: 'Latest Face Impact' });
+    const face = stage.getByRole('img', { name: 'Clubface impact display' });
+    const quickClub = stage.getByLabel('Quick club selection');
+    await quickClub.selectOption('iron');
+    completed = true;
+    await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: 'Face Impact section' })
+      .getByRole('button', { name: 'Replay & recordings', exact: true })
+      .click();
+    const savedRecording = page.getByLabel('Saved recording');
+    await expect(savedRecording).toBeVisible();
+    await expect(savedRecording).toHaveValue(olderRecording.id);
+    await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+    await expect(quickClub).toHaveValue('iron');
+    await expect(quickClub).toBeEnabled();
+    await expect(stage).toContainText('7 iron');
+    await expect(face).toHaveAttribute('data-club-art-family', 'iron');
+    await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);
+    const hero = (await face.boundingBox())!;
+    expect(hero.width).toBeGreaterThan(width * 0.62);
+    expect(hero.height).toBeGreaterThan(height * 0.48);
+    const metrics = (await stage.getByLabel('Latest strike offsets').boundingBox())!;
+    expect(metrics.y + metrics.height).toBeLessThanOrEqual(height);
+    const start = (await stage.getByRole('button', { name: 'Enable automatic shots' }).boundingBox())!;
+    expect(start.y).toBeGreaterThanOrEqual(0);
+    expect(start.y + start.height).toBeLessThanOrEqual(height);
+
+    await expect(nav.getByRole('button')).toHaveCount(6);
+    await page.screenshot({ path: info.outputPath('01-iron-empty.png') });
+
+    latest = syntheticShot('7 iron', 'iron', 'one');
+    await expect(stage.getByTestId('live-latest-spot')).toBeVisible();
+    await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['6.0 mm', '8.0 mm', '10.0 mm']);
+    await page.screenshot({ path: info.outputPath('02-iron-shot.png') });
+    latest = syntheticShot('Driver', 'driver', 'two');
+    await expect(face).toHaveAttribute('data-club-art-family', 'driver');
+    await page.screenshot({ path: info.outputPath('03-driver-shot.png') });
+    expect(aggregateRequests).toBe(0);
+    await stage.getByRole('button', { name: 'Heatmap', exact: true }).click();
+    await expect(stage.getByTestId('live-density')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('04-heatmap.png') });
+    await stage.getByRole('button', { name: 'All strikes', exact: true }).click();
+    await expect(stage.getByTestId('live-strike-cloud').locator('circle')).toHaveCount(points.length);
+    expect(aggregateRequests).toBe(1);
+    await page.screenshot({ path: info.outputPath('05-all-strikes.png') });
+    if (width === 1920) {
+      await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+      await page.getByRole('button', { name: 'Exit full screen' }).click();
+    }
+    await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: 'Face Impact section' })
+      .getByRole('button', { name: 'Camera setup', exact: true })
+      .click();
+    await expect(page.getByRole('heading', { name: 'Camera setup', level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Scan Windows cameras' })).toBeVisible();
+    const preview = page.getByRole('img', { name: /Live USB camera preview/ });
+    await expect.poll(() => preview.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBe(320);
+    await page.screenshot({ path: info.outputPath('06-camera-setup.png') });
+  });
+}

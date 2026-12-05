@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImpactClubArtwork } from './ImpactClubArtwork';
+import { LiveImpactStage, type LivePlotView } from './LiveImpactStage';
+import { useLiveImpactCohort, type LiveImpactCohortEvidence } from '../hooks/useLiveImpactCohort';
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -12,12 +13,14 @@ type LiveState = {
   error: string | null;
   metric_profile_error?: string | null;
   armed_club_label?: string | null;
-  latest_shot: {
-    departure_bracket_indexes: [number, number];
-    failure_reason: string | null;
-    club_label?: string | null;
-    live_metric?: LiveImpact;
-  } | null;
+  latest_shot:
+    | (LiveImpactCohortEvidence & {
+        departure_bracket_indexes: [number, number];
+        failure_reason: string | null;
+        club_label?: string | null;
+        live_metric?: LiveImpact;
+      })
+    | null;
 };
 
 const phase: Record<string, string> = {
@@ -39,6 +42,7 @@ export function FaceImpactAutomaticShots({
   manualActive,
   desktop = false,
   artworkSide,
+  onQuickClubTarget,
 }: {
   threshold: number;
   minimumArea: number;
@@ -48,13 +52,29 @@ export function FaceImpactAutomaticShots({
   manualActive: boolean;
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
+  onQuickClubTarget?: (element: HTMLDivElement | null) => void;
 }) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<LivePlotView>('latest');
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
+  const {
+    group,
+    pending: cohortPending,
+    error: cohortError,
+  } = useLiveImpactCohort(view === 'points' ? 'shots' : view, latest);
+  const cohort =
+    group && group.plotted_estimates
+      ? {
+          count: group.count,
+          points: group.plotted_estimates.points_xy_mm_newest_saved_first,
+          truncated: group.plotted_estimates.truncated,
+          heatmap: group.heatmap,
+        }
+      : undefined;
   const plannedIllustration = club?.club.match(/\b(hybrid|\d+h)\b/i)
     ? club.club
     : (club?.live_metric_setup?.face_reference.family ?? club?.club);
@@ -111,75 +131,88 @@ export function FaceImpactAutomaticShots({
   return (
     <section aria-label="Automatic shot registration" className={desktop ? 'impact-live-training' : undefined}>
       {desktop && (
-        <section className="impact-live-training__face" aria-label="Latest Face Impact">
-          <h2>Latest Face Impact</h2>
-          <div className="impact-live-training__art">
-            <ImpactClubArtwork family={illustration} handedness={artworkSide} />
-            <small>
-              {latest
-                ? `Last shot · ${latest.club_label ?? 'club not assigned'}`
-                : club
-                  ? 'Club illustration'
-                  : 'Example club · choose yours in My clubs'}
-            </small>
-          </div>
-          {!live?.latest_shot?.live_metric ? (
-            <div className="impact-live-training__empty">
-              <strong>No measured impacts yet</strong>
-              <p>
-                {live?.latest_shot
-                  ? 'The last shot did not have enough evidence for a face estimate.'
-                  : 'No impact estimate yet. Enable automatic shots to begin.'}
-              </p>
+        <LiveImpactStage
+          family={illustration}
+          clubLabel={
+            latest ? `Last shot · ${latest.club_label ?? 'club not assigned'}` : (club?.club ?? 'Training club')
+          }
+          handedness={artworkSide}
+          latest={latest?.live_metric}
+          view={view}
+          setView={setView}
+          controls={
+            <div className="live-stage__setup">
+              <div ref={onQuickClubTarget} />
+              <button
+                type="button"
+                className="live-stage__record"
+                aria-label={running ? 'Stop automatic shots' : 'Enable automatic shots'}
+                disabled={busy || (!running && manualActive)}
+                onClick={() => void change(!running)}
+              >
+                {running ? 'Stop shots' : 'Start shots'}
+              </button>
             </div>
-          ) : (
-            <RealShotLiveImpact result={live.latest_shot.live_metric} enhanced />
-          )}
-        </section>
+          }
+          shotCount={live?.confirmed_count ?? 0}
+          cohort={cohort}
+          cohortStatus={
+            cohortPending
+              ? 'Loading compatible saved strikes…'
+              : (cohortError ?? 'No compatible saved impact data for this view.')
+          }
+        />
       )}
-      <h3>Automatic shot registration</h3>
-      <p>
-        {club
-          ? `Selected training club: ${club.club}${desktop && profile ? ` · ${profile.playerName}` : ''}`
-          : 'No compatible training club selected.'}
-      </p>
-      {running && live?.armed_club_label !== undefined && (
+      <h3 className={desktop ? 'live-stage__sr-only' : undefined}>Automatic shot registration</h3>
+      <div className={desktop ? 'live-stage__capture' : undefined}>
         <p>
-          {live.armed_club_label
-            ? `Automatic registration is using ${live.armed_club_label}.`
-            : 'Automatic registration is active without a club.'}{' '}
-          Stop and re-enable automatic shots to apply a different club.
+          {club
+            ? `Selected training club: ${club.club}${desktop && profile ? ` · ${profile.playerName}` : ''}`
+            : 'No compatible training club selected.'}
         </p>
-      )}
-      {!desktop && (
-        <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
-      )}
-      <button type="button" disabled={busy || running || manualActive} onClick={() => void change(true)}>
-        Enable automatic shots
-      </button>{' '}
-      <button type="button" disabled={busy || !running} onClick={() => void change(false)}>
-        Stop automatic shots
-      </button>
-      {live && (
-        <p role="status">
-          {phase[live.state] ?? live.state} · {live.confirmed_count} saved · {live.dropped_frames} skipped by processing
-        </p>
-      )}
-      {live?.metric_profile_error && (
-        <p role="status">
-          Live setup unavailable: {live.metric_profile_error}. Automatic shot registration remains available.
-        </p>
-      )}
-      {live?.latest_shot && (
-        <>
+        {running && live?.armed_club_label !== undefined && (
           <p>
-            Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}.
-            {!live.latest_shot.live_metric && <> Physical impact withheld: {live.latest_shot.failure_reason}.</>}
+            {live.armed_club_label
+              ? `Automatic registration is using ${live.armed_club_label}.`
+              : 'Automatic registration is active without a club.'}{' '}
+            Stop and re-enable automatic shots to apply a different club.
           </p>
-          {!desktop && live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
-        </>
-      )}
-      {(error || live?.error) && <p role="alert">{error || live?.error}</p>}
+        )}
+        {!desktop && (
+          <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
+        )}
+        {!desktop && (
+          <>
+            <button type="button" disabled={busy || running || manualActive} onClick={() => void change(true)}>
+              Enable automatic shots
+            </button>{' '}
+            <button type="button" disabled={busy || !running} onClick={() => void change(false)}>
+              Stop automatic shots
+            </button>
+          </>
+        )}
+        {live && (
+          <p role="status">
+            {phase[live.state] ?? live.state} · {live.confirmed_count} saved · {live.dropped_frames} skipped by
+            processing
+          </p>
+        )}
+        {live?.metric_profile_error && (
+          <p role="status">
+            Live setup unavailable: {live.metric_profile_error}. Automatic shot registration remains available.
+          </p>
+        )}
+        {live?.latest_shot && (
+          <>
+            <p>
+              Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}.
+              {!live.latest_shot.live_metric && <> Physical impact withheld: {live.latest_shot.failure_reason}.</>}
+            </p>
+            {!desktop && live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
+          </>
+        )}
+        {(error || live?.error) && <p role="alert">{error || live?.error}</p>}
+      </div>
     </section>
   );
 }

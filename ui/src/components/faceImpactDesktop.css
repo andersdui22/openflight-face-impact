@@ -401,3 +401,223 @@
   color: #526371;
   background: #e7eef1;
 }
+
+/* V3.1 live canvas: keep settings mounted, give training the whole workspace. */
+.impact-desktop__live {
+  display: block;
+}
+
+.impact-desktop[data-active-page='live'] .impact-desktop__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.7rem;
+}
+
+.impact-desktop__fullscreen {
+  min-height: 36px;
+  padding: 0.2rem 0.6rem;
+  color: #173834;
+  background: #e6f4f0;
+  border: 1px solid #aacdc4;
+  border-radius: 0.36rem;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.impact-live-training {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.live-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: #f7f5ef;
+  color: #173435;
+  border: 1px solid #d5dad3;
+  border-radius: 0.65rem;
+  overflow: hidden;
+  box-shadow: 0 0.3rem 1rem #25353213;
+}
+
+.live-stage__toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.36rem 0.6rem;
+  padding: 0.35rem 0.7rem;
+  border-bottom: 1px solid #dce1dc;
+  background: #fdfcf8;
+}
+
+.live-stage__identity,
+.live-stage__tabs,
+.live-stage__setup,
+.live-stage__club-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.live-stage__identity span:first-child {
+  font-weight: 720;
+  max-width: 16vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-stage__identity span:last-child {
+  color: #42615b;
+}
+
+.live-stage__toolbar button,
+.live-stage__toolbar select,
+.live-stage__capture button {
+  padding: 0.24rem 0.55rem;
+  border: 1px solid #bacfc7;
+  border-radius: 0.32rem;
+  background: #f1f8f5;
+  color: #17473d;
+  font: inherit;
+}
+
+.live-stage__toolbar .live-stage__record:not(:disabled),
+.live-stage__toolbar button[aria-pressed='true'] {
+  color: #fff;
+  background: #006a59;
+  border-color: #006a59;
+}
+
+.live-stage__figure {
+  position: relative;
+  margin: 0;
+  background: radial-gradient(ellipse at 48% 58%, #fbfaf6 0%, #eeece3 76%);
+}
+
+.live-stage__surface {
+  display: block;
+  width: 100%;
+  height: clamp(11rem, calc(100dvh - 13rem - clamp(56px, 6.6vh, 98px)), 48rem);
+  min-height: 11rem;
+}
+
+.live-stage__grid {
+  stroke: #f0fff9;
+  stroke-width: 1.4;
+  stroke-dasharray: 6 5;
+  filter: drop-shadow(0 1px 1px #163b38);
+}
+
+.live-stage__outline {
+  fill: none;
+  stroke: #d3ebe4;
+  stroke-width: 1.15;
+  stroke-dasharray: 5 4;
+}
+.live-stage__ticks {
+  fill: #fff;
+  font: 10px sans-serif;
+  stroke: #263f3e;
+  stroke-width: 2;
+  paint-order: stroke;
+}
+.live-stage__origin {
+  fill: #e8faf6;
+  stroke: #204541;
+  stroke-width: 1.45;
+}
+.live-stage__point {
+  fill: #008971;
+  stroke: #fff;
+  stroke-width: 2;
+}
+.live-stage__sensitivity {
+  fill: #087c6425;
+  stroke: #fdfefa;
+  stroke-width: 1.4;
+}
+
+.live-stage__caption {
+  box-sizing: border-box;
+  min-height: 1.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.18rem 0.8rem;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.63rem;
+  color: #214841;
+}
+
+.live-stage__legend::before {
+  content: '';
+  display: inline-block;
+  width: 3.2rem;
+  height: 0.37rem;
+  margin-right: 0.25rem;
+  border-radius: 1rem;
+  background: linear-gradient(90deg, #1ca761, #e1d82a, #ef821e, #d62726);
+}
+
+.live-stage__metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid #dce1dc;
+  margin: 0;
+  background: #fdfcf8;
+}
+
+.live-stage__metrics > div {
+  padding: 0.4rem 0.65rem;
+  text-align: center;
+}
+
+.live-stage__metrics > div + div {
+  border-left: 1px solid #dce1dc;
+}
+.live-stage__metrics dt {
+  color: #355a51;
+  font-size: 0.68rem;
+}
+.live-stage__metrics dd {
+  margin: 0.05rem 0 0;
+  font-size: clamp(1.05rem, 3.2vw, 2rem);
+  line-height: 1.1;
+  font-weight: 790;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-stage__sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.live-stage__capture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.22rem 0.5rem;
+  padding: 0.4rem 0;
+}
+
+.live-stage__capture p {
+  margin: 0;
+  font-size: 0.65rem;
+}
+.live-stage__capture p[role='alert'] {
+  flex-basis: 100%;
+}
+
+@media (max-width: 900px) {
+  .live-stage__surface {
+    height: clamp(10rem, 53vh, 20rem);
+  }
+}
