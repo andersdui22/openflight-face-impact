@@ -47,6 +47,8 @@ interface RecordingStatus {
   unwritten?: number | null;
   error?: string | null;
   elapsed_seconds: number;
+  capture_purpose?: string;
+  intentionally_unsampled?: number;
   countdown_remaining: number;
   estimated_bytes: number;
   free_bytes_at_start: number;
@@ -70,6 +72,7 @@ type Recording = {
   id: string;
   frames: Frame[];
   state: string;
+  capture_purpose?: string;
   mode: ClubMarkerProfile['mode'];
   identity?: { opened?: string };
   automatic_shot?: { replay_departure_bracket_indexes?: [number, number] };
@@ -349,7 +352,12 @@ export function FaceImpactContinuousRecording({
         setRecording(value);
         setAnalysis(null);
         setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
-        if (options.autoAnalyze && !cancelled && openVersion.current === version) {
+        if (
+          options.autoAnalyze &&
+          value.capture_purpose !== 'optics_checkerboard' &&
+          !cancelled &&
+          openVersion.current === version
+        ) {
           const profile = options.clubProfile;
           const compatible =
             profile?.camera_identity === value.identity?.opened &&
@@ -754,7 +762,63 @@ export function FaceImpactContinuousRecording({
         />
       )}
       <FaceImpactDesktopArea page={page} area="calibration">
-        {desktop && !recording && <p>Open a saved recording on Replay &amp; Recordings to review its calibration.</p>}
+        {desktop && (
+          <section aria-label="Capture checkerboard views" className="impact-controls">
+            <h2>Capture checkerboard views</h2>
+            <p>
+              Keep the camera and focus fixed in your training mode. After a three-second countdown, move a measured
+              checkerboard through different positions, distances and tilts for twelve seconds. Hold the board still
+              briefly at each position. The clip saves up to six original views per second, not a complete shot.
+            </p>
+            <button
+              type="button"
+              disabled={busy || active || liveShotsRunning || !liveCamera}
+              onClick={() =>
+                void run(async () => {
+                  const response = await setupRequest('continuous-start', {
+                    purpose: 'optics_checkerboard',
+                    seconds: 12,
+                    countdown: 3,
+                  });
+                  setStatus(await response.json());
+                })
+              }
+            >
+              Capture and keep checkerboard views
+            </button>
+            {liveShotsRunning && <p>Stop automatic shots before capturing a calibration board.</p>}
+            {!liveCamera && <p>Connect a camera and wait for an original preview before capturing views.</p>}
+            {status?.capture_purpose === 'optics_checkerboard' && (
+              <>
+                <p role="status">
+                  {status.state === 'countdown'
+                    ? `Start in ${Math.ceil(status.countdown_remaining)} s`
+                    : `${status.written} original checkerboard sample frames · ${status.state}`}
+                  {status.error ? ` · ${status.error}` : ''}
+                </p>
+                {active && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void run(async () => {
+                        setStatus((await (await setupRequest('continuous-stop')).json()).recording);
+                      })
+                    }
+                  >
+                    Stop checkerboard capture
+                  </button>
+                )}
+              </>
+            )}
+            {recording?.capture_purpose === 'optics_checkerboard' && (
+              <p>Checkerboard clip open. Enter measured dimensions below and let OpenFlight find suitable views.</p>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </section>
+        )}
+        {desktop && !recording && (
+          <p>Capture a checkerboard here or open an existing clip in Replay &amp; Recordings.</p>
+        )}
         {recording && (
           <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} onGuide={setOpticalRimGuide} />
         )}
@@ -879,9 +943,10 @@ export function FaceImpactContinuousRecording({
       {recording && (
         <p hidden={replayHidden}>
           {recording.state} · {recording.frames.length} indexed frames
+          {recording.capture_purpose === 'optics_checkerboard' && ' · Sampled checkerboard views, not a shot recording'}
         </p>
       )}
-      {recording && (
+      {recording && recording.capture_purpose !== 'optics_checkerboard' && (
         <div className="impact-controls__fields" hidden={replayHidden}>
           <label>
             Expected markers

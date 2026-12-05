@@ -7,6 +7,7 @@ import shutil
 import threading
 import time
 from hashlib import sha256
+from math import ceil
 from pathlib import Path
 from queue import Empty, Full, Queue
 from tempfile import TemporaryDirectory
@@ -17,6 +18,8 @@ MAX_BYTES = 2 * 1024**3
 MAX_FRAMES = 16_384
 QUEUE_BYTES = 32 * 1024**2
 RESERVE_BYTES = 64 * 1024**2
+CHECKERBOARD_PURPOSE = "optics_checkerboard"
+CHECKERBOARD_VIEWS_PER_SECOND = 6
 
 
 def _write_json(path: Path, value: dict) -> None:
@@ -28,10 +31,15 @@ def _write_json(path: Path, value: dict) -> None:
 class ContinuousRecording:
     """Bounded writer for native bytes already owned by the camera reader."""
 
-    def __init__(self, root, metadata, seconds, countdown, max_frame_bytes, fps):
+    def __init__(self, root, metadata, seconds, countdown, max_frame_bytes, fps, *, purpose=None):
         if not 1 <= seconds <= MAX_SECONDS or countdown not in (0, 3, 5, 10):
             raise ValueError("Recording duration must be 1–15 seconds; countdown must be 0, 3, 5 or 10")
-        self.estimated_bytes = int(max_frame_bytes * fps * seconds)
+        if purpose not in (None, CHECKERBOARD_PURPOSE):
+            raise ValueError("Unsupported recording purpose")
+        self.purpose = purpose
+        self.sample_rate = CHECKERBOARD_VIEWS_PER_SECOND if purpose == CHECKERBOARD_PURPOSE else None
+        self.estimated_bytes = (max_frame_bytes * (ceil(self.sample_rate * seconds) + 1)
+                                if self.sample_rate else int(max_frame_bytes * fps * seconds))
         if self.estimated_bytes > MAX_BYTES:
             raise ValueError("This mode requires a shorter recording to stay within 2 GiB")
         root.mkdir(parents=True, exist_ok=True)
@@ -44,6 +52,8 @@ class ContinuousRecording:
         self.max_frame_bytes = max_frame_bytes
         self.started_at = time.perf_counter() + countdown
         self.ends_at = self.started_at + seconds
+        self.next_sample_at = self.started_at
+        self.intentionally_unsampled = 0
         self.seconds = seconds
         self.queue = Queue(maxsize=max(1, min(256, QUEUE_BYTES // max_frame_bytes)))
         self.lock = threading.Lock()
@@ -59,6 +69,10 @@ class ContinuousRecording:
         self.metadata = {
             **metadata, "schema": "openflight-continuous-v1", "id": self.path.name,
             "physically_validated": False, "created_unix_ns": time.time_ns(),
+            **({
+                "capture_purpose": self.purpose,
+                "sampling": {"max_views_per_second": self.sample_rate, "clock": "application_observation_time"},
+            } if self.sample_rate else {}),
         }
         _write_json(self.path / "recording.json", self.metadata)
         self.worker = threading.Thread(target=self._write, name="face-impact-recording-writer", daemon=True)
@@ -72,6 +86,11 @@ class ContinuousRecording:
         with self.lock:
             if self.stopped.is_set() or now >= self.ends_at:
                 return
+            if self.sample_rate:
+                if now < self.next_sample_at:
+                    self.intentionally_unsampled += 1
+                    return
+                self.next_sample_at = now + 1 / self.sample_rate
             self.received += 1
             size = frame.image.nbytes if self.synthetic_fixture else len(frame.native_payload or b"")
             if not 0 < size <= self.max_frame_bytes or self.received > MAX_FRAMES:
@@ -107,6 +126,8 @@ class ContinuousRecording:
             "queue_depth": self.queue.qsize(), "queue_capacity": self.queue.maxsize,
             "rejected": self.rejected, "unwritten": self.received - self.written if self.finished.is_set() else None,
             "error": self.error,
+            **({"capture_purpose": self.purpose, "intentionally_unsampled": self.intentionally_unsampled}
+               if self.sample_rate else {}),
         }
 
     def _write(self):
@@ -155,6 +176,7 @@ class ContinuousRecording:
                     "state": "partial" if self.error else "complete",
                     "written": self.written, "received": self.received,
                     "rejected": self.rejected, "error": self.error,
+                    **({"intentionally_unsampled": self.intentionally_unsampled} if self.sample_rate else {}),
                 })
             except OSError as error:
                 self.stop(str(error))
@@ -262,6 +284,8 @@ def shot_metadata(manifest):
         "first_host_timestamp_ns": hosts[0] if hosts else None,
         "last_host_timestamp_ns": hosts[-1] if hosts else None,
         "interval": manifest.get("interval"),
+        **({"capture_purpose": manifest["capture_purpose"], "sampling": manifest["sampling"]}
+           if manifest.get("capture_purpose") == CHECKERBOARD_PURPOSE else {}),
         **({"automatic_shot": manifest["automatic_shot"]} if "automatic_shot" in manifest else {}),
     }
 

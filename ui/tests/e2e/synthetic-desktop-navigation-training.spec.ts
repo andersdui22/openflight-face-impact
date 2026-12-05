@@ -533,3 +533,64 @@ test('can name and train an uncalibrated club without borrowing measurement geom
   await expect(page.getByLabel('Profile for this recording')).toHaveValue(clubId);
   await expect(draft).toHaveCount(0);
 });
+
+test('captures original checkerboard sample views directly from Calibration', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const headers = { 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' };
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({ headers: { ...route.request().headers(), ...headers } })
+  );
+  expect(
+    (
+      await request.post(`${backend}/api/test/usb-training/connect`, {
+        headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+      })
+    ).ok()
+  ).toBeTruthy();
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Calibration', exact: true }).click();
+  const panel = page.getByLabel('Capture checkerboard views');
+  const start = page.waitForRequest('**/api/face-impact/camera-setup/continuous-start');
+  await panel.getByRole('button', { name: 'Capture and keep checkerboard views' }).click();
+  expect((await start).postDataJSON()).toEqual({ purpose: 'optics_checkerboard', seconds: 12, countdown: 3 });
+  await expect(panel.getByRole('status')).toContainText('Start in');
+  if (process.env.OPENFLIGHT_CHECKERBOARD_CAPTURE_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OPENFLIGHT_CHECKERBOARD_CAPTURE_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await expect(panel.getByRole('status')).toContainText(/[2-9] original checkerboard sample frames · recording/, {
+    timeout: 8000,
+  });
+  const opened = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
+  await panel.getByRole('button', { name: 'Stop checkerboard capture' }).click();
+  const result = await (await opened).json();
+  expect(result).toMatchObject({
+    capture_purpose: 'optics_checkerboard',
+    sampling: { max_views_per_second: 6, clock: 'application_observation_time' },
+    requested_fps: 30,
+    physically_validated: false,
+  });
+  expect(result.frames.length).toBeGreaterThanOrEqual(2);
+  expect(result.result.intentionally_unsampled).toBeGreaterThan(0);
+  expect(
+    result.frames.every(
+      (entry: { sha256: string; driver_sample: { python_received_sha256: string } }) =>
+        entry.sha256 === entry.driver_sample.python_received_sha256
+    )
+  ).toBeTruthy();
+  const review = await request.post(`${backend}/api/face-impact/camera-setup/continuous-analyze`, {
+    headers: { ...headers, 'X-OpenFlight-Camera-Setup': '1' },
+    data: { id: result.id, threshold: 220, minimum_area: 200, marker_count: 4 },
+  });
+  expect(review.status()).toBe(422);
+  expect((await review.json()).error).toContain('not impact analysis');
+  await expect(panel.getByText('Checkerboard clip open.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Prepare camera and clubface calibration', { exact: true })).toBeVisible();
+});
