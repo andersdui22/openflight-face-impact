@@ -81,6 +81,10 @@ def ground_replay_source_ids(data):
         "marker_measurement_frame_id", "expected_club_calibration_revision",
         "fixed_camera_and_club_geometry_confirmed", "annotations",
     }, "Supply separate ground board, address ball, sole and original strike evidence")
+    return (*_board_and_address_ids(body), body["id"])
+
+
+def _board_and_address_ids(body):
     board = _object(body["board"], {
         "id", "index", "frame_sha256", "orientation_choice",
         "board_surface_offset_mm", "surface_and_target_confirmed",
@@ -91,34 +95,63 @@ def ground_replay_source_ids(data):
         "max_center_disagreement_mm", "max_plane_penetration_mm", "near_ball_mm",
         "stationary_ball_confirmed", "unchanged_fixed_camera_confirmed",
     }, "Supply the original address frames and observed stationary ball evidence")
-    return board["id"], address["id"], body["id"]
+    return board["id"], address["id"]
 
 
-def review_ground_recordings(data, *, board_source, address_source, strike_source):
-    """Rebuild the ground reference from original bytes; do not save session results."""
+def ground_address_source_ids(data):
+    """Require original recording roles and exact, explicit address input."""
+    body = _object(data, {"board", "address", "optics_candidate_json"},
+                   "Supply the original board, address ball and shared optics")
+    return _board_and_address_ids(body)
+
+
+def _review_board_and_address(data, optics, board_source, address_source):
     board_stream, board_manifest = board_source
     address_stream, address_manifest = address_source
-    strike_stream, strike_manifest = strike_source
-    if tuple(item["id"] for item in (board_manifest, address_manifest, strike_manifest)) != (
-        ground_replay_source_ids(data)
-    ):
-        raise ValueError("Selected recording IDs do not match the reviewed originals")
-    club = data["club_profile"]
-    if not isinstance(club, dict) or not isinstance(data["metric_setup"], dict):
-        raise ValueError("Use the reviewed club and measured setup")
-    raw_optics = club.get("calibration_json")
+    if (board_manifest["id"], address_manifest["id"]) != _board_and_address_ids(data):
+        raise ValueError("Selected board and address IDs do not match the reviewed originals")
     board = review_recorded_ground_board_plane(
-        board_stream, board_manifest, {**data["board"], "optics_candidate_json": raw_optics}
+        board_stream, board_manifest, {**data["board"], "optics_candidate_json": optics}
     )
     address = {key: value for key, value in data["address"].items() if key != "id"}
     for key in ("frame_indexes", "frame_sha256", "center_hint_xy_px"):
         if not isinstance(address[key], list):
             raise ValueError("Supply the original address frame lists and search region")
         address[key] = tuple(address[key])
-    ball = review_recorded_ground_address_ball(
+    return review_recorded_ground_address_ball(
         address_stream, address_manifest, board,
-        GroundBallReviewInputs(optics_candidate_json=raw_optics, **address),
+        GroundBallReviewInputs(optics_candidate_json=optics, **address),
     )
+
+
+def review_ground_stationary_address(data, *, board_source, address_source):
+    """Report source-backed optical agreement, without persisting or publishing a ground model."""
+    ground_address_source_ids(data)
+    ball = _review_board_and_address(data, data["optics_candidate_json"], board_source, address_source)
+    return {
+        "schema": "openflight-ground-stationary-address-review-v1",
+        "recording_id": ball.recording_id,
+        "frame_indexes": ball.frame_indexes,
+        "frame_sha256": ball.frame_sha256,
+        "board_recording_id": ball.board_recording_id,
+        "board_frame_sha256": ball.board_frame_sha256,
+        "center_disagreement_mm": ball.center_disagreement_mm,
+        "max_angular_residual_rad": ball.max_angular_residual_rad,
+        "archived": False,
+        "physically_validated": False,
+    }
+
+
+
+def review_ground_recordings(data, *, board_source, address_source, strike_source):
+    """Rebuild the ground reference from original bytes; do not save session results."""
+    strike_stream, strike_manifest = strike_source
+    if strike_manifest["id"] != ground_replay_source_ids(data)[2]:
+        raise ValueError("Selected strike recording ID does not match the reviewed original")
+    club = data["club_profile"]
+    if not isinstance(club, dict) or not isinstance(data["metric_setup"], dict):
+        raise ValueError("Use the reviewed club and measured setup")
+    ball = _review_board_and_address(data, club.get("calibration_json"), board_source, address_source)
     inputs = CalibratedGroundReplayInputs(
         ball, parse_recorded_measured_sole(data["sole"]), club, data["metric_setup"],
         data["marker_measurement_frame_id"], data["expected_club_calibration_revision"],

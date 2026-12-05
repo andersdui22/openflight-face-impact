@@ -208,11 +208,18 @@ def _history_transfer(action, data, *, physical_authorized):
                                expected=data.get("preview_sha256"))
 
 
-def _ground_replay_review(root, data, *, physical_authorized):
-    from .recorded_ground_workflow import ground_replay_source_ids, review_ground_recordings
+def _ground_recordings_review(root, action, data, *, physical_authorized):
+    from .recorded_ground_workflow import (
+        ground_address_source_ids,
+        ground_replay_source_ids,
+        review_ground_recordings,
+        review_ground_stationary_address,
+    )
 
+    address_only = action == "continuous-ground-address-review"
+    source_ids = (ground_address_source_ids if address_only else ground_replay_source_ids)(data)
     sources = []
-    for recording_id in ground_replay_source_ids(data):
+    for recording_id in source_ids:
         path = _select(root, recording_id)
         manifest = _load_index(path)
         if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
@@ -222,13 +229,16 @@ def _ground_replay_review(root, data, *, physical_authorized):
         return {"error": "A recording analysis is already running"}, 409
     try:
         with ExitStack() as stack:
-            board, address, strike = (
+            opened = [
                 (stack.enter_context((path / "frames.bin").open("rb")), manifest)
                 for path, manifest in sources
-            )
-            return review_ground_recordings(
-                data, board_source=board, address_source=address, strike_source=strike
-            ), 200, {"Cache-Control": "no-store"}
+            ]
+            inputs = {"board_source": opened[0], "address_source": opened[1]}
+            if address_only:
+                result = review_ground_stationary_address(data, **inputs)
+            else:
+                result = review_ground_recordings(data, **inputs, strike_source=opened[2])
+            return result, 200, {"Cache-Control": "no-store"}
     finally:
         _analysis_lock.release()
 
@@ -283,8 +293,8 @@ def recording_action(action, camera, data, *, physical_authorized):
                 archive, data.get("offset", 0), data.get("filters"), excluded=data.get("excluded", False),
             )
         return recent_metric_reviews(archive, data.get("offset", 0), data.get("filters"))
-    if action == "continuous-ground-replay-review":
-        return _ground_replay_review(root, data, physical_authorized=physical_authorized)
+    if action in ("continuous-ground-replay-review", "continuous-ground-address-review"):
+        return _ground_recordings_review(root, action, data, physical_authorized=physical_authorized)
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:

@@ -212,3 +212,52 @@ def test_replay_preserves_a_withheld_outcome_for_weak_marker_evidence(case):
         assert observation["status"] == "withheld"
         assert observation["ball_relative_mm"] is None
     assert not archive.exists()
+
+
+def _post_address(client, request):
+    return client.post(
+        "/api/face-impact/camera-setup/continuous-ground-address-review",
+        json=request, headers={"X-OpenFlight-Camera-Setup": "1"},
+    )
+
+
+def test_standalone_address_requires_board_and_three_original_frames_without_saving(case):
+    client, replay, root, archive = case
+    request = {
+        "board": replay["board"], "address": replay["address"],
+        "optics_candidate_json": replay["club_profile"]["calibration_json"],
+    }
+    source_bytes = {file: file.read_bytes() for file in root.glob("*/*")}
+    response = _post_address(client, request)
+    assert response.status_code == 200, response.json
+    assert response.headers["Cache-Control"] == "no-store"
+    output = response.json
+    assert output["schema"] == "openflight-ground-stationary-address-review-v1"
+    assert output["archived"] is output["physically_validated"] is False
+    assert output["recording_id"] == _ADDRESS_ID and output["board_recording_id"] == _BOARD_ID
+    assert output["frame_indexes"] == [0, 1, 2]
+    assert output["frame_sha256"] == request["address"]["frame_sha256"]
+    assert output["board_frame_sha256"] == request["board"]["frame_sha256"]
+    assert output["center_disagreement_mm"] < 4
+    assert "reference" not in output and "result" not in output
+    assert not archive.exists()
+    assert {file: file.read_bytes() for file in root.glob("*/*")} == source_bytes
+
+
+@pytest.mark.parametrize(("section", "key", "value"), [
+    ("board", "frame_sha256", "0" * 64),
+    ("board", "prefitted_plane", {}),
+    ("address", "frame_indexes", [0, 1, 1]),
+    ("address", "unchanged_fixed_camera_confirmed", False),
+    ("address", "center_hint_xy_px", [8, 8]),
+])
+def test_standalone_address_rejects_unsupported_source_or_unconfirmed_input(case, section, key, value):
+    client, replay, _, archive = case
+    request = {
+        "board": replay["board"], "address": replay["address"],
+        "optics_candidate_json": replay["club_profile"]["calibration_json"],
+    }
+    request[section][key] = value
+    response = _post_address(client, request)
+    assert response.status_code == 422, response.json
+    assert not archive.exists()

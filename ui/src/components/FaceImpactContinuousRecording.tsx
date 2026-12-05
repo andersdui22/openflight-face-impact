@@ -8,7 +8,8 @@ import { RealShotMetricReview } from './RealShotMetricReview';
 import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
 import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
 import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
-import { RealShotGroundBoardReview } from './RealShotGroundBoardReview';
+import { RealShotGroundBoardReview, type ReviewedGroundBoard } from './RealShotGroundBoardReview';
+import { RealShotGroundAddressReview } from './RealShotGroundAddressReview';
 import { RealShotGroundReplayReview } from './RealShotGroundReplayReview';
 import { RecordedLumaWindowReview } from './RecordedLumaWindowReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -129,6 +130,7 @@ export function FaceImpactContinuousRecording({
     mode: ClubMarkerProfile['mode'];
   } | null>(null);
   const [lastOptics, setLastOptics] = useState<OpticsCandidate | null>(null);
+  const [reviewedGroundBoard, setReviewedGroundBoard] = useState<ReviewedGroundBoard>();
   const [image, setImage] = useState<{ index: number; url: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -578,6 +580,16 @@ export function FaceImpactContinuousRecording({
             frameIndex={index}
             frameSha={recording.frames[index]?.sha256}
             optics={guidedOptics}
+            onUse={setReviewedGroundBoard}
+          />
+        )}
+        {recording && reviewedGroundBoard && (
+          <RealShotGroundAddressReview
+            key={JSON.stringify([recording.id, index, reviewedGroundBoard.source, reviewedGroundBoard.optics])}
+            board={reviewedGroundBoard}
+            recording={recording}
+            frameIndex={index}
+            onClearBoard={() => setReviewedGroundBoard(undefined)}
           />
         )}
         {recording && (
