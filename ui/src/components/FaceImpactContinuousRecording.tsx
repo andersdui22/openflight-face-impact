@@ -7,7 +7,7 @@ import { replayContactBrackets } from '../utils/replayContactBrackets';
 import { opticalAddressProposal } from '../utils/opticalAddressProposal';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { validLiveDetection, type LiveDetectionSettings } from '../utils/liveDetectionSettings';
-import { downloadRecordingZip } from '../utils/faceImpactRecordingDownload';
+import { downloadRecordingZip, uploadOriginalRecording } from '../utils/faceImpactRecordingDownload';
 import {
   OfflineRealShotProfileBackup,
   RealShotClubProfiles,
@@ -59,6 +59,7 @@ interface RecordingStatus {
 
 type Frame = {
   sha256?: string;
+  original_export_frame_index?: number;
   index: number;
   host_timestamp_ns: number;
   driver_sample: {
@@ -78,6 +79,7 @@ type Recording = {
   mode: ClubMarkerProfile['mode'];
   identity?: { opened?: string };
   automatic_shot?: { replay_departure_bracket_indexes?: [number, number]; detection_settings?: unknown };
+  import_provenance?: { original_first_index: number; original_last_index: number };
 };
 
 function savedDeparture(recording: Recording | null) {
@@ -171,6 +173,8 @@ export function FaceImpactContinuousRecording({
   const [recordings, setRecordings] = useState<string[]>([]);
   const [selected, setSelected] = useState('');
   const [recording, setRecording] = useState<Recording | null>(null);
+  const [originalUpload, setOriginalUpload] = useState<File | null>(null);
+  const [importNotice, setImportNotice] = useState('');
   const [index, setIndex] = useState(0);
   const [lastMarkerCandidate, setLastMarkerCandidate] = useState<{
     raw: string;
@@ -249,6 +253,7 @@ export function FaceImpactContinuousRecording({
   }, [autoAnalyze, threshold, minimumArea, markerCount, markerThreshold, clubProfile]);
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
   const id = recording?.id;
+  const originalImport = recording?.import_provenance;
   const savedBracket = savedDeparture(recording);
   const frame = recording?.frames[index];
   const nextFrame = recording?.frames[index + 1];
@@ -640,6 +645,44 @@ export function FaceImpactContinuousRecording({
           Export shot ZIP
         </button>
       </div>
+      {desktop && (
+        <section hidden={replayHidden} className="impact-controls" aria-label="Import original frames">
+          <label>
+            Original OpenFlight recording ZIP
+            <input
+              type="file"
+              accept=".zip,application/zip"
+              disabled={busy || active || liveShotsRunning}
+              onChange={(event) => {
+                setOriginalUpload(event.target.files?.[0] ?? null);
+                setImportNotice('');
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busy || active || liveShotsRunning || !originalUpload}
+            onClick={() =>
+              void run(async () => {
+                if (!originalUpload) return;
+                setImportNotice('Checking original frame hashes and saving an independent Replay copy…');
+                try {
+                  const imported = await uploadOriginalRecording(originalUpload);
+                  await openSavedRecording(imported.recording_id);
+                  setImportNotice(`${imported.frames} original frames verified and opened for Replay.`);
+                } catch (failure) {
+                  setImportNotice('');
+                  throw failure;
+                }
+              })
+            }
+          >
+            Import original recording ZIP
+          </button>
+          <p>Imports NV12, YUY2 or grayscale for local Replay. The ZIP and existing recordings stay unchanged.</p>
+          {importNotice && <p role="status">{importNotice}</p>}
+        </section>
+      )}
       <div className="impact-controls__fields" hidden={replayHidden}>
         <label>
           Duration (seconds)
@@ -868,17 +911,18 @@ export function FaceImpactContinuousRecording({
         {desktop && !recording && (
           <p>Capture a checkerboard here or open an existing clip in Replay &amp; Recordings.</p>
         )}
-        {recording && (
+        {originalImport && <p>Imported originals are available in Replay, not as live calibration evidence.</p>}
+        {recording && !originalImport && (
           <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} onGuide={setOpticalRimGuide} />
         )}
-        {recording && (
+        {recording && !originalImport && (
           <RealShotOpticalEdgeSupportReview
             key={'optical-edges-' + recording.id}
             recording={recording}
             proposal={addressProposal}
           />
         )}
-        {recording && (
+        {recording && !originalImport && (
           <RealShotGroundBoardReview
             key={JSON.stringify([recording.id, index, guidedOptics?.digest])}
             recordingId={recording.id}
@@ -897,7 +941,7 @@ export function FaceImpactContinuousRecording({
             onUse={(input) => setReviewedGroundSole({ clubKey: soleClubKey, input })}
           />
         )}
-        {recording && reviewedGroundBoard && (
+        {recording && !originalImport && reviewedGroundBoard && (
           <RealShotGroundAddressReview
             key={JSON.stringify([recording.id, index, reviewedGroundBoard.source, reviewedGroundBoard.optics])}
             board={reviewedGroundBoard}
@@ -910,7 +954,7 @@ export function FaceImpactContinuousRecording({
             onUse={setReviewedGroundAddress}
           />
         )}
-        {recording && (
+        {recording && !originalImport && (
           <RealShotContactEvidenceDraft
             key={JSON.stringify([
               recording.id,
@@ -926,7 +970,7 @@ export function FaceImpactContinuousRecording({
             suggestedPairs={suggestedContactPairs}
           />
         )}
-        {recording && (
+        {recording && !originalImport && (
           <RealShotCalibration
             key={`optics-${recording.id}`}
             recordingId={recording.id}
@@ -936,7 +980,7 @@ export function FaceImpactContinuousRecording({
             onCandidate={setLastOptics}
           />
         )}
-        {recording && (
+        {recording && !originalImport && (
           <RealShotMultiviewCalibration
             key={`multiview-${recording.id}`}
             recordingId={recording.id}
@@ -958,7 +1002,7 @@ export function FaceImpactContinuousRecording({
       <RealShotMetricReview
         page={page}
         key={recording ? `metric-${recording.id}` : 'history'}
-        recordingId={recording?.id}
+        recordingId={originalImport ? undefined : recording?.id}
         profile={metricProfile}
       />
       {recording && (
@@ -970,28 +1014,30 @@ export function FaceImpactContinuousRecording({
               frameIndex={index}
               frameCount={recording.frames.length}
             />
-            <RealShotGroundReplayReview
-              key={JSON.stringify([
-                recording.id,
-                soleClubKey,
-                reviewedGroundBoard,
-                reviewedGroundAddress,
-                boundGroundSole,
-              ])}
-              recordingId={recording.id}
-              onRemoveStudioSole={boundStudioSole ? onRemoveStudioSole : undefined}
-              readiness={[!!reviewedGroundBoard, !!reviewedGroundAddress, !!boundGroundSole, !!boundGroundClub]}
-              guided={
-                reviewedGroundBoard && reviewedGroundAddress && boundGroundSole && boundGroundClub
-                  ? {
-                      recording,
-                      currentIndex: index,
-                      club: boundGroundClub,
-                      inputs: { board: reviewedGroundBoard, address: reviewedGroundAddress, sole: boundGroundSole },
-                    }
-                  : undefined
-              }
-            />
+            {!originalImport && (
+              <RealShotGroundReplayReview
+                key={JSON.stringify([
+                  recording.id,
+                  soleClubKey,
+                  reviewedGroundBoard,
+                  reviewedGroundAddress,
+                  boundGroundSole,
+                ])}
+                recordingId={recording.id}
+                onRemoveStudioSole={boundStudioSole ? onRemoveStudioSole : undefined}
+                readiness={[!!reviewedGroundBoard, !!reviewedGroundAddress, !!boundGroundSole, !!boundGroundClub]}
+                guided={
+                  reviewedGroundBoard && reviewedGroundAddress && boundGroundSole && boundGroundClub
+                    ? {
+                        recording,
+                        currentIndex: index,
+                        club: boundGroundClub,
+                        inputs: { board: reviewedGroundBoard, address: reviewedGroundAddress, sole: boundGroundSole },
+                      }
+                    : undefined
+                }
+              />
+            )}
           </>
         </FaceImpactDesktopArea>
       )}
@@ -999,6 +1045,12 @@ export function FaceImpactContinuousRecording({
         <p hidden={replayHidden}>
           {recording.state} · {recording.frames.length} indexed frames
           {recording.capture_purpose === 'optics_checkerboard' && ' · Sampled checkerboard views, not a shot recording'}
+        </p>
+      )}
+      {originalImport && (
+        <p hidden={replayHidden} aria-label="Imported recording provenance">
+          Replay copy of original frames {originalImport.original_first_index}–{originalImport.original_last_index}.
+          Saved frame hashes were checked on import. Producer metadata and camera timing are not physically verified.
         </p>
       )}
       {recording && recording.capture_purpose !== 'optics_checkerboard' && (
@@ -1393,7 +1445,10 @@ export function FaceImpactContinuousRecording({
           )}
           {diagnostic && <p>{diagnostic} · diagnostic only</p>}
           <p>
-            Frame {index} · driver {frame.driver_sample?.sample_time_100ns ?? 'unknown'} (100 ns)
+            Frame {index}
+            {frame.original_export_frame_index !== undefined &&
+              ` · original frame ${frame.original_export_frame_index}`}
+            {' · '}driver {frame.driver_sample?.sample_time_100ns ?? 'unknown'} (100 ns)
             {' · '}callback {frame.driver_sample?.native_callback_qpc_ticks ?? 'unknown'} (QPC ticks)
             {' · '}host {frame.host_timestamp_ns} (ns)
           </p>

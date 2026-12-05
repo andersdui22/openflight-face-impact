@@ -18,7 +18,8 @@ from zipfile import ZipFile
 
 from flask import Blueprint, current_app, request, send_file
 
-from .continuous_recording_routes import _ALLOWED, recording_action, recording_download
+from .continuous_recording_import import MAX_UPLOAD
+from .continuous_recording_routes import _ALLOWED, original_recording_upload, recording_action, recording_download
 from .offline_recording_routes import _producer_sha
 from .offline_session_archive import OfflineSessionArchive
 
@@ -224,6 +225,17 @@ def camera_setup(action):
         from .club_studio_sole_route import club_studio_sole_review
 
         return club_studio_sole_review()
+    if action == "continuous-original-import":
+        if not physical_camera_authorized():
+            return {"error": "Original recording import requires the portable desktop app"}, 403
+        if request.mimetype != "application/zip" or not 1 <= (request.content_length or 0) <= MAX_UPLOAD:
+            return {"error": "Choose an original OpenFlight ZIP within the supported size"}, 413
+        try:
+            return original_recording_upload()
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            return {"error": str(error)}, 422
+        except OSError:
+            return {"error": "Original recording import could not be written. Check local disk space."}, 507
     if action == "continuous-ground-mesh-replay-review":
         from werkzeug.exceptions import HTTPException
         from .club_studio_sole_route import read_studio_mesh_review_upload
