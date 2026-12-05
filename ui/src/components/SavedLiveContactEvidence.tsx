@@ -13,16 +13,35 @@ const ballLabels = {
 };
 
 type MarkerCounts = { strong_observed: number; weak_observed: number; estimated: number };
+type FrameEvidence = {
+  frame_index: number;
+  frame_state: keyof typeof frameLabels;
+  ball_localization: keyof typeof ballLabels;
+  marker_evidence: MarkerCounts | null;
+};
 export type SavedContactEvidence = {
   schema: 'openflight-live-contact-evidence-v1';
-  endpoints: {
-    frame_index: number;
-    frame_state: keyof typeof frameLabels;
-    ball_localization: keyof typeof ballLabels;
-    marker_evidence: MarkerCounts | null;
-  }[];
+  endpoints: FrameEvidence[];
   metric_profile_ready: boolean;
+  intervening_frames?: { count: number; truncated: boolean; rows: FrameEvidence[] };
 };
+
+function FrameDetails({ row }: { row: FrameEvidence }) {
+  const counts = row.frame_state === 'distinct_original' ? row.marker_evidence : null;
+  return (
+    <div>
+      <dt>Frame {row.frame_index}</dt>
+      <dd>
+        {frameLabels[row.frame_state]} · {ballLabels[row.ball_localization]}
+      </dd>
+      <dd>
+        {counts
+          ? `${counts.strong_observed} strong observed · ${counts.weak_observed} weak observed · ${counts.estimated} estimated`
+          : 'No marker evidence available'}
+      </dd>
+    </div>
+  );
+}
 
 export function SavedLiveContactEvidence({
   evidence,
@@ -41,27 +60,34 @@ export function SavedLiveContactEvidence({
     return null;
   }
 
+  const gap = evidence.intervening_frames;
+  const gapRows =
+    gap?.count === bracket[1] - bracket[0] - 1 &&
+    Array.isArray(gap.rows) &&
+    gap.rows.length === Math.min(8, gap.count) &&
+    gap.rows.every((row, i) => row?.frame_index === bracket[0] + i + 1)
+      ? gap.rows
+      : [];
+
   return (
     <details key={bracket.join(':')} aria-label="Saved contact evidence">
       <summary>Review departure endpoint evidence</summary>
       <dl>
-        {evidence.endpoints.map((row) => {
-          const counts = row.frame_state === 'distinct_original' ? row.marker_evidence : null;
-          return (
-            <div key={row.frame_index}>
-              <dt>Frame {row.frame_index}</dt>
-              <dd>
-                {frameLabels[row.frame_state]} · {ballLabels[row.ball_localization]}
-              </dd>
-              <dd>
-                {counts
-                  ? `${counts.strong_observed} strong observed · ${counts.weak_observed} weak observed · ${counts.estimated} estimated`
-                  : 'No marker evidence available'}
-              </dd>
-            </div>
-          );
-        })}
+        {evidence.endpoints.map((row) => (
+          <FrameDetails key={row.frame_index} row={row} />
+        ))}
       </dl>
+      {gapRows.length > 0 && (
+        <section aria-label="Frames between departure endpoints">
+          <p>Frames between departure endpoints{gap?.truncated ? ` · first ${gapRows.length} of ${gap.count}` : ''}</p>
+          <dl>
+            {gapRows.map((row) => (
+              <FrameDetails key={row.frame_index} row={row} />
+            ))}
+          </dl>
+          <p>Unavailable frame evidence does not prove a missing exposure.</p>
+        </section>
+      )}
       <p>
         {evidence.metric_profile_ready
           ? 'A calibration profile was loaded for this attempt.'

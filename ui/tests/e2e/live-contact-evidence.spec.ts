@@ -22,7 +22,7 @@ test('reviews saved departure frame evidence without treating estimates as obser
     ...archived,
     shot_id: 'review-departure-evidence',
     failure_reason: 'Fixture withheld Face Impact.',
-    departure_bracket_indexes: [40, 41],
+    departure_bracket_indexes: [40, 42],
     contact_evidence: {
       schema: 'openflight-live-contact-evidence-v1',
       endpoints: [
@@ -33,12 +33,24 @@ test('reviews saved departure frame evidence without treating estimates as obser
           marker_evidence: { strong_observed: 3, weak_observed: 1, estimated: 1 },
         },
         {
-          frame_index: 41,
+          frame_index: 42,
           frame_state: 'distinct_original',
           ball_localization: 'ambiguous',
           marker_evidence: null,
         },
       ],
+      intervening_frames: {
+        count: 1,
+        truncated: false,
+        rows: [
+          {
+            frame_index: 41,
+            frame_state: 'distinct_original',
+            ball_localization: 'not_detected',
+            marker_evidence: null,
+          },
+        ],
+      },
       metric_profile_ready: true,
     },
   };
@@ -71,7 +83,7 @@ test('reviews saved departure frame evidence without treating estimates as obser
   const selection = history.getByLabel('Saved automatic registration');
   await selection.selectOption(JSON.stringify([reviewed.session_id, reviewed.shot_id]));
   await expect(history.getByText('Status: withheld. Fixture withheld Face Impact.')).toBeVisible();
-  await expect(history.getByText('Departure bracket: 40–41 (frame indices, not sensor time).')).toBeVisible();
+  await expect(history.getByText('Departure bracket: 40–42 (frame indices, not sensor time).')).toBeVisible();
 
   const evidence = history.getByLabel('Saved contact evidence', { exact: true });
   const summary = evidence.getByText('Review departure endpoint evidence', { exact: true });
@@ -80,13 +92,17 @@ test('reviews saved departure frame evidence without treating estimates as obser
   await summary.click();
   await expect(evidence).toHaveJSProperty('open', true);
   const frame40 = evidence.locator('dl > div').filter({ hasText: 'Frame 40' });
-  const frame41 = evidence.locator('dl > div').filter({ hasText: 'Frame 41' });
+  const frame42 = evidence.locator('dl > div').filter({ hasText: 'Frame 42' });
   await expect(frame40.getByText('Frame 40', { exact: true })).toBeVisible();
-  await expect(frame41.getByText('Frame 41', { exact: true })).toBeVisible();
+  await expect(frame42.getByText('Frame 42', { exact: true })).toBeVisible();
   await expect(frame40).toContainText('Distinct retained frame · Low-light track hint (dim IR)');
   await expect(frame40).toContainText('3 strong observed · 1 weak observed · 1 estimated');
-  await expect(frame41).toContainText('Distinct retained frame · Ambiguous ball localization');
-  await expect(frame41).toContainText('No marker evidence available');
+  await expect(frame42).toContainText('Distinct retained frame · Ambiguous ball localization');
+  await expect(frame42).toContainText('No marker evidence available');
+  await expect(evidence.getByLabel('Frames between departure endpoints')).toContainText(
+    'Frame 41Distinct retained frame · No ball track detected'
+  );
+  await expect(evidence).toContainText('Unavailable frame evidence does not prove a missing exposure.');
   await expect(evidence).toContainText('A calibration profile was loaded for this attempt.');
   await expect(evidence).toContainText('not a verified ball contour, exposure time or physical contact measurement');
   await expect(history.getByText('Status: withheld. Fixture withheld Face Impact.')).toBeVisible();
