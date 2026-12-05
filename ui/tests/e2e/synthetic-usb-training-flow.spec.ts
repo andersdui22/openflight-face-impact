@@ -60,7 +60,7 @@ test('simulated USB training recognizes a saved club, rearms, and reopens two re
   await expect(profiles.getByLabel('Club name')).toHaveValue('Fixture seven iron');
 
   const live = page.getByLabel('Automatic shot registration');
-  await expect(live.getByText('Selected live club: Fixture seven iron')).toBeVisible();
+  await expect(live.getByText('Selected training club: Fixture seven iron')).toBeVisible();
   const start = live.getByRole('button', { name: 'Enable automatic shots' });
   await start.click();
   await expect(start).toBeDisabled();

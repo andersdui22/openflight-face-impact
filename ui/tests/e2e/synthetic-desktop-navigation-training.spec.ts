@@ -57,7 +57,7 @@ test('desktop navigation retains a real synthetic capture, active player and clu
 
   await go('Live training');
   const live = page.getByLabel('Automatic shot registration');
-  await expect(live.getByText('Selected live club: Desktop seven iron')).toBeVisible();
+  await expect(live.getByText('Selected training club: Desktop seven iron')).toBeVisible();
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
   try {
     await expect(live.getByRole('status')).toContainText('0 saved');
@@ -122,7 +122,9 @@ test('desktop navigation retains a real synthetic capture, active player and clu
     }
     await go('Live training');
     await expect(live.getByRole('status')).toContainText('2 saved · 0 skipped by processing');
-    await expect(live.getByText('Selected live club: Desktop seven iron')).toBeVisible();
+    await expect(live.getByText('Selected training club: Desktop seven iron')).toBeVisible();
+    await expect(live.getByText('Automatic registration is using Desktop seven iron.')).toBeVisible();
+    await expect(live.getByLabel('Latest Face Impact')).toContainText('Last shot · Desktop seven iron');
     if (process.env.OPENFLIGHT_DESKTOP_LIVE_SCREENSHOT) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.screenshot({ path: process.env.OPENFLIGHT_DESKTOP_LIVE_SCREENSHOT, type: 'jpeg' });
