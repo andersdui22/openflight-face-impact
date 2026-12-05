@@ -36,6 +36,7 @@ export function FaceImpactAutomaticShots({
   profile,
   manualActive,
   desktop = false,
+  artworkSide,
 }: {
   threshold: number;
   minimumArea: number;
@@ -44,6 +45,7 @@ export function FaceImpactAutomaticShots({
   profile: MetricProfile | null;
   manualActive: boolean;
   desktop?: boolean;
+  artworkSide?: 'left' | 'right';
 }) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [error, setError] = useState('');
@@ -105,7 +107,14 @@ export function FaceImpactAutomaticShots({
         <section className="impact-live-training__face" aria-label="Latest Face Impact">
           <h2>Latest Face Impact</h2>
           <div className="impact-live-training__art">
-            <ImpactClubArtwork family={club?.live_metric_setup?.face_reference.family ?? club?.club ?? 'iron'} />
+            <ImpactClubArtwork
+              family={
+                club?.club.match(/\b(hybrid|\d+h)\b/i)
+                  ? club.club
+                  : (club?.live_metric_setup?.face_reference.family ?? club?.club)
+              }
+              handedness={artworkSide}
+            />
             <small>{club ? 'Club illustration' : 'Example club · choose yours in My clubs'}</small>
           </div>
           {!live?.latest_shot?.live_metric ? (

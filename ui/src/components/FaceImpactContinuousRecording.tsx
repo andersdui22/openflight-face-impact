@@ -99,9 +99,11 @@ function recordedDelay(left: Frame, right: Frame): number | null {
 export function FaceImpactContinuousRecording({
   liveCamera,
   page,
+  artworkSide,
 }: {
   liveCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
   page?: FaceImpactPage;
+  artworkSide?: 'left' | 'right';
 }) {
   const [legacyExpanded, setExpanded] = useState(false);
   const desktop = page !== undefined;
@@ -352,6 +354,7 @@ export function FaceImpactContinuousRecording({
             profile={liveClub ? metricProfile : null}
             manualActive={active}
             desktop={desktop}
+            artworkSide={artworkSide}
           />
         )}
       </FaceImpactDesktopArea>

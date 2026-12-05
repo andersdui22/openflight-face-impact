@@ -199,11 +199,23 @@ export function FaceImpactNativeControls({ identity }: { identity: string }) {
         </button>
         <button
           type="button"
+          disabled={busy || !inventory.exposure?.supports_auto}
+          onClick={() => void send({ exposure: { mode: 'auto' } })}
+        >
+          Normal Vision
+        </button>
+        <button
+          type="button"
           disabled={busy || !Object.keys(balancedChanges).length}
           onClick={() => void send(balancedChanges)}
         >
           Balanced Vision
         </button>
+        <p>
+          Normal Vision requests automatic exposure only. Use it for setup: a longer automatic exposure can increase
+          motion blur or reduce image delivery rate.
+          {inventoryRead && !inventory.exposure?.supports_auto && ' This driver does not expose automatic exposure.'}
+        </p>
         <p>
           Factory Defaults uses reported numeric defaults where manual control is supported. Balanced Vision restores
           driver brightness, gamma and contrast without extending exposure or changing gain.

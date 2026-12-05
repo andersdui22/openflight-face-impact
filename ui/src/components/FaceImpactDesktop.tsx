@@ -7,12 +7,13 @@ import { FaceImpactCameraSetup, type CameraDiagnostics } from './FaceImpactCamer
 import { FaceImpactContinuousRecording } from './FaceImpactContinuousRecording';
 import { FaceImpactSessionDemo, type DemoShot } from './FaceImpactSessionDemo';
 import { FaceImpactShotCapture } from './FaceImpactShotCapture';
-import { FaceImpactControls } from './FaceImpactControls';
 import { OfflineImpactReview } from './OfflineImpactReview';
 import { SyntheticFaceImpactDemo } from './SyntheticFaceImpactDemo';
 import { SyntheticMotionDiagnostics } from './SyntheticMotionDiagnostics';
 import RealShotClubStudio from './RealShotClubStudio';
 import './faceImpactDesktop.css';
+
+const artSideKey = 'openflight.face-impact.club-artwork-side.v1';
 
 const pages: { id: FaceImpactPage; label: string; detail: string }[] = [
   { id: 'live', label: 'Live training', detail: 'Start once. Keep hitting while OpenFlight records each shot.' },
@@ -63,6 +64,14 @@ export function FaceImpactDesktop({
   onPreferences: () => void;
 }) {
   const [page, setPage] = useState<FaceImpactPage>('live');
+  const [artSide, setArtSide] = useState<'left' | 'right'>(() => {
+    try {
+      return localStorage.getItem(artSideKey) === 'left' ? 'left' : 'right';
+    } catch {
+      return 'right';
+    }
+  });
+  const [artSaveError, setArtSaveError] = useState(false);
   const current = pages.find((item) => item.id === page)!;
   const group = groups.find((item) => item.views.includes(page))!;
   const navigation = useRef<HTMLElement>(null);
@@ -166,7 +175,7 @@ export function FaceImpactDesktop({
               className="impact-desktop__operations"
               hidden={['camera', 'vision', 'studio', 'settings', 'diagnostics'].includes(page)}
             >
-              <FaceImpactContinuousRecording liveCamera={liveCamera} page={page} />
+              <FaceImpactContinuousRecording liveCamera={liveCamera} page={page} artworkSide={artSide} />
             </div>
             <div className="impact-desktop__preview" hidden={!['live', 'camera', 'vision'].includes(page)}>
               <FaceImpactCameraPreview
@@ -216,7 +225,33 @@ export function FaceImpactDesktop({
             <button type="button" className="impact-desktop__preferences" onClick={onPreferences}>
               Application preferences
             </button>
-            <FaceImpactControls />
+            <section className="impact-controls" aria-label="Club illustration preferences">
+              <h2>Club illustration</h2>
+              <label>
+                Illustration handedness
+                <select
+                  value={artSide}
+                  onChange={(event) => {
+                    const value = event.target.value === 'left' ? 'left' : 'right';
+                    setArtSide(value);
+                    try {
+                      localStorage.setItem(artSideKey, value);
+                      setArtSaveError(false);
+                    } catch {
+                      setArtSaveError(true);
+                    }
+                  }}
+                >
+                  <option value="right">Right-handed</option>
+                  <option value="left">Left-handed</option>
+                </select>
+              </label>
+              <p>
+                Mirrors only the club illustration. Calibration, measurement coordinates and all saved results stay
+                unchanged.
+              </p>
+              {artSaveError && <p role="status">Preference applied for this session; it could not be saved.</p>}
+            </section>
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="diagnostics">
             <details className="impact-controls" open>
