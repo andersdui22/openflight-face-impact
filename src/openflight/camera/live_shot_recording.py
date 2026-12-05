@@ -84,6 +84,26 @@ def _continued_gapped_ball_motion(report, shot, bracket):
     return True
 
 
+def _address_ball_reappears_immediately(report, shot, bracket):
+    """Reject an adjacent motion candidate contradicted by three fresh address observations."""
+    if shot is None or bracket[1] != bracket[0] + 1:
+        return False
+    lock_x, lock_y = shot["ball_lock_px"]
+    radius = shot["ball_lock_radius_px"]
+    confirmed = shot["departure_confirmed_index"]
+    return_frames = range(confirmed + 1, confirmed + 4)
+    observed = {
+        row["index"]: row["ball"] for row in report["frames"]
+        if row["index"] in return_frames and not row["duplicate"]
+        and row["ball_source"] == "configured" and row["ball"] is not None
+    }
+    return radius > 0 and len(observed) == len(return_frames) and all(
+        0.8 <= ball["radius"] / radius <= 1.25
+        and hypot(ball["x"] - lock_x, ball["y"] - lock_y) <= max(2.0, radius * 0.35)
+        for ball in observed.values()
+    )
+
+
 class _BallOnlyTracker(RealShotTracker):
     """Reuse the offline ball lock and confirming motion without live club fitting."""
 
@@ -434,6 +454,10 @@ class LiveShotRecording:
             return
         if not _continued_gapped_ball_motion(report, shot, bracket):
             self._run_diagnostics.record("unconfirmed_continued_ball_motion", bracket, observations[-1][0])
+            self.unconfirmed_motion_count += 1
+            return
+        if _address_ball_reappears_immediately(report, shot, bracket):
+            self._run_diagnostics.record("ball_reappeared_at_address", bracket, observations[-1][0])
             self.unconfirmed_motion_count += 1
             return
         pose = shot["contact_pose_2d"] if shot else None
