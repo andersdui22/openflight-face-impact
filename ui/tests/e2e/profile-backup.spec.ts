@@ -109,6 +109,14 @@ test('offers profile backup in the recording workspace without a camera', async 
   await page.route('**/api/camera/usb/status', (route) =>
     route.fulfill({ json: { enabled: false, state: 'stopped' } })
   );
+  // Other specs can leave a completed recording on the shared backend. This
+  // test exercises the branch with neither a live camera nor an open replay.
+  await page.route('**/api/face-impact/camera-setup/continuous-status', (route) =>
+    route.fulfill({ json: { recording: null } })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+    route.fulfill({ json: { live: null } })
+  );
   await gotoApp(page);
   const close = page.getByRole('button', { name: 'Close Select club' });
   if (await close.isVisible()) await close.click();
@@ -118,4 +126,5 @@ test('offers profile backup in the recording workspace without a camera', async 
   const backup = page.getByLabel('Named profile backup and restore', { exact: true });
   await backup.getByText('Named profile backup and restore', { exact: true }).click();
   await expect(backup.getByRole('button', { name: 'Export named profiles' })).toBeEnabled();
+  await expect(page.getByLabel('Club marker profiles', { exact: true })).toHaveCount(0);
 });
