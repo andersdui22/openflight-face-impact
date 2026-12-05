@@ -86,12 +86,13 @@ class RealShotTracker:
         self._open = None
         self._previous_distinct_index = None
 
-    def observe_image(self, image, index, *, duplicate=False):
-        """Update clubhead pose and ball phase from one grayscale frame."""
+    def observe_image(self, image, index, *, duplicate=False, localized_ball=None):
+        """Update pose; live replay may reuse the same detector's original result."""
         if duplicate:
             ball, ball_source, exclusion, points, strong = None, "duplicate", None, None, None
         else:
-            ball, ball_source = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
+            ball, ball_source = (localized_ball if localized_ball is not None
+                                 else _shot_ball(image, self.ball_threshold, self.ball_minimum_area))
             exclusion = ball if ball is not None else self._flight_exclusion(index)
             points, strong = _marker_observations(
                 image, exclusion, self.marker_threshold, use_profile=self.club_profile is not None

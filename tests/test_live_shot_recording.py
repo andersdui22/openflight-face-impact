@@ -7,6 +7,7 @@ from time import monotonic, sleep
 import numpy as np
 import pytest
 
+from openflight.camera import live_shot_recording, real_shot_tracking
 from openflight.camera.live_shot_recording import LiveClubChange, LiveShotRecording
 from openflight.camera.real_shot_tracking import synthetic_two_shot_sequence
 from openflight.camera.triggered_buffer import CameraFrame
@@ -120,6 +121,38 @@ def test_slow_save_does_not_block_observation_or_relabel_captured_shot():
         assert len({row["session_id"] for row in shots}) == 1
     finally:
         release_save.set()
+        live.stop()
+        assert live.finished.wait(2)
+
+
+def test_live_analysis_reuses_original_localizations_without_rerunning_ball_detector(monkeypatch):
+    observed_calls = []
+    replay_calls = []
+    real_localization = real_shot_tracking._shot_ball
+
+    def observe_luminance(image, threshold, minimum_area):
+        observed_calls.append(image)
+        return real_localization(image, threshold, minimum_area)
+
+    def replay_luminance(image, threshold, minimum_area):
+        replay_calls.append(image)
+        return real_localization(image, threshold, minimum_area)
+
+    monkeypatch.setattr(live_shot_recording, "_shot_ball", observe_luminance)
+    monkeypatch.setattr(real_shot_tracking, "_shot_ball", replay_luminance)
+    saved = []
+    live = _live(lambda evidence, _provenance: saved.append(evidence) or evidence)
+    images = synthetic_two_shot_sequence()["frames"]
+    try:
+        for index, image in enumerate(images):
+            live._observe(index, _frame(index, image, content_index=index))
+            if index == 18:
+                _wait_for(lambda: live.confirmed_count == 1)
+        _wait_for(lambda: live.confirmed_count == 2)
+        assert len(observed_calls) == len(images)
+        assert not replay_calls
+        assert [row["departure_bracket_indexes"] for row in saved] == [[9, 10], [36, 37]]
+    finally:
         live.stop()
         assert live.finished.wait(2)
 
