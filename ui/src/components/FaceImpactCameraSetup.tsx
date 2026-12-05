@@ -19,6 +19,10 @@ type Mode = {
 };
 const fpsLabel = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1, useGrouping: false });
 
+function sameDevice(first: string | null | undefined, second: string | null | undefined) {
+  return !!first && !!second && first.toLowerCase() === second.toLowerCase();
+}
+
 function modeKey(mode: Mode) {
   return [mode.width, mode.height, mode.numerator, mode.denominator, mode.format].join(':');
 }
@@ -200,6 +204,7 @@ export function FaceImpactCameraSetup({
   backendGeneration?: number;
 }) {
   const [devices, setDevices] = useState<Device[]>([]);
+  const [inventoryScanned, setInventoryScanned] = useState(false);
   const [identity, setIdentity] = useState(() =>
     typeof window === 'undefined' ? fixture : (window.localStorage.getItem(storageKey) ?? fixture)
   );
@@ -228,6 +233,7 @@ export function FaceImpactCameraSetup({
   const [revision, setRevision] = useState('');
   const [startupPlan] = useState(cameraStartupPlan);
   const [preferredRequest, setPreferredRequest] = useState<RestoreCamera | null>(null);
+  const [requestedRestore, setRequestedRestore] = useState<Pick<RestoreCamera, 'identity' | 'mode'> | null>(null);
   const [busy, setBusy] = useState(startupPlan !== null);
   const [status, setStatus] = useState('');
   const [exportedFrames, setExportedFrames] = useState<string | null>(null);
@@ -242,7 +248,32 @@ export function FaceImpactCameraSetup({
       Math.abs(mode.numerator / mode.denominator - preset.fps) < 0.05
   );
   const highSpeedSelected = preset.label === 'High Speed Tracking';
-  const discovered = devices.some((device) => device.identity === identity);
+  const matchingDevice = devices.find((device) => sameDevice(device.identity, identity));
+  const discovered = !!matchingDevice;
+  const selectedCameraDelivering =
+    physicalRunning &&
+    sameDevice(diagnostics?.identity?.opened, identity) &&
+    !!diagnostics?.native_mode &&
+    diagnostics.delivered_size?.[0] === diagnostics.native_mode.width &&
+    diagnostics.delivered_size?.[1] === diagnostics.native_mode.height;
+  const restoreConfirmed =
+    requestedRestore &&
+    selectedCameraDelivering &&
+    sameDevice(diagnostics?.identity?.opened, requestedRestore.identity) &&
+    !!diagnostics?.native_mode &&
+    modeKey(diagnostics.native_mode) === modeKey(requestedRestore.mode);
+  const restoreStatus = requestedRestore
+    ? restoreConfirmed
+      ? 'Saved camera connected. The selected native mode is delivering images.'
+      : selectedCameraDelivering
+        ? 'Camera is delivering images in a different mode. The saved mode is not active.'
+        : physicalRunning
+          ? 'A different camera is delivering images. The saved camera was not substituted.'
+          : preferredRequest && sameDevice(preferredRequest.identity, requestedRestore.identity)
+            ? 'Preferred ELP OV9281 requested. Waiting for the advertised 640 × 480 NV12 mode.'
+            : 'Saved camera requested. Waiting for the same device and native mode.'
+    : '';
+  const shownStatus = status || restoreStatus;
   const capture = diagnostics?.capture_diagnostics;
   const ranges = physicalRunning ? diagnostics?.driver_ranges : null;
   const finite = (value?: number | null) => (value == null ? 'Unknown' : value.toFixed(1));
@@ -276,11 +307,8 @@ export function FaceImpactCameraSetup({
         (result) => {
           if (!active) return;
           if (task.plan.action === 'restore-selected') {
-            setStatus(
-              result.already_owned
-                ? 'The current camera was kept.'
-                : 'Saved camera requested. Waiting for the same device and native mode.'
-            );
+            setRequestedRestore(task.plan.request);
+            setStatus('');
           } else if (result.state === 'preferred' && result.device && result.mode) {
             setIdentity(result.device.identity);
             setDevices([result.device]);
@@ -302,7 +330,8 @@ export function FaceImpactCameraSetup({
               exposure: Number(cameraPresets[0].exposure),
               gain: Number(cameraPresets[0].gain),
             });
-            setStatus('Preferred ELP OV9281 requested. Waiting for the advertised 640 × 480 NV12 mode.');
+            setRequestedRestore({ identity: result.device.identity, mode: result.mode });
+            setStatus('');
           } else if (result.state === 'ambiguous-device' || result.state === 'ambiguous-mode') {
             setStatus('More than one preferred camera or mode matched. Use Scan Windows cameras to choose manually.');
           } else if (result.state !== 'already-owned') {
@@ -328,7 +357,7 @@ export function FaceImpactCameraSetup({
     if (
       !preferredRequest ||
       diagnostics?.identity?.status !== 'handle_match' ||
-      diagnostics.identity.opened !== preferredRequest.identity ||
+      !sameDevice(diagnostics.identity.opened, preferredRequest.identity) ||
       !diagnostics.native_mode ||
       modeKey(diagnostics.native_mode) !== modeKey(preferredRequest.mode) ||
       diagnostics.delivered_size?.[0] !== preferredRequest.mode.width ||
@@ -387,6 +416,7 @@ export function FaceImpactCameraSetup({
             void run(async () => {
               const payload = await (await setupRequest('inventory')).json();
               setDevices(payload.devices);
+              setInventoryScanned(true);
               setStatus(`${payload.devices.length} Windows camera device(s) found.`);
             })
           }
@@ -400,6 +430,7 @@ export function FaceImpactCameraSetup({
             disabled={busy}
             onChange={(event) => {
               setIdentity(event.target.value);
+              setRequestedRestore(null);
               setModes([]);
               setApplyProposedProfile(false);
               setNativeMode('');
@@ -409,9 +440,17 @@ export function FaceImpactCameraSetup({
             }}
           >
             <option value={fixture}>Diagnostic fixture</option>
-            {identity !== fixture && !discovered && <option value={identity}>Saved device · unavailable</option>}
+            {identity !== fixture && !discovered && (
+              <option value={identity}>
+                {selectedCameraDelivering
+                  ? 'Saved device · connected'
+                  : inventoryScanned
+                    ? 'Saved device · not found by the latest scan'
+                    : 'Saved device · not scanned'}
+              </option>
+            )}
             {devices.map((device) => (
-              <option key={device.identity} value={device.identity}>
+              <option key={device.identity} value={device === matchingDevice ? identity : device.identity}>
                 {device.name} · {device.status}
               </option>
             ))}
@@ -705,12 +744,14 @@ export function FaceImpactCameraSetup({
                   return;
                 }
               }
+              const restore = physicalSelected && autoReconnect && selectedMode;
+              setRequestedRestore(restore ? { identity, mode: selectedMode } : null);
               setStatus(
-                physicalSelected
-                  ? autoReconnect
-                    ? 'Saved camera requested. Waiting for the same device and native mode.'
-                    : 'Physical diagnostic capture started or reconnected.'
-                  : 'Diagnostic fixture started or reconnected.'
+                restore
+                  ? ''
+                  : physicalSelected
+                    ? 'Physical diagnostic capture started or reconnected.'
+                    : 'Diagnostic fixture started or reconnected.'
               );
             })
           }
@@ -725,6 +766,7 @@ export function FaceImpactCameraSetup({
               await setupRequest('stop');
               setAutoReconnect(false);
               setPreferredRequest(null);
+              setRequestedRestore(null);
               try {
                 localStorage.removeItem(restoreKey);
                 localStorage.setItem(preferredOptOutKey, 'true');
@@ -1033,9 +1075,9 @@ export function FaceImpactCameraSetup({
           Inspect optics profile
         </button>
       </div>
-      {status && (
+      {shownStatus && (
         <p role="status" style={{ overflowWrap: 'anywhere' }}>
-          {status}
+          {shownStatus}
         </p>
       )}
       {error && <p role="alert">{error}</p>}

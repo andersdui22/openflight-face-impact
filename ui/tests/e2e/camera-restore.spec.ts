@@ -35,6 +35,21 @@ test('desktop restores only the explicitly saved identity and native mode, then 
     calls.push(route.request().postDataJSON());
     return route.fulfill({ json: { source: identity, auto_reconnect: true } });
   });
+  let connectedMode: typeof mode | undefined;
+  let openedIdentity = identity.toUpperCase();
+  await page.route('**/api/camera/usb/status', (route) =>
+    route.fulfill({
+      json: connectedMode
+        ? {
+            state: 'running',
+            enabled: true,
+            native_mode: connectedMode,
+            delivered_size: [connectedMode.width, connectedMode.height],
+            identity: { opened: openedIdentity, status: 'handle_match', backend: 'media_foundation' },
+          }
+        : { state: 'disabled', enabled: false },
+    })
+  );
   let preferredCalls = 0;
   await page.route('**/api/face-impact/camera-setup/restore-preferred-elp', (route) => {
     preferredCalls++;
@@ -54,6 +69,19 @@ test('desktop restores only the explicitly saved identity and native mode, then 
   if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
     await setup.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
   }
+  connectedMode = { ...mode, numerator: 120 };
+  await expect(setup.getByText('Camera is delivering images in a different mode.', { exact: false })).toBeVisible({
+    timeout: 8000,
+  });
+  connectedMode = mode;
+  await expect(setup.getByText('Saved camera connected. The selected native mode is delivering images.')).toBeVisible({
+    timeout: 8000,
+  });
+  await expect(setup.getByLabel('Camera identity').locator('option:checked')).toHaveText('Saved device · connected');
+  openedIdentity = 'different-camera-handle';
+  await expect(setup.getByText('The saved camera was not substituted.', { exact: false })).toBeVisible({
+    timeout: 8000,
+  });
   await setup.getByRole('button', { name: 'Stop physical camera', exact: true }).click();
   await expect(setup.getByText('Camera capture stopped.')).toBeVisible();
   expect(await page.evaluate((name) => localStorage.getItem(`${name}.restore.v1`), key)).toBeNull();
@@ -133,15 +161,16 @@ test('Windows desktop waits for readiness then requests the unique ELP once and 
   await expect(setup.getByLabel('Camera identity')).toHaveValue(identity);
   expect(calls).toEqual([{}]);
   expect(await page.evaluate((name) => localStorage.getItem(name), key)).toBeNull();
-  if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
-    await page.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
-  }
   await page.evaluate(() => sessionStorage.setItem('test-backend-generation', '2'));
   await expect.poll(() => calls.length).toBe(2);
   delivering = true;
   await expect
     .poll(() => page.evaluate((name) => JSON.parse(localStorage.getItem(name) ?? 'null'), key))
     .toMatchObject({ identity, mode, exposure: -6, gain: 100 });
+  await expect(setup.getByText('Saved camera connected.', { exact: false })).toBeVisible();
+  if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
+  }
   await page.evaluate(() => sessionStorage.setItem('test-backend-generation', '3'));
   await expect.poll(() => restored.length).toBe(1);
   expect(restored).toEqual([expect.objectContaining({ identity, mode, exposure: -6, gain: 100 })]);
