@@ -24,6 +24,7 @@ on:
       - tests/face_impact_usb_fixture_server.py
       - ui/electron/main.js
       - ui/electron/backendProcess.js
+      - ui/electron/windowsExitGuard.js
       - ui/src/utils/serverOrigin.ts
       - ui/src/components/FaceImpactCameraPreview.tsx
       - ui/src/components/FaceImpactCameraSetup.tsx

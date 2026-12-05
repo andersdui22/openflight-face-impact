@@ -866,7 +866,10 @@ app.on('before-quit', (event) => {
         } catch (error) {
           logStartup('desktop-storage-flush-error', { message: String(error) });
         }
-        void armWindowsExitGuard({ imagePath: app.getPath('exe'), logPath: startupLogPath() }).then((armed) => {
+        void armWindowsExitGuard({
+          imagePath: app.getPath('exe'), logPath: startupLogPath(),
+          onFailure: (message) => logStartup('desktop-exit-guard-launch-error', { message }),
+        }).then((armed) => {
           logStartup('desktop-exit-guard', { armed, outcome });
           if (!armed) armDesktopExitFallback(outcome, { onDeadline: () => app.exit(0) });
           if (exerciseExitFallback && armed) {
