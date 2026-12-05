@@ -224,6 +224,22 @@ def camera_setup(action):
         from .club_studio_sole_route import club_studio_sole_review
 
         return club_studio_sole_review()
+    if action == "continuous-ground-mesh-replay-review":
+        from werkzeug.exceptions import HTTPException
+        from .club_studio_sole_route import read_studio_mesh_review_upload
+
+        try:
+            source, evidence = read_studio_mesh_review_upload(evidence_limit=256 * 1024)
+            return recording_action(
+                action, None, evidence, physical_authorized=physical_camera_authorized(),
+                sole_mesh_source=source,
+            )
+        except HTTPException as error:
+            return {"error": error.description}, error.code
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            return {"error": str(error)}, 422
+        except (OSError, sqlite3.Error):
+            return {"error": "Original Ground replay evidence could not be read"}, 503
     # This request contains two escaped JSON documents, each separately bounded.
     limit = 256 if action == "club-marker-geometry-review" else 128
     if request.content_length and request.content_length > limit * 1024:

@@ -16,6 +16,9 @@ test('checks current mesh picks against separately measured fit and reserved lan
   await page.setViewportSize({ width: 1280, height: 900 });
   const profileKey = 'openflight.face-impact.player-club-profiles.v2';
   await page.addInitScript((key) => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
     if (localStorage.getItem(key)) return;
     const profile = {
       id: 'synthetic-driver',
@@ -30,6 +33,33 @@ test('checks current mesh picks against separately measured fit and reserved lan
         [8, 8],
       ],
       calibration_json: 'untouched optics fixture',
+      live_metric_setup: {
+        schema: 'openflight-live-metric-setup-v1',
+        face_reference: {
+          family: 'iron',
+          surface: 'planar',
+          model_id: 'synthetic-only',
+          evidence_source: 'synthetic test',
+          face_outline_xy_mm: [
+            [-25, -10],
+            [25, -10],
+            [25, 10],
+            [-25, 10],
+          ],
+          marker_xy_mm: [
+            [-20, -8],
+            [20, -8],
+            [20, 8],
+            [-20, 8],
+          ],
+        },
+        marker_ids_in_face_order: ['A', 'B', 'C', 'D'],
+        reference_marker_ids: ['A', 'B', 'C', 'D'],
+        marker_binding_source: 'synthetic test',
+        reference_confirmed: true,
+        ball_radius_mm: 21.3,
+        ball_radius_source: 'synthetic test',
+      },
     };
     localStorage.setItem(
       key,
@@ -39,10 +69,33 @@ test('checks current mesh picks against separately measured fit and reserved lan
       })
     );
   }, profileKey);
+  const recordingId = 'c'.repeat(32);
+  await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
+    route.fulfill({ json: { recordings: [recordingId] } })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) =>
+    route.fulfill({
+      json: {
+        id: recordingId,
+        state: 'complete',
+        frames: [],
+        mode: { width: 640, height: 480 },
+        identity: { opened: 'fixture-only' },
+      },
+    })
+  );
   await page.goto('/');
-  const close = page.getByRole('button', { name: 'Close Select club' });
-  if (await close.isVisible()) await close.click();
-  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  const sub = page.getByRole('navigation', { name: 'Face Impact section' });
+  const openStudio = async () => {
+    await nav.getByRole('button', { name: 'My clubs' }).click();
+    await sub.getByRole('button', { name: '3D Club Studio' }).click();
+  };
+  const openReplay = async () => {
+    await nav.getByRole('button', { name: 'History & replay' }).click();
+    await sub.getByRole('button', { name: 'Replay & recordings' }).click();
+  };
+  await openStudio();
   await page.getByText('3D Club Studio (optional)', { exact: true }).click();
   const studio = page.getByLabel('Club Studio', { exact: true });
   const file = studio.getByLabel('Open local club mesh', { exact: false });
@@ -158,6 +211,45 @@ test('checks current mesh picks against separately measured fit and reserved lan
   await expect(attachment.getByRole('status')).toContainText('Candidate saved to this club.');
   await attachment.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('studio-registration.jpg'), type: 'jpeg', quality: 76 });
+  await triangle(1);
+  await expect(svg.locator('[data-selected-sole]')).toHaveCount(1);
+  await consent.check();
+  await reviewSole.click();
+  await expect(sole.getByRole('status')).toContainText('No ground result was calculated or saved.');
+  const handoff = sole.getByRole('button', { name: 'Use reviewed scan sole for Ground replay' });
+  await expect(sole.getByLabel('Named club for Ground replay').locator('option')).toHaveText([
+    'Select a saved club',
+    'Synthetic driver',
+  ]);
+  await sole.getByLabel('Named club for Ground replay').selectOption('synthetic-driver');
+  await handoff.click();
+  await expect(sole).toContainText('Original scan selected for Synthetic driver');
+  await openReplay();
+  await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  await page.getByLabel('Saved recording').selectOption(recordingId);
+  await page.getByRole('button', { name: 'Open recording' }).click();
+  await expect(page.getByText('complete · 0 indexed frames')).toBeVisible();
+  await nav.getByRole('button', { name: 'My clubs' }).click();
+  await sub.getByRole('button', { name: 'Club library' }).click();
+  const profile = page.getByLabel('Profile for this recording');
+  await profile.selectOption('synthetic-iron');
+  await openReplay();
+  const ground = page.getByLabel('Ground model review', { exact: true });
+  await ground.locator('summary').first().click();
+  await expect(ground).not.toContainText('Original registered scan selected');
+  await nav.getByRole('button', { name: 'My clubs' }).click();
+  await sub.getByRole('button', { name: 'Club library' }).click();
+  await profile.selectOption('synthetic-driver');
+  await openReplay();
+  await ground.locator('summary').first().click();
+  await expect(ground).toContainText('Original registered scan selected');
+  if (process.env.OPENFLIGHT_STUDIO_HANDOFF_SCREENSHOT) {
+    await ground.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_STUDIO_HANDOFF_SCREENSHOT, type: 'jpeg' });
+  }
+  await ground.getByRole('button', { name: 'Remove selected scan sole' }).click();
+  await expect(ground).not.toContainText('Original registered scan selected');
+  await openStudio();
   const measured = review.getByLabel('Landmark 5 measured Z (mm)');
   await measured.fill('88');
   await expect(submit).toBeDisabled();
@@ -189,6 +281,9 @@ test('checks current mesh picks against separately measured fit and reserved lan
       },
     },
   });
-  expect(saved.profiles[0].live_metric_setup).toBeUndefined();
+  expect(saved.profiles[0].live_metric_setup).toMatchObject({
+    ball_radius_mm: 21.3,
+    marker_binding_source: 'synthetic test',
+  });
   expect(saved.profiles[1].studio_registration_candidate).toBeUndefined();
 });

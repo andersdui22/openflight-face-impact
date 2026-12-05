@@ -10,6 +10,8 @@ import cv2 as cv
 import numpy as np
 import pytest
 from test_checkerboard_calibration import DISTORTION, MATRIX, SIZE
+from test_club_mesh_landmark_registration import FACTOR, ROTATION as SCAN_ROTATION, TRANSLATION
+from test_club_studio_registration_review import _payload as studio_registration_input
 from test_real_shot_live_metric_profile import _setup
 from test_real_shot_pose_3d import ROTATION
 from test_recorded_ground_board_plane import original as original  # noqa: F401
@@ -308,4 +310,36 @@ def test_guided_strike_uses_exact_frame_receipts_and_same_calibration(case):
     wrong_club = {**request["club_profile"], "camera_identity": "another camera"}
     mismatch = client.post(route, json={**request, "club_profile": wrong_club}, headers=headers)
     assert mismatch.status_code == 422 and "same camera" in mismatch.json["error"]
+    assert not archive.exists()
+
+def test_ground_replay_recomputes_optional_exact_registered_mesh_sole(case):
+    client, replay, _, archive = case
+    route = "/api/face-impact/camera-setup/continuous-ground-mesh-replay-review?format=obj"
+    headers = {"X-OpenFlight-Camera-Setup": "1"}
+    raw_sole = np.asarray([row["xyz_face_mm"] for row in replay["sole"]["primary"]])
+    original = (raw_sole - TRANSLATION) @ SCAN_ROTATION / FACTOR
+    raw = ("\n".join(["v " + " ".join(map(str, row)) for row in original] + ["f 1 2 3"]) + "\n").encode()
+    registration = studio_registration_input()
+    registration["mesh_sha256"] = registration["scale"]["mesh_sha256"] = sha256(raw).hexdigest()
+    registration["evidence"]["measurement_frame_id"] = _FRAME
+    replay["sole"] = {
+        "registration": registration, "triangle_indexes": [0],
+        "measurement_frame_id": _FRAME, "sole_patch_confirmed": True,
+    }
+
+    def post(data, payload=raw):
+        return client.post(route, data={"mesh": (BytesIO(payload), "club.obj"), "evidence": dumps(data)},
+                           headers=headers)
+
+    response = post(replay)
+    assert response.status_code == 200, response.json
+    result = response.json
+    assert result["sole_mesh_sha256"] == sha256(raw).hexdigest()
+    assert result["sole_measurement_evidence_ids"] is None
+    assert result["result"]["analysis"]["first_contact"]["ball_relative_mm"] == pytest.approx(-10, abs=.1)
+    assert result["result"]["analysis"]["low_point"]["ball_relative_mm"] == pytest.approx(5, abs=.1)
+    assert result["archived"] is result["physically_validated"] is False
+    assert post(replay, raw + b"# different source\n").status_code == 422
+    wrong_frame = {**replay, "marker_measurement_frame_id": "unmatched physical frame"}
+    assert post(wrong_frame).status_code == 422
     assert not archive.exists()

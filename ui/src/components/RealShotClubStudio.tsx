@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type PointerEvent } from 'react';
-import { loadLocalClubMesh } from '../services/clubStudioMesh';
+import { loadLocalClubMesh, type BoundStudioSole } from '../services/clubStudioMesh';
 import ClubStudioScaleReview from './ClubStudioScaleReview';
 import ClubStudioFaceReview from './ClubStudioFaceReview';
 import ClubStudioRegistrationReview from './ClubStudioRegistrationReview';
@@ -41,9 +41,10 @@ const EMPTY_FACE_SAMPLES: Record<SampleKind, MeshPoint[]> = { fit: [], heldOut: 
 
 type Props = {
   loadMesh?: (file: File) => Promise<ClubStudioMesh>;
+  onGroundSole?: (source: BoundStudioSole) => void;
 };
 
-export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Props) {
+export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh, onGroundSole }: Props) {
   const [mesh, setMesh] = useState<ClubStudioMesh | null>(null);
   const [sourceFile, setSourceFile] = useState<File>();
   const [view, setView] = useState(INITIAL_MESH_VIEW);
@@ -529,6 +530,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                               previewRef.current?.scrollIntoView({ block: 'center' });
                             }}
                             onClear={() => setSoleTriangles([])}
+                            onUse={onGroundSole}
                           />
                         )
                       }

@@ -90,7 +90,25 @@ export type StudioSoleResult = {
   physically_validated: false;
 };
 
-export async function reviewLocalStudioSole(file: File, evidence: object): Promise<StudioSoleResult> {
+export type StudioSoleEvidence = {
+  registration: object;
+  measurement_frame_id: string;
+  triangle_indexes: number[];
+  sole_patch_confirmed: true;
+};
+
+export type BoundStudioSole = {
+  file: File;
+  evidence: StudioSoleEvidence;
+  result: StudioSoleResult;
+  clubKey: string;
+};
+
+async function reviewWithOriginalMesh(
+  file: File,
+  action: 'club-studio-sole-review' | 'continuous-ground-mesh-replay-review',
+  evidence: object
+) {
   const format = file.name.split('.').pop()?.toLowerCase();
   if (!format || !['obj', 'stl', 'ply', 'glb', 'gltf'].includes(format)) {
     throw new Error('Choose an original OBJ, STL, PLY, GLB or GLTF mesh.');
@@ -98,17 +116,22 @@ export async function reviewLocalStudioSole(file: File, evidence: object): Promi
   const body = new FormData();
   body.set('mesh', file);
   body.set('evidence', JSON.stringify(evidence));
-  const response = await fetch(
-    `${getServerOrigin()}/api/face-impact/camera-setup/club-studio-sole-review?format=${format}`,
-    {
-      method: 'POST',
-      headers: { 'X-OpenFlight-Camera-Setup': '1' },
-      body,
-      cache: 'no-store',
-    }
-  );
+  const response = await fetch(`${getServerOrigin()}/api/face-impact/camera-setup/${action}?format=${format}`, {
+    method: 'POST',
+    headers: { 'X-OpenFlight-Camera-Setup': '1' },
+    body,
+    cache: 'no-store',
+  });
   const result = await response.json().catch(() => null);
   if (!response.ok)
-    throw new Error(typeof result?.error === 'string' ? result.error : 'Original sole review unavailable.');
+    throw new Error(typeof result?.error === 'string' ? result.error : 'Original mesh review unavailable.');
   return result;
+}
+
+export async function reviewLocalStudioSole(file: File, evidence: StudioSoleEvidence): Promise<StudioSoleResult> {
+  return reviewWithOriginalMesh(file, 'club-studio-sole-review', evidence);
+}
+
+export async function reviewLocalGroundMesh(file: File, evidence: object): Promise<unknown> {
+  return reviewWithOriginalMesh(file, 'continuous-ground-mesh-replay-review', evidence);
 }

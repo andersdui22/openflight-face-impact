@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
+import type { BoundStudioSole } from '../services/clubStudioMesh';
 
 const Studio = lazy(() => import('./RealShotClubStudio'));
 
@@ -24,11 +25,17 @@ function StudioReady({ notify }: { notify: () => void }) {
   return null;
 }
 
-export function LazyRealShotClubStudio({ onReady }: { onReady?: () => void }) {
+export function LazyRealShotClubStudio({
+  onReady,
+  onGroundSole,
+}: {
+  onReady?: () => void;
+  onGroundSole?: (source: BoundStudioSole) => void;
+}) {
   return (
     <StudioBoundary>
       <Suspense fallback={<p role="status">Opening 3D Club Studio…</p>}>
-        <Studio />
+        <Studio onGroundSole={onGroundSole} />
         {onReady && <StudioReady notify={onReady} />}
       </Suspense>
     </StudioBoundary>

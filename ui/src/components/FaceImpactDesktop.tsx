@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { BoundStudioSole } from '../services/clubStudioMesh';
 import { useDragScroll } from '../hooks/useDragScroll';
 import { useSyntheticMotionStore } from '../stores/useSyntheticMotionStore';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
@@ -90,6 +91,7 @@ export function FaceImpactDesktop({
       window.clearInterval(timer);
     };
   }, []);
+  const [studioSole, setStudioSole] = useState<BoundStudioSole>();
   const [studioVisited, setStudioVisited] = useState(false);
   const [artSide, setArtSide] = useState<'left' | 'right'>(() => {
     try {
@@ -228,7 +230,13 @@ export function FaceImpactDesktop({
               className="impact-desktop__operations"
               hidden={['camera', 'vision', 'studio', 'settings', 'diagnostics'].includes(page)}
             >
-              <FaceImpactContinuousRecording liveCamera={liveCamera} page={page} artworkSide={artSide} />
+              <FaceImpactContinuousRecording
+                liveCamera={liveCamera}
+                page={page}
+                artworkSide={artSide}
+                studioSole={studioSole}
+                onRemoveStudioSole={() => setStudioSole(undefined)}
+              />
             </div>
             <div className="impact-desktop__preview" hidden={!['camera', 'vision'].includes(page)}>
               <FaceImpactCameraPreview
@@ -271,7 +279,7 @@ export function FaceImpactDesktop({
             )}
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="studio">
-            {studioVisited && <LazyRealShotClubStudio />}
+            {studioVisited && <LazyRealShotClubStudio onGroundSole={setStudioSole} />}
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="settings">
             <button type="button" className="impact-desktop__preferences" onClick={onPreferences}>
