@@ -16,7 +16,7 @@ type CaptureStatus = {
  * existing continuous-recording routes. The ZIP is camera evidence, not a
  * measured face-impact result.
  */
-export function FaceImpactShotCapture() {
+export function FaceImpactShotCapture({ visible = true }: { visible?: boolean }) {
   const [status, setStatus] = useState<CaptureStatus | null>(null);
   const [readyId, setReadyId] = useState<string | null>(null);
   const [frameCount, setFrameCount] = useState(0);
@@ -25,6 +25,7 @@ export function FaceImpactShotCapture() {
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
 
   useEffect(() => {
+    if (!visible) return;
     let stopped = false;
     async function poll() {
       try {
@@ -40,10 +41,10 @@ export function FaceImpactShotCapture() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [visible]);
 
   useEffect(() => {
-    if (status?.state !== 'complete' || !status.id) return;
+    if (!visible || status?.state !== 'complete' || !status.id) return;
     const recordingId = status.id;
     let cancelled = false;
     void (async () => {
@@ -59,7 +60,7 @@ export function FaceImpactShotCapture() {
     return () => {
       cancelled = true;
     };
-  }, [status?.id, status?.state]);
+  }, [visible, status?.id, status?.state]);
 
   async function run(action: () => Promise<void>) {
     setError('');
