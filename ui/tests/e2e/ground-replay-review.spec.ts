@@ -1,0 +1,113 @@
+import { expect, test } from '@playwright/test';
+
+const selected = 'b'.repeat(32);
+const other = 'd'.repeat(32);
+const schema = 'openflight-ground-replay-review-v1';
+
+test('keeps unsaved ground crossing and low point distinct and scoped to the open Replay file', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const reply = (name: string, value: unknown) =>
+    page.route(`**/api/face-impact/camera-setup/${name}`, (route) => route.fulfill({ json: value }));
+  await reply('continuous-status', { recording: null });
+  await reply('continuous-live-status', { live: null });
+  await reply('continuous-list', { recordings: [selected, other] });
+  await reply('continuous-metric-history', { shots: [] });
+  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) =>
+    route.fulfill({
+      json: {
+        id: route.request().postDataJSON().id,
+        state: 'complete',
+        frames: [],
+        mode: { width: 640, height: 480, pixel_format: 'NV12', numerator: 210, denominator: 1, format: 2 },
+        identity: { opened: 'synthetic camera' },
+      },
+    })
+  );
+  let requestCount = 0;
+  let withholdCrossing = false;
+  await page.route('**/api/face-impact/camera-setup/continuous-ground-replay-review', (route) => {
+    requestCount++;
+    expect(route.request().postDataJSON()).toEqual({ id: selected, strike_window: [40, 43] });
+    return route.fulfill({
+      json: {
+        schema,
+        recording_id: selected,
+        archived: false,
+        physically_validated: false,
+        result: {
+          physically_validated: false,
+          sensor_timing_verified: false,
+          analysis: {
+            first_contact: withholdCrossing
+              ? { status: 'withheld', ball_relative_mm: null, reason: 'pose_original_frame_mismatch' }
+              : { status: 'estimated', ball_relative_mm: -10, frame_bracket: [40, 41] },
+            low_point: { status: 'sampled', ball_relative_mm: 5, sample_frame: 42 },
+          },
+        },
+      },
+    });
+  });
+
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'History & replay' })
+    .click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Replay & recordings' })
+    .click();
+  const open = async (id: string) => {
+    await page.getByRole('button', { name: 'Refresh recordings' }).click();
+    await page.getByLabel('Saved recording').selectOption(id);
+    await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  };
+  await open(selected);
+
+  const review = page.getByLabel('Ground model review', { exact: true });
+  await review.locator('summary').click();
+  const run = review.getByRole('button', { name: 'Review ground replay without saving' });
+  await expect(run).toBeDisabled();
+  const upload = (id: string) =>
+    review.getByLabel('Ground replay evidence', { exact: true }).setInputFiles({
+      name: 'synthetic-ground-review.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ id, strike_window: [40, 43] })),
+    });
+  await upload(other);
+  await run.click();
+  await expect(review.getByRole('alert')).toContainText('must name the open strike recording');
+  expect(requestCount).toBe(0);
+  await upload(selected);
+  await run.click();
+  const ground = review.getByRole('region', { name: 'Ground Impact', exact: true });
+  const low = review.getByRole('region', { name: 'Low Point', exact: true });
+  await expect(ground).toContainText('10.0 mm before');
+  await expect(ground).toContainText('between frames 40–41');
+  await expect(low).toContainText('5.0 mm after');
+  await expect(low).toContainText('at frame 42');
+  const plot = review.getByRole('img', { name: 'Modeled positions relative to the ball reference' });
+  await expect(plot).toContainText('Ground crossing');
+  await expect(plot).toContainText('Low point');
+  await expect(review.getByLabel('Conditional ground model results')).toContainText(
+    'Not saved or physically validated'
+  );
+  if (process.env.OPENFLIGHT_GROUND_REPLAY_SCREENSHOT) {
+    await review.screenshot({ path: process.env.OPENFLIGHT_GROUND_REPLAY_SCREENSHOT, type: 'jpeg' });
+  }
+
+  withholdCrossing = true;
+  await run.click();
+  await expect(ground).toContainText('The club observations did not match');
+  await expect(ground).not.toContainText('mm');
+  await expect(plot).not.toContainText('Ground crossing');
+  await expect(low).toContainText('5.0 mm after');
+  await open(other);
+  await expect(review.getByLabel('Conditional ground model results')).toHaveCount(0);
+  expect(requestCount).toBe(2);
+});
