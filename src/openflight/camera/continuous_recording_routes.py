@@ -318,6 +318,19 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if current is None or data.get("run_id") != current.run_id:
             return {"error": "The requested automatic run is no longer available"}, 409
         return current.diagnostics(), 200, {"Cache-Control": "no-store"}
+    if action == "continuous-live-session-export":
+        from .live_result_csv import selected_live_rows
+        from .offline_session_archive import OfflineSessionArchive
+
+        if not physical_authorized:
+            return {"error": "Exporting session evidence requires the portable desktop app"}, 403
+        include = data.get("include_originals", False)
+        if type(include) is not bool:
+            raise ValueError("Choose whether to export retained originals")
+        selection = {key: value for key, value in data.items() if key != "include_originals"}
+        archive_path = Path(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
+        selected_live_rows(OfflineSessionArchive(archive_path), selection)
+        return _issue_export_ticket("session", (archive_path, root, selection, include), None)
     if action == "continuous-live-results-csv":
         from .live_result_csv import live_result_csv
         from .offline_session_archive import OfflineSessionArchive
@@ -632,6 +645,10 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
     last = data.get("last", len(manifest["frames"]) - 1)
     if type(first) is not int or type(last) is not int or not 0 <= first <= last < len(manifest["frames"]):
         raise ValueError("Invalid export frame interval")
+    return _issue_export_ticket(path, first, last)
+
+
+def _issue_export_ticket(path, first, last):
     now = time.monotonic()
     with _export_lock:
         for key in list(_exports):
@@ -652,6 +669,22 @@ def recording_download(token):
     if ticket is None or ticket[0] <= time.monotonic():
         return Response(status=404)
     _, path, first, last = ticket
+    if path == "session":
+        from .live_session_bundle import session_bundle
+        from .offline_session_archive import OfflineSessionArchive
+
+        archive_path, root, selection, include = first
+        try:
+            session, output, size = session_bundle(OfflineSessionArchive(archive_path), root, selection, include)
+            response = send_file(output, mimetype="application/zip", as_attachment=True,
+                                 download_name=f"openflight-session-{session}.zip")
+            response.content_length = size
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except ValueError as error:
+            return Response(str(error), status=422)
+        except OSError:
+            return Response("Unable to write the session ZIP. Check available disk space.", status=507)
     manifest = _load_index(path)
     entries = manifest["frames"][first:last + 1]
     needed = sum(entry["size"] for entry in entries) + RESERVE_BYTES

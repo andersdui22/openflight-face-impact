@@ -13,7 +13,7 @@ _SESSION = "a" * 32
 _OTHER = "b" * 32
 
 
-def _save(archive, sequence, *, session=_SESSION, outcome="withheld", supported=False, exclude=False):
+def _save(archive, sequence, *, session=_SESSION, outcome="withheld", supported=False, exclude=False, clip=None):
     key = f"{sequence:032x}"
     evidence = {
         "shot_id": key, "session_id": session, "player_id": "player", "club_id": "club",
@@ -24,6 +24,8 @@ def _save(archive, sequence, *, session=_SESSION, outcome="withheld", supported=
         # Intentionally unsafe legacy fields: never write them without validated impact evidence.
         "x_mm": 123.0, "y_mm": 456.0,
     }
+    if clip:
+        evidence["replay_recording_id"] = clip
     provenance = {"source": "synthetic_camera_setup_fixture"}
     if supported:
         evidence["live_metric"] = {
@@ -112,3 +114,69 @@ def test_portable_only_route_streams_csv_without_an_active_camera(tmp_path, monk
     assert response.headers["Cache-Control"] == "no-store"
     assert "openflight-results-" in response.headers["Content-Disposition"]
     assert response.get_data().startswith(b"\xef\xbb\xbf")
+
+
+def test_selected_session_zip_keeps_exact_originals_only_on_request(tmp_path, monkeypatch):
+    import json
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from openflight import server
+    from openflight.camera.live_session_bundle import session_bundle
+
+    path = tmp_path / "shots.sqlite3"
+    archive = OfflineSessionArchive(path)
+    root = tmp_path / "native"
+    clip = "d" * 32
+    shot = _save(archive, 1, clip=clip)
+    _save(archive, 2)
+    _save(archive, 3, session=_OTHER)
+    raw = bytes(range(48))
+    clip_path = root / clip
+    clip_path.mkdir(parents=True)
+    (clip_path / "frames.bin").write_bytes(raw)
+    (clip_path / "frames.jsonl").write_text(json.dumps({
+        "index": 0, "offset": 0, "size": len(raw), "sha256": sha256(raw).hexdigest(),
+        "host_timestamp_ns": 10, "driver_sample": {"delivery_sequence": 1},
+    }) + "\n")
+    (clip_path / "recording.json").write_text(json.dumps({
+        "schema": "openflight-continuous-v1", "id": clip, "source": "synthetic_camera_setup_fixture",
+        "camera_session_id": _SESSION, "mode": {"width": 8, "height": 6, "pixel_format": "GRAY8"},
+        "automatic_shot": {"live_shot_id": shot},
+    }))
+    (clip_path / "result.json").write_text(json.dumps({"state": "complete", "written": 1}))
+    _, output, size = session_bundle(archive, root, {"session_id": _SESSION}, False)
+    with output, ZipFile(output) as package:
+        assert size > 0 and package.testzip() is None
+        assert set(package.namelist()) == {"shots.csv", "saved-evidence.jsonl", "manifest.json"}
+        manifest = json.loads(package.read("manifest.json"))
+        assert manifest["shots"] == manifest["shots_without_included_originals"] == 2
+
+    from openflight.camera import continuous_recording_routes as routes
+
+    monkeypatch.setattr(routes, "_root", lambda: root)
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "test-bundle-token")
+    monkeypatch.setitem(server.app.config, "OFFLINE_IMPACT_ARCHIVE_PATH", path)
+    client = server.app.test_client()
+    url = "/api/face-impact/camera-setup/continuous-live-session-export"
+    headers = {"X-OpenFlight-Camera-Setup": "1"}
+    selection = {"session_id": _SESSION, "shot_ids": [shot], "include_originals": True}
+    assert client.post(url, json=selection, headers=headers).status_code == 403
+    response = client.post(url, json=selection, headers={**headers, "X-OpenFlight-Physical-Camera": "test-bundle-token"})
+    assert response.status_code == 200, response.json
+    ticket = response.json["download"]
+    downloaded = client.get(ticket)
+    assert downloaded.status_code == 200
+    assert client.get(ticket).status_code == 404
+    with ZipFile(BytesIO(downloaded.data)) as package:
+        assert package.testzip() is None
+        assert package.read(f"originals/{shot}/frames/00000.bin") == raw
+        assert json.loads(package.read(f"originals/{shot}/recording.json"))["frames"][0]["host_timestamp_ns"] == 10
+        assert json.loads(package.read("manifest.json"))["original_clips"] == 1
+        assert len(package.read("saved-evidence.jsonl").splitlines()) == 1
+        assert package.read("shots.csv").decode().splitlines()[-1].endswith("not_validated")
+
+    (clip_path / "frames.bin").write_bytes(bytes(48))
+    with pytest.raises(ValueError, match="SHA-256"):
+        session_bundle(archive, root, {"session_id": _SESSION, "shot_ids": [shot]}, True)

@@ -9,6 +9,7 @@ import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import {
   downloadLiveResultsCsv,
   downloadLiveRunDiagnostics,
+  downloadLiveSessionBundle,
   downloadRecordingZip,
   downloadShotMetadata,
 } from '../utils/faceImpactRecordingDownload';
@@ -126,6 +127,7 @@ export function FaceImpactAutomaticShots({
   const [clubNotice, setClubNotice] = useState('');
   const [exportingClip, setExportingClip] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [exportOriginals, setExportOriginals] = useState(false);
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
@@ -157,6 +159,18 @@ export function FaceImpactAutomaticShots({
           heatmap: group.heatmap,
         }
       : undefined;
+  async function exportEvidence(session: string) {
+    setExportingClip(true);
+    setExportError('');
+    try {
+      await downloadLiveSessionBundle(session, exportOriginals);
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : 'Session evidence could not be exported.');
+    } finally {
+      setExportingClip(false);
+    }
+  }
+
   const plannedIllustration = club?.club.match(/\b(hybrid|\d+h)\b/i)
     ? club.club
     : (club?.live_metric_setup?.face_reference.family ?? club?.club ?? profile?.clubName);
@@ -388,6 +402,30 @@ export function FaceImpactAutomaticShots({
                           <button type="button" disabled={exportingClip} onClick={() => void exportSession(sessionId)}>
                             Download current session CSV
                           </button>
+                        )}
+                        {sessionId && (
+                          <>
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={exportOriginals}
+                                onChange={(event) => setExportOriginals(event.target.checked)}
+                              />
+                              Include retained originals
+                            </label>
+                            <button
+                              type="button"
+                              disabled={exportingClip}
+                              onClick={() => void exportEvidence(sessionId)}
+                            >
+                              Download current session evidence ZIP
+                            </button>
+                            {onOpenHistory && (
+                              <button type="button" onClick={onOpenHistory}>
+                                Choose shots in history
+                              </button>
+                            )}
+                          </>
                         )}
                         {replayId ? (
                           <button type="button" disabled={exportingClip} onClick={() => void exportClip(replayId)}>

@@ -317,6 +317,7 @@ def _camera_action(action, server):
                   "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics",
                   "history-transfer-preview", "history-transfer-restore",
                   "history-transfer-list", "history-transfer-export", "continuous-live-results-csv",
+                  "continuous-live-session-export",
                   "continuous-live-run-diagnostics"):
         return recording_action(action, None, data, physical_authorized=physical_camera_authorized())
     if action in ("club-marker-geometry-review", "club-marker-geometry-review-status"):

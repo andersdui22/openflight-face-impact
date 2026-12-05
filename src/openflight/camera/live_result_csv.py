@@ -61,8 +61,8 @@ class _CsvOutput:
         return value
 
 
-def live_result_csv(archive, data):
-    """Return one session or explicitly selected shot IDs, never a partial selection."""
+def selected_live_rows(archive, data):
+    """Validate a session or an exact list of its saved automatic shots."""
     if not isinstance(data, dict) or set(data) - {"session_id", "shot_ids"} or not _identity(data.get("session_id")):
         raise ValueError("Choose one original local automatic-shot session")
     session_id = data["session_id"]
@@ -88,12 +88,19 @@ def live_result_csv(archive, data):
     first = next(rows, None)
     if first is None:
         raise ValueError("No automatic-shot results exist in this session")
+    return session_id, chain((first,), rows)
 
-    def render():
-        output = writer(_CsvOutput())
-        check = live_estimate_export_check()
-        yield "\ufeff" + output.writerow(_HEADER)
-        for row in chain((first,), rows):
-            yield output.writerow(_cells(row, check))
 
-    return session_id, render()
+def render_csv(rows):
+    """Emit the same conservative CSV in standalone and ZIP exports."""
+    output = writer(_CsvOutput())
+    check = live_estimate_export_check()
+    yield "\ufeff" + output.writerow(_HEADER)
+    for row in rows:
+        yield output.writerow(_cells(row, check))
+
+
+def live_result_csv(archive, data):
+    """Return the standalone CSV with the exact selected session rows."""
+    session_id, rows = selected_live_rows(archive, data)
+    return session_id, render_csv(rows)

@@ -516,8 +516,12 @@ class LiveShotRecording:
             evidence.update(
                 failure_reason=selection.metric_profile_error, measurement_blockers=["live_calibration_invalid"],
             )
-        if selection.metric_profile is not None and shot is not None:
-            _attach_live_estimate(evidence, provenance, selection.metric_profile, (observations, report, shot))
+        if selection.metric_profile is not None:
+            from .real_shot_live_metric_profile import calibration_receipt
+
+            provenance["calibration_inputs"] = calibration_receipt(selection.metric_profile)
+            if shot is not None:
+                _attach_live_estimate(evidence, provenance, selection.metric_profile, (observations, report, shot))
         if evidence["measurement_status"] == "withheld":
             add_withheld_optical_review(evidence["contact_evidence"], observations, report, shot)
         if self._retain_window is not None:

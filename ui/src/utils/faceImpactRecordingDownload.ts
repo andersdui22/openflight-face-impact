@@ -94,3 +94,19 @@ export async function downloadLiveResultsCsv(sessionId: string, shotIds?: string
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
+
+export async function downloadLiveSessionBundle(sessionId: string, includeOriginals: boolean, shotIds?: string[]) {
+  const response = await setupRequest('continuous-live-session-export', {
+    session_id: sessionId,
+    include_originals: includeOriginals,
+    shot_ids: shotIds,
+  });
+  const result = await response.json();
+  if (
+    typeof result.download !== 'string' ||
+    !/^\/api\/face-impact\/camera-setup\/continuous-download\/[a-zA-Z0-9_-]+$/.test(result.download)
+  ) {
+    throw new Error('The local session export is unavailable.');
+  }
+  download(`${getServerOrigin()}${result.download}`, '');
+}

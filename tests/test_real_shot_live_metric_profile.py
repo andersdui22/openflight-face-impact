@@ -112,3 +112,19 @@ def test_hybrid_retains_the_independently_specified_surface(curved):
     assert profile.face.family.value == "hybrid"
     assert profile.face.surface.value == ("curved" if curved else "planar")
     assert (profile.face.bulge_radius_mm is not None) is curved
+
+
+
+def test_calibration_receipt_serializes_exact_numeric_inputs_without_an_accuracy_claim():
+    from openflight.camera.real_shot_live_metric_profile import calibration_receipt
+
+    manifest, club, setup = _setup(curved=True)
+    profile = prepare_live_metric_profile(manifest, club, setup)
+    receipt = json.loads(json.dumps(calibration_receipt(profile), allow_nan=False))
+    assert receipt["revision"] == profile.revision
+    assert receipt["camera_matrix"] == profile.calibration.camera_matrix.tolist()
+    assert receipt["distortion"] == profile.calibration.distortion.tolist()
+    assert receipt["face"]["surface"] == "curved"
+    assert receipt["ball_radius_mm"] == profile.ball_radius_mm
+    assert len(receipt["reference_markers"]) == 5
+    assert receipt["physically_validated"] is False

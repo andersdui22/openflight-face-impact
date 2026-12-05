@@ -1,7 +1,7 @@
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
-import { downloadLiveResultsCsv } from '../utils/faceImpactRecordingDownload';
+import { downloadLiveResultsCsv, downloadLiveSessionBundle } from '../utils/faceImpactRecordingDownload';
 import { readClubBag } from '../utils/realShotNamedClubStore';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { RealShotHistoryTransfer } from './RealShotHistoryTransfer';
@@ -122,6 +122,7 @@ export function RealShotOutcomeHistory({
   onOpenReplay,
 }: { desktop?: boolean; visible?: boolean; onOpenReplay?: (recordingId: string) => void } = {}) {
   const [page, setPage] = useState<Page>();
+  const [bundleOriginals, setBundleOriginals] = useState(false);
   const [csvSelection, setCsvSelection] = useState<{ sessionId: string; shotIds: string[] }>();
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState(blank);
@@ -155,6 +156,20 @@ export function RealShotOutcomeHistory({
       setNotice('CSV downloaded. Conditional estimates are not physical measurements.');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Results could not be exported.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportBundle(sessionId: string, shotIds?: string[]) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await downloadLiveSessionBundle(sessionId, bundleOriginals, shotIds);
+      setNotice('Session evidence export requested. Only retained original media can be included.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Session evidence could not be exported.');
     } finally {
       setBusy(false);
     }
@@ -296,6 +311,24 @@ export function RealShotOutcomeHistory({
             >
               Download selected shot CSV
             </button>
+            <label>
+              <input
+                type="checkbox"
+                checked={bundleOriginals}
+                onChange={(event) => setBundleOriginals(event.target.checked)}
+              />
+              Include retained originals in evidence ZIP
+            </label>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void exportBundle(selected.session_id, [selected.shot_id])}
+            >
+              Download selected shot evidence ZIP
+            </button>
+            <button type="button" disabled={busy} onClick={() => void exportBundle(selected.session_id)}>
+              Download session evidence ZIP
+            </button>
             <button type="button" disabled={busy} onClick={() => void exportResults(selected.session_id)}>
               Download full session CSV
             </button>
@@ -321,6 +354,13 @@ export function RealShotOutcomeHistory({
                   onClick={() => void exportResults(csvSelection.sessionId, csvSelection.shotIds)}
                 >
                   Download picked shots CSV
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void exportBundle(csvSelection.sessionId, csvSelection.shotIds)}
+                >
+                  Download evidence ZIP for these shots
                 </button>
                 <button type="button" disabled={busy} onClick={() => setCsvSelection(undefined)}>
                   Clear CSV selection
