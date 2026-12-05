@@ -215,6 +215,7 @@ class LiveShotRecording:
         self._repeat_luma = 0
         self._interrupted_windows = 0
         self._overlapping_departures = 0
+        self._detection_settings = {key: observation[key] for key in limits}
         self._ball_options = {"ball_threshold": observation["threshold"],
                               "ball_minimum_area": observation["minimum_area"]}
         self._club_options = {"marker_threshold": observation["marker_threshold"],
@@ -310,6 +311,7 @@ class LiveShotRecording:
             else "analyzing" if self._saving and phase == "seeking" else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "capture_window": {"pre_frames": self.pre, "post_frames": self.post},
+            "detection_settings": self._detection_settings.copy(),
             "retain_original_clips": self._retain_window is not None,
             "input_diagnostics": {
                 "offered_frames": self._offered, "queue_skipped_frames": self.dropped_frames,
@@ -408,6 +410,7 @@ class LiveShotRecording:
             "player_id": self.metadata["player_id"], "club_id": selection.club_id,
             "calibration_id": selection.calibration_id, "algorithm_version": VERSION,
             "created_utc": datetime.now(timezone.utc).isoformat(),
+            "detection_settings": self._detection_settings.copy(),
             "evidence_class": "unverified_image_sequence", "physically_validated": False,
             "departure_bracket_indexes": bracket, "sensor_exposure_timestamp": None,
             "contact_evidence": summarize_contact_evidence(
@@ -458,6 +461,7 @@ class LiveShotRecording:
             "calibration_id": evidence["calibration_id"], "algorithm_version": evidence["algorithm_version"],
             "club_id": evidence["club_id"], "club_label": evidence["club_label"],
             "measurement_status": evidence["measurement_status"], "failure_reason": evidence["failure_reason"],
+            "detection_settings": evidence["detection_settings"],
         }
         try:
             recording_id = self._retain_window(self.metadata, observations, event)

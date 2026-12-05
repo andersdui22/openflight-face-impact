@@ -415,6 +415,9 @@ def test_camera_fixture_trigger_commits_to_existing_archive_without_raw_storage(
         assert latest["measurement_status"] == "withheld"
         assert latest["club_id"] == "iron"
         assert latest["club_label"] == "Seven iron before calibration"
+        assert latest["detection_settings"] == post("continuous-live-status").json["live"]["detection_settings"] == {
+            "threshold": 140, "minimum_area": 80, "marker_threshold": 200,
+        }
         assert latest["x_mm"] is latest["y_mm"] is None
         assert all(
             row["optical_review"]["status"] in {"withheld", "candidate_requires_review"}

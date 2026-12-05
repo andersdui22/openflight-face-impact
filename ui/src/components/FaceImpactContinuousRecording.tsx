@@ -5,6 +5,7 @@ import { currentScanCandidate, observeClubBag, readClubBag } from '../utils/real
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { replayContactBrackets } from '../utils/replayContactBrackets';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import { downloadRecordingZip } from '../utils/faceImpactRecordingDownload';
 import {
   OfflineRealShotProfileBackup,
@@ -129,6 +130,7 @@ export function FaceImpactContinuousRecording({
   artworkSide,
   studioSole,
   captureWindow,
+  liveDetection,
   retentionLimit,
   onRetentionStarted,
   onOpenSavedReplay,
@@ -140,6 +142,7 @@ export function FaceImpactContinuousRecording({
   artworkSide?: 'left' | 'right';
   studioSole?: BoundStudioSole;
   captureWindow?: LiveCaptureWindow;
+  liveDetection?: LiveDetectionSettings;
   retentionLimit?: number;
   onRetentionStarted?: () => void;
   onOpenSavedReplay?: () => void;
@@ -435,11 +438,15 @@ export function FaceImpactContinuousRecording({
     }
   }
 
-  async function recognizeLiveClub(profiles: ClubMarkerProfile[], signal: AbortSignal) {
+  async function recognizeLiveClub(
+    profiles: ClubMarkerProfile[],
+    signal: AbortSignal,
+    liveMarkerThreshold = liveDetection?.marker_threshold ?? markerThreshold
+  ) {
     const response = await setupRequest(
       'live-setup-reference',
       {
-        marker_threshold: markerThreshold,
+        marker_threshold: liveMarkerThreshold,
         profiles: profiles.map(({ reference_px }) => ({ reference_px })),
       },
       signal
@@ -447,7 +454,7 @@ export function FaceImpactContinuousRecording({
     return (await response.json()).recognition?.profile_index ?? null;
   }
 
-  async function resolveLiveClub() {
+  async function resolveLiveClub(armedMarkerThreshold?: number) {
     const snapshot = liveCandidates.current;
     if (!snapshot?.choices.length || snapshot.choices.length > 24) return null;
     const revision = liveSelectionRevision.current;
@@ -455,7 +462,8 @@ export function FaceImpactContinuousRecording({
     try {
       match = await recognizeLiveClub(
         snapshot.choices.map(({ club }) => club),
-        AbortSignal.timeout(1000)
+        AbortSignal.timeout(1000),
+        armedMarkerThreshold
       );
     } catch {
       // The unprofiled automatic registration still works without a recognizable club.
@@ -527,9 +535,9 @@ export function FaceImpactContinuousRecording({
       <FaceImpactDesktopArea page={page} area="live">
         {expanded && (
           <FaceImpactAutomaticShots
-            threshold={threshold}
-            minimumArea={minimumArea}
-            markerThreshold={markerThreshold}
+            threshold={liveDetection?.threshold ?? threshold}
+            minimumArea={liveDetection?.minimum_area ?? minimumArea}
+            markerThreshold={liveDetection?.marker_threshold ?? markerThreshold}
             club={liveClub}
             profile={desktop || liveClub ? liveIdentity : null}
             manualActive={active}
@@ -705,7 +713,9 @@ export function FaceImpactContinuousRecording({
                     {
                       id: recording?.id,
                       index,
-                      marker_threshold: markerThreshold,
+                      marker_threshold: recording
+                        ? markerThreshold
+                        : (liveDetection?.marker_threshold ?? markerThreshold),
                     }
                   );
                   return (await response.json()).reference_px;
@@ -721,7 +731,9 @@ export function FaceImpactContinuousRecording({
                     {
                       id: recording?.id,
                       index,
-                      marker_threshold: markerThreshold,
+                      marker_threshold: recording
+                        ? markerThreshold
+                        : (liveDetection?.marker_threshold ?? markerThreshold),
                       profiles: profiles.map(({ reference_px }) => ({ reference_px })),
                     }
                   );
