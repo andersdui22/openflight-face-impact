@@ -58,6 +58,32 @@ test('desktop navigation retains a real synthetic capture, active player and clu
   await go('Live training');
   const live = page.getByLabel('Automatic shot registration');
   await expect(live.getByText('Selected training club: Desktop seven iron')).toBeVisible();
+  const quickClub = live.getByLabel('Quick club selection');
+  await quickClub.selectOption('');
+  await expect(live.getByText('No compatible training club selected.')).toBeVisible();
+  const finder = live.getByRole('button', { name: 'Recognize training club from camera' });
+  const recognition = page.waitForResponse('**/api/face-impact/camera-setup/live-setup-reference');
+  await finder.click();
+  const match = await recognition;
+  expect(match.ok(), await match.text()).toBeTruthy();
+  expect(await match.json()).toMatchObject({ recognition: { profile_index: 0 }, physically_validated: false });
+  await expect(quickClub).toHaveValue(chosenProfile);
+  await expect(live.getByLabel('Club recognition result')).toContainText('Recognized Desktop seven iron');
+  await expect(live.getByText('Selected training club: Desktop seven iron')).toBeVisible();
+  expect(captureActions).toEqual([]);
+  if (process.env.OPENFLIGHT_LIVE_CLUB_FINDER_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_CLUB_FINDER_SCREENSHOT, type: 'jpeg' });
+    await page.setViewportSize({ width: 1024, height: 600 });
+  }
+
+  const uncertain = () => ({ json: { recognition: null } });
+  await page.route('**/api/face-impact/camera-setup/live-setup-reference', (route) => route.fulfill(uncertain()));
+  await finder.click();
+  await expect(live.getByLabel('Club recognition result')).toContainText('No clear match');
+  await expect(quickClub).toHaveValue(chosenProfile);
+  await page.unroute('**/api/face-impact/camera-setup/live-setup-reference');
+
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
   try {
     await expect(live.getByRole('status')).toContainText('0 saved');

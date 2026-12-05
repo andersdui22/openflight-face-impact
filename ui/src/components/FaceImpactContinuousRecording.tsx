@@ -530,6 +530,21 @@ export function FaceImpactContinuousRecording({
           quickClubCamera={liveCamera}
           quickClubId={liveIdentity?.clubId}
           onQuickClubChange={(club, identity) => setSelectedLiveProfile({ club, identity })}
+          onQuickClubRecognize={
+            liveCamera
+              ? async (profiles, signal) => {
+                  const response = await setupRequest(
+                    'live-setup-reference',
+                    {
+                      marker_threshold: markerThreshold,
+                      profiles: profiles.map(({ reference_px }) => ({ reference_px })),
+                    },
+                    signal
+                  );
+                  return (await response.json()).recognition?.profile_index ?? null;
+                }
+              : undefined
+          }
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={

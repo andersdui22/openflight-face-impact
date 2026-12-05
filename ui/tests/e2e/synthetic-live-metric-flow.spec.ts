@@ -26,10 +26,13 @@ test('saves and shows a conditional live wood result and includes it in archive 
 
   const showTraining = async () => {
     const close = page.getByRole('button', { name: 'Close Select club' });
-    if (await close.isVisible()) await close.click();
     const dashboard = page.getByRole('button', { name: 'Open Face Impact dashboard' });
+    const replay = page.getByText('Continuous Recording and Frame Replay', { exact: true });
+    await expect(close.or(dashboard).or(replay).filter({ visible: true }).first()).toBeVisible();
+    if (await close.isVisible()) await close.click();
+    await expect(dashboard.or(replay).filter({ visible: true }).first()).toBeVisible();
     if (await dashboard.isVisible()) await dashboard.click();
-    await openDetails(page.getByText('Continuous Recording and Frame Replay', { exact: true }));
+    await openDetails(replay);
   };
 
   await page.goto('/');

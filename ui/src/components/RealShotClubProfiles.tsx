@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { RealShotLiveMetricSetup, type LiveMetricSetup } from './RealShotLiveMetricSetup';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
+import { LiveClubQuickPicker } from './LiveClubQuickPicker';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { forgetVisualMesh } from '../utils/realShotVisualMeshStore';
@@ -119,6 +120,7 @@ export function RealShotClubProfiles({
   quickClubCamera,
   quickClubId,
   onQuickClubChange,
+  onQuickClubRecognize,
   disabled = false,
 }: {
   page?: FaceImpactPage;
@@ -133,6 +135,7 @@ export function RealShotClubProfiles({
   quickClubCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
   quickClubId?: string;
   onQuickClubChange?: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
+  onQuickClubRecognize?: (profiles: ClubMarkerProfile[], signal: AbortSignal) => Promise<number | null>;
   disabled?: boolean;
 }) {
   const [bag, setBag] = useState(readClubBag);
@@ -567,26 +570,26 @@ export function RealShotClubProfiles({
       {page === 'live' &&
         quickClubTarget &&
         createPortal(
-          <label className="live-stage__club-picker">
-            <span aria-hidden="true">Club</span>
-            <select
-              aria-label="Quick club selection"
-              value={quickAvailable.find((entry) => entry.id === quickClubId)?.id ?? ''}
-              disabled={locked || quickAvailable.length === 0}
-              onChange={(event) => {
-                const entry = quickAvailable.find((item) => item.id === event.target.value);
-                onQuickClubChange?.(entry ? replayProfile(entry) : null, entry ? identityFor(entry) : null);
-                if (entry && available.some((item) => item.id === entry.id)) select(entry);
-              }}
-            >
-              <option value="">{quickAvailable.length ? 'Select club' : 'No compatible clubs'}</option>
-              {quickAvailable.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.club}
-                </option>
-              ))}
-            </select>
-          </label>,
+          <LiveClubQuickPicker
+            key={JSON.stringify([
+              playerId,
+              quickClubCamera,
+              quickAvailable.map((entry) => [entry.id, entry.reference_px]),
+            ])}
+            choices={quickAvailable}
+            selected={quickClubId}
+            disabled={locked}
+            onSelect={(id) => {
+              const entry = quickAvailable.find((item) => item.id === id);
+              onQuickClubChange?.(entry ? replayProfile(entry) : null, entry ? identityFor(entry) : null);
+              if (entry && available.some((item) => item.id === entry.id)) select(entry);
+            }}
+            recognize={
+              onQuickClubRecognize
+                ? (signal) => onQuickClubRecognize(quickAvailable.map(replayProfile), signal)
+                : undefined
+            }
+          />,
           quickClubTarget
         )}
       {panel}
