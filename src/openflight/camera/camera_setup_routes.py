@@ -220,6 +220,10 @@ def camera_setup(action):
         from .club_mesh_preview_route import club_mesh_preview
 
         return club_mesh_preview()
+    if action == "club-studio-sole-review":
+        from .club_studio_sole_route import club_studio_sole_review
+
+        return club_studio_sole_review()
     # This request contains two escaped JSON documents, each separately bounded.
     limit = 256 if action == "club-marker-geometry-review" else 128
     if request.content_length and request.content_length > limit * 1024:

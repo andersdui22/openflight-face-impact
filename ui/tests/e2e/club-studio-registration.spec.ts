@@ -103,6 +103,52 @@ test('checks current mesh picks against separately measured fit and reserved lan
   await confirmation.check();
   await submit.click();
   await expect(review.locator('form').getByRole('status')).toContainText('Conditional registration:');
+  const sole = review.getByLabel('Registered mesh sole review');
+  await sole.getByText('Review the club sole for Ground Impact (optional)', { exact: true }).click();
+  const pickSole = sole.getByRole('button', { name: 'Select sole triangles on mesh' });
+  const reviewSole = sole.getByRole('button', { name: 'Review selected sole without saving' });
+  const consent = sole.getByLabel('I confirm this connected region', { exact: false });
+  await expect(reviewSole).toBeDisabled();
+  const triangle = async (index: number) => {
+    await pickSole.click();
+    await svg.scrollIntoViewIfNeeded();
+    const [x, y] = await svg.evaluate((element, triangleIndex) => {
+      const corners = element.querySelectorAll('polygon')[triangleIndex].points;
+      const centre = [0, 1, 2].reduce(
+        ([x, y], i) => [x + corners.getItem(i).x / 3, y + corners.getItem(i).y / 3],
+        [0, 0]
+      );
+      const screen = new DOMPoint(...centre).matrixTransform((element as SVGSVGElement).getScreenCTM()!);
+      return [screen.x, screen.y];
+    }, index);
+    await page.mouse.click(x, y);
+  };
+  await triangle(0);
+  await expect(svg.locator('[data-selected-sole]')).toHaveCount(1);
+  await expect(sole.getByText('Selected original sole triangles: 1', { exact: false })).toBeVisible();
+  await consent.check();
+  const reviewResponse = page.waitForResponse('**/api/face-impact/camera-setup/club-studio-sole-review?format=obj');
+  await reviewSole.click();
+  const checked = await reviewResponse;
+  expect(checked.ok(), await checked.text()).toBeTruthy();
+  expect(await checked.json()).toMatchObject({
+    vertex_count: 3,
+    mesh_sha256: createHash('sha256').update(source).digest('hex'),
+    measurement_frame_id: 'synthetic-face',
+    archived: false,
+    physically_validated: false,
+  });
+  await expect(sole.getByRole('status')).toContainText('No ground result was calculated or saved.');
+  if (process.env.OPENFLIGHT_STUDIO_SOLE_SCREENSHOT) {
+    await svg.scrollIntoViewIfNeeded();
+    await svg.screenshot({ path: process.env.OPENFLIGHT_STUDIO_SOLE_SCREENSHOT, type: 'jpeg' });
+  }
+  await triangle(1);
+  await expect(svg.locator('[data-selected-sole]')).toHaveCount(2);
+  await expect(reviewSole).toBeDisabled();
+  await consent.check();
+  await reviewSole.click();
+  await expect(sole.getByRole('alert')).toContainText('edge-connected');
   await review.locator('form').getByRole('status').scrollIntoViewIfNeeded();
   const attachment = review.getByRole('region', { name: 'Save reviewed scan to club' });
   const save = attachment.getByRole('button', { name: 'Save as scan review candidate' });
