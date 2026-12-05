@@ -309,7 +309,7 @@ def test_five_dot_image_replay_uses_the_center_key_without_requiring_all_five():
 
 
 def test_profile_reports_weak_pixels_separately_and_requires_three_strong_observations():
-    from openflight.camera.real_shot_marker_profile import match_profile_window, marker_profile
+    from openflight.camera.real_shot_marker_profile import marker_profile, match_profile_window
 
     ref = [[22, 30], [77, 34], [17, 58], [71, 67], [47, 21]]
     profile = marker_profile({"club": "fixture driver", "reference_px": ref}, (160, 160))
@@ -319,3 +319,35 @@ def test_profile_reports_weak_pixels_separately_and_requires_three_strong_observ
     frame["marker_strong_candidates_px"] = ref[:2]
     no_pose = match_profile_window([frame], [1, 2], profile)["frames"][0]
     assert no_pose["image_plane_center_px"] is None
+
+
+def test_profile_reuses_component_extractions_only_within_one_frame(monkeypatch):
+    from openflight.camera import real_shot_tracking
+    from openflight.camera.real_shot_marker_profile import marker_profile
+
+    source = real_shot_tracking._isolated_marker_components
+    levels = []
+
+    def extraction(image, excluded_ball, level):
+        levels.append(level)
+        return source(image, excluded_ball, level)
+
+    monkeypatch.setattr(real_shot_tracking, "_isolated_marker_components", extraction)
+    reference = [[30, 20], [58, 21], [52, 48], [31, 42]]
+    profile = marker_profile({"club": "fixture iron", "reference_px": reference}, (120, 100))
+    tracker = RealShotTracker(club_profile=profile)
+    image = np.zeros((100, 120), np.uint8)
+    for index, dx in enumerate([0, 7]):
+        image.fill(0)
+        cv.circle(image, (30 + dx, 20), 2, 255, -1)
+        cv.circle(image, (55 + dx, 20), 2, 135, -1)
+        cv.circle(image, (30 + dx, 42), 2, 120, -1)
+        tracker.observe_image(image, index)
+        assert levels == [200, 140, 110] * (index + 1)
+        result = tracker.frames[-1]
+        assert [30.0 + dx, 20.0] in result["marker_strong_candidates_px"]
+        assert [55.0 + dx, 20.0] in result["marker_candidates_px"]
+        assert [55.0 + dx, 20.0] not in result["marker_strong_candidates_px"]
+    tracker.observe_image(image, 2, duplicate=True)
+    assert levels == [200, 140, 110] * 2
+    assert tracker.frames[-1]["marker_candidates_px"] is None
