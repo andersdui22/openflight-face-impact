@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { impactDensityBand, impactDensityScale } from '../utils/realShotMetricHistory';
 import type { ShotHistoryFilters } from './RealShotOutcomeHistory';
 
 type Point = [number, number];
@@ -9,6 +10,7 @@ type Estimates = {
   population_covariance_mm2: [Point, Point] | null;
   rms_spread_mm: number | null;
   mean_radial_distance_mm?: number;
+  counts_within_face_origin_mm?: Record<5 | 10 | 15, number>;
   axis_population_std_mm?: Point | null;
   spread_ellipse?: { semi_axes_mm: Point; major_angle_deg: number } | null;
 };
@@ -60,55 +62,80 @@ function ArchiveImpactHeatmap({ group }: { group: ArchiveEstimateGroup }) {
     cell_size_xy_mm: [width, height],
     counts_low_to_high_y: counts,
   } = group.heatmap;
-  const max = Math.max(1, ...counts.flat());
+  const bins = counts.flat();
+  const validCounts =
+    Number.isSafeInteger(group.count) &&
+    group.count > 0 &&
+    bins.every((count) => Number.isSafeInteger(count) && count >= 0) &&
+    bins.reduce((total, count) => total + count, 0) === group.count;
   const [meanX, meanY] = [64 + group.mean_xy_mm[0] * scale, 52 - group.mean_xy_mm[1] * scale];
   const ellipse = group.spread_ellipse;
+  if (!validCounts) return <p>Heatmap unavailable: bin counts do not match the selected estimate group.</p>;
   return (
-    <svg width="220" viewBox="0 0 128 104" role="img" aria-label="Full archive heatmap for selected estimate group">
-      <defs>
-        <clipPath id={clipId}>
-          <polygon points={viewport} />
-        </clipPath>
-      </defs>
-      <g clipPath={`url(#${clipId})`}>
-        {counts.flatMap((row, y) =>
-          row.map(
-            (count, x) =>
-              count > 0 && (
-                <rect
-                  key={`${x},${y}`}
-                  x={64 + (minX + x * width) * scale}
-                  y={52 - (minY + (y + 1) * height) * scale}
-                  width={width * scale}
-                  height={height * scale}
-                  fill="var(--color-accent)"
-                  opacity={0.28 + (0.72 * count) / max}
-                >
-                  <title>{count} estimate(s) in this bin</title>
-                </rect>
-              )
-          )
+    <figure style={{ marginInline: 0, maxWidth: '21rem' }}>
+      <svg width="100%" viewBox="0 0 128 104" role="img" aria-label="Full archive heatmap for selected estimate group">
+        <defs>
+          <clipPath id={clipId}>
+            <polygon points={viewport} />
+          </clipPath>
+        </defs>
+        <polygon points={viewport} fill="#edf1f3" />
+        <g clipPath={`url(#${clipId})`}>
+          {counts.flatMap((row, y) =>
+            row.map(
+              (count, x) =>
+                count > 0 && (
+                  <rect
+                    key={`${x},${y}`}
+                    x={64 + (minX + x * width) * scale}
+                    y={52 - (minY + (y + 1) * height) * scale}
+                    width={width * scale}
+                    height={height * scale}
+                    fill={impactDensityBand(count, group.count)?.color}
+                    stroke="#f8fafc"
+                    strokeWidth="0.22"
+                  >
+                    <title>
+                      {count} estimate(s) in this bin · {((100 * count) / group.count).toFixed(1)}% of group
+                    </title>
+                  </rect>
+                )
+            )
+          )}
+        </g>
+        <polygon points={viewport} fill="none" stroke="#435161" />
+        {ellipse && (
+          <ellipse
+            cx={meanX}
+            cy={meanY}
+            rx={ellipse.semi_axes_mm[0] * scale}
+            ry={ellipse.semi_axes_mm[1] * scale}
+            fill="none"
+            stroke="#263949"
+            strokeDasharray="2 2"
+            transform={`rotate(${-ellipse.major_angle_deg}, ${meanX}, ${meanY})`}
+          >
+            <title>One-standard-deviation spread ellipse, not a confidence region</title>
+          </ellipse>
         )}
-      </g>
-      <polygon points={viewport} fill="none" stroke="currentColor" />
-      {ellipse && (
-        <ellipse
-          cx={meanX}
-          cy={meanY}
-          rx={ellipse.semi_axes_mm[0] * scale}
-          ry={ellipse.semi_axes_mm[1] * scale}
-          fill="none"
-          stroke="currentColor"
-          strokeDasharray="2 2"
-          transform={`rotate(${-ellipse.major_angle_deg}, ${meanX}, ${meanY})`}
-        >
-          <title>One-standard-deviation spread ellipse, not a confidence region</title>
-        </ellipse>
-      )}
-      <circle cx={meanX} cy={meanY} r="1.5" fill="currentColor">
-        <title>Mean estimated impact</title>
-      </circle>
-    </svg>
+        <circle cx={meanX} cy={meanY} r="1.8" fill="#24394d" stroke="#ffffff" strokeWidth="0.5">
+          <title>Mean estimated impact</title>
+        </circle>
+      </svg>
+      <figcaption>
+        Concentration per bin as a share of the selected group. Red means more estimates, not a poor strike.
+        <ul aria-label="Heatmap concentration scale" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {impactDensityScale.map(({ color, label }) => (
+            <li key={color}>
+              <span aria-hidden="true" style={{ color, marginInlineEnd: '0.35em' }}>
+                ■
+              </span>
+              {label}
+            </li>
+          ))}
+        </ul>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -128,6 +155,33 @@ function EstimateSummary({ result }: { result: Estimates }) {
   );
 }
 
+function EstimateOriginBands({ result }: { result: Estimates }) {
+  const within = result.counts_within_face_origin_mm;
+  if (!within) return null;
+  const thresholds = [5, 10, 15] as const;
+  const counts = thresholds.map((threshold) => within[threshold]);
+  if (
+    !Number.isSafeInteger(result.count) ||
+    result.count <= 0 ||
+    counts.some(
+      (count, index) => !Number.isSafeInteger(count) || count > result.count || count < (counts[index - 1] ?? 0)
+    )
+  )
+    return null;
+  return (
+    <dl aria-label="Estimate distribution from face origin">
+      {thresholds.map((threshold) => (
+        <div key={threshold}>
+          <dt>Within {threshold} mm</dt>
+          <dd>
+            {within[threshold]} / {result.count} ({((100 * within[threshold]) / result.count).toFixed(1)}%)
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function ArchiveGroupDetails({ group }: { group: ArchiveEstimateGroup }) {
   const [first, setFirst] = useState('');
   const [second, setSecond] = useState('');
@@ -135,6 +189,8 @@ function ArchiveGroupDetails({ group }: { group: ArchiveEstimateGroup }) {
   return (
     <>
       <EstimateSummary result={group} />
+      <EstimateOriginBands result={group} />
+      <p>Face-origin distance uses the X/Y projection, not arc length on a curved face or a measured sweet spot.</p>
       <ArchiveImpactHeatmap group={group} />
       {group.spread_ellipse && <p>Dashed ellipse: one-standard-deviation spread, not a confidence region.</p>}
       <p>{group.session_count} session(s) in this compatibility group.</p>
@@ -169,6 +225,7 @@ function ArchiveGroupDetails({ group }: { group: ArchiveEstimateGroup }) {
                     {index === 0 ? 'A' : 'B'} · session {row.session_id}
                   </p>
                   <EstimateSummary result={row} />
+                  <EstimateOriginBands result={row} />
                 </div>
               )
           )}

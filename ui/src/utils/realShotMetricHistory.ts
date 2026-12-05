@@ -149,3 +149,15 @@ export function metricHeatCells(reference: MetricShot, records: MetricShot[]) {
     count,
   }));
 }
+
+export const impactDensityScale = [
+  { upTo: 0.05, color: '#18864b', label: 'Green: up to 5%' },
+  { upTo: 0.15, color: '#e0b522', label: 'Yellow: over 5% to 15%' },
+  { upTo: 0.3, color: '#df772c', label: 'Orange: over 15% to 30%' },
+  { upTo: 1, color: '#c83e49', label: 'Red: over 30%' },
+] as const;
+
+export function impactDensityBand(count: number, total: number) {
+  if (!Number.isSafeInteger(count) || !Number.isSafeInteger(total) || count < 1 || count > total) return undefined;
+  return impactDensityScale.find(({ upTo }) => count / total <= upTo);
+}

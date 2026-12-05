@@ -11,6 +11,7 @@ from .real_shot_metric import _outline_vertices, _strictly_inside
 from .real_shot_metric_history import METRIC_REVIEW_KIND, _digest
 
 _COLS, _ROWS = 8, 6
+_ORIGIN_RADII_MM = (5, 10, 15)
 _MAX_REPORTED_GROUPS = 24
 _MAX_REPORTED_SESSIONS = 24
 _GROUP_FIELDS = ("calibration_id", "club_model_id", "geometryRevision", "recording_source",
@@ -86,6 +87,7 @@ class _Moments:
     yy: float = 0.
     xy: float = 0.
     radial: float = 0.
+    origin_bands: dict = field(default_factory=lambda: dict.fromkeys(_ORIGIN_RADII_MM, 0))
 
     def add(self, x, y):
         """One-pass Welford accumulator for population covariance."""
@@ -96,7 +98,10 @@ class _Moments:
         self.xx += dx * (x - self.x)
         self.yy += dy * (y - self.y)
         self.xy += dx * (y - self.y)
-        self.radial += hypot(x, y)
+        radial = hypot(x, y)
+        self.radial += radial
+        for cutoff in _ORIGIN_RADII_MM:
+            self.origin_bands[cutoff] += radial <= cutoff
 
     def report(self):
         """Return the public summary representation."""
@@ -113,6 +118,7 @@ class _Moments:
         return {"count": self.count, "mean_xy_mm": [self.x, self.y],
                 "population_covariance_mm2": cov, "rms_spread_mm": spread,
                 "mean_radial_distance_mm": self.radial / self.count,
+                "counts_within_face_origin_mm": {str(cutoff): count for cutoff, count in self.origin_bands.items()},
                 "axis_population_std_mm": axis_std, "spread_ellipse": ellipse}
 
 

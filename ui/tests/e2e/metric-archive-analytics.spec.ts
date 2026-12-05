@@ -31,6 +31,7 @@ const summary: ArchiveAnalytics = {
       ],
       rms_spread_mm: 2.5,
       mean_radial_distance_mm: 4.0,
+      counts_within_face_origin_mm: { 5: 120, 10: 180, 15: 195 },
       axis_population_std_mm: [2, 1.5],
       spread_ellipse: { semi_axes_mm: [2.012, 1.483], major_angle_deg: 9.46 },
       session_count: 2,
@@ -118,6 +119,10 @@ for (const viewport of KIOSK_VIEWPORTS) {
     const heatmap = page.getByRole('img', { name: 'Full archive heatmap for selected estimate group' });
     await expect(heatmap).toBeVisible();
     await expect(heatmap.locator('ellipse')).toHaveCount(1);
+    const scale = page.getByRole('list', { name: 'Heatmap concentration scale' });
+    await expect(scale.getByRole('listitem')).toHaveCount(4);
+    await expect(scale.getByText('Red: over 30%')).toBeVisible();
+    await expect(page.getByText('120 / 203 (59.1%)')).toBeVisible();
     if (process.env.OPENFLIGHT_ARCHIVE_SCREENSHOT && viewport.width === 1024) {
       await heatmap.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_SCREENSHOT, type: 'jpeg' });
     }

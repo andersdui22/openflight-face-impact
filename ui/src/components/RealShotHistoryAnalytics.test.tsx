@@ -1,5 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { impactDensityBand } from '../utils/realShotMetricHistory';
 import { ArchiveAnalyticsReport, RealShotHistoryAnalytics, type ArchiveAnalytics } from './RealShotHistoryAnalytics';
 
 const result: ArchiveAnalytics = {
@@ -30,6 +31,7 @@ const result: ArchiveAnalytics = {
       ],
       rms_spread_mm: Math.sqrt(3),
       mean_radial_distance_mm: 4.2,
+      counts_within_face_origin_mm: { 5: 50, 10: 150, 15: 178 },
       axis_population_std_mm: [Math.sqrt(2), 1],
       spread_ellipse: { semi_axes_mm: [Math.sqrt(2), 1], major_angle_deg: 0 },
       session_count: 2,
@@ -84,6 +86,31 @@ describe('full archive estimate analytics', () => {
     expect(html).toContain('not measurement uncertainty, accuracy or repeatability');
     expect(html).toContain('group totals are not truncated');
     expect(html).toContain('Full archive heatmap for selected estimate group');
+    expect(html).toContain('Red means more estimates, not a poor strike.');
+  });
+
+  it('renders exact 5, 10 and 15 mm bands without using the paginated results or heatmap bins', () => {
+    const html = renderToString(<ArchiveAnalyticsReport report={result} />);
+    expect(html).toContain('Estimate distribution from face origin');
+    expect(html).toContain('24.6');
+    expect(html).toContain('73.9');
+    expect(html).toContain('87.7');
+    expect(html).toContain('not arc length on a curved face or a measured sweet spot');
+  });
+
+  it('uses fixed positive shares of each compatible group and withholds inconsistent denominators', () => {
+    expect(impactDensityBand(0, 100)).toBeUndefined();
+    expect(impactDensityBand(101, 100)).toBeUndefined();
+    expect(impactDensityBand(1.5, 10)).toBeUndefined();
+    expect(impactDensityBand(5, 100)?.label).toMatch(/^Green/);
+    expect(impactDensityBand(15, 100)?.label).toMatch(/^Yellow/);
+    expect(impactDensityBand(30, 100)?.label).toMatch(/^Orange/);
+    expect(impactDensityBand(31, 100)?.label).toMatch(/^Red/);
+    const group = { ...result.estimate_groups[0], count: 10 };
+    const html = renderToString(<ArchiveAnalyticsReport report={{ ...result, estimate_groups: [group] }} />);
+    expect(html).toContain('Heatmap unavailable: bin counts do not match the selected estimate group');
+    expect(html).not.toContain('Estimate distribution from face origin');
+    expect(html).not.toContain('<svg');
   });
 
   it('withholds heatmap and inferred precision for an empty compatibility group list', () => {
