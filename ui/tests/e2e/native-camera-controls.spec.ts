@@ -53,6 +53,8 @@ test('adjusts driver controls and saves and removes a per-camera profile', async
   const panel = page.getByLabel('Live driver controls');
   await panel.getByText('Live camera controls and profiles').click();
   await expect(panel.getByText(/Driver: 8/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Normal Vision' })).toBeDisabled();
+  await expect(panel.getByText(/does not expose automatic exposure/)).toBeVisible();
   await panel.getByLabel('Manual brightness').fill('12');
   await panel.getByRole('button', { name: 'Apply value' }).click();
   await expect(panel.getByText(/Requested 12/)).toBeVisible();
@@ -74,6 +76,8 @@ test('adjusts driver controls and saves and removes a per-camera profile', async
 test('keeps tuning presets distinct from driver defaults and reports unconfirmed settings', async ({ page }) => {
   const commands: unknown[] = [];
   let applied: number | null = 2;
+  let confirmed = false;
+  let exposureMode = 'manual';
   await page.addInitScript(() => {
     localStorage.setItem(
       'openflight.native-camera-controls.preset-camera',
@@ -100,12 +104,25 @@ test('keeps tuning presets distinct from driver defaults and reports unconfirmed
   await page.route('**/api/face-impact/camera-setup/native-controls', (route) => {
     const data = route.request().postDataJSON();
     commands.push(data);
+    const auto = data.changes.exposure?.mode === 'auto';
+    if (auto && confirmed) exposureMode = 'auto';
+    if (auto) confirmed = true;
     const change = data.changes.brightness ?? (data.restore_all ? { mode: 'default' } : undefined);
     const requested = change?.mode === 'default' ? 8 : change?.value;
     if (change) applied = change.mode === 'default' ? 8 : requested === 12 ? 10 : null;
     return route.fulfill({
       json: {
         controls: {
+          exposure: {
+            minimum: -11,
+            maximum: -1,
+            step: 1,
+            default: -6,
+            supports_auto: true,
+            supports_manual: false,
+            reported: exposureMode === 'auto' ? -5 : -6,
+            reported_mode: exposureMode,
+          },
           brightness: {
             minimum: 0,
             maximum: 20,
@@ -117,7 +134,10 @@ test('keeps tuning presets distinct from driver defaults and reports unconfirmed
             reported_mode: applied === null ? null : 'manual',
           },
         },
-        results: change ? { brightness: { requested, requested_mode: change.mode, accepted_by_driver: true } } : {},
+        results: {
+          ...(change ? { brightness: { requested, requested_mode: change.mode, accepted_by_driver: true } } : {}),
+          ...(auto ? { exposure: { requested: -6, requested_mode: 'auto', accepted_by_driver: true } } : {}),
+        },
       },
     });
   });
@@ -135,6 +155,15 @@ test('keeps tuning presets distinct from driver defaults and reports unconfirmed
   await expect(panel.getByRole('alert')).toContainText('gamma: not exposed by this driver');
   await expect(panel.getByRole('button', { name: 'Apply live profile' })).toBeDisabled();
   expect(commands).toEqual([{ changes: {}, restore_all: false }]);
+
+  const normal = panel.getByRole('button', { name: 'Normal Vision' });
+  await expect(normal).toBeEnabled();
+  await expect(panel.getByText(/increase motion blur or reduce image delivery rate/)).toBeVisible();
+  await normal.click();
+  await expect(panel.getByRole('status')).toContainText('Driver accepted, but readback differs: exposure.');
+  expect(commands.at(-1)).toEqual({ changes: { exposure: { mode: 'auto' } }, restore_all: false });
+  await normal.click();
+  await expect(panel.getByText(/Requested -6 .* confirmed by readback/)).toBeVisible();
 
   await panel.getByRole('button', { name: 'Balanced Vision' }).click();
   await expect(panel.getByText(/Driver: 8/)).toBeVisible();

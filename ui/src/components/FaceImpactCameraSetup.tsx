@@ -25,7 +25,7 @@ const cameraPresets = [
   { label: 'Face Impact – IR Tracking', width: 640, height: 480, fps: 210, exposure: '-6', gain: '100' },
   { label: '210 FPS – manual baseline', width: 640, height: 480, fps: 210, exposure: '-9', gain: '100' },
   { label: 'High Resolution', width: 1280, height: 800, fps: 120, exposure: '-9', gain: '100' },
-  { label: 'High Speed', width: 320, height: 240, fps: 420, exposure: '-10', gain: '150' },
+  { label: 'High Speed Tracking', width: 320, height: 240, fps: 420, exposure: '-10', gain: '150' },
   { label: 'Ultra High Speed – Experimental', width: 160, height: 120, fps: 640, exposure: '-11', gain: '150' },
 ];
 
@@ -191,6 +191,15 @@ export function FaceImpactCameraSetup({
   const [exportedFrames, setExportedFrames] = useState<string | null>(null);
   const [error, setError] = useState('');
   const selectedMode = modes.find((mode) => modeKey(mode) === nativeMode);
+  const preset = cameraPresets[Number(presetIndex)];
+  const presetMatches = modes.filter(
+    (mode) =>
+      mode.width === preset.width &&
+      mode.height === preset.height &&
+      mode.pixel_format === 'NV12' &&
+      Math.abs(mode.numerator / mode.denominator - preset.fps) < 0.05
+  );
+  const highSpeedSelected = preset.label === 'High Speed Tracking';
   const discovered = devices.some((device) => device.identity === identity);
   const capture = diagnostics?.capture_diagnostics;
   const ranges = physicalRunning ? diagnostics?.driver_ranges : null;
@@ -332,27 +341,25 @@ export function FaceImpactCameraSetup({
             <p {...visionOnly}>
               These are starter settings, not factory defaults. Restore driver defaults from the live controls once
               connected.
+              {highSpeedSelected &&
+                ' High Speed Tracking needs one matching advertised NV12 mode. Check actual delivery and exposure readback after starting.'}
+              {highSpeedSelected &&
+                modes.length > 0 &&
+                presetMatches.length !== 1 &&
+                ' No unique matching advertised mode; select a native mode manually.'}
             </p>
             <button
               {...visionOnly}
               type="button"
-              disabled={busy || modes.length === 0}
+              disabled={busy || modes.length === 0 || (highSpeedSelected && presetMatches.length !== 1)}
               onClick={() =>
                 void run(async () => {
-                  const preset = cameraPresets[Number(presetIndex)];
-                  const matching = modes.filter(
-                    (mode) =>
-                      mode.width === preset.width &&
-                      mode.height === preset.height &&
-                      mode.pixel_format === 'NV12' &&
-                      Math.abs(mode.numerator / mode.denominator - preset.fps) < 0.05
-                  );
-                  if (matching.length !== 1) {
+                  if (presetMatches.length !== 1) {
                     throw new Error(
                       'This profile requires exactly one matching advertised NV12 mode. Select a native mode manually.'
                     );
                   }
-                  setNativeMode(modeKey(matching[0]));
+                  setNativeMode(modeKey(presetMatches[0]));
                   setExposureMode('manual');
                   setExposure(preset.exposure);
                   setGain(preset.gain);

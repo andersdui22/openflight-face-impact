@@ -137,7 +137,15 @@ test('physical setup requires explicit activation and uses advertised native mod
     format: 2,
     pixel_format: 'NV12',
   };
-  const inventories = [[...modes, irMode], [...modes].reverse(), modes.slice(0, 2)];
+  const speedMode = {
+    width: 320,
+    height: 240,
+    numerator: 10_000_000,
+    denominator: 23_810,
+    format: 2,
+    pixel_format: 'NV12',
+  };
+  const inventories = [[...modes, irMode, speedMode], [...modes].reverse(), modes.slice(0, 2)];
   await page.route('**/api/face-impact/camera-setup/inventory', (route) =>
     route.fulfill({
       json: {
@@ -184,6 +192,16 @@ test('physical setup requires explicit activation and uses advertised native mod
   await expect(setup.getByLabel('Frames before trigger')).toHaveValue('20');
   await expect(setup.getByLabel('Frames after trigger')).toHaveValue('20');
   await expect(setup.getByRole('status')).toContainText('Use IR illumination');
+  const preset = setup.getByLabel('Proposed camera profile');
+  const usePreset = setup.getByRole('button', { name: 'Use profile values' });
+  await preset.selectOption({ label: 'High Speed Tracking' });
+  await usePreset.click();
+  await expect(modePicker).toHaveValue('320:240:10000000:23810:2');
+  await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-10');
+  await expect(setup.getByLabel('Gain (driver units)')).toHaveValue('150');
+  expect(starts).toBe(0);
+  await preset.selectOption({ label: 'Face Impact – IR Tracking' });
+  await usePreset.click();
   await setup.getByLabel('Custom camera profile name').fill('IR station');
   await setup.getByRole('button', { name: 'Save custom profile' }).click();
   await setup.getByLabel('Exposure (driver units)').fill('-7');
@@ -195,6 +213,10 @@ test('physical setup requires explicit activation and uses advertised native mod
   await expect(modePicker).toHaveValue('1280:800:10000000:83333:2');
   await setup.getByRole('button', { name: 'Use profile values' }).click();
   await expect(setup.getByRole('alert')).toContainText('requires exactly one matching advertised NV12 mode');
+  await preset.selectOption({ label: 'High Speed Tracking' });
+  await expect(usePreset).toBeDisabled();
+  await expect(setup.getByText(/No unique matching advertised mode/)).toBeVisible();
+  await expect(modePicker).toHaveValue('1280:800:10000000:83333:2');
   await setup.getByLabel('Proposed camera profile').selectOption({ label: 'High Resolution' });
   await setup.getByRole('button', { name: 'Use profile values' }).click();
   await expect(setup.getByLabel('Exposure (driver units)')).toHaveValue('-9');
