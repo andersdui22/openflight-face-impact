@@ -4,6 +4,7 @@ import { useLiveImpactCohort, type LiveImpactCohortEvidence } from '../hooks/use
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import { downloadRecordingZip, downloadShotMetadata } from '../utils/faceImpactRecordingDownload';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfiles';
@@ -25,6 +26,7 @@ export type LiveInputDiagnostics = {
 
 type LiveState = {
   capture_window?: LiveCaptureWindow;
+  detection_settings?: LiveDetectionSettings;
   input_diagnostics?: LiveInputDiagnostics;
   retain_original_clips?: boolean;
   state: string;
@@ -98,7 +100,7 @@ export function FaceImpactAutomaticShots({
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
   onQuickClubTarget?: (element: HTMLDivElement | null) => void;
-  resolveLiveClub?: () => Promise<(LiveClubCandidate & { adopt: () => void }) | null>;
+  resolveLiveClub?: (armedMarkerThreshold?: number) => Promise<(LiveClubCandidate & { adopt: () => void }) | null>;
   onRunningChange?: (running: boolean) => void;
 }) {
   const [live, setLive] = useState<LiveState | null>(null);
@@ -233,7 +235,7 @@ export function FaceImpactAutomaticShots({
     setError('');
     setClubNotice('');
     try {
-      const matched = recognize ? await resolveLiveClub?.() : null;
+      const matched = recognize ? await resolveLiveClub?.(live.detection_settings?.marker_threshold) : null;
       if (recognize && !matched) {
         setClubNotice('No clear match from the current camera view. The active and queued clubs were kept.');
         return;
@@ -361,6 +363,12 @@ export function FaceImpactAutomaticShots({
           </>
         )}
         {running && live?.retain_original_clips && <p>Original clip retention is on for this run.</p>}
+        {running && live?.detection_settings && (
+          <p aria-label="Active live detection settings">
+            Live detector: ball {live.detection_settings.threshold}, minimum area {live.detection_settings.minimum_area}
+            {' px²'}, markers {live.detection_settings.marker_threshold}.
+          </p>
+        )}
         {running && live?.capture_window && (
           <p aria-label="Active recording window">
             Window: {live.capture_window.pre_frames} before and {live.capture_window.post_frames} after confirmation.

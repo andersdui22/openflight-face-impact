@@ -14,6 +14,8 @@ import { SyntheticFaceImpactDemo } from './SyntheticFaceImpactDemo';
 import { SyntheticMotionDiagnostics } from './SyntheticMotionDiagnostics';
 import { LazyRealShotClubStudio } from './LazyRealShotClubStudio';
 import { DesktopStartupDiagnostics } from './DesktopStartupDiagnostics';
+import { LiveDetectionSettingsForm } from './LiveDetectionSettingsForm';
+import { readLiveDetection } from '../utils/liveDetectionSettings';
 import './faceImpactDesktop.css';
 
 const artSideKey = 'openflight.face-impact.club-artwork-side.v1';
@@ -114,6 +116,7 @@ export function FaceImpactDesktop({
   const navigationDrag = useDragScroll(navigation);
   const contentDrag = useDragScroll(content);
   const [captureWindow, setCaptureWindow] = useState<LiveCaptureWindow>();
+  const [liveDetection, setLiveDetection] = useState(readLiveDetection);
   const [retentionLimit, setRetentionLimit] = useState<number>();
   const [inputDiagnostics, setInputDiagnostics] = useState<LiveInputDiagnostics>();
   const [diagnostics, setDiagnostics] = useState<CameraDiagnostics | null>(null);
@@ -249,6 +252,7 @@ export function FaceImpactDesktop({
                 page={page}
                 artworkSide={artSide}
                 captureWindow={captureWindow}
+                liveDetection={liveDetection}
                 retentionLimit={retentionLimit}
                 onRetentionStarted={() => setRetentionLimit(undefined)}
                 onOpenSavedReplay={() => select('replay')}
@@ -333,6 +337,7 @@ export function FaceImpactDesktop({
             </section>
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="recording">
+            <LiveDetectionSettingsForm settings={liveDetection} onChange={setLiveDetection} />
             <details className="impact-controls">
               <summary>Advanced automatic recording window</summary>
               <p>
