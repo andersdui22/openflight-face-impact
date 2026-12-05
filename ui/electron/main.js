@@ -176,24 +176,48 @@ async function runDashboardSmoke(win) {
           }
           throw new Error(message);
         };
-        const open = await waitFor(() => document.querySelector('.impact-workspace__return'),
-          'Dashboard entry button not rendered');
-        document.querySelector('button[aria-label="Close Select club"]')?.click();
-        await waitFor(() => !document.querySelector('[role="dialog"][aria-label="Select club"]'),
-          'Club picker still obscures the dashboard');
+        const dashboard = await waitFor(() => document.querySelector('[aria-label="Face Impact workspace"]'),
+          'Desktop workspace did not open by default');
+        const nav = await waitFor(() => dashboard.querySelector('[aria-label="Face Impact navigation"]'),
+          'Desktop navigation not rendered');
+        const pages = ['live', 'history', 'stats', 'replay', 'camera', 'vision', 'calibration',
+          'players', 'clubs', 'studio', 'settings', 'diagnostics'];
+        const pageButton = (page) => nav.querySelector('button[data-impact-page="' + page + '"]');
+        const visible = (element) => element?.getClientRects().length > 0;
+        const pageHeading = () => [...dashboard.querySelectorAll('h1')].find(visible);
+        const navigate = async (page, previousTitle) => {
+          const button = pageButton(page);
+          if (!visible(button) || !button.innerText.trim() || button.disabled) {
+            throw new Error('Missing accessible desktop navigation button: ' + page);
+          }
+          button.click();
+          return waitFor(() => {
+            const heading = pageHeading();
+            if (nav.querySelectorAll('button[aria-current="page"]').length !== 1 ||
+                button.getAttribute('aria-current') !== 'page' || !heading) return false;
+            const title = heading.textContent.trim();
+            return title && title !== previousTitle && title;
+          }, 'Navigation did not expose a distinct desktop page heading: ' + page);
+        };
+        if (pageButton('live')?.getAttribute('aria-current') !== 'page' ||
+            nav.querySelectorAll('button[data-impact-page]').length !== pages.length) {
+          throw new Error('Desktop must start in Live training with exactly twelve pages');
+        }
+        await waitFor(pageHeading, 'Live training heading unavailable');
+        const titles = [pageHeading().textContent.trim()];
+        for (const page of pages.slice(1)) {
+          titles.push(await navigate(page, titles.at(-1)));
+        }
+        if (new Set(titles).size !== pages.length) throw new Error('Desktop page headings were not unique');
         if (expectsBackend) {
           await waitFor(() => document.querySelector('[aria-label="Server connected"]'),
             'Packaged renderer did not connect to the mock backend');
         }
-        open.click();
-        const dashboard = await waitFor(() => document.querySelector('[aria-label="Face Impact dashboard"]'),
-          'Dashboard not rendered');
-        const panels = ['Side Impact', 'Front Impact', 'Top Impact', 'Impact Distribution',
-          'Camera Preview', 'Shot Replay'];
-        if (!panels.every((name) => dashboard.querySelector('[aria-label="' + name + '"]'))) {
-          throw new Error('Expected six dashboard panels');
-        }
-        const preview = dashboard.querySelector('[aria-label="USB camera preview"]');
+        await navigate('camera');
+        const preview = await waitFor(() => {
+          const cameraPreview = dashboard.querySelector('[aria-label="USB camera preview"]');
+          return visible(cameraPreview) && cameraPreview;
+        }, 'Camera page did not expose the USB preview');
         let cameraStatus = expectsBackend ? 'Camera: disabled' : 'Camera: offline';
         if (usbFixture) {
           const control = async (action) => {
@@ -220,9 +244,8 @@ async function runDashboardSmoke(win) {
           }
           await waitFor(() => width() === 80 && !preview.querySelector('[role="alert"]'),
             'USB fixture recovery did not deliver the new raster');
-          if (!preview.textContent.includes('Calibration profile incompatible with camera mode') ||
-              !dashboard.textContent.includes('No measured impacts yet')) {
-            throw new Error('USB fixture did not report incompatible calibration without measurements');
+          if (!preview.textContent.includes('Calibration profile incompatible with camera mode')) {
+            throw new Error('USB fixture did not report incompatible calibration');
           }
           cameraStatus = 'Camera: recovered USB fixture';
           const recovered = await control('trigger');
@@ -232,10 +255,18 @@ async function runDashboardSmoke(win) {
         } else {
           await waitFor(() => preview?.textContent.includes(cameraStatus), 'Expected ' + cameraStatus);
         }
+        await navigate('live');
+        if (dashboard.querySelector('[aria-label="Conditional live Face Impact"]') ||
+            !dashboard.innerText.includes('No measured impacts yet')) {
+          throw new Error('Live training showed an impact without qualified measurements');
+        }
+        await navigate('diagnostics');
         const marker = () => dashboard.querySelector('[data-testid="synthetic-impact-marker"]');
         if (expectsBackend) {
-          await waitFor(marker, 'Mock backend did not render a synthetic impact marker');
+          await waitFor(() => visible(marker()), 'Mock backend did not render a visible synthetic impact marker');
+          await navigate('replay');
           const review = dashboard.querySelector('[aria-label="Offline synthetic impact review"]');
+          if (!visible(review)) throw new Error('Replay page did not expose the offline review');
           const button = (label) => Array.from(review?.querySelectorAll('button') ?? [])
             .find((item) => item.textContent === label);
           if (expectsSavedSession) {
@@ -299,10 +330,11 @@ async function runDashboardSmoke(win) {
         } else {
           await waitFor(() => dashboard.textContent.includes('OpenFlight backend is disconnected'),
             'UI did not report the disconnected backend');
-          if (marker()) throw new Error('Disconnected dashboard displayed a synthetic marker');
+          if (marker()) throw new Error('Disconnected workspace displayed a synthetic marker');
+          await navigate('live');
         }
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return { ok: true, panels: panels.length, backend_ready: expectsBackend, usb_fixture: usbFixture,
+        return { ok: true, pages: pages.length, backend_ready: expectsBackend, usb_fixture: usbFixture,
           camera: cameraStatus, restored_session: expectsSavedSession };
       })(${JSON.stringify(expectsBackend)}, ${JSON.stringify(expectsSavedSession)}, ${JSON.stringify(expectsRejectedShot)}, ${JSON.stringify(usbFixture)})
     `);
@@ -339,8 +371,10 @@ async function runDashboardSmoke(win) {
           if (!inventory.ok || !Array.isArray((await inventory.json()).devices)) {
             throw new Error('Packaged Windows PnP inventory unavailable');
           }
+          document.querySelector('[aria-label="Face Impact navigation"] button[data-impact-page="camera"]').click();
           const setup = document.querySelector('[aria-label="Face Impact camera setup"]');
-          setup.querySelector('summary').click();
+          const summary = setup.querySelector(':scope > summary');
+          if (summary?.parentElement instanceof HTMLDetailsElement && !summary.parentElement.open) summary.click();
           const start = [...setup.querySelectorAll('button')].find(button => button.textContent.trim() === 'Start or reconnect fixture');
           start.click();
           for (let attempt = 0; attempt < 100; attempt++) {
@@ -412,7 +446,15 @@ async function runDashboardSmoke(win) {
     } else {
       await win.webContents.executeJavaScript(`
         (async () => {
-          document.querySelector('.panel-footer__power').click();
+          document.querySelector('[aria-label="Face Impact navigation"] button[data-impact-page="settings"]').click();
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const exit = document.querySelector('.panel-footer__power');
+            if (exit?.getClientRects().length) {
+              exit.click();
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
           for (let attempt = 0; attempt < 100; attempt++) {
             const confirm = document.querySelector('.shutdown-dialog__confirm');
             if (confirm) {

@@ -5,6 +5,7 @@ declare global {
     openFlightDesktop?: {
       quit: () => void;
       backendAvailable: boolean;
+      workspace?: 'desktop';
     };
   }
 }

@@ -15,6 +15,7 @@ import { SyntheticFaceImpactDemo } from './components/SyntheticFaceImpactDemo';
 import { FaceImpactSessionDemo, type DemoShot } from './components/FaceImpactSessionDemo';
 import { OfflineImpactReview } from './components/OfflineImpactReview';
 import { FaceImpactControls } from './components/FaceImpactControls';
+import { FaceImpactDesktop } from './components/FaceImpactDesktop';
 import { SyntheticMotionDiagnostics } from './components/SyntheticMotionDiagnostics';
 import { useSyntheticMotionStore } from './stores/useSyntheticMotionStore';
 import { FaceImpactCameraSetup, type CameraDiagnostics } from './components/FaceImpactCameraSetup';
@@ -375,6 +376,7 @@ function AppContent() {
     }))
   );
 
+  const desktop = typeof window !== 'undefined' && window.openFlightDesktop?.workspace === 'desktop';
   const [currentView, setCurrentView] = useState<PanelView>('live');
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [selectedClub, setSelectedClub] = useState('driver');
@@ -385,7 +387,7 @@ function AppContent() {
   // Open on every app load so the user confirms their club before the first
   // shot; dismissing keeps the default. The /display route returns early below,
   // so this never appears in the passive TV view.
-  const [pickerOpen, setPickerOpen] = useState(true);
+  const [pickerOpen, setPickerOpen] = useState(!desktop);
   const [profileDialog, setProfileDialog] = useState<{ mode: 'add' | 'rename'; target: Profile | null } | null>(null);
   const [profileDialogName, setProfileDialogName] = useState('');
   const [clearSessionOpen, setClearSessionOpen] = useState(false);
@@ -550,6 +552,95 @@ function AppContent() {
     </PanelAction>
   );
 
+  function openShutdown() {
+    setShutdownState('confirm');
+    setShowShutdown(true);
+  }
+
+  const legacyLive = (
+    <ShotProcessingArea phase={shotProcessingPhase}>
+      <LivePanel
+        key={shotVersion}
+        shot={profileLatestShot}
+        shots={shots}
+        profileId={activeProfileId}
+        profileName={activeProfileName}
+        clubLabel={activeImplementLabel}
+        activeTrainingImplement={isSwingSpeedMode ? selectedTrainingImplement : undefined}
+        selectedMetricId={heroMetricId}
+        onSelectMetric={setHeroMetricId}
+        isNewShot={profileIsNewShot}
+        headerAction={liveHeaderActions}
+      />
+    </ShotProcessingArea>
+  );
+  const auxiliaryPanels = {
+    profiles: (
+      <ProfilesPanel
+        profiles={profiles}
+        activeProfileId={activeProfileId}
+        shots={shots}
+        loaded={profilesLoaded}
+        onSelectProfile={handleSelectProfile}
+        onRenameProfile={openRenameProfile}
+        onRemoveProfile={handleRemoveProfile}
+        headerAction={addProfileAction}
+      />
+    ),
+    stats: (
+      <StatsPanel
+        shots={shots}
+        activeClub={selectedClub}
+        profileId={activeProfileId}
+        profileName={activeProfileName}
+        headerAction={clearSessionAction}
+      />
+    ),
+    shots: (
+      <ShotsPanel
+        shots={shots}
+        profileId={activeProfileId}
+        profileName={activeProfileName}
+        clubLabel={activeImplementLabel}
+        onDeleteShot={(timestamp) => socketService.deleteShot(timestamp)}
+        onReplayShot={(shot) => {
+          if (shot.camera_replay) openReplay(shot.camera_replay);
+        }}
+      />
+    ),
+    camera: (
+      <CameraPanel
+        captureSettings={captureSettings}
+        captureSettingsError={captureSettingsError}
+        onUpdateCaptureSettings={(settings) => socketService.setCameraCaptureSettings(settings)}
+      />
+    ),
+    debug: (
+      <div className="panel">
+        <PanelHeader
+          title={t('nav.debug')}
+          subtitle={debugMode ? t('app.debugRecording') : t('app.debugIdle')}
+          actions={debugRecordAction}
+        />
+        <div className="panel__body panel-app__debug">
+          {!desktop && <SyntheticFaceImpactDemo />}
+          <DebugPanel
+            enabled={debugMode}
+            readings={debugReadings}
+            shotLogs={debugShotLogs}
+            radarConfig={radarConfig}
+            mockMode={mockMode}
+            onToggle={() => socketService.toggleDebug()}
+            onUpdateConfig={(config) => socketService.setRadarConfig(config)}
+            onReinitializeRadar={() => socketService.reinitializeRadar()}
+            triggerDiagnostics={triggerDiagnostics}
+            triggerStatus={triggerStatus}
+          />
+        </div>
+      </div>
+    ),
+  };
+
   return (
     <div className={`panel-app ${isLaunchDaddyMode ? 'app--launch-daddy' : ''} ${isExploding ? 'app--exploding' : ''}`}>
       <LaunchDaddyOverlay />
@@ -586,101 +677,82 @@ function AppContent() {
       ) : null}
 
       <main className="panel-app__main">
-        {currentView === 'live' && dashboardOpen && (
+        {desktop && (
+          <FaceImpactDesktop
+            connected={connected}
+            onExit={openShutdown}
+            extras={{
+              history: (
+                <details className="impact-desktop__legacy">
+                  <summary>Classic session shots</summary>
+                  {auxiliaryPanels.shots}
+                </details>
+              ),
+              stats: (
+                <details className="impact-desktop__legacy">
+                  <summary>Classic session statistics</summary>
+                  {auxiliaryPanels.stats}
+                </details>
+              ),
+              camera: (
+                <details className="impact-desktop__legacy">
+                  <summary>Classic camera capture settings</summary>
+                  {auxiliaryPanels.camera}
+                </details>
+              ),
+              players: (
+                <details className="impact-desktop__legacy">
+                  <summary>Classic session profiles</summary>
+                  {auxiliaryPanels.profiles}
+                </details>
+              ),
+              settings: (
+                <>
+                  <button type="button" onClick={() => setMenuOpen(true)}>
+                    Application preferences
+                  </button>
+                  <details className="impact-desktop__legacy">
+                    <summary>Classic live instruments</summary>
+                    {legacyLive}
+                    {mockMode && (
+                      <button type="button" onClick={() => socketService.simulateShot()}>
+                        {isSwingSpeedMode ? t('app.simulateSwing') : t('app.simulateShot')}
+                      </button>
+                    )}
+                  </details>
+                </>
+              ),
+              diagnostics: (
+                <details className="impact-desktop__legacy">
+                  <summary>Classic capture and debug controls</summary>
+                  {auxiliaryPanels.debug}
+                </details>
+              ),
+            }}
+          />
+        )}
+        {!desktop && currentView === 'live' && dashboardOpen && (
           <FaceImpactDashboard
             onLegacy={() => setDashboardOpen(false)}
             onNavigate={setCurrentView}
             shotCount={profileShots.length}
           />
         )}
-        {currentView === 'live' && !dashboardOpen && (
+        {!desktop && currentView === 'live' && !dashboardOpen && (
           <>
             <button type="button" className="impact-workspace__return" onClick={() => setDashboardOpen(true)}>
               OPEN FACE IMPACT DASHBOARD
             </button>
-            <ShotProcessingArea phase={shotProcessingPhase}>
-              <LivePanel
-                key={shotVersion}
-                shot={profileLatestShot}
-                shots={shots}
-                profileId={activeProfileId}
-                profileName={activeProfileName}
-                clubLabel={activeImplementLabel}
-                activeTrainingImplement={isSwingSpeedMode ? selectedTrainingImplement : undefined}
-                selectedMetricId={heroMetricId}
-                onSelectMetric={setHeroMetricId}
-                isNewShot={profileIsNewShot}
-                headerAction={liveHeaderActions}
-              />
-            </ShotProcessingArea>
+            {legacyLive}
             {debugMode && <SimShotBadges latestSimShots={latestSimShots} />}
           </>
         )}
-        {currentView === 'profiles' && (
-          <ProfilesPanel
-            profiles={profiles}
-            activeProfileId={activeProfileId}
-            shots={shots}
-            loaded={profilesLoaded}
-            onSelectProfile={handleSelectProfile}
-            onRenameProfile={openRenameProfile}
-            onRemoveProfile={handleRemoveProfile}
-            headerAction={addProfileAction}
-          />
-        )}
-        {currentView === 'stats' && (
-          <StatsPanel
-            shots={shots}
-            activeClub={selectedClub}
-            profileId={activeProfileId}
-            profileName={activeProfileName}
-            headerAction={clearSessionAction}
-          />
-        )}
-        {currentView === 'shots' && (
-          <ShotsPanel
-            shots={shots}
-            profileId={activeProfileId}
-            profileName={activeProfileName}
-            clubLabel={activeImplementLabel}
-            onDeleteShot={(timestamp) => socketService.deleteShot(timestamp)}
-            onReplayShot={(shot) => {
-              if (shot.camera_replay) openReplay(shot.camera_replay);
-            }}
-          />
-        )}
-        {currentView === 'camera' && (
-          <CameraPanel
-            captureSettings={captureSettings}
-            captureSettingsError={captureSettingsError}
-            onUpdateCaptureSettings={(settings) => socketService.setCameraCaptureSettings(settings)}
-          />
-        )}
-        {currentView === 'debug' && (
-          <div className="panel">
-            <PanelHeader
-              title={t('nav.debug')}
-              subtitle={debugMode ? t('app.debugRecording') : t('app.debugIdle')}
-              actions={debugRecordAction}
-            />
-            <div className="panel__body panel-app__debug">
-              <SyntheticFaceImpactDemo />
-              <DebugPanel
-                enabled={debugMode}
-                readings={debugReadings}
-                shotLogs={debugShotLogs}
-                radarConfig={radarConfig}
-                mockMode={mockMode}
-                onToggle={() => socketService.toggleDebug()}
-                onUpdateConfig={(config) => socketService.setRadarConfig(config)}
-                onReinitializeRadar={() => socketService.reinitializeRadar()}
-                triggerDiagnostics={triggerDiagnostics}
-                triggerStatus={triggerStatus}
-              />
-            </div>
-          </div>
-        )}
-        {mockMode && currentView === 'live' && !dashboardOpen ? (
+        {!desktop && currentView === 'profiles' && auxiliaryPanels.profiles}
+        {!desktop && currentView === 'stats' && auxiliaryPanels.stats}
+        {!desktop && currentView === 'shots' && auxiliaryPanels.shots}
+        {!desktop && currentView === 'camera' && auxiliaryPanels.camera}
+        {!desktop && currentView === 'debug' && auxiliaryPanels.debug}
+        {!desktop && mockMode && currentView === 'live' && !dashboardOpen ? (
           <SimulateBubble
             label={isSwingSpeedMode ? t('app.simulateSwing') : t('app.simulateShot')}
             onSimulate={() => socketService.simulateShot()}
@@ -732,19 +804,18 @@ function AppContent() {
         />
       ) : null}
 
-      <PanelFooter
-        currentView={currentView}
-        onChangeView={setCurrentView}
-        onOpenMenu={() => setMenuOpen((open) => !open)}
-        menuOpen={menuOpen}
-        shotCount={profileShots.length}
-        debugRecording={debugMode}
-        brand={isLaunchDaddyMode ? <LaunchDaddyBrand /> : undefined}
-        onShutdown={() => {
-          setShutdownState('confirm');
-          setShowShutdown(true);
-        }}
-      />
+      {!desktop && (
+        <PanelFooter
+          currentView={currentView}
+          onChangeView={setCurrentView}
+          onOpenMenu={() => setMenuOpen((open) => !open)}
+          menuOpen={menuOpen}
+          shotCount={profileShots.length}
+          debugRecording={debugMode}
+          brand={isLaunchDaddyMode ? <LaunchDaddyBrand /> : undefined}
+          onShutdown={openShutdown}
+        />
+      )}
     </div>
   );
 }

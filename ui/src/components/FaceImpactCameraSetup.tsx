@@ -1,4 +1,5 @@
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactNativeControls } from './FaceImpactNativeControls';
 import { useEffect, useRef, useState } from 'react';
 import type { PreviewState } from './FaceImpactCameraPreview';
@@ -152,9 +153,11 @@ export interface CameraDiagnostics {
 export function FaceImpactCameraSetup({
   diagnostics,
   previewState,
+  page,
 }: {
   diagnostics: CameraDiagnostics | null;
   previewState?: PreviewState;
+  page?: FaceImpactPage;
 }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [identity, setIdentity] = useState(() =>
@@ -226,11 +229,25 @@ export function FaceImpactCameraSetup({
     }
   }
 
+  const SetupContainer = page === undefined ? 'details' : 'section';
+  const visible = page === undefined || ['camera', 'vision', 'calibration', 'diagnostics'].includes(page);
+  const onPage = (...pages: FaceImpactPage[]) =>
+    page === undefined || pages.includes(page) ? {} : { hidden: true, style: { display: 'none' } };
+  const cameraOnly = onPage('camera');
+  const visionOnly = onPage('vision');
+  const diagnosticsOnly = onPage('diagnostics');
+
   return (
-    <details className="impact-controls" aria-label="Face Impact camera setup">
-      <summary>Camera setup and diagnostics</summary>
+    <SetupContainer className="impact-controls" aria-label="Face Impact camera setup" hidden={!visible}>
+      {page === undefined && <summary>Camera setup and diagnostics</summary>}
+      {page === 'vision' && (
+        <p>
+          Choose the device and load its modes under Camera setup. Start or reconnect there to apply a saved profile.
+        </p>
+      )}
       <div className="impact-controls__fields">
         <button
+          {...cameraOnly}
           disabled={busy}
           onClick={() =>
             void run(async () => {
@@ -242,7 +259,7 @@ export function FaceImpactCameraSetup({
         >
           Scan Windows cameras
         </button>
-        <label>
+        <label {...cameraOnly}>
           Camera identity
           <select
             value={identity}
@@ -267,11 +284,12 @@ export function FaceImpactCameraSetup({
           </select>
         </label>
         {identity !== fixture && (
-          <p>Windows device identity: {identity}. Physical capture requires an exact handle match.</p>
+          <p {...cameraOnly}>Windows device identity: {identity}. Physical capture requires an exact handle match.</p>
         )}
         {physicalSelected ? (
           <>
             <button
+              {...cameraOnly}
               disabled={busy || !discovered || physicalRunning || !activatePhysical}
               onClick={() =>
                 void run(async () => {
@@ -301,7 +319,7 @@ export function FaceImpactCameraSetup({
             >
               Load advertised modes
             </button>
-            <label>
+            <label {...visionOnly}>
               Proposed camera profile
               <select value={presetIndex} onChange={(event) => setPresetIndex(event.target.value)}>
                 {cameraPresets.map((preset, index) => (
@@ -311,11 +329,12 @@ export function FaceImpactCameraSetup({
                 ))}
               </select>
             </label>
-            <p>
+            <p {...visionOnly}>
               These are starter settings, not factory defaults. Restore driver defaults from the live controls once
               connected.
             </p>
             <button
+              {...visionOnly}
               type="button"
               disabled={busy || modes.length === 0}
               onClick={() =>
@@ -351,11 +370,12 @@ export function FaceImpactCameraSetup({
             >
               Use profile values
             </button>
-            <label>
+            <label {...visionOnly}>
               Custom camera profile name
               <input value={customName} maxLength={60} onChange={(event) => setCustomName(event.target.value)} />
             </label>
             <button
+              {...visionOnly}
               type="button"
               disabled={busy || !selectedMode || !customName.trim()}
               onClick={() =>
@@ -376,6 +396,7 @@ export function FaceImpactCameraSetup({
               Save custom profile
             </button>
             <button
+              {...visionOnly}
               type="button"
               disabled={busy || !modes.length || !customName.trim()}
               onClick={() =>
@@ -396,7 +417,7 @@ export function FaceImpactCameraSetup({
             >
               Load custom profile
             </button>
-            <label>
+            <label {...cameraOnly}>
               Advertised camera mode
               <select
                 value={nativeMode}
@@ -415,7 +436,7 @@ export function FaceImpactCameraSetup({
                 ))}
               </select>
             </label>
-            <label>
+            <label {...visionOnly}>
               Exposure mode{' '}
               <select
                 value={exposureMode}
@@ -429,7 +450,7 @@ export function FaceImpactCameraSetup({
                 <option value="manual">Manual</option>
               </select>
             </label>
-            <label>
+            <label {...cameraOnly}>
               <input
                 type="checkbox"
                 checked={activatePhysical}
@@ -438,7 +459,7 @@ export function FaceImpactCameraSetup({
               Enable physical diagnostics
             </label>
             {window.openFlightDesktop?.backendAvailable && (
-              <label>
+              <label {...cameraOnly}>
                 <input
                   type="checkbox"
                   checked={autoReconnect}
@@ -450,7 +471,7 @@ export function FaceImpactCameraSetup({
                 Remember this camera and reconnect automatically on the next start
               </label>
             )}
-            <label>
+            <label {...cameraOnly}>
               <input
                 type="checkbox"
                 checked={tracePayload}
@@ -461,14 +482,14 @@ export function FaceImpactCameraSetup({
           </>
         ) : (
           <>
-            <label>
+            <label {...cameraOnly}>
               Requested resolution{' '}
               <select value={resolution} onChange={(event) => setResolution(event.target.value)}>
                 <option>320x200</option>
                 <option>640x400</option>
               </select>
             </label>
-            <label>
+            <label {...cameraOnly}>
               Requested FPS{' '}
               <select value={fps} onChange={(event) => setFps(event.target.value)}>
                 <option>30</option>
@@ -478,7 +499,7 @@ export function FaceImpactCameraSetup({
             </label>
           </>
         )}
-        <label>
+        <label {...visionOnly}>
           Exposure (driver units){' '}
           <input
             type="number"
@@ -489,7 +510,7 @@ export function FaceImpactCameraSetup({
             onChange={(event) => setExposure(event.target.value)}
           />
         </label>
-        <label>
+        <label {...visionOnly}>
           Gain (driver units){' '}
           <input
             type="number"
@@ -501,6 +522,7 @@ export function FaceImpactCameraSetup({
           />
         </label>
         <button
+          {...cameraOnly}
           disabled={busy || (physicalSelected && (!discovered || !activatePhysical || !selectedMode))}
           onClick={() =>
             void run(async () => {
@@ -562,6 +584,7 @@ export function FaceImpactCameraSetup({
           {physicalSelected ? 'Start or reconnect physical camera' : 'Start or reconnect fixture'}
         </button>
         <button
+          {...cameraOnly}
           disabled={busy}
           onClick={() =>
             void run(async () => {
@@ -574,14 +597,14 @@ export function FaceImpactCameraSetup({
         >
           {physicalSelected ? 'Stop physical camera' : 'Stop fixture'}
         </button>
-        <label>
+        <label {...diagnosticsOnly}>
           Recording window units
           <select value={windowUnit} onChange={(event) => setWindowUnit(event.target.value)}>
             <option value="frames">Frames</option>
             <option value="ms">Milliseconds (nominal)</option>
           </select>
         </label>
-        <label>
+        <label {...diagnosticsOnly}>
           {windowUnit === 'frames' ? 'Frames before trigger' : 'Milliseconds before trigger'}
           <input
             type="number"
@@ -591,7 +614,7 @@ export function FaceImpactCameraSetup({
             onChange={(event) => setPreFrames(event.target.value)}
           />
         </label>
-        <label>
+        <label {...diagnosticsOnly}>
           {windowUnit === 'frames' ? 'Frames after trigger' : 'Milliseconds after trigger'}
           <input
             type="number"
@@ -602,9 +625,9 @@ export function FaceImpactCameraSetup({
           />
         </label>
         {capture?.buffer.capture_capacity != null && (
-          <p>Recording limit for this mode: {capture.buffer.capture_capacity} total frames.</p>
+          <p {...diagnosticsOnly}>Recording limit for this mode: {capture.buffer.capture_capacity} total frames.</p>
         )}
-        <label>
+        <label {...diagnosticsOnly}>
           Capture purpose
           <select value={purpose} onChange={(event) => setPurpose(event.target.value)}>
             <option value="diagnostic">General diagnostics</option>
@@ -615,6 +638,7 @@ export function FaceImpactCameraSetup({
           </select>
         </label>
         <button
+          {...diagnosticsOnly}
           disabled={busy || !diagnostics?.delivered_size || (physicalSelected && !physicalRunning)}
           onClick={() =>
             void run(async () => {
@@ -642,7 +666,7 @@ export function FaceImpactCameraSetup({
           Record and export diagnostic
         </button>
       </div>
-      <p>
+      <p {...onPage('camera', 'diagnostics')}>
         {physicalRunning
           ? 'Physical camera · diagnostic only'
           : diagnostics?.reconnect_enabled
@@ -652,12 +676,14 @@ export function FaceImpactCameraSetup({
               : 'Camera inactive'}
       </p>
       {physicalRunning && (
-        <FaceImpactNativeControls
-          key={diagnostics?.identity?.opened ?? identity}
-          identity={diagnostics?.identity?.opened ?? identity}
-        />
+        <FaceImpactDesktopArea page={page} area="vision">
+          <FaceImpactNativeControls
+            key={diagnostics?.identity?.opened ?? identity}
+            identity={diagnostics?.identity?.opened ?? identity}
+          />
+        </FaceImpactDesktopArea>
       )}
-      <dl>
+      <dl {...diagnosticsOnly}>
         <dt>Capture backend / identity status</dt>
         <dd>
           {diagnostics?.identity
@@ -795,7 +821,7 @@ export function FaceImpactCameraSetup({
           );
         })}
       </dl>
-      <div className="impact-controls__fields">
+      <div className="impact-controls__fields" {...onPage('calibration')}>
         <label>
           Offline optics profile{' '}
           <input
@@ -843,6 +869,6 @@ export function FaceImpactCameraSetup({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-    </details>
+    </SetupContainer>
   );
 }
