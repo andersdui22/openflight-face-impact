@@ -1,4 +1,4 @@
-"""Opt-in live shot registration without retaining raw frames on disk."""
+"""Live shot registration with a bounded in-memory window and optional diagnostic clips."""
 
 from collections import deque
 from copy import deepcopy
@@ -182,7 +182,7 @@ class _DeliveryAudit:
 class LiveShotRecording:
     """Keep acquisition observation independent of full shot analysis and saving."""
 
-    def __init__(self, metadata, size, *, observation, save_result, capture_window=None):
+    def __init__(self, metadata, size, *, observation, save_result, capture_window=None, retain_window=None):
         limits = {
             "threshold": (0, 254), "minimum_area": (25, 100_000), "marker_threshold": (0, 254),
         }
@@ -198,6 +198,7 @@ class LiveShotRecording:
         prior_tail = max(3, min(capacity // 3, round(fps * 0.10)))
         digest_window = min(capacity - prior_tail, max(7, round(fps * 0.25)))
         self.metadata, self._save_result = metadata, save_result
+        self._retain_window = retain_window
         self.queue = Queue(maxsize=max(2, min(64, _QUEUE_BYTES // footprint)))
         # Bound retained media to one executing and one waiting shot window.
         self._analysis_jobs = Queue(maxsize=1)
@@ -303,6 +304,7 @@ class LiveShotRecording:
             else "analyzing" if self._saving and phase == "seeking" else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "capture_window": {"pre_frames": self.pre, "post_frames": self.post},
+            "retain_original_clips": self._retain_window is not None,
             "input_diagnostics": {
                 "offered_frames": self._offered, "queue_skipped_frames": self.dropped_frames,
                 "observed_frames": self._observed, "repeated_luma_frames": self._repeat_luma,
@@ -435,9 +437,27 @@ class LiveShotRecording:
             )
         if selection.metric_profile is not None and shot is not None:
             _attach_live_estimate(evidence, provenance, selection.metric_profile, (observations, report, shot))
+        if self._retain_window is not None:
+            self._retain_original_clip(observations, evidence, provenance)
         self.latest_shot = {**self._save_result(evidence, provenance),
                             "recording_source": provenance["source"]}
         self.confirmed_count += 1
+
+    def _retain_original_clip(self, observations, evidence, provenance):
+        event = {
+            "live_shot_id": evidence["shot_id"], "analysis_window": provenance["analysis_window"],
+            "departure_bracket_indexes": evidence["departure_bracket_indexes"],
+            "calibration_id": evidence["calibration_id"], "algorithm_version": evidence["algorithm_version"],
+            "club_id": evidence["club_id"], "club_label": evidence["club_label"],
+            "measurement_status": evidence["measurement_status"], "failure_reason": evidence["failure_reason"],
+        }
+        try:
+            recording_id = self._retain_window(self.metadata, observations, event)
+        except (ValueError, OSError) as exc:
+            evidence["replay_retention_error"] = str(exc) if not getattr(exc, "filename", None) else "Cannot store the original clip"
+        else:
+            evidence["replay_recording_id"] = recording_id
+            provenance["native_media_retained"] = self.metadata["mode"]["pixel_format"] != "GRAY8"
 
     def _run_analysis(self):
         try:

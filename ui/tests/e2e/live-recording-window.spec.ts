@@ -31,7 +31,7 @@ test('advanced recording window applies at the next start and can be reset', asy
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
   await nav.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.locator('[data-impact-page="diagnostics"]').click();
+  await page.locator('[data-impact-page="recording"]').click();
   await page.getByText('Advanced automatic recording window', { exact: true }).click();
   await page.getByLabel('Frames before confirmation').fill('12');
   await page.getByLabel('Frames after confirmation').fill('8');
@@ -42,7 +42,7 @@ test('advanced recording window applies at the next start and can be reset', asy
   await page.getByRole('button', { name: 'Enable automatic shots' }).click();
   await expect(page.getByLabel('Active recording window')).toHaveText('Window: 12 before and 8 after confirmation.');
   await nav.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.locator('[data-impact-page="diagnostics"]').click();
+  await page.locator('[data-impact-page="recording"]').click();
   await page.getByRole('button', { name: 'Use default window' }).click();
   await nav.getByRole('button', { name: 'Live training', exact: true }).click();
   await expect(page.getByLabel('Active recording window')).toHaveText('Window: 12 before and 8 after confirmation.');

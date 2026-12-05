@@ -9,6 +9,7 @@ import time
 from hashlib import sha256
 from pathlib import Path
 from queue import Empty, Full, Queue
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 MAX_SECONDS = 15
@@ -160,6 +161,81 @@ class ContinuousRecording:
             self.finished.set()
 
 
+class LiveWindowRetention:
+    """Explicit local retention for one automatic run, using the existing Replay archive."""
+
+    def __init__(self, root, limit_mib, max_frame_bytes):
+        if not isinstance(limit_mib, int) or isinstance(limit_mib, bool) or not 1 <= limit_mib <= 4096:
+            raise ValueError("Set an automatic clip storage limit of 1–4096 MiB per run")
+        self.root = root
+        self.remaining = limit_mib * 1024**2
+        self.max_frame_bytes = max_frame_bytes
+
+    def save(self, metadata, rows, event):
+        """Write byte-identical originals and publish the directory only after completion."""
+        synthetic = metadata["mode"]["pixel_format"] == "GRAY8"
+        payload_bytes = [
+            frame.image.nbytes if synthetic else len(frame.native_payload or b"")
+            for _, frame, _ in rows
+        ]
+        if not rows or any(not 0 < size <= self.max_frame_bytes for size in payload_bytes):
+            raise ValueError("A frame has no valid original camera payload")
+        bytes_required = sum(payload_bytes)
+        if bytes_required > self.remaining:
+            raise ValueError("Automatic original-clip storage limit reached for this run")
+        first = rows[0][0]
+        if any(source_index != first + index for index, (source_index, _, _) in enumerate(rows)):
+            raise ValueError("The live clip contains a processing gap")
+        staging = self.root / ".automatic-staging"
+        staging.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(staging).free < bytes_required + RESERVE_BYTES:
+            raise OSError("Insufficient free space for the original clip and disk reserve")
+        recording_id = uuid4().hex
+        with TemporaryDirectory(dir=staging) as temporary:
+            path = Path(temporary)
+            self._write_frames(path, rows, synthetic)
+            offsets = [index - first for index in event["departure_bracket_indexes"]]
+            _write_json(path / "recording.json", {
+                **metadata, "schema": "openflight-continuous-v1", "id": recording_id,
+                "physically_validated": False, "created_unix_ns": time.time_ns(),
+                "capture_purpose": "automatic_shot_window",
+                "automatic_shot": {
+                    **event,
+                    "replay_departure_bracket_indexes": offsets,
+                    "replay_confirmation_frame_index": event["analysis_window"]["confirmation_frame_index"] - first,
+                },
+            })
+            _write_json(path / "result.json", {
+                "state": "complete", "written": len(rows), "received": len(rows),
+                "rejected": 0, "error": None,
+            })
+            path.rename(self.root / recording_id)
+        self.remaining -= bytes_required
+        return recording_id
+
+    @staticmethod
+    def _write_frames(path, rows, synthetic):
+        offset = 0
+        with (path / "frames.bin").open("xb", buffering=0) as payloads, (
+            path / "frames.jsonl"
+        ).open("x", encoding="utf-8") as index_stream:
+            for index, (source_index, frame, repeat) in enumerate(rows):
+                payload = frame.image.tobytes() if synthetic else frame.native_payload
+                checksum = sha256(payload).hexdigest()
+                sample = frame.driver_sample
+                receipt = (sample or {}).get("python_received_sha256")
+                if receipt is not None and checksum != receipt:
+                    raise ValueError("Native payload differs from the Python receipt")
+                if payloads.write(payload) != len(payload):
+                    raise OSError("Short disk write while retaining original clip")
+                index_stream.write(json.dumps({
+                    "index": index, "offset": offset, "size": len(payload), "sha256": checksum,
+                    "host_timestamp_ns": frame.host_timestamp_ns, "driver_sample": sample,
+                    "live_frame_index": source_index, "same_recent_luminance": repeat,
+                }, allow_nan=False) + "\n")
+                offset += len(payload)
+
+
 def shot_metadata(manifest):
     """Compact export note. Host times are not sensor exposure times."""
     frames = manifest.get("frames") or []
@@ -186,6 +262,7 @@ def shot_metadata(manifest):
         "first_host_timestamp_ns": hosts[0] if hosts else None,
         "last_host_timestamp_ns": hosts[-1] if hosts else None,
         "interval": manifest.get("interval"),
+        **({"automatic_shot": manifest["automatic_shot"]} if "automatic_shot" in manifest else {}),
     }
 
 

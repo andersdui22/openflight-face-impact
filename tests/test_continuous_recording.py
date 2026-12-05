@@ -203,3 +203,53 @@ def test_filesystem_failure_stops_and_recovers_partial_prefix(tmp_path, monkeypa
     assert writer.finished.wait(2)
     assert writer.status()["error"] == "disk full"
     assert len(storage.open_recording(writer.path)["frames"]) == 1
+
+
+def test_opt_in_shot_window_retains_exact_bytes_indexes_and_timestamps(tmp_path):
+    retain = storage.LiveWindowRetention(tmp_path, 64, 12)
+    rows = [(index + 801, _frame(index), index == 2) for index in range(4)]
+    result = retain.save(
+        {"mode": {"width": 4, "height": 2, "pixel_format": "NV12"}, "app_sha": "a" * 40,
+         "source": "native_camera_diagnostic"},
+        rows,
+        {"analysis_window": {"confirmation_frame_index": 803}, "live_shot_id": "test-shot",
+         "departure_bracket_indexes": [802, 803]},
+    )
+    manifest = storage.open_recording(tmp_path / result)
+    assert manifest["state"] == "complete"
+    assert not manifest["physically_validated"]
+    assert manifest["capture_purpose"] == "automatic_shot_window"
+    link = manifest["automatic_shot"]
+    assert link["departure_bracket_indexes"] == [802, 803]
+    assert link["replay_departure_bracket_indexes"] == [1, 2]
+    assert link["replay_confirmation_frame_index"] == 2
+    with (tmp_path / result / "frames.bin").open("rb") as stream:
+        for index, row in enumerate(manifest["frames"]):
+            _, frame, repeat = rows[index]
+            assert row["index"] == index
+            assert row["live_frame_index"] == 801 + index
+            assert row["same_recent_luminance"] == repeat
+            assert row["host_timestamp_ns"] == frame.host_timestamp_ns
+            assert row["driver_sample"] == frame.driver_sample
+            assert storage.read_payload(stream, row) == frame.native_payload
+
+
+def test_failed_opt_in_retention_has_no_visible_recording_and_preserves_existing_media(tmp_path, monkeypatch):
+    metadata = {"mode": {"width": 4, "height": 2, "pixel_format": "NV12"}}
+    event = {"analysis_window": {"confirmation_frame_index": 1}, "departure_bracket_indexes": [0, 1]}
+    retain = storage.LiveWindowRetention(tmp_path, 64, 12)
+    rows = [(index, _frame(index), False) for index in range(3)]
+    result = retain.save(metadata, rows, event)
+    remaining = retain.remaining
+    rows[1][1].driver_sample["python_received_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="receipt"):
+        retain.save(metadata, rows, event)
+    assert retain.remaining == remaining
+    assert [file.parent.name for file in tmp_path.glob("*/recording.json")] == [result]
+    assert not list(tmp_path.glob(".live-window-*"))
+    with pytest.raises(ValueError, match="storage limit"):
+        storage.LiveWindowRetention(tmp_path, True, 12)
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda _: type("Usage", (), {"free": 12})())
+    with pytest.raises(OSError, match="free space"):
+        retain.save(metadata, rows, event)
+    assert [file.parent.name for file in tmp_path.glob("*/recording.json")] == [result]

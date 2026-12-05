@@ -31,7 +31,7 @@ def _frame(index, image, *, content_index=None):
     )
 
 
-def _live(save=None, *, club_profile=None, window=(7, 3)):
+def _live(save=None, *, club_profile=None, window=(7, 3), retain=None):
     return LiveShotRecording({
         "mode": {"width": 160, "height": 120, "pixel_format": "NV12"},
         "requested_fps": 30, "camera_session_id": "session", "player_id": "player",
@@ -41,6 +41,7 @@ def _live(save=None, *, club_profile=None, window=(7, 3)):
         "threshold": 140, "minimum_area": 80, "marker_threshold": 200, "club_profile": club_profile,
     },
        capture_window=dict(zip(("pre_frames", "post_frames"), window, strict=True)) if window else None,
+       retain_window=retain,
        save_result=save or (lambda evidence, _provenance: evidence))
 
 
@@ -630,3 +631,38 @@ def test_live_input_diagnostics_distinguish_upstream_sequence_gaps_from_skips(mo
     assert diagnostics["unseen_delivery_numbers"] == 2  # one before plus one after the queue skip
     assert diagnostics["repeated_luma_frames"] > 0
     assert observations == [*range(65), 68]
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_opted_in_replay_write_does_not_change_measurement_or_hide_storage_failure(fail):
+    rows, captured = [], []
+
+    def store(evidence, provenance):
+        rows.append((evidence, provenance))
+        return evidence
+
+    def retain(metadata, observations, event):
+        assert metadata["source"] == "synthetic_camera_setup_fixture"
+        assert event["measurement_status"] == "withheld"
+        assert event["departure_bracket_indexes"] == [9, 10]
+        captured.extend(observations)
+        if fail:
+            raise OSError("Insufficient free space")
+        return "a" * 32
+
+    live = _live(store, retain=retain)
+    try:
+        for index, image in enumerate(synthetic_two_shot_sequence()["frames"][:20]):
+            live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 1)
+        assert live.status()["retain_original_clips"]
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    [(evidence, provenance)] = rows
+    assert len(captured) == provenance["analyzed_frame_count"]
+    assert evidence["measurement_status"] == "withheld" and evidence["x_mm"] is None
+    if fail:
+        assert evidence["replay_retention_error"] == "Insufficient free space"
+        assert "replay_recording_id" not in evidence and not provenance["native_media_retained"]
+    else:
+        assert evidence["replay_recording_id"] == "a" * 32 and provenance["native_media_retained"]

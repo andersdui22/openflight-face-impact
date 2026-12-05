@@ -296,7 +296,7 @@ async function runDashboardSmoke(win) {
         const pageGroups = {
           live: 'live', history: 'records', stats: 'stats', replay: 'records', camera: 'settings',
           vision: 'settings', calibration: 'settings', players: 'players', clubs: 'clubs',
-          studio: 'clubs', settings: 'settings', diagnostics: 'settings',
+          studio: 'clubs', settings: 'settings', recording: 'settings', diagnostics: 'settings',
         };
         const defaultPages = {
           live: 'live', stats: 'stats', records: 'history', clubs: 'clubs', players: 'players', settings: 'settings',
