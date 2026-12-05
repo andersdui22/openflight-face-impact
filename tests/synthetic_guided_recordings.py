@@ -28,7 +28,7 @@ MODE = {
 }
 
 
-def _write_recording(root, recording_id, images):
+def _write_recording(root, recording_id, images, *, delivery=False):
     path = root / recording_id
     path.mkdir(parents=True)
     metadata = {
@@ -55,6 +55,8 @@ def _write_recording(root, recording_id, images):
                 "sha256": sha256(raw).hexdigest(),
                 "host_timestamp_ns": (i + 1) * 4_761_905, "driver_sample": None,
             }
+            if delivery:
+                entry["driver_sample"] = {"delivery_sequence": i + 1, "discontinuity": False}
             index.write(json.dumps(entry) + "\n")
             offset += len(raw)
     (path / "result.json").write_text(
@@ -103,7 +105,7 @@ def make_guided_recordings(archive, family):
             cv.circle(image, tuple(np.rint(point).astype(int)), 2, 248, -1)
         shot_images.append(image)
         points.append({"markers": markers, "rim": rim})
-    _write_recording(root, SHOT_ID, shot_images)
+    _write_recording(root, SHOT_ID, shot_images, delivery=True)
     return {
         "board_id": BOARD_ID, "shot_id": SHOT_ID, "mode": MODE,
         "ground_board_id": GROUND_BOARD_ID, "ground_board_endpoints_px": ground_endpoints,

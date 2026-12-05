@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { clubBagKey } from '../../src/utils/realShotNamedClubStore';
 
 type Point = [number, number];
 type GeneratedReplay = {
@@ -72,6 +73,34 @@ async function exerciseGroundBoard(page: Page, fixture: GeneratedReplay) {
   }
 }
 
+async function seedPreviouslyMeasuredWood(page: Page, fixture: GeneratedReplay) {
+  // Start Ground review with the same locally saved measurement a live setup would produce.
+  // The actual Ground preparation and analysis routes must independently verify it against the replay.
+  const markers = ['A', 'B', 'C', 'D', 'E'];
+  await page.evaluate(
+    ({ key, setup }) => {
+      const bag = JSON.parse(localStorage.getItem(key)!);
+      const club = bag.profiles.find((item: { club: string }) => item.club === 'Synthetic calibrated wood');
+      if (!club || !club.calibration_json) throw new Error('Missing previously saved club and optics');
+      club.live_metric_setup = setup;
+      localStorage.setItem(key, JSON.stringify(bag));
+    },
+    {
+      key: clubBagKey,
+      setup: {
+        schema: 'openflight-live-metric-setup-v1',
+        face_reference: fixture.face,
+        marker_ids_in_face_order: markers,
+        reference_marker_ids: markers,
+        marker_binding_source: 'Generated dot identity',
+        reference_confirmed: true,
+        ball_radius_mm: 21.3,
+        ball_radius_source: 'Generated sphere radius',
+      },
+    }
+  );
+}
+
 async function exerciseGroundSole(page: Page) {
   const panel = page.getByLabel('Measured club sole review');
   await openDetails(panel.getByText('Review measured sole points without a 3D scan', { exact: true }));
@@ -101,6 +130,7 @@ async function exerciseGroundSole(page: Page) {
     physically_validated: false,
   });
   await expect(panel.getByRole('status')).toContainText('Nothing was saved.');
+  await panel.getByRole('button', { name: 'Use reviewed sole for Ground replay' }).click();
   if (process.env.OPENFLIGHT_GROUND_SOLE_SCREENSHOT)
     await panel.screenshot({ path: process.env.OPENFLIGHT_GROUND_SOLE_SCREENSHOT, type: 'jpeg' });
 }
@@ -151,8 +181,7 @@ async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
     await panel.evaluate((node) => node.scrollIntoView({ block: 'start' }));
     await page.screenshot({ path: process.env.OPENFLIGHT_GROUND_ADDRESS_SCREENSHOT, type: 'jpeg' });
   }
-  await panel.getByRole('button', { name: 'Clear selected board' }).click();
-  await expect(panel).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Use reviewed ball for Ground replay' }).click();
 }
 
 async function exerciseGuidedReplay(page: Page, request: APIRequestContext, family: 'iron' | 'wood') {
@@ -222,6 +251,7 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
     'Synthetic calibrated ' + family
   );
 
+  if (family === 'wood') await seedPreviouslyMeasuredWood(page, fixture);
   await page.reload();
   await enterReplay();
   await open(fixture.shot_id);
@@ -375,6 +405,74 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
     await desktopNav.getByRole('button', { name: 'Settings', exact: true }).click();
     await sectionNav.getByRole('button', { name: 'Calibration', exact: true }).click();
     await exerciseGroundAddress(page, fixture);
+    await desktopNav.getByRole('button', { name: 'History & replay' }).click();
+    await sectionNav.getByRole('button', { name: 'Replay & recordings' }).click();
+    await open(fixture.shot_id);
+    await desktopNav.getByRole('button', { name: 'My clubs' }).click();
+    await profile
+      .getByLabel('Profile for this recording')
+      .selectOption({ label: 'Synthetic calibrated wood · 5 dots' });
+    await desktopNav.getByRole('button', { name: 'History & replay' }).click();
+    await sectionNav.getByRole('button', { name: 'Replay & recordings' }).click();
+
+    const ground = page.getByLabel('Ground model review', { exact: true });
+    await openDetails(ground.getByText('Review Ground Impact and Low Point', { exact: true }));
+    await expect(ground.getByLabel('Ground replay preparation').getByRole('listitem')).toHaveText([
+      'Ground board: Ready',
+      'Stationary ball: Ready',
+      'Measured sole for selected club: Ready',
+      'Compatible club and optics: Ready',
+    ]);
+    const prepared = page.waitForResponse('**/api/face-impact/camera-setup/continuous-ground-strike-inputs');
+    await ground.getByRole('button', { name: 'Load strike window' }).click();
+    const origins = await prepared;
+    expect(origins.ok(), await origins.text()).toBeTruthy();
+    const receipt = await origins.json();
+    expect(receipt.marker_ids).toEqual(['A', 'B', 'C', 'D', 'E']);
+    const run = ground.getByRole('button', { name: 'Review guided Ground replay without saving' });
+    const frame = ground.getByRole('img', { name: 'Mark visible dots on the original strike frame' });
+    await expect(run).toBeDisabled();
+    for (let i = 0; i < 2; i++) {
+      await expect(frame).toBeVisible();
+      await frame.scrollIntoViewIfNeeded();
+      const bounds = (await frame.boundingBox())!;
+      // Deliberately leave two identities unmarked to prove abstention instead of guessing.
+      for (const [markerIndex, [x, y]] of fixture.frames[i].markers.slice(0, 3).entries()) {
+        await ground.getByLabel('Marker identity').selectOption(receipt.marker_ids[markerIndex]);
+        await frame.click({
+          position: { x: (x * bounds.width) / fixture.mode.width, y: (y * bounds.height) / fixture.mode.height },
+        });
+      }
+      await expect(ground.getByText('3 clear dots on this frame.', { exact: false })).toBeVisible();
+      await ground.getByRole('button', { name: 'Finish checking frame' }).click();
+    }
+    await expect(run).toBeDisabled();
+    await ground.getByRole('checkbox').check();
+    const submittedGround = page.waitForResponse('**/api/face-impact/camera-setup/continuous-ground-replay-review');
+    await run.click();
+    const groundResponse = await submittedGround;
+    expect(groundResponse.ok(), await groundResponse.text()).toBeTruthy();
+    const sent = groundResponse.request().postDataJSON();
+    expect(sent.annotations.map((row: { origin: unknown }) => row.origin)).toEqual(receipt.origins);
+    expect(sent.expected_club_calibration_revision).toEqual(receipt.calibration_revision);
+    expect(await groundResponse.json()).toMatchObject({
+      archived: false,
+      physically_validated: false,
+      result: {
+        sensor_timing_verified: false,
+        analysis: { first_contact: { status: 'withheld' }, low_point: { status: 'withheld' } },
+      },
+    });
+    await expect(ground.getByLabel('Conditional ground model results')).toContainText(
+      'Not saved or physically validated'
+    );
+    if (process.env.OPENFLIGHT_GUIDED_GROUND_SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 1280 });
+      await ground
+        .getByLabel('Guided strike observations')
+        .evaluate((node) => node.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: process.env.OPENFLIGHT_GUIDED_GROUND_SCREENSHOT, type: 'jpeg' });
+    }
   }
 }
 

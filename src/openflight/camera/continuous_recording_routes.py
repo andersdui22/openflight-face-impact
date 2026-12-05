@@ -360,6 +360,17 @@ def recording_action(action, camera, data, *, physical_authorized):
                 return review_recorded_optical_edges(stream, manifest, data)
         finally:
             _analysis_lock.release()
+    if action == "continuous-ground-strike-inputs":
+        from .recorded_ground_workflow import prepare_ground_strike_inputs
+
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                result = prepare_ground_strike_inputs(stream, manifest, data)
+            return result, 200, {"Cache-Control": "no-store"}
+        finally:
+            _analysis_lock.release()
     if action == "continuous-ground-board-plane":
         from .recorded_ground_board_plane import review_recorded_ground_board_plane
 

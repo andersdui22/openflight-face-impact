@@ -287,3 +287,25 @@ def test_measured_sole_calibration_preview_returns_only_repeat_evidence(case):
     rejected = client.post(route, json=sole, headers=headers)
     assert rejected.status_code == 422 and "separately identified" in rejected.json["error"]
     assert not archive.exists()
+
+
+def test_guided_strike_uses_exact_frame_receipts_and_same_calibration(case):
+    client, replay, _, archive = case
+    route = "/api/face-impact/camera-setup/continuous-ground-strike-inputs"
+    headers = {"X-OpenFlight-Camera-Setup": "1"}
+    request = {key: replay[key] for key in ("id", "strike_window", "club_profile", "metric_setup")}
+    response = client.post(route, json=request, headers=headers)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    output = response.json
+    assert output["schema"] == "openflight-ground-strike-inputs-v1"
+    assert output["archived"] is output["physically_validated"] is output["sensor_timing_verified"] is False
+    assert output["calibration_revision"] == replay["expected_club_calibration_revision"]
+    assert output["origins"] == [row["origin"] for row in replay["annotations"]]
+    assert output["marker_ids"] == request["metric_setup"]["reference_marker_ids"]
+    assert "observations" not in output
+    assert client.post(route, json={**request, "strike_window": [True, 2]}, headers=headers).status_code == 422
+    assert client.post(route, json={**request, "id": _BOARD_ID}, headers=headers).status_code == 422
+    wrong_club = {**request["club_profile"], "camera_identity": "another camera"}
+    mismatch = client.post(route, json={**request, "club_profile": wrong_club}, headers=headers)
+    assert mismatch.status_code == 422 and "same camera" in mismatch.json["error"]
+    assert not archive.exists()

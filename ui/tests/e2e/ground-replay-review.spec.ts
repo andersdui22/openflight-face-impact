@@ -81,7 +81,7 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   await open(selected);
 
   const review = page.getByLabel('Ground model review', { exact: true });
-  await review.locator('summary').click();
+  await review.getByText('Review Ground Impact and Low Point', { exact: true }).click();
   const run = review.getByRole('button', { name: 'Review ground replay without saving' });
   await expect(run).toBeDisabled();
   const upload = (id: string) =>

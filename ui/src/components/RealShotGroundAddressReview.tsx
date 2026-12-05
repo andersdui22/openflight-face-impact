@@ -17,6 +17,20 @@ type Result = {
   archived: false;
   physically_validated: false;
 };
+export type GroundAddressInput = {
+  id: string;
+  frame_indexes: number[];
+  frame_sha256: string[];
+  center_hint_xy_px: Point;
+  stationary_radius_hint_px: number;
+  measured_ball_radius_mm: number;
+  max_center_disagreement_mm: number;
+  max_plane_penetration_mm: number;
+  near_ball_mm: number;
+  stationary_ball_confirmed: true;
+  unchanged_fixed_camera_confirmed: true;
+};
+
 const hash = (value: string | undefined): value is string => !!value && /^[a-f0-9]{64}$/.test(value);
 
 export function RealShotGroundAddressReview({
@@ -24,11 +38,13 @@ export function RealShotGroundAddressReview({
   recording,
   frameIndex,
   onClearBoard,
+  onUse,
 }: {
   board: ReviewedGroundBoard;
   recording: AddressRecording;
   frameIndex: number;
   onClearBoard: () => void;
+  onUse?: (address: GroundAddressInput) => void;
 }) {
   const [preview, setPreview] = useState<string[]>();
   const [center, setCenter] = useState<Point>();
@@ -37,7 +53,7 @@ export function RealShotGroundAddressReview({
   const [diameter, setDiameter] = useState('');
   const [stationary, setStationary] = useState(false);
   const [fixed, setFixed] = useState(false);
-  const [result, setResult] = useState<Result>();
+  const [result, setResult] = useState<Result & { input: GroundAddressInput }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const loader = useRef<AbortController | null>(null);
@@ -128,25 +144,22 @@ export function RealShotGroundAddressReview({
     const controller = new AbortController();
     loader.current = controller;
     try {
+      const input: GroundAddressInput = {
+        id: recording.id,
+        frame_indexes: indexes,
+        frame_sha256: hashes.filter(hash),
+        center_hint_xy_px: center,
+        stationary_radius_hint_px: radius,
+        measured_ball_radius_mm: radiusMm,
+        max_center_disagreement_mm: 4,
+        max_plane_penetration_mm: 2,
+        near_ball_mm: 1,
+        stationary_ball_confirmed: true,
+        unchanged_fixed_camera_confirmed: true,
+      };
       const response = await setupRequest(
         'continuous-ground-address-review',
-        {
-          board: board.source,
-          optics_candidate_json: board.optics,
-          address: {
-            id: recording.id,
-            frame_indexes: indexes,
-            frame_sha256: hashes,
-            center_hint_xy_px: center,
-            stationary_radius_hint_px: radius,
-            measured_ball_radius_mm: radiusMm,
-            max_center_disagreement_mm: 4,
-            max_plane_penetration_mm: 2,
-            near_ball_mm: 1,
-            stationary_ball_confirmed: true,
-            unchanged_fixed_camera_confirmed: true,
-          },
-        },
+        { board: board.source, optics_candidate_json: board.optics, address: input },
         controller.signal
       );
       const value = (await response.json()) as Result;
@@ -164,7 +177,7 @@ export function RealShotGroundAddressReview({
       ) {
         throw new Error('Review did not match the selected original board and ball frames.');
       }
-      setResult(value);
+      setResult({ ...value, input });
     } catch (failure) {
       if (!controller.signal.aborted)
         setError(failure instanceof Error ? failure.message : 'Stationary ball review failed.');
@@ -296,6 +309,11 @@ export function RealShotGroundAddressReview({
             a physical accuracy claim.
           </p>
           <p>Not saved. This does not calculate ground contact or low point.</p>
+          {onUse && (
+            <button type="button" onClick={() => onUse(result.input)}>
+              Use reviewed ball for Ground replay
+            </button>
+          )}
         </div>
       )}
     </details>

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { GroundClearancePlot } from './GroundClearancePlot';
+import { GuidedGroundStrikeReview, type GuidedGroundInputs, type GuidedGroundClub } from './GuidedGroundStrikeReview';
+import type { ContactRecording } from './RealShotContactEvidenceDraft';
 import { parseGroundClearanceSamples } from '../utils/groundClearanceSamples';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
@@ -141,7 +143,15 @@ function GroundReplayPlot({ crossing, low }: { crossing: Observation; low: Obser
   );
 }
 
-export function RealShotGroundReplayReview({ recordingId }: { recordingId: string }) {
+export function RealShotGroundReplayReview({
+  recordingId,
+  guided,
+  readiness,
+}: {
+  recordingId: string;
+  guided?: { recording: ContactRecording; currentIndex: number; inputs: GuidedGroundInputs; club: GuidedGroundClub };
+  readiness?: boolean[];
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<GroundReplay | null>(null);
   const [error, setError] = useState('');
@@ -149,14 +159,20 @@ export function RealShotGroundReplayReview({ recordingId }: { recordingId: strin
   const analysis = result?.result.analysis;
   const samples = parseGroundClearanceSamples(analysis?.clearance_samples);
 
-  async function review() {
-    if (!file || busy) return;
+  function invalidate() {
+    setResult(null);
+    setError('');
+  }
+
+  async function review(guidedEvidence?: object) {
+    if ((!file && !guidedEvidence) || busy) return;
     setBusy(true);
     setResult(null);
     setError('');
     try {
-      if (file.size > 128 * 1024) throw new Error('Choose a ground replay evidence file up to 128 KiB.');
-      const evidence: unknown = JSON.parse(await file.text());
+      if (!guidedEvidence && file && file.size > 128 * 1024)
+        throw new Error('Choose a ground replay evidence file up to 128 KiB.');
+      const evidence: unknown = guidedEvidence ?? JSON.parse(await file!.text());
       if (!evidence || typeof evidence !== 'object' || !('id' in evidence) || evidence.id !== recordingId) {
         throw new Error('The evidence must name the open strike recording.');
       }
@@ -174,26 +190,54 @@ export function RealShotGroundReplayReview({ recordingId }: { recordingId: strin
   return (
     <details aria-label="Ground model review">
       <summary>Review Ground Impact and Low Point</summary>
-      <p>
-        Advanced review of prepared calibration and measurement evidence for this original recording. No result is
-        saved.
-      </p>
-      <label>
-        Ground replay evidence
-        <input
-          type="file"
-          accept=".json,application/json"
+      <p>Review first ground crossing and the lowest sampled club position separately. Nothing is saved.</p>
+      {readiness && (
+        <>
+          {!guided && (
+            <p>
+              In Settings → Calibration, review the ground board, stationary ball and measured sole. Then reopen the
+              strike recording and select the club with compatible saved optics and the same measured ball size.
+            </p>
+          )}
+          <ul aria-label="Ground replay preparation">
+            {['Ground board', 'Stationary ball', 'Measured sole for selected club', 'Compatible club and optics'].map(
+              (name, i) => (
+                <li key={name}>
+                  {name}: {readiness[i] ? 'Ready' : 'Not ready'}
+                </li>
+              )
+            )}
+          </ul>
+        </>
+      )}
+      {guided && (
+        <GuidedGroundStrikeReview
+          key={JSON.stringify([guided.inputs, guided.club])}
+          {...guided}
           disabled={busy}
-          onChange={(event) => {
-            setFile(event.target.files?.[0] ?? null);
-            setResult(null);
-            setError('');
-          }}
+          onReview={review}
+          onInvalidate={invalidate}
         />
-      </label>
-      <button type="button" disabled={!file || busy} onClick={() => void review()}>
-        {busy ? 'Reviewing original frames…' : 'Review ground replay without saving'}
-      </button>
+      )}
+      <details open={!guided}>
+        <summary>Advanced: open a prepared Ground evidence file</summary>
+        <label>
+          Ground replay evidence
+          <input
+            type="file"
+            accept=".json,application/json"
+            disabled={busy}
+            onChange={(event) => {
+              setFile(event.target.files?.[0] ?? null);
+              setResult(null);
+              setError('');
+            }}
+          />
+        </label>
+        <button type="button" disabled={!file || busy} onClick={() => void review()}>
+          {busy ? 'Reviewing original frames…' : 'Review ground replay without saving'}
+        </button>
+      </details>
       {error && <p role="alert">{error}</p>}
       {result && (
         <div aria-label="Conditional ground model results" aria-live="polite">
