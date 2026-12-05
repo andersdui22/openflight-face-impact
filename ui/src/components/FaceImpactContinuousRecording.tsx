@@ -133,6 +133,12 @@ export function FaceImpactContinuousRecording({
   const [reviewedGroundBoard, setReviewedGroundBoard] = useState<ReviewedGroundBoard>();
   const [image, setImage] = useState<{ index: number; url: string } | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [previousReplayHidden, setPreviousReplayHidden] = useState(replayHidden);
+  if (previousReplayHidden !== replayHidden) {
+    setPreviousReplayHidden(replayHidden);
+    if (replayHidden) setPlaying(false);
+  }
+
   const [speed, setSpeed] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -289,48 +295,52 @@ export function FaceImpactContinuousRecording({
   }, [expanded, status?.id, status?.state]);
 
   useEffect(() => {
-    if (!recording || !expanded) return;
-    let disposed = false;
+    if (!recording || !expanded || replayHidden) return;
+    const controller = new AbortController();
     let url: string | undefined;
-    void setupRequest('continuous-frame', {
-      id: recording.id,
-      index,
-      view: ['enhanced', 'observations', 'tracking'].includes(view) ? 'raw' : view,
-      threshold,
-      marker_count: markerCount,
-    })
+    void setupRequest(
+      'continuous-frame',
+      {
+        id: recording.id,
+        index,
+        view: ['enhanced', 'observations', 'tracking'].includes(view) ? 'raw' : view,
+        threshold,
+        marker_count: markerCount,
+      },
+      controller.signal
+    )
       .then(async (response) => ({
         blob: await response.blob(),
         label: response.headers.get('X-OpenFlight-Replay-Diagnostic'),
       }))
       .then(({ blob, label }) => {
-        if (!disposed) {
+        if (!controller.signal.aborted) {
           url = URL.createObjectURL(blob);
           setImage({ index, url });
           setDiagnostic(label);
         }
       })
       .catch((failure: Error) => {
-        if (!disposed) {
+        if (!controller.signal.aborted) {
           setPlaying(false);
           setError(failure.message);
         }
       });
     return () => {
-      disposed = true;
+      controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [recording, index, expanded, view, threshold, markerCount]);
+  }, [recording, index, expanded, replayHidden, view, threshold, markerCount]);
 
   useEffect(() => {
-    if (!playing || !recording || !image || image.index !== index) return;
+    if (replayHidden || !playing || !recording || !image || image.index !== index) return;
     const next = recording.frames[index + 1];
     if (!next) return;
     const delay = recordedDelay(recording.frames[index], next);
     if (delay === null) return;
     const timer = window.setTimeout(() => setIndex(index + 1), delay / speed);
     return () => window.clearTimeout(timer);
-  }, [playing, recording, image, index, speed]);
+  }, [replayHidden, playing, recording, image, index, speed]);
 
   async function run(action: () => Promise<void>) {
     setError('');

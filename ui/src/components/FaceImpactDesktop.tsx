@@ -209,7 +209,7 @@ export function FaceImpactDesktop({
             </div>
           </div>
           <FaceImpactDesktopArea page={page} area="replay">
-            <FaceImpactShotCapture />
+            <FaceImpactShotCapture visible={page === 'replay'} />
             <OfflineImpactReview />
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="stats">
