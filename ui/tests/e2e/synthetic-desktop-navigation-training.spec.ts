@@ -1,0 +1,133 @@
+import { expect, test } from '@playwright/test';
+
+test('desktop navigation retains a real synthetic capture, active player and club, and saves each departure', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1024, height: 600 });
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const fixture = (action: string) =>
+    request.post(`${backend}/api/test/usb-training/${action}`, {
+      headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+    });
+  const captureActions: string[] = [];
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' },
+    })
+  );
+  page.on('request', (req) => {
+    const action = new URL(req.url()).pathname.split('/').at(-1) ?? '';
+    if (['continuous-live-start', 'continuous-live-stop', 'restore-selected', 'disconnect'].includes(action)) {
+      captureActions.push(action);
+    }
+  });
+  const camera = async () => {
+    const response = await request.get(`${backend}/api/camera/usb/status`);
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+
+  expect((await fixture('connect')).ok()).toBeTruthy();
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await expect(nav).toBeVisible();
+  const go = async (label: string) => {
+    await nav.getByRole('button', { name: label, exact: true }).click();
+    await expect(page.getByRole('heading', { name: label, exact: true, level: 1 })).toBeVisible();
+  };
+
+  await go('Players');
+  await page.getByLabel('New player name').fill('Desktop test golfer');
+  await page.getByRole('button', { name: 'Add player' }).click();
+  await expect(page.getByLabel('Player or guest').locator('option:checked')).toHaveText('Desktop test golfer');
+  await go('Club library');
+  await page.getByLabel('Club name').fill('Desktop seven iron');
+  await page.getByRole('button', { name: 'Detect four or five dots' }).click();
+  await expect(page.getByLabel('Reference pixels', { exact: false })).toHaveValue('110 75\n150 75\n106 105\n154 105');
+  await page.getByRole('button', { name: 'Save and select club profile' }).click();
+  const chosenProfile = await page.getByLabel('Profile for this recording').inputValue();
+  expect(chosenProfile).toBeTruthy();
+
+  await go('Live training');
+  const live = page.getByLabel('Automatic shot registration');
+  await expect(live.getByText('Selected live club: Desktop seven iron')).toBeVisible();
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  try {
+    await expect(live.getByRole('status')).toContainText('0 saved');
+    const before = await camera();
+    expect(before.state).toBe('running');
+    expect(before.identity.opened).toBe('synthetic-training-camera');
+    await go('Replay & recordings');
+    await expect(page.getByRole('button', { name: 'Enable automatic shots' })).toHaveCount(0);
+    expect((await fixture('play')).ok()).toBeTruthy();
+
+    // Capture must complete with Live off-screen, before visiting it again.
+    await expect
+      .poll(
+        async () => {
+          const response = await request.post(`${backend}/api/face-impact/camera-setup/continuous-live-status`, {
+            headers: {
+              'X-OpenFlight-Camera-Setup': '1',
+              'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization',
+            },
+            data: {},
+          });
+          return response.ok() ? (await response.json()).live?.confirmed_count : null;
+        },
+        { timeout: 15_000 }
+      )
+      .toBe(2);
+
+    const after = await camera();
+    expect(after.state).toBe('running');
+    expect(after.identity).toEqual(before.identity);
+    expect(after.native_mode).toEqual(before.native_mode);
+    expect(after.frames_received).toBeGreaterThan(before.frames_received);
+    expect(captureActions).toEqual(['continuous-live-start']);
+
+    await go('Players');
+    await expect(page.getByLabel('Player or guest').locator('option:checked')).toHaveText('Desktop test golfer');
+    await go('Club library');
+    await expect(page.getByLabel('Profile for this recording')).toHaveValue(chosenProfile);
+    await go('Shot history');
+    const history = page.getByLabel('Automatic shot history', { exact: true });
+    const summary = history.locator(':scope > summary');
+    if ((await summary.isVisible()) && !(await history.evaluate((node) => (node as HTMLDetailsElement).open))) {
+      await summary.click();
+    }
+    await history.getByRole('button', { name: 'Refresh shot history' }).click();
+    const saved = history.getByLabel('Saved automatic registration');
+    await expect(saved.locator('option')).toHaveCount(2);
+    const rows = await saved
+      .locator('option')
+      .evaluateAll((choices: HTMLOptionElement[]) =>
+        choices.map((choice) => JSON.parse(choice.value) as [string, string])
+      );
+    expect(rows[0][0]).toBe(rows[1][0]);
+    expect(rows[0][1]).not.toBe(rows[1][1]);
+    for (const row of rows) {
+      await saved.selectOption(JSON.stringify(row));
+      await expect(history.getByText(/Player: Desktop test golfer · Session:/)).toBeVisible();
+      await expect(history.getByText(/Departure bracket:/)).toBeVisible();
+    }
+    await go('Live training');
+    await expect(live.getByRole('status')).toContainText('2 saved · 0 skipped by processing');
+    await expect(live.getByText('Selected live club: Desktop seven iron')).toBeVisible();
+    if (process.env.OPENFLIGHT_DESKTOP_LIVE_SCREENSHOT) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.screenshot({ path: process.env.OPENFLIGHT_DESKTOP_LIVE_SCREENSHOT, type: 'jpeg' });
+    }
+  } finally {
+    await go('Live training');
+    const stop = live.getByRole('button', { name: 'Stop automatic shots' });
+    if (await stop.isEnabled()) await stop.click();
+  }
+  await expect(live.getByRole('status')).toContainText('Automatic capture stopped');
+});

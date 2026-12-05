@@ -792,3 +792,16 @@ images with directly detected ball positions, multiple threshold support,
 four strong assigned dots at both endpoints, and one supported approaching
 crossing. Run with independently entered geometry once per setup; do not
 save pixels or include software estimates in physical statistics.
+
+## Desktop workspace modernization
+
+The owner requests a single side navigation and dedicated desktop pages,
+without disrupting training. Base: draft #101 at
+`03b6c5f4624b476961e8b2f86b7913594c41785e`. Scope: desktop React/Electron
+presentation, existing camera/recording/profile/history render groups,
+navigation and packaged smoke tests, and Windows test packaging. Keep one
+mounted controller per camera, recording and live session. Page changes
+must not call stop/reconnect, change the selected club/player, or clear a
+session. Keep existing controls reachable and preserve the non-desktop
+kiosk path. No backend, algorithm, benchmark, physical-test, release or
+merge change.

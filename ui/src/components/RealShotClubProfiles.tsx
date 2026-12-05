@@ -1,3 +1,4 @@
+import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { useRef, useState } from 'react';
 import { RealShotLiveMetricSetup, type LiveMetricSetup } from './RealShotLiveMetricSetup';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
@@ -122,6 +123,7 @@ function formatPoints(points: Point[]) {
 export function RealShotClubProfiles({
   cameraIdentity,
   mode,
+  page,
   onChange,
   onDetectReference,
   onRecognizeProfile,
@@ -129,8 +131,9 @@ export function RealShotClubProfiles({
   sessionOpticsJson,
   disabled = false,
 }: {
-  cameraIdentity: string;
-  mode: ClubMarkerProfile['mode'];
+  page?: FaceImpactPage;
+  cameraIdentity?: string;
+  mode?: ClubMarkerProfile['mode'];
   onChange: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
   onDetectReference?: () => Promise<Point[]>;
   onRecognizeProfile?: (profiles: ClubMarkerProfile[]) => Promise<number | null>;
@@ -157,10 +160,13 @@ export function RealShotClubProfiles({
   const guest = playerId === guestId;
   const entries = guest ? session.profiles : bag.profiles;
   const available = entries.filter(
-    (entry) => entry.playerId === playerId && entry.camera_identity === cameraIdentity && sameMode(entry.mode, mode)
+    (entry) =>
+      mode && entry.playerId === playerId && entry.camera_identity === cameraIdentity && sameMode(entry.mode, mode)
   );
   const current = available.find((entry) => entry.id === selected);
   const locked = busy || disabled;
+  const desktop = page !== undefined;
+  const clubsHidden = desktop && page !== 'clubs';
   const reviewProfile = current ? replayProfile(current) : null;
   const selectionRevision = draftRevision.current;
   const reviewDraftChanged =
@@ -250,6 +256,7 @@ export function RealShotClubProfiles({
 
   function save() {
     try {
+      if (!cameraIdentity || !mode) throw new Error('Choose a camera and native mode before saving a club.');
       const name = club.trim();
       if (!name || name.length > 80) throw new Error('Enter a club name.');
       if (available.some((entry) => entry.id !== selected && entry.club.toLowerCase() === name.toLowerCase())) {
@@ -296,7 +303,7 @@ export function RealShotClubProfiles({
   }
 
   async function detect() {
-    if (!onDetectReference) return;
+    if (!onDetectReference || !mode) return;
     const revision = draftRevision.current;
     setBusy(true);
     setError('');
@@ -344,33 +351,42 @@ export function RealShotClubProfiles({
   }
 
   return (
-    <details aria-label="Club marker profiles">
-      <summary>Club marker profiles · four or five dots</summary>
-      <p>Saved players have separate bags. Guest profiles last until the app window is closed.</p>
-      <label>
-        Player or guest
-        <select value={playerId} disabled={locked} onChange={(event) => selectPlayer(event.target.value)}>
-          {bag.players.map((player) => (
-            <option key={player.id} value={player.id}>
-              {player.name}
-            </option>
-          ))}
-          <option value={guestId}>Guest</option>
-        </select>
-      </label>
-      <label>
-        New player name{' '}
-        <input
-          maxLength={80}
-          disabled={locked}
-          value={playerName}
-          onChange={(event) => setPlayerName(event.target.value)}
-        />
-      </label>
-      <button disabled={locked || !playerName.trim()} onClick={addPlayer}>
-        Add player
-      </button>
-      <label>
+    <details
+      aria-label="Club marker profiles"
+      open={desktop ? true : undefined}
+      hidden={desktop && page !== 'players' && page !== 'clubs'}
+    >
+      <summary hidden={desktop}>Club marker profiles · four or five dots</summary>
+      <FaceImpactDesktopArea page={page} area="players">
+        <p>Saved players have separate bags. Guest profiles last until the app window is closed.</p>
+        <label>
+          Player or guest
+          <select value={playerId} disabled={locked} onChange={(event) => selectPlayer(event.target.value)}>
+            {bag.players.map((player) => (
+              <option key={player.id} value={player.id}>
+                {player.name}
+              </option>
+            ))}
+            <option value={guestId}>Guest</option>
+          </select>
+        </label>
+        <label>
+          New player name{' '}
+          <input
+            maxLength={80}
+            disabled={locked}
+            value={playerName}
+            onChange={(event) => setPlayerName(event.target.value)}
+          />
+        </label>
+        <button disabled={locked || !playerName.trim()} onClick={addPlayer}>
+          Add player
+        </button>
+      </FaceImpactDesktopArea>
+      {desktop && !mode && !clubsHidden && (
+        <p>Connect a camera or open a recording before setting up a club reference.</p>
+      )}
+      <label hidden={clubsHidden || !mode}>
         Profile for this recording
         <select
           value={selected}
@@ -386,35 +402,37 @@ export function RealShotClubProfiles({
         </select>
       </label>
       {onRecognizeProfile && (
-        <button disabled={locked || available.length === 0} onClick={() => void recognize()}>
+        <button hidden={clubsHidden} disabled={locked || available.length === 0} onClick={() => void recognize()}>
           Recognize club from reference
         </button>
       )}
       {current && (
-        <>
+        <FaceImpactDesktopArea page={page} area="clubs">
           <button disabled={locked} onClick={() => select(null)}>
             New club profile
           </button>
           <button disabled={locked} onClick={remove}>
             Delete selected club
           </button>
-        </>
+        </FaceImpactDesktopArea>
       )}
-      <label>
+      <label hidden={clubsHidden || !mode}>
         Club name{' '}
         <input maxLength={80} disabled={locked} value={club} onChange={(event) => setClub(event.target.value)} />
       </label>
-      <p>Show all dots clearly on a head-on reference view. Replay does not require every dot to be visible.</p>
+      <p hidden={clubsHidden || !mode}>
+        Show all dots clearly on a head-on reference view. Replay does not require every dot to be visible.
+      </p>
       {onDetectReference && (
-        <button disabled={locked} onClick={() => void detect()}>
+        <button hidden={clubsHidden} disabled={locked} onClick={() => void detect()}>
           {busy ? 'Detecting dots…' : current ? 'Detect dots again for this club' : 'Detect four or five dots'}
         </button>
       )}
-      <label>
+      <label hidden={clubsHidden || !mode}>
         Reference pixels, one X Y pair per line{' '}
         <textarea disabled={locked} value={points} onChange={(event) => replaceReference(event.target.value)} />
       </label>
-      <label>
+      <label hidden={clubsHidden || !mode}>
         Camera and measured club geometry candidate (optional JSON)
         <input
           disabled={locked}
@@ -422,7 +440,7 @@ export function RealShotClubProfiles({
           accept=".json,application/json"
           onChange={(event) => {
             const file = event.target.files?.[0];
-            if (!file) return;
+            if (!file || !mode) return;
             const revision = draftRevision.current;
             setBusy(true);
             void (async () => {
@@ -455,6 +473,7 @@ export function RealShotClubProfiles({
       {!calibration && sessionOpticsJson && (
         <button
           type="button"
+          hidden={clubsHidden}
           disabled={locked}
           onClick={() => {
             setCalibration(sessionOpticsJson);
@@ -465,56 +484,62 @@ export function RealShotClubProfiles({
         </button>
       )}
       {calibration && (
-        <button disabled={locked} onClick={() => setCalibration(undefined)}>
+        <button hidden={clubsHidden} disabled={locked} onClick={() => setCalibration(undefined)}>
           Remove attached candidate from profile draft
         </button>
       )}
-      <button disabled={locked || !club.trim() || !points.trim()} onClick={save}>
+      <button hidden={clubsHidden || !mode} disabled={locked || !club.trim() || !points.trim()} onClick={save}>
         {current ? 'Save changes to this club' : 'Save and select club profile'}
       </button>
-      {!guest && current && reviewProfile && (
-        <RealShotMarkerGeometryReview
-          key={`${current.playerId}/${current.id}`}
-          playerId={current.playerId}
-          clubId={current.id}
-          profile={reviewProfile}
-          stored={current.marker_geometry_review}
-          sessionCandidate={sessionMarkerGeometry}
-          disabled={locked || reviewDraftChanged}
-          onSave={(sidecar) => persistReview(current, sidecar)}
-        />
-      )}
-      {!guest && current && reviewProfile && (
-        <RealShotLiveMetricSetup
-          key={JSON.stringify([current.playerId, current.id, current.reference_px, current.calibration_json])}
-          profile={reviewProfile}
-          disabled={locked || reviewDraftChanged}
-          onSave={(setup) => {
-            const latest = storedBag();
-            const previous = latest.profiles.find(
-              (item) => item.id === current.id && item.playerId === current.playerId
-            );
-            if (!previous || JSON.stringify(previous) !== JSON.stringify(current)) {
-              throw new Error('This club profile changed before the live setup could be saved.');
-            }
-            const next = { ...previous, live_metric_setup: setup };
-            persistBag({ ...latest, profiles: latest.profiles.map((item) => (item === previous ? next : item)) });
-            if (draftRevision.current === selectionRevision) select(next);
-          }}
-        />
-      )}
-      {!guest && current && reviewDraftChanged && (
-        <p>Save this club draft before opening marker geometry for review.</p>
-      )}
+      <FaceImpactDesktopArea page={page} area="clubs">
+        {!guest && current && reviewProfile && (
+          <RealShotMarkerGeometryReview
+            key={`${current.playerId}/${current.id}`}
+            playerId={current.playerId}
+            clubId={current.id}
+            profile={reviewProfile}
+            stored={current.marker_geometry_review}
+            sessionCandidate={sessionMarkerGeometry}
+            disabled={locked || reviewDraftChanged}
+            onSave={(sidecar) => persistReview(current, sidecar)}
+          />
+        )}
+        {!guest && current && reviewProfile && (
+          <RealShotLiveMetricSetup
+            key={JSON.stringify([current.playerId, current.id, current.reference_px, current.calibration_json])}
+            profile={reviewProfile}
+            disabled={locked || reviewDraftChanged}
+            onSave={(setup) => {
+              const latest = storedBag();
+              const previous = latest.profiles.find(
+                (item) => item.id === current.id && item.playerId === current.playerId
+              );
+              if (!previous || JSON.stringify(previous) !== JSON.stringify(current)) {
+                throw new Error('This club profile changed before the live setup could be saved.');
+              }
+              const next = { ...previous, live_metric_setup: setup };
+              persistBag({ ...latest, profiles: latest.profiles.map((item) => (item === previous ? next : item)) });
+              if (draftRevision.current === selectionRevision) select(next);
+            }}
+          />
+        )}
+        {!guest && current && reviewDraftChanged && (
+          <p>Save this club draft before opening marker geometry for review.</p>
+        )}
+      </FaceImpactDesktopArea>
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      <p>Image reference only. For a metric face model, use separately measured club geometry.</p>
-      <RealShotProfileBackupPanel
-        bag={bag}
-        readCurrentBag={storedBag}
-        addProfiles={(next, expected) => persistBag(checkedBackupAdditions(next, expected))}
-        disabled={locked}
-      />
+      <p hidden={clubsHidden || !mode}>
+        Image reference only. For a metric face model, use separately measured club geometry.
+      </p>
+      <FaceImpactDesktopArea page={page} area="players">
+        <RealShotProfileBackupPanel
+          bag={bag}
+          readCurrentBag={storedBag}
+          addProfiles={(next, expected) => persistBag(checkedBackupAdditions(next, expected))}
+          disabled={locked}
+        />
+      </FaceImpactDesktopArea>
     </details>
   );
 }

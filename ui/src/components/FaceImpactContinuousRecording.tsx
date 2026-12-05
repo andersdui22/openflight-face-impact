@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { OfflineRealShotProfileBackup, RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
+import { RealShotOutcomeHistory } from './RealShotOutcomeHistory';
 import { RealShotMetricReview } from './RealShotMetricReview';
 import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
 import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
+import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
@@ -96,10 +98,15 @@ function recordedDelay(left: Frame, right: Frame): number | null {
 
 export function FaceImpactContinuousRecording({
   liveCamera,
+  page,
 }: {
   liveCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
+  page?: FaceImpactPage;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [legacyExpanded, setExpanded] = useState(false);
+  const desktop = page !== undefined;
+  const expanded = desktop || legacyExpanded;
+  const replayHidden = desktop && page !== 'replay';
   const autoOpened = useRef<string | null>(null);
   const openVersion = useRef(0);
   const [seconds, setSeconds] = useState(5);
@@ -329,28 +336,35 @@ export function FaceImpactContinuousRecording({
   }
 
   return (
-    <details className="impact-controls" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>Continuous Recording and Frame Replay</summary>
-      {expanded && (
-        <FaceImpactAutomaticShots
-          threshold={threshold}
-          minimumArea={minimumArea}
-          markerThreshold={markerThreshold}
-          club={liveClub}
-          profile={liveClub ? metricProfile : null}
-          manualActive={active}
-        />
-      )}
-      <p>
+    <details
+      className="impact-controls"
+      open={desktop ? true : undefined}
+      onToggle={desktop ? undefined : (event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary hidden={desktop}>Continuous Recording and Frame Replay</summary>
+      <FaceImpactDesktopArea page={page} area="live">
+        {expanded && (
+          <FaceImpactAutomaticShots
+            threshold={threshold}
+            minimumArea={minimumArea}
+            markerThreshold={markerThreshold}
+            club={liveClub}
+            profile={liveClub ? metricProfile : null}
+            manualActive={active}
+            desktop={desktop}
+          />
+        )}
+      </FaceImpactDesktopArea>
+      <p hidden={replayHidden}>
         Record uses the running ELP camera. Export writes one ZIP with the frames and shot-metadata.json (mode,
         requested FPS, exposure, gain and host timestamps). Host time is not sensor exposure time, and the file is not a
         face-impact measurement.
       </p>
-      <label>
+      <label hidden={replayHidden}>
         <input type="checkbox" checked={autoAnalyze} onChange={(event) => setAutoAnalyze(event.target.checked)} />
         Automatically analyze completed recordings for ball departure
       </label>
-      <div className="impact-controls__fields">
+      <div className="impact-controls__fields" hidden={replayHidden}>
         <button
           disabled={busy || active}
           onClick={() =>
@@ -370,7 +384,7 @@ export function FaceImpactContinuousRecording({
           Export shot ZIP
         </button>
       </div>
-      <div className="impact-controls__fields">
+      <div className="impact-controls__fields" hidden={replayHidden}>
         <label>
           Duration (seconds)
           <input
@@ -419,7 +433,7 @@ export function FaceImpactContinuousRecording({
         </button>
       </div>
       {status && (
-        <p role="status">
+        <p role="status" hidden={replayHidden}>
           {status.state === 'recording' ? 'REC' : status.state} · {status.elapsed_seconds.toFixed(1)} s
           {status.state === 'countdown' && ` · starts in ${Math.ceil(status.countdown_remaining)} s`}
           {' · '}
@@ -435,7 +449,7 @@ export function FaceImpactContinuousRecording({
           {status.error && ` · ${status.error}`}
         </p>
       )}
-      <div className="impact-controls__fields">
+      <div className="impact-controls__fields" hidden={replayHidden}>
         <button
           disabled={busy}
           onClick={() =>
@@ -476,86 +490,111 @@ export function FaceImpactContinuousRecording({
           Open recording
         </button>
       </div>
-      {!profileCamera && <OfflineRealShotProfileBackup disabled={busy || active} />}
-      {profileCamera && (
+      {!desktop && !profileCamera && <OfflineRealShotProfileBackup disabled={busy || active} />}
+      {(desktop || profileCamera) && (
         <RealShotClubProfiles
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={
             'club-profile-' +
-            (recording?.id ?? `club-live-${profileCamera.identity}-${JSON.stringify(profileCamera.mode)}`)
+            (recording?.id ??
+              `club-live-${profileCamera?.identity ?? 'offline'}-${JSON.stringify(profileCamera?.mode)}`)
           }
-          cameraIdentity={profileCamera.identity}
-          mode={profileCamera.mode}
+          page={page}
+          cameraIdentity={profileCamera?.identity}
+          mode={profileCamera?.mode}
           disabled={busy || active}
-          onDetectReference={async () => {
-            setPlaying(false);
-            const response = await setupRequest(recording ? 'continuous-setup-reference' : 'live-setup-reference', {
-              id: recording?.id,
-              index,
-              marker_threshold: markerThreshold,
-            });
-            return (await response.json()).reference_px;
-          }}
-          onRecognizeProfile={async (profiles) => {
-            setPlaying(false);
-            const response = await setupRequest(recording ? 'continuous-setup-reference' : 'live-setup-reference', {
-              id: recording?.id,
-              index,
-              marker_threshold: markerThreshold,
-              profiles: profiles.map(({ reference_px }) => ({ reference_px })),
-            });
-            return (await response.json()).recognition?.profile_index ?? null;
-          }}
+          onDetectReference={
+            profileCamera
+              ? async () => {
+                  setPlaying(false);
+                  const response = await setupRequest(
+                    recording ? 'continuous-setup-reference' : 'live-setup-reference',
+                    {
+                      id: recording?.id,
+                      index,
+                      marker_threshold: markerThreshold,
+                    }
+                  );
+                  return (await response.json()).reference_px;
+                }
+              : undefined
+          }
+          onRecognizeProfile={
+            profileCamera
+              ? async (profiles) => {
+                  setPlaying(false);
+                  const response = await setupRequest(
+                    recording ? 'continuous-setup-reference' : 'live-setup-reference',
+                    {
+                      id: recording?.id,
+                      index,
+                      marker_threshold: markerThreshold,
+                      profiles: profiles.map(({ reference_px }) => ({ reference_px })),
+                    }
+                  );
+                  return (await response.json()).recognition?.profile_index ?? null;
+                }
+              : undefined
+          }
           onChange={(profile, identity) => {
             setClubProfile(profile);
             setMetricProfile(identity);
           }}
         />
       )}
-      {recording && <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} />}
-      {recording && (
-        <RealShotContactEvidenceDraft
-          key={JSON.stringify([recording.id, metricProfile?.playerId, metricProfile?.clubId, guidedOptics?.raw])}
-          recording={recording}
-          optics={guidedOptics}
-        />
+      <FaceImpactDesktopArea page={page} area="calibration">
+        {desktop && !recording && <p>Open a saved recording on Replay &amp; Recordings to review its calibration.</p>}
+        {recording && <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} />}
+        {recording && (
+          <RealShotContactEvidenceDraft
+            key={JSON.stringify([recording.id, metricProfile?.playerId, metricProfile?.clubId, guidedOptics?.raw])}
+            recording={recording}
+            optics={guidedOptics}
+          />
+        )}
+        {recording && (
+          <RealShotCalibration
+            key={`optics-${recording.id}`}
+            recordingId={recording.id}
+            disabled={busy || active}
+            frameIndex={index}
+            markerThreshold={markerThreshold}
+            onCandidate={setLastOptics}
+          />
+        )}
+        {recording && (
+          <RealShotMultiviewCalibration
+            key={`multiview-${recording.id}`}
+            recordingId={recording.id}
+            sessionOptics={matchingOptics}
+            onMarkerCandidate={(raw) => {
+              const identity = recording.identity?.opened;
+              if (identity) setLastMarkerCandidate({ raw, identity, mode: recording.mode });
+            }}
+            frameIndex={index}
+            disabled={busy || active}
+          />
+        )}
+      </FaceImpactDesktopArea>
+      {desktop && (
+        <FaceImpactDesktopArea page={page} area="history">
+          <RealShotOutcomeHistory desktop visible={page === 'history'} />
+        </FaceImpactDesktopArea>
       )}
       <RealShotMetricReview
+        page={page}
         key={recording ? `metric-${recording.id}` : 'history'}
         recordingId={recording?.id}
         profile={metricProfile}
       />
       {recording && (
-        <RealShotCalibration
-          key={`optics-${recording.id}`}
-          recordingId={recording.id}
-          disabled={busy || active}
-          frameIndex={index}
-          markerThreshold={markerThreshold}
-          onCandidate={setLastOptics}
-        />
-      )}
-      {recording && (
-        <RealShotMultiviewCalibration
-          key={`multiview-${recording.id}`}
-          recordingId={recording.id}
-          sessionOptics={matchingOptics}
-          onMarkerCandidate={(raw) => {
-            const identity = recording.identity?.opened;
-            if (identity) setLastMarkerCandidate({ raw, identity, mode: recording.mode });
-          }}
-          frameIndex={index}
-          disabled={busy || active}
-        />
-      )}
-      {recording && (
-        <p>
+        <p hidden={replayHidden}>
           {recording.state} · {recording.frames.length} indexed frames
         </p>
       )}
       {recording && (
-        <div className="impact-controls__fields">
+        <div className="impact-controls__fields" hidden={replayHidden}>
           <label>
             Analysis threshold
             <input
@@ -683,7 +722,7 @@ export function FaceImpactContinuousRecording({
         </div>
       )}
       {recording && frame && (
-        <>
+        <FaceImpactDesktopArea page={page} area="replay">
           <div className="impact-controls__fields">
             <button
               disabled={index === 0}
@@ -905,9 +944,11 @@ export function FaceImpactContinuousRecording({
               Export complete ZIP
             </button>
           </div>
-        </>
+        </FaceImpactDesktopArea>
       )}
-      {error && <p role="alert">{error}</p>}
+      <FaceImpactDesktopArea page={page} area={['replay', 'calibration']}>
+        {error && <p role="alert">{error}</p>}
+      </FaceImpactDesktopArea>
     </details>
   );
 }

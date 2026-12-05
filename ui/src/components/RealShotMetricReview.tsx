@@ -6,6 +6,7 @@ import {
   type ShotHistoryFilters,
   type ShotHistoryOptions,
 } from './RealShotOutcomeHistory';
+import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { RealShotImpactDiagram } from './RealShotImpactDiagram';
 import { RealShotHistoryAnalytics } from './RealShotHistoryAnalytics';
 import {
@@ -39,10 +40,14 @@ function groupLabel(shot: MetricShot) {
 export function RealShotMetricReview({
   recordingId,
   profile = null,
+  page,
 }: {
   recordingId?: string;
   profile?: MetricProfile | null;
+  page?: FaceImpactPage;
 }) {
+  const desktop = page !== undefined;
+  const desktopVisible = page === 'stats' || (page === 'replay' && Boolean(recordingId));
   const [file, setFile] = useState<File | null>(null);
   const [history, setHistory] = useState<MetricShot[]>([]);
   const [unresolved, setUnresolved] = useState(0);
@@ -126,19 +131,21 @@ export function RealShotMetricReview({
 
   return (
     <>
-      <RealShotOutcomeHistory />
+      {!desktop && <RealShotOutcomeHistory />}
       <details
         aria-label="Calibrated contact evidence and metric history"
+        hidden={desktop && !desktopVisible}
+        open={desktop ? desktopVisible : undefined}
         onToggle={(event) => {
           if (event.currentTarget.open) {
             setHistoryError('');
-            void reloadHistory();
+            void reloadHistory(desktop ? offset : 0);
           }
         }}
       >
-        <summary>Review calibrated contact evidence and metric history</summary>
+        <summary hidden={desktop}>Review calibrated contact evidence and metric history</summary>
         {recordingId && (
-          <>
+          <FaceImpactDesktopArea page={page} area="replay">
             <p>
               Review requires independent calibrated evidence from the original recording; ordinary 2D replay is not
               sufficient.
@@ -166,12 +173,14 @@ export function RealShotMetricReview({
             {rejected && (
               <p role="status">No supported metric impact for this review: contact evidence is insufficient.</p>
             )}
-          </>
+          </FaceImpactDesktopArea>
         )}
         {historyError && <p role="alert">{historyError}</p>}
-        <ShotHistoryFilter prefix="Review" options={options} onApply={(next) => void reloadHistory(0, next)} />
-        <RealShotHistoryAnalytics key={JSON.stringify(filters ?? {})} filters={filters} />
-        {(offset > 0 || hasOlder) && (
+        <FaceImpactDesktopArea page={page} area="stats">
+          <ShotHistoryFilter prefix="Review" options={options} onApply={(next) => void reloadHistory(0, next)} />
+          <RealShotHistoryAnalytics key={JSON.stringify(filters ?? {})} filters={filters} />
+        </FaceImpactDesktopArea>
+        {(!desktop || page === 'stats') && (offset > 0 || hasOlder) && (
           <p>
             <button disabled={offset === 0} onClick={() => void reloadHistory(Math.max(0, offset - 200))}>
               Newer reviews
@@ -181,7 +190,9 @@ export function RealShotMetricReview({
             </button>
           </p>
         )}
-        {unresolved > 0 && <p>{unresolved} saved review(s) withheld a metric result.</p>}
+        {(!desktop || page === 'stats') && unresolved > 0 && (
+          <p>{unresolved} saved review(s) withheld a metric result.</p>
+        )}
         {!selected ? (
           <p>No saved metric estimates on this page.</p>
         ) : (

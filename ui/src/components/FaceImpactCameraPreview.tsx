@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { CameraPreviewViewControls } from './CameraPreviewViewControls';
 import { CameraPreviewQualityReview } from './CameraPreviewQualityReview';
 import { CameraPreviewFilterProfiles } from './CameraPreviewFilterProfiles';
+import type { FaceImpactPage } from './FaceImpactDesktopArea';
 import { cameraPreviewViewQuery, defaultCameraPreviewView } from '../utils/cameraPreviewView';
 import type { CameraDiagnostics } from './FaceImpactCameraSetup';
 import { getServerOrigin } from '../utils/serverOrigin';
@@ -60,10 +61,12 @@ export function FaceImpactCameraPreview({
   onDiagnostics,
   previewState = 'on',
   onPreviewState,
+  page,
 }: {
   onDiagnostics?: (value: CameraDiagnostics | null) => void;
   previewState?: PreviewState;
   onPreviewState?: (state: PreviewState) => void;
+  page?: FaceImpactPage;
 } = {}) {
   const origin = getServerOrigin();
   const [physical, setPhysical] = useState(false);
@@ -178,11 +181,23 @@ export function FaceImpactCameraPreview({
 
   const imageWidth = actualPixels && frameWidth ? `${frameWidth * zoom}px` : `${zoom * 100}%`;
   const frameStyle = { width: imageWidth, height: 'auto', filter: frameViewQuery ? undefined : displayFilter };
-  const active = state === 'running' && previewState === 'on' && !previewFailed;
+  const showPreview = page === undefined || page === 'live' || page === 'camera' || page === 'vision';
+  const showControls = page === undefined || page === 'camera' || page === 'vision';
+  const active = showPreview && state === 'running' && previewState === 'on' && !previewFailed;
   return (
-    <div className="impact-workspace__empty impact-camera-view" aria-label="USB camera preview" ref={surface}>
+    <div
+      className="impact-workspace__empty impact-camera-view"
+      aria-label="USB camera preview"
+      ref={surface}
+      hidden={!showPreview}
+      style={!showPreview ? { display: 'none' } : undefined}
+    >
       {state === 'running' && (
-        <div className="impact-camera-view__toolbar">
+        <div
+          className="impact-camera-view__toolbar"
+          hidden={!showControls}
+          style={!showControls ? { display: 'none' } : undefined}
+        >
           <button type="button" onClick={() => void toggleFullscreen()}>
             Toggle fullscreen preview
           </button>
@@ -261,7 +276,7 @@ export function FaceImpactCameraPreview({
         <canvas ref={canvas} hidden={!paused || state !== 'running'} style={frameStyle} />
       </div>
       {state === 'running' && onPreviewState && (
-        <div>
+        <div hidden={!showControls}>
           <button type="button" onClick={() => onPreviewState(previewState === 'on' ? 'paused' : 'on')}>
             {previewState === 'on' ? 'Pause preview' : 'Resume preview'}
           </button>
@@ -273,7 +288,7 @@ export function FaceImpactCameraPreview({
         </div>
       )}
       {state === 'running' && (
-        <details>
+        <details hidden={page !== undefined && page !== 'vision'}>
           <summary>Software preview controls</summary>
           {physical && (
             <>
@@ -334,7 +349,7 @@ export function FaceImpactCameraPreview({
         </filter>
       </svg>
       {state === 'running' && (
-        <details>
+        <details hidden={page !== undefined && page !== 'vision'}>
           <summary>Source image quality</summary>
           {luminance ? (
             <>

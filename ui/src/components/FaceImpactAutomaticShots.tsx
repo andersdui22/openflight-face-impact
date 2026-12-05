@@ -34,6 +34,7 @@ export function FaceImpactAutomaticShots({
   club,
   profile,
   manualActive,
+  desktop = false,
 }: {
   threshold: number;
   minimumArea: number;
@@ -41,6 +42,7 @@ export function FaceImpactAutomaticShots({
   club: ClubMarkerProfile | null;
   profile: MetricProfile | null;
   manualActive: boolean;
+  desktop?: boolean;
 }) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [error, setError] = useState('');
@@ -97,14 +99,48 @@ export function FaceImpactAutomaticShots({
   }
 
   return (
-    <section aria-label="Automatic shot registration">
+    <section aria-label="Automatic shot registration" className={desktop ? 'impact-live-training' : undefined}>
+      {desktop && (
+        <section className="impact-live-training__face" aria-label="Latest Face Impact">
+          <h2>Latest Face Impact</h2>
+          {!live?.latest_shot?.live_metric ? (
+            <div className="impact-live-training__empty">
+              <svg aria-hidden="true" viewBox="0 0 128 90" width="320">
+                <path
+                  d="M17 37 Q23 24 48 24 L103 24 Q113 26 113 37 L109 56 Q107 64 96 65 L34 65 Q22 64 18 55 Z"
+                  fill="none"
+                  stroke="currentColor"
+                  opacity="0.35"
+                />
+                <path
+                  d="M23 45 H110 M64 25 V65"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeDasharray="2 2"
+                  opacity="0.25"
+                />
+              </svg>
+              <strong>No measured impacts yet</strong>
+              <p>
+                {live?.latest_shot
+                  ? 'The last shot did not have enough evidence for a face estimate.'
+                  : 'No impact estimate yet. Enable automatic shots to begin.'}
+              </p>
+            </div>
+          ) : (
+            <RealShotLiveImpact result={live.latest_shot.live_metric} />
+          )}
+        </section>
+      )}
       <h3>Automatic shot registration</h3>
       <p>
         {club
-          ? `Selected live club: ${club.club}`
+          ? `Selected live club: ${club.club}${desktop && profile ? ` · ${profile.playerName}` : ''}`
           : 'No compatible live club selected; shots will be registered without a club.'}
       </p>
-      <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
+      {!desktop && (
+        <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
+      )}
       <button type="button" disabled={busy || running || manualActive} onClick={() => void change(true)}>
         Enable automatic shots
       </button>{' '}
@@ -127,7 +163,7 @@ export function FaceImpactAutomaticShots({
             Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}.
             {!live.latest_shot.live_metric && <> Physical impact withheld: {live.latest_shot.failure_reason}.</>}
           </p>
-          {live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
+          {!desktop && live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
         </>
       )}
       {(error || live?.error) && <p role="alert">{error || live?.error}</p>}

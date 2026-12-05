@@ -64,7 +64,7 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
     if ($process.ExitCode -ne 0) { throw "Packaged Electron exited with $($process.ExitCode)" }
     $result = Get-Content -LiteralPath $env:OPENFLIGHT_GATE11_RESULT -Raw | ConvertFrom-Json
     if (!$result.ok) { throw "Packaged Electron smoke failed: $($result.error)" }
-    if ($result.panels -ne 6 -or $result.backend_ready -ne $WithBackend.IsPresent -or
+    if ($result.pages -ne 12 -or $result.backend_ready -ne $WithBackend.IsPresent -or
         $result.restored_session -ne ($launch -gt 1) -or $result.exported_session -ne ($launch -gt 1) -or
         $result.restored_rejection -ne ($launch -eq 4) -or [bool]$result.recording_import -ne ($launch -eq 4) -or $result.close_mode -ne $closeMode -or
         $result.reconnected -ne ($WithBackend -and $launch -eq 1) -or
@@ -80,7 +80,7 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
       if (Get-Process -Id $result.backend_pid -ErrorAction SilentlyContinue) { throw 'Owned backend process still running' }
     }
     Wait-BackendPortReleased
-    Write-Host "Packaged Electron launch ${launch}: six panels, mock backend ready=$($result.backend_ready), $($result.camera), restored session=$($result.restored_session), exported session=$($result.exported_session), reconnected=$($result.reconnected), close=$closeMode, backend shutdown=$($result.backend_shutdown), port 8080 released."
+    Write-Host "Packaged Electron launch ${launch}: twelve desktop pages, mock backend ready=$($result.backend_ready), $($result.camera), restored session=$($result.restored_session), exported session=$($result.exported_session), reconnected=$($result.reconnected), close=$closeMode, backend shutdown=$($result.backend_shutdown), port 8080 released."
   } finally {
     if (!$process.HasExited) { taskkill.exe /PID $process.Id /T /F }
     $process.Dispose()

@@ -65,8 +65,10 @@ $readme = if ($backendSource) {
 @'
 OpenFlight Face Impact development-only Windows test bundle (UI + Python backend).
 Extract all files to one folder. Close any other OpenFlight instance.
-Double-click "Record with ELP camera.cmd". In Camera Setup, scan for and select
-the ELP Media Foundation device, enable physical diagnostics and select a mode.
+Double-click "Record with ELP camera.cmd". From the left menu, open Camera setup.
+Scan for and select the ELP Media Foundation device, enable physical diagnostics
+and select a mode. Use Players and Club library to choose a profile, then use
+Live training to enable automatic shots. Navigation does not stop training.
 The backend runs without radar. The camera is opened only via the desktop UI.
 Keep the resources and backend _internal folders intact.
 Physical camera operation and impact measurements are not validated by this build.

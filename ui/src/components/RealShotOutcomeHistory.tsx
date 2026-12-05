@@ -111,7 +111,10 @@ function outcomeKey(row: Outcome) {
   return JSON.stringify([row.session_id, row.shot_id]);
 }
 
-export function RealShotOutcomeHistory() {
+export function RealShotOutcomeHistory({
+  desktop = false,
+  visible = true,
+}: { desktop?: boolean; visible?: boolean } = {}) {
   const [page, setPage] = useState<Page>();
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState(blank);
@@ -187,11 +190,12 @@ export function RealShotOutcomeHistory() {
   return (
     <details
       aria-label="Automatic shot history"
+      open={desktop ? visible : undefined}
       onToggle={(event) => {
         if (event.currentTarget.open) void load(offset, filters);
       }}
     >
-      <summary>Automatic shot history</summary>
+      <summary hidden={desktop}>Automatic shot history</summary>
       <p>
         Reopen saved outcomes without camera frames. A confirmed registration is not a verified physical impact
         measurement.
