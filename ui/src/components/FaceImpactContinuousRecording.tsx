@@ -18,6 +18,7 @@ import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
+import { replayFiveProfileDots } from '../utils/replayFiveProfileDots';
 
 interface RecordingStatus {
   id?: string;
@@ -189,6 +190,9 @@ export function FaceImpactContinuousRecording({
           }
         : null;
   const observation = analysis?.frames[index];
+  const fiveMarkerReplay = analysis?.expected_markers === 5;
+  const profileDots =
+    fiveMarkerReplay && view === 'tracking' ? replayFiveProfileDots(analysis?.real_shot_tracking, index) : null;
   const profileCamera = recording?.identity?.opened
     ? { identity: recording.identity.opened, mode: recording.mode }
     : liveCamera;
@@ -571,6 +575,8 @@ export function FaceImpactContinuousRecording({
               : undefined
           }
           onChange={(profile, identity) => {
+            if (recording && (profile?.reference_px.length === 4 || profile?.reference_px.length === 5))
+              setMarkerCount(profile.reference_px.length);
             setClubProfile(profile);
             setMetricProfile(identity);
             if (desktop && (matchesLive(profile) || (!profile && !recording))) {
@@ -664,6 +670,14 @@ export function FaceImpactContinuousRecording({
       )}
       {recording && (
         <div className="impact-controls__fields" hidden={replayHidden}>
+          <label>
+            Expected markers
+            <select value={markerCount} onChange={(event) => setMarkerCount(Number(event.target.value))}>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </label>
           <label>
             Analysis threshold
             <input
@@ -871,15 +885,6 @@ export function FaceImpactContinuousRecording({
                 />
               </label>
             )}
-            {view === 'markers' && (
-              <label>
-                Expected markers
-                <select value={markerCount} onChange={(event) => setMarkerCount(Number(event.target.value))}>
-                  <option>3</option>
-                  <option>4</option>
-                </select>
-              </label>
-            )}
           </div>
           {playing && recording.frames[index + 1] && recordedDelay(frame, recording.frames[index + 1]) === null && (
             <p>Playback stopped at an unavailable frame interval. Use frame stepping.</p>
@@ -917,6 +922,7 @@ export function FaceImpactContinuousRecording({
                         <circle key={`${x}:${y}`} cx={x} cy={y} r={5} fill="none" stroke="#ffdc55" strokeWidth="2" />
                       ))}
                     {view === 'tracking' &&
+                      !fiveMarkerReplay &&
                       observation.marker_tracking?.tracks.map((track) => {
                         if (!track.position_px) return null;
                         const [x, y] = track.position_px;
@@ -938,6 +944,26 @@ export function FaceImpactContinuousRecording({
                           </g>
                         );
                       })}
+                    {profileDots?.map(({ x, y, state, slot }) => {
+                      const color =
+                        state === 'observed' ? '#ffdc55' : state === 'weak_observed' ? '#ff9b67' : '#72cafa';
+                      return (
+                        <g key={slot} data-profile-slot={slot} data-evidence={state}>
+                          <circle
+                            cx={x}
+                            cy={y}
+                            r={5}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth="2"
+                            strokeDasharray={state === 'estimated' ? '3 2' : undefined}
+                          />
+                          <text x={x + 7} y={y} fill={color}>
+                            M{slot}
+                          </text>
+                        </g>
+                      );
+                    })}
                   </svg>
                 )}
               </div>
@@ -959,7 +985,14 @@ export function FaceImpactContinuousRecording({
               <RealShotTrackingSummary report={analysis.real_shot_tracking} />
             </div>
           )}
-          {view === 'tracking' && observation?.marker_tracking && (
+          {view === 'tracking' && fiveMarkerReplay && (
+            <p role="status">
+              {profileDots
+                ? `Five-dot profile · ${profileDots.filter((dot) => dot.state === 'observed').length} observed · ${profileDots.filter((dot) => dot.state === 'weak_observed').length} weak · ${profileDots.filter((dot) => dot.state === 'estimated').length} estimated. Colours: yellow observed, orange weak, dashed blue estimated. M1–M5 are local profile slots, not verified physical identities.`
+                : 'No unambiguous five-dot profile match for this frame. Switch to Observations to see unlabelled candidates.'}
+            </p>
+          )}
+          {view === 'tracking' && !fiveMarkerReplay && observation?.marker_tracking && (
             <p role="status">
               Marker tracking {observation.marker_tracking.status}
               {analysis?.marker_tracking.reference

@@ -4,6 +4,7 @@ type ClubheadFrame = {
   index: number;
   status: string;
   observed: boolean[];
+  positions_px?: [number, number][];
   marker_evidence?: string[];
   image_plane_center_px: [number, number] | null;
   angle_relative_to_anchor_deg: number | null;

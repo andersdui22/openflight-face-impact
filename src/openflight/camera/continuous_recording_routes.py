@@ -421,7 +421,7 @@ def recording_action(action, camera, data, *, physical_authorized):
         threshold, minimum_area, count = (data.get(key) for key in ("threshold", "minimum_area", "marker_count"))
         if (type(threshold) is not int or not 0 <= threshold <= 254
                 or type(minimum_area) is not int or not 25 <= minimum_area <= 100_000
-                or type(count) is not int or count not in (3, 4)):
+                or type(count) is not int or count not in (3, 4, 5)):
             raise ValueError("Invalid offline observation parameters")
         options = {
             "marker_threshold": data.get("marker_threshold", threshold),
@@ -487,8 +487,8 @@ def recording_action(action, camera, data, *, physical_authorized):
                 from .experimental_face_markers import extract_unlabelled_bright_markers
 
                 count = data.get("marker_count")
-                if type(count) is not int or count not in (3, 4):
-                    raise ValueError("Select three or four expected markers")
+                if type(count) is not int or count not in (3, 4, 5):
+                    raise ValueError("Select three, four or five expected markers")
                 annotated = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
                 try:
                     observation = extract_unlabelled_bright_markers(image, threshold=threshold, expected_count=count)

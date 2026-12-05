@@ -224,7 +224,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
         "ball_candidate_rate": sum(item["ball"] is not None for item in observations) / count if count else None,
         "marker_candidate_histogram": {
             str(number): sum(item["marker_candidate_count"] == number for item in observations)
-            for number in range(5)
+            for number in range(max(5, marker_count + 1))
         },
         "analysis_version": VERSION, "validation_status": "uncalibrated_diagnostic",
         "recording_id": manifest["id"], "recording_state": manifest["state"],
