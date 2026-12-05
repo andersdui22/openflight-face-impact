@@ -125,6 +125,7 @@ export function FaceImpactDesktop({
   const [windowNotSaved, setWindowNotSaved] = useState(false);
   const [liveDetection, setLiveDetection] = useState(readLiveDetection);
   const [retentionLimit, setRetentionLimit] = useState<number>();
+  const [diagnosticLimit, setDiagnosticLimit] = useState<number>();
   const [inputDiagnostics, setInputDiagnostics] = useState<LiveInputDiagnostics>();
   const [diagnostics, setDiagnostics] = useState<CameraDiagnostics | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>('on');
@@ -261,6 +262,8 @@ export function FaceImpactDesktop({
                 captureWindow={captureWindow}
                 liveDetection={liveDetection}
                 retentionLimit={retentionLimit}
+                diagnosticLimit={diagnosticLimit}
+                onDiagnosticStarted={() => setDiagnosticLimit(undefined)}
                 onRetentionStarted={() => setRetentionLimit(undefined)}
                 onChangeRetention={setRetentionLimit}
                 onOpenHistory={() => select('history')}
@@ -410,6 +413,34 @@ export function FaceImpactDesktop({
                 )}
               </form>
             </details>
+            <section className="impact-controls" aria-label="Candidate diagnostics">
+              <h2>Candidate diagnostics</h2>
+              <p>
+                Opt in for one run to keep original frames and the decisions for accepted and rejected candidates.
+                Diagnostic recordings can be reviewed and exported in Replay without entering the shot statistics.
+                Normal training does not save these frames.
+              </p>
+              <form
+                className="impact-controls__fields"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setDiagnosticLimit(Number(new FormData(event.currentTarget).get('limit')));
+                }}
+                onReset={() => setDiagnosticLimit(undefined)}
+              >
+                <label>
+                  Diagnostic storage limit per run (MiB)
+                  <input type="number" name="limit" min={1} max={4096} step={1} defaultValue={256} required />
+                </label>
+                <button type="submit">Record candidate originals on next start</button>
+                <button type="reset">Do not record candidate originals</button>
+                <output>
+                  {diagnosticLimit
+                    ? `Next start: candidate diagnostics limited to ${diagnosticLimit} MiB.`
+                    : 'Next start: candidate diagnostics off.'}
+                </output>
+              </form>
+            </section>
             <section className="impact-controls" aria-label="Original shot clips">
               <h2>Original shot clips</h2>
               <p>

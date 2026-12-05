@@ -129,3 +129,56 @@ test('Diagnostics remembers its independent trigger window after restarting', as
   await expect(page.getByLabel('Frames before trigger')).toHaveValue('20');
   await expect(page.getByLabel('Frames after trigger')).toHaveValue('20');
 });
+
+test('candidate originals are an explicit next-run opt-in only', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const starts: unknown[] = [];
+  let running = false;
+  let diagnostic = false;
+  await page.route('**/api/face-impact/camera-setup/continuous-live-*', async (route) => {
+    if (route.request().url().endsWith('-start')) {
+      const requested = route.request().postDataJSON().diagnostic_limit_mib;
+      starts.push(requested ?? null);
+      diagnostic = requested !== undefined;
+      running = true;
+    } else if (route.request().url().endsWith('-stop')) {
+      running = false;
+    }
+    await route.fulfill({
+      json: {
+        live: {
+          state: running ? 'seeking' : 'stopped',
+          retain_candidate_diagnostics: diagnostic,
+          candidate_diagnostic_count: diagnostic ? 2 : 0,
+          confirmed_count: 0,
+          dropped_frames: 0,
+          error: null,
+          latest_shot: null,
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-impact-page="recording"]').click();
+  await page.getByLabel('Diagnostic storage limit per run (MiB)').fill('100');
+  await page.getByRole('button', { name: 'Record candidate originals on next start' }).click();
+  await expect(page.getByText('Next start: candidate diagnostics limited to 100 MiB.')).toBeVisible();
+  if (process.env.OPENFLIGHT_CANDIDATE_OPTIN_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('heading', { name: 'Candidate diagnostics' }).evaluate((el) => el.scrollIntoView());
+    await page.screenshot({ path: process.env.OPENFLIGHT_CANDIDATE_OPTIN_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+  await page.getByRole('button', { name: 'Enable automatic shots' }).click();
+  await expect(page.getByText('Candidate diagnostic clips: 2')).toBeVisible();
+  await page.getByRole('button', { name: 'Stop automatic shots' }).click();
+  await page.getByRole('button', { name: 'Enable automatic shots' }).click();
+  expect(starts).toEqual([100, null]);
+  await expect(page.getByText('Candidate diagnostic clips: 2')).toHaveCount(0);
+});
