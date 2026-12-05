@@ -99,3 +99,42 @@ def test_ball_fallback_finds_raster_with_faint_bridge_and_bright_fragments():
     observation = ball_observation(raster, 100, 25)
     assert observation is not None
     assert (observation["x"], observation["y"]) == (60, 40)
+
+
+def test_optional_real_shot_replay_treats_nv12_chroma_only_changes_as_repeated_luma():
+    from hashlib import sha256
+    from io import BytesIO
+
+    from openflight.camera.recording_observations import analyze_recording
+
+    entries = []
+    data = BytesIO()
+    for index, (x, shade, chroma) in enumerate((
+        (45, 170, 125), (45, 170, 126), (45, 171, 126), (45, 170, 128), (74, 175, 130),
+    )):
+        raster = np.zeros((120, 160), np.uint8)
+        cv.circle(raster, (x, 55), 12, shade, -1)
+        payload = raster.tobytes() + bytes([chroma]) * (raster.size // 2)
+        entries.append({
+            "index": index, "offset": data.tell(), "size": len(payload),
+            "sha256": sha256(payload).hexdigest(), "host_timestamp_ns": index * 1_000_000,
+            "driver_sample": {"delivery_sequence": index + 1},
+        })
+        data.write(payload)
+    manifest = {
+        "id": "test", "state": "complete", "app_sha": "synthetic",
+        "mode": {"width": 160, "height": 120, "pixel_format": "NV12", "format": 2, "numerator": 210, "denominator": 1},
+        "frames": entries, "result": {},
+    }
+    legacy = analyze_recording(data, manifest, 140, 200, 4)
+    optional = analyze_recording(data, manifest, 140, 200, 4, include_real_shot_tracking=True)
+    replay = optional.pop("real_shot_tracking")
+    assert optional == legacy
+    assert legacy["unique_payloads"] == 5 and legacy["repeated_payloads"] == 0
+    assert [row["duplicate_of_index"] for row in legacy["frames"]] == [None] * 5
+    assert [row["duplicate"] for row in replay["frames"]] == [False, True, False, True, False]
+    assert replay["luma_frame_counts"] == {
+        "reviewed": 5, "unique": 3, "repeated": 2, "distinct_payloads_with_repeated_luma": 2,
+    }
+    assert not replay["sensor_exposure_known"]
+    assert not replay["shots"]

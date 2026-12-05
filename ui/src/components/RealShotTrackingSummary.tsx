@@ -39,6 +39,12 @@ export type RealShotReport = {
   evidence_class: string;
   physically_validated: boolean;
   sensor_exposure_known: boolean;
+  luma_frame_counts?: {
+    reviewed: number;
+    unique: number;
+    repeated: number;
+    distinct_payloads_with_repeated_luma: number;
+  };
   shots: RealShotSummary[];
 };
 
@@ -107,6 +113,14 @@ export function RealShotTrackingSummary({ report }: { report: RealShotReport }) 
         Image plane only · Not millimetres unless an explicit face model was supplied · Not a physical measurement.
         Fractional frame estimates describe image displacement, not a sensor timestamp.
       </p>
+      {report.luma_frame_counts && (
+        <p>
+          {report.luma_frame_counts.unique} distinct luminance images of {report.luma_frame_counts.reviewed} reviewed.{' '}
+          {report.luma_frame_counts.repeated} identical images did not provide new evidence.{' '}
+          {report.luma_frame_counts.distinct_payloads_with_repeated_luma} had different payload bytes despite repeated
+          luminance.
+        </p>
+      )}
       {report.shots.length === 0 && <p>No confirmed ball departure in this recording.</p>}
       {report.shots.map((shot) => (
         <article key={shot.shot_number}>

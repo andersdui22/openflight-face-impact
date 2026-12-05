@@ -126,3 +126,33 @@ def test_repeated_or_discontinuous_live_frames_never_supply_missing_setup_observ
     after_gap = CameraFrame(images[2], 2, 2, 0, 0, driver_sample={"delivery_sequence": 13})
     with pytest.raises(ValueError, match="distinct"):
         live_setup_reference((old, no_gap, after_gap), {})
+
+
+@pytest.mark.parametrize("with_third_original", (False, True))
+def test_replay_setup_looks_past_repeated_luma_with_different_chroma(with_third_original):
+    from hashlib import sha256
+    from io import BytesIO
+
+    from openflight.camera.real_shot_setup_reference import setup_reference_from_recording
+
+    points = [(45, 37), (100, 39), (46, 70), (104, 76), (76, 29)]
+    first, second, third = _images(points)
+    rasters = [first, first, second, third if with_third_original else second]
+    payloads = [image.tobytes() + bytes([124 + i]) * (image.size // 2) for i, image in enumerate(rasters)]
+    manifest = {
+        "mode": {"width": 160, "height": 120, "pixel_format": "NV12", "format": 2, "numerator": 210, "denominator": 1},
+        "frames": [
+            {"index": i, "offset": i * len(p), "size": len(p), "sha256": sha256(p).hexdigest()}
+            for i, p in enumerate(payloads)
+        ],
+    }
+    stream = BytesIO(b"".join(payloads))
+    if not with_third_original:
+        with pytest.raises(ValueError, match="three distinct"):
+            setup_reference_from_recording(stream, manifest, {"index": 1})
+    else:
+        result = setup_reference_from_recording(stream, manifest, {"index": 1})
+        assert result["count"] == 5
+        assert result["frame_indexes"] == [1, 2, 3]
+        assert result["frame_sha256"] == [manifest["frames"][i]["sha256"] for i in [1, 2, 3]]
+        assert not result["physically_validated"]
