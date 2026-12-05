@@ -72,6 +72,39 @@ async function exerciseGroundBoard(page: Page, fixture: GeneratedReplay) {
   }
 }
 
+async function exerciseGroundSole(page: Page) {
+  const panel = page.getByLabel('Measured club sole review');
+  await openDetails(panel.getByText('Review measured sole points without a 3D scan', { exact: true }));
+  await panel.getByLabel('Common measured face frame').fill('Synthetic shared face axes');
+  await panel.getByLabel('Original measurement name').fill('Synthetic primary measurement');
+  await panel.getByLabel('Independent repeat name').fill('Synthetic independent measurement');
+  await panel.getByLabel('Maximum repeat disagreement (mm)').fill('0,5');
+  for (const [index, points] of [
+    [0, -8, 0],
+    [1, 3, 5],
+    [12, 1, 7],
+  ].entries()) {
+    await panel.getByLabel(`Sole point ${index + 1} name`).fill(`Point ${index + 1}`);
+    for (const [axisIndex, axis] of ['X', 'Y', 'Z'].entries()) {
+      await panel.getByLabel(`Sole point ${index + 1} primary ${axis} (mm)`).fill(String(points[axisIndex]));
+      await panel.getByLabel(`Sole point ${index + 1} repeat ${axis} (mm)`).fill(String(points[axisIndex] + 0.1));
+    }
+  }
+  await panel.getByRole('checkbox').check();
+  const response = page.waitForResponse('**/api/face-impact/camera-setup/ground-measured-sole-review');
+  await panel.getByRole('button', { name: 'Review sole measurements without saving' }).click();
+  const reviewed = await response;
+  expect(reviewed.ok(), await reviewed.text()).toBeTruthy();
+  expect(await reviewed.json()).toMatchObject({
+    point_ids: ['Point 1', 'Point 2', 'Point 3'],
+    archived: false,
+    physically_validated: false,
+  });
+  await expect(panel.getByRole('status')).toContainText('Nothing was saved.');
+  if (process.env.OPENFLIGHT_GROUND_SOLE_SCREENSHOT)
+    await panel.screenshot({ path: process.env.OPENFLIGHT_GROUND_SOLE_SCREENSHOT, type: 'jpeg' });
+}
+
 async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
   const panel = page.getByLabel('Ground stationary ball review');
   await openDetails(panel.getByText('Review the stationary ball for Ground Impact', { exact: true }));
@@ -332,6 +365,7 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
     await desktopNav.getByRole('button', { name: 'Settings', exact: true }).click();
     await sectionNav.getByRole('button', { name: 'Calibration', exact: true }).click();
     await exerciseGroundBoard(page, fixture);
+    await exerciseGroundSole(page);
     await page.getByRole('button', { name: 'Use reviewed board for stationary ball' }).click();
     await desktopNav.getByRole('button', { name: 'History & replay' }).click();
     await sectionNav.getByRole('button', { name: 'Replay & recordings' }).click();

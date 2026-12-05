@@ -15,6 +15,7 @@ import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
 import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
 import { RealShotGroundBoardReview, type ReviewedGroundBoard } from './RealShotGroundBoardReview';
 import { RealShotGroundAddressReview } from './RealShotGroundAddressReview';
+import { RealShotGroundSoleReview } from './RealShotGroundSoleReview';
 import { RealShotGroundReplayReview } from './RealShotGroundReplayReview';
 import { RecordedLumaWindowReview } from './RecordedLumaWindowReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -654,6 +655,7 @@ export function FaceImpactContinuousRecording({
             onUse={setReviewedGroundBoard}
           />
         )}
+        {clubProfile && metricProfile && <RealShotGroundSoleReview key={metricProfile.clubId} />}
         {recording && reviewedGroundBoard && (
           <RealShotGroundAddressReview
             key={JSON.stringify([recording.id, index, reviewedGroundBoard.source, reviewedGroundBoard.optics])}

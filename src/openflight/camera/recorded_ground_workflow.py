@@ -51,6 +51,22 @@ def parse_recorded_measured_sole(data):
     )
 
 
+def review_ground_measured_sole_summary(data):
+    """Review measured points in the existing model without producing a ground result."""
+    reviewed = parse_recorded_measured_sole(data)
+    return {
+        "schema": "openflight-ground-measured-sole-review-v1",
+        "measurement_frame_id": reviewed.measurement_frame_id,
+        "primary_evidence_id": reviewed.primary_evidence_id,
+        "repeat_evidence_id": reviewed.repeat_evidence_id,
+        "point_ids": reviewed.point_ids,
+        "repeat_rms_mm": reviewed.repeat_rms_mm,
+        "repeat_max_mm": reviewed.repeat_max_mm,
+        "physically_validated": False,
+        "archived": False,
+    }
+
+
 def parse_recorded_ground_marker_annotations(data):
     """Convert explicit per-frame observations, preserving their original hashes."""
     if not isinstance(data, list) or not 2 <= len(data) <= 32:

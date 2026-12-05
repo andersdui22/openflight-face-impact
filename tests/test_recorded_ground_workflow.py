@@ -267,3 +267,23 @@ def test_standalone_address_rejects_unsupported_source_or_unconfirmed_input(case
     response = _post_address(client, request)
     assert response.status_code == 422, response.json
     assert not archive.exists()
+
+
+def test_measured_sole_calibration_preview_returns_only_repeat_evidence(case):
+    client, replay, _, archive = case
+    route = "/api/face-impact/camera-setup/ground-measured-sole-review"
+    headers = {"X-OpenFlight-Camera-Setup": "1"}
+    sole = replay["sole"]
+    response = client.post(route, json=sole, headers=headers)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    output = response.json
+    assert output["schema"] == "openflight-ground-measured-sole-review-v1"
+    assert output["measurement_frame_id"] == _FRAME
+    assert output["point_ids"] == ["0", "1", "2"]
+    assert output["repeat_max_mm"] == pytest.approx(0)
+    assert output["physically_validated"] is output["archived"] is False
+    assert "vertices_face_mm" not in output
+    sole["protocol"]["repeat_evidence_id"] = sole["protocol"]["primary_evidence_id"]
+    rejected = client.post(route, json=sole, headers=headers)
+    assert rejected.status_code == 422 and "separately identified" in rejected.json["error"]
+    assert not archive.exists()
