@@ -48,6 +48,7 @@ test('automatically reviews distinct preview frames and applies suggestions only
               live_rim_minimum_radius_px: 10,
               relative_to_minimum: 'below',
             },
+            optical_rim_precheck: { status: 'size_not_consistently_supported', tested: 0 },
             marker_candidate_counts: [null, 4, 4, 5],
             marker_local_contrast_median: 64,
             face_outline_candidate_frames: 3,
@@ -79,16 +80,51 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(review).toContainText('edge spread: Not enough evidence');
   await expect(review).toContainText('Radius 7.6 px across 4 distinct images');
   await expect(review).toContainText('If this is the ball, it appears too small for optical depth estimation.');
+  await expect(review).toContainText('Not tested: the stationary candidate was not consistently large enough');
   expect(calls).toBe(1);
   expect(applied).toBe(false);
-  if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
-    await review.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
+  if (process.env.OPENFLIGHT_CAMERA_SMALL_SCREENSHOT) {
+    await review.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SMALL_SCREENSHOT, type: 'jpeg' });
   }
   await review.getByRole('button', { name: 'Try marker level 180 in preview only' }).click();
   await expect(preview.getByLabel('Frame view')).toHaveValue('marker');
   await expect.poll(() => applied).toBe(true);
   await expect(review.getByRole('button', { name: 'Try marker level 180 in preview only' })).toBeDisabled();
 
+  await page.route('**/api/camera/preview.jpg?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('quality') !== 'sequence') return route.fallback();
+    return route.fulfill({
+      json: {
+        luma: { median: 70, near_black_fraction: 0.1, near_ceiling_fraction: 0 },
+        host_delivery_fps: 196,
+        advertised_mode_fps: 210,
+        payload_window: null,
+        sequence: {
+          sampled_frames: 6,
+          unique_frames: 4,
+          repeated_sampled_frames: 2,
+          host_window_ms: null,
+          optical_rim_precheck: {
+            status: 'tested',
+            tested: 4,
+            supported: 0,
+            failure_reasons: [{ frames: 4, message: 'The ball is too close to the image boundary' }],
+          },
+        },
+        sequence_suggestions: [],
+        preview_suggestions: {},
+        limitations: 'No inference about sensor exposure.',
+      },
+    });
+  });
+  await review.getByRole('button', { name: 'Review current image quality' }).click();
+  await expect(review).toContainText('0 of 4 distinct candidate frames supported a rim');
+  await expect(review).toContainText('does not confirm ball identity, a moving rim, or contact');
+  await expect(review).toContainText('4 frames: The ball is too close to the image boundary');
+  if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
+    await review.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
+  }
   await page.route('**/api/camera/preview.jpg?*', (route) => {
     const params = new URL(route.request().url()).searchParams;
     if (params.get('quality') !== 'sequence') return route.fallback();
@@ -125,5 +161,6 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(review).toContainText('This does not establish a frozen camera.');
   await expect(review).toContainText('15 repeated payloads');
   await expect(review).not.toContainText('If this is the ball');
+  await expect(review).not.toContainText('Optical ball rim precheck');
   await expect(review.getByRole('button', { name: 'Try marker level 180 in preview only' })).toHaveCount(0);
 });
