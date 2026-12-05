@@ -119,7 +119,13 @@ function ArchiveImpactPlot({
   const [meanX, meanY] = [64 + result.mean_xy_mm[0] * scale, 52 - result.mean_xy_mm[1] * scale];
   const ellipse = result.spread_ellipse;
   if (mode === 'heatmap' && !validCounts)
-    return <p>Heatmap unavailable: bin counts do not match the selected {session ? 'session' : 'estimate group'}.</p>;
+    return (
+      <p>
+        {session
+          ? 'Heatmap unavailable: bin counts do not match the selected session.'
+          : 'Heatmap unavailable: bin counts do not match the selected estimate group.'}
+      </p>
+    );
   if (mode === 'points' && !validPoints) return <p>Exact point details are unavailable for this estimate group.</p>;
   return (
     <figure style={{ marginInline: 0, maxWidth: '21rem' }}>
