@@ -6,6 +6,7 @@ from hashlib import sha256
 import numpy as np
 
 from .club_mesh_sole_review import ClubMeshSoleReview
+from .measured_club_sole_review import MeasuredSoleReview
 from .recorded_ground_address_ball import GroundAddressBallReview
 from .recorded_ground_marker_path import (
     GroundMarkerPathReport,
@@ -19,7 +20,7 @@ class CalibratedGroundReplayInputs:
     """Explicit cross-source binding for the camera, physical club frame and sphere."""
 
     address: GroundAddressBallReview
-    sole: ClubMeshSoleReview
+    sole: ClubMeshSoleReview | MeasuredSoleReview
     club_profile: dict
     metric_setup: dict
     marker_measurement_frame_id: str
@@ -36,7 +37,8 @@ class CalibratedGroundReplay:
     address_frame_sha256: tuple[str, ...]
     ground_board_recording_id: str
     ground_board_frame_sha256: str
-    sole_mesh_sha256: str
+    sole_mesh_sha256: str | None
+    sole_measurement_evidence_ids: tuple[str, str] | None
     marker_measurement_frame_id: str
     result: GroundMarkerPathReport
     physically_validated: bool = False
@@ -46,7 +48,7 @@ def _check_sources(manifest, bracket, inputs):
     if inputs.fixed_camera_and_club_geometry_confirmed is not True:
         raise ValueError("Confirm the fixed camera and shared physical club measurement frame")
     if (not isinstance(inputs.address, GroundAddressBallReview)
-            or not isinstance(inputs.sole, ClubMeshSoleReview)):
+            or not isinstance(inputs.sole, (ClubMeshSoleReview, MeasuredSoleReview))):
         raise ValueError("Use the reviewed ground and address ball and calibrated sole")
     if inputs.marker_measurement_frame_id != inputs.sole.measurement_frame_id:
         raise ValueError("The reviewed sole and club markers do not share the measured face frame")
@@ -79,9 +81,12 @@ def review_calibrated_ground_replay(stream, manifest, bracket, *, inputs, annota
     result = review_recorded_ground_marker_path(
         stream, manifest, bracket, geometry=geometry, annotations=annotations
     )
-    address = inputs.address
+    address, sole = inputs.address, inputs.sole
+    scan = isinstance(sole, ClubMeshSoleReview)
+    mesh_hash = sole.mesh_sha256 if scan else None
+    measured_ids = None if scan else (sole.primary_evidence_id, sole.repeat_evidence_id)
     return CalibratedGroundReplay(
         manifest["id"], address.recording_id, address.frame_sha256, address.board_recording_id,
-        address.board_frame_sha256, inputs.sole.mesh_sha256, inputs.marker_measurement_frame_id,
+        address.board_frame_sha256, mesh_hash, measured_ids, inputs.marker_measurement_frame_id,
         result,
     )
