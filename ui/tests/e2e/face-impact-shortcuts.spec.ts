@@ -33,3 +33,30 @@ test('opens the existing Face Impact tools and focuses the chosen section withou
   await expect(page.getByRole('region', { name: 'Face Impact dashboard' })).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Camera Preview', exact: true })).toHaveCount(1);
 });
+
+test('carries the Studio shortcut focus through a delayed optional module load', async ({ page }) => {
+  let loadStudio!: () => void;
+  const waitForShortcut = new Promise<void>((resolve) => {
+    loadStudio = resolve;
+  });
+  await page.route(/\/RealShotClubStudio(?:[.-]|$)/, async (route) => {
+    await waitForShortcut;
+    await route.continue();
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: 'Close Select club' }).click();
+  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  await expect(page.getByText('Opening 3D Club Studio…')).toBeVisible();
+  const shortcut = page
+    .getByRole('navigation', { name: 'Face Impact tools' })
+    .getByRole('button', { name: '3D Club Studio' });
+  await shortcut.press('Enter');
+  loadStudio();
+  const summary = page.getByText('3D Club Studio (optional)', { exact: true });
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport();
+  expect(await summary.evaluate((node) => (node.parentElement as HTMLDetailsElement).open)).toBe(true);
+  if (process.env.OPENFLIGHT_STUDIO_FOCUS_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OPENFLIGHT_STUDIO_FOCUS_SCREENSHOT });
+  }
+});

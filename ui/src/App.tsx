@@ -69,6 +69,7 @@ function FaceImpactDashboard({
   const cameraToolsRef = useRef<HTMLDivElement>(null);
   const trainingToolsRef = useRef<HTMLDivElement>(null);
   const studioToolsRef = useRef<HTMLDivElement>(null);
+  const pendingStudioShortcut = useRef<HTMLButtonElement | null>(null);
   const contentDragScroll = useDragScroll(contentRef);
   const syntheticMotion = useSyntheticMotionStore((state) => state.payload);
   const [previewState, setPreviewState] = useState<PreviewState>('on');
@@ -153,7 +154,14 @@ function FaceImpactDashboard({
           <button type="button" onClick={() => goToTools(trainingToolsRef.current)}>
             Live training, replay and calibration
           </button>
-          <button type="button" onClick={() => goToTools(studioToolsRef.current)}>
+          <button
+            type="button"
+            onClick={(event) => {
+              const wrapper = studioToolsRef.current;
+              if (wrapper?.firstElementChild instanceof HTMLDetailsElement) goToTools(wrapper);
+              else pendingStudioShortcut.current = event.currentTarget;
+            }}
+          >
             3D Club Studio
           </button>
           <button type="button" onClick={() => goToTools(trainingToolsRef.current, 'Automatic shot history')}>
@@ -274,7 +282,13 @@ function FaceImpactDashboard({
           />
         </div>
         <div ref={studioToolsRef}>
-          <LazyRealShotClubStudio />
+          <LazyRealShotClubStudio
+            onReady={() => {
+              const trigger = pendingStudioShortcut.current;
+              pendingStudioShortcut.current = null;
+              if (trigger && document.activeElement === trigger) goToTools(studioToolsRef.current);
+            }}
+          />
         </div>
         <OfflineImpactReview />
         <FaceImpactControls />
