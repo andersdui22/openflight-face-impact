@@ -19,6 +19,7 @@ from test_real_shot_contact_evidence_draft import _curved_draft, _draft
 
 BOARD_ID = "1" * 32
 SHOT_ID = "2" * 32
+GROUND_BOARD_ID = "3" * 32
 CAMERA = "synthetic-guided-replay"
 MODE = {
     "width": SIZE[0], "height": SIZE[1], "pixel_format": "NV12",
@@ -72,7 +73,15 @@ def _reproject(points, original_matrix):
 def make_guided_recordings(archive, family):
     """Seed exact independent optics and contact inputs; return the synthetic click oracle."""
     root = archive.with_suffix(".recordings")
-    _write_recording(root, BOARD_ID, checkerboard_views(checkerboard_renderer()))
+    render_board = checkerboard_renderer()
+    _write_recording(root, BOARD_ID, checkerboard_views(render_board))
+    ground_rotation, ground_translation = (-.28, .40, -.10), (-89., -83., 425.)
+    _write_recording(root, GROUND_BOARD_ID, [render_board(ground_rotation, ground_translation)])
+    corners = BOARD.object_points().astype(float)
+    ground_endpoints = cv.projectPoints(
+        corners[[-BOARD.columns, -1]], np.asarray(ground_rotation),
+        np.asarray(ground_translation), MATRIX, DISTORTION,
+    )[0].reshape(-1, 2).tolist()
     _, _, evidence = _curved_draft(family, hide_fifth=True) if family == "wood" else _draft()
     original_matrix = np.asarray(json.loads(evidence["optics_candidate_json"])["optics"]["camera_matrix"])
     shot_images, points = [], []
@@ -88,6 +97,7 @@ def make_guided_recordings(archive, family):
     _write_recording(root, SHOT_ID, shot_images)
     return {
         "board_id": BOARD_ID, "shot_id": SHOT_ID, "mode": MODE,
+        "ground_board_id": GROUND_BOARD_ID, "ground_board_endpoints_px": ground_endpoints,
         "board": [BOARD.columns, BOARD.rows, BOARD.square_size_mm],
         "frames": points, "face": evidence["face_reference"],
         "ball_radius_mm": evidence["ball_radius_mm"],

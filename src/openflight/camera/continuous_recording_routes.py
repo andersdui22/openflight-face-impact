@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import time
 from base64 import b64decode
+from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 from secrets import token_urlsafe
@@ -28,7 +29,7 @@ from .offline_recording_routes import _producer_sha
 _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continuous-list",
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
-            "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
+            "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
@@ -314,6 +315,20 @@ def recording_action(action, camera, data, *, physical_authorized):
         try:
             with (path / "frames.bin").open("rb") as stream:
                 return review_recorded_optical_edges(stream, manifest, data)
+        finally:
+            _analysis_lock.release()
+    if action == "continuous-ground-board-plane":
+        from .recorded_ground_board_plane import review_recorded_ground_board_plane
+
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return {
+                    **asdict(review_recorded_ground_board_plane(stream, manifest, data)),
+                    "schema": "openflight-ground-board-plane-review-v1",
+                    "archived": False,
+                }
         finally:
             _analysis_lock.release()
     if action == "continuous-impact-draft-review":
