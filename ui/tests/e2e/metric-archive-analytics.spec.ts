@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import type { ArchiveAnalytics } from '../../src/components/RealShotHistoryAnalytics';
 import { gotoApp, KIOSK_VIEWPORTS } from './helpers';
 import { impactDensityScale } from '../../src/utils/realShotMetricHistory';
@@ -142,6 +143,34 @@ for (const viewport of KIOSK_VIEWPORTS) {
     });
     await expect(page.getByText(/207 matching archive reviews across all pages/)).toBeVisible();
     await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
+    if (viewport.width === 1024) {
+      const exports = page.getByRole('group', { name: 'Export conditional statistics' });
+      await expect(exports).toContainText('not recording images or individual shot positions');
+      const jsonDownload = page.waitForEvent('download');
+      await exports.getByRole('button', { name: 'Download statistics JSON' }).tap();
+      const json = await jsonDownload;
+      expect(json.suggestedFilename()).toBe('openflight-conditional-archive-statistics-v1.json');
+      const parsed = JSON.parse(await readFile((await json.path())!, 'utf8'));
+      expect(parsed).toMatchObject({
+        schema: 'openflight-archive-statistics-export-v1',
+        calculation_scope: 'all_matching_archive_rows',
+        filters: { player_id: 'fixture-player', club_id: null },
+        physical_statistics: null,
+        counts: { eligible_estimates: 203 },
+      });
+      expect(parsed.estimate_groups[0].heatmap).toEqual(summary.estimate_groups[0].heatmap);
+      expect(parsed.estimate_groups[0]).not.toHaveProperty('plotted_estimates');
+      const csvDownload = page.waitForEvent('download');
+      await exports.getByRole('button', { name: 'Download statistics CSV' }).tap();
+      const csv = await csvDownload;
+      expect(csv.suggestedFilename()).toBe('openflight-conditional-archive-statistics-v1.csv');
+      const csvText = await readFile((await csv.path())!, 'utf8');
+      expect(csvText).toContain('"group","synthetic-group",');
+      expect(csvText).toContain('"session","synthetic-group","fixture-b"');
+      expect(csvText).toContain('"calibrated_input_estimate",false,203');
+      if (process.env.OPENFLIGHT_ARCHIVE_EXPORT_SCREENSHOT)
+        await exports.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_EXPORT_SCREENSHOT, type: 'jpeg' });
+    }
     const heatmap = page.getByRole('img', { name: 'Full archive heatmap for selected estimate group' });
     await expect(heatmap).toBeVisible();
     await expect(heatmap.locator('ellipse')).toHaveCount(1);
@@ -193,5 +222,6 @@ for (const viewport of KIOSK_VIEWPORTS) {
     await page.getByRole('combobox', { name: /Review club/ }).selectOption('fixture-iron');
     await page.getByRole('button', { name: 'Apply review filters' }).tap();
     await expect(page.getByText(/207 matching archive reviews across all pages/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Download statistics JSON' })).toHaveCount(0);
   });
 }

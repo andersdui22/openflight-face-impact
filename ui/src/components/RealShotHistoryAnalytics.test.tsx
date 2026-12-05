@@ -1,6 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { impactDensityBand } from '../utils/realShotMetricHistory';
+import { archiveAnalyticsCsv, archiveAnalyticsExport } from '../utils/archiveAnalyticsExport';
 import { ArchiveAnalyticsReport, RealShotHistoryAnalytics, type ArchiveAnalytics } from './RealShotHistoryAnalytics';
 
 const result: ArchiveAnalytics = {
@@ -122,5 +123,57 @@ describe('full archive estimate analytics', () => {
     expect(html).toContain('No comparable conditional estimates match the applied review filters');
     expect(html).not.toContain('<svg');
     expect(html).not.toContain('RMS spread');
+  });
+});
+
+describe('local archive statistics export', () => {
+  it('exports applied filters and disclosed limits without any individual shot or frame', () => {
+    const group = {
+      ...result.estimate_groups[0],
+      plotted_estimates: {
+        points_xy_mm_newest_saved_first: [[111, 222] as [number, number]],
+        limit: 1,
+        truncated: true,
+      },
+      raw_frames: ['private raw raster must not be copied'],
+    };
+    const exportData = archiveAnalyticsExport(
+      { ...result, estimate_groups: [group] },
+      {
+        player_id: 'chosen-player',
+        club_id: '',
+        session_id: '',
+        date_from: '2026-03-01',
+        date_to: '',
+      }
+    );
+    expect(exportData.filters).toEqual({
+      player_id: 'chosen-player',
+      club_id: null,
+      session_id: null,
+      date_from: '2026-03-01',
+      date_to: null,
+    });
+    expect(exportData.calculation_scope).toBe('all_matching_archive_rows');
+    expect(exportData.estimate_groups_truncated).toBe(true);
+    expect(exportData.physical_statistics).toBeNull();
+    expect(exportData.estimate_groups[0].physically_validated).toBe(false);
+    expect(exportData.estimate_groups[0].heatmap).toEqual(group.heatmap);
+    expect(JSON.stringify(exportData)).not.toMatch(/raw.frames|private raw raster|points_xy_mm|plotted_estimates/);
+  });
+
+  it('writes separate group/session rows with signed numbers and literal formula-like names', () => {
+    const group = {
+      ...result.estimate_groups[0],
+      player_name: '=SUM("1","2")',
+      mean_xy_mm: [3, -1.5] as [number, number],
+    };
+    const generated = archiveAnalyticsCsv(archiveAnalyticsExport({ ...result, estimate_groups: [group] }));
+    expect(generated).toContain('"physically_validated"');
+    expect(generated).toContain('"group"');
+    expect(generated).toContain('"session"');
+    expect(generated).toContain('"\'=SUM(""1"",""2"")"');
+    expect(generated).toContain(',"calibrated_input_estimate",false,203,3,-1.5,');
+    expect(generated).not.toContain('plotted_estimates');
   });
 });

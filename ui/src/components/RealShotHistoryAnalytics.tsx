@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { archiveAnalyticsCsv, archiveAnalyticsExport } from '../utils/archiveAnalyticsExport';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { impactDensityBand, impactDensityScale } from '../utils/realShotMetricHistory';
 import type { ShotHistoryFilters } from './RealShotOutcomeHistory';
@@ -426,6 +427,21 @@ export function ArchiveAnalyticsReport({ report }: { report: ArchiveAnalytics })
   );
 }
 
+function saveAnalytics(format: 'csv' | 'json', report: ArchiveAnalytics, filters?: ShotHistoryFilters) {
+  const snapshot = archiveAnalyticsExport(report, filters);
+  const csv = format === 'csv';
+  const content = csv ? '\uFEFF' + archiveAnalyticsCsv(snapshot) : JSON.stringify(snapshot, null, 2) + '\n';
+  const url = URL.createObjectURL(new Blob([content], { type: csv ? 'text/csv;charset=utf-8' : 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `openflight-conditional-archive-statistics-v1.${format}`;
+  try {
+    link.click();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+}
+
 export function RealShotHistoryAnalytics({ filters }: { filters?: ShotHistoryFilters }) {
   const [report, setReport] = useState<ArchiveAnalytics>();
   const [pending, setPending] = useState(false);
@@ -462,7 +478,24 @@ export function RealShotHistoryAnalytics({ filters }: { filters?: ShotHistoryFil
         {pending ? 'Reading archive analytics…' : 'Load full archive analytics'}
       </button>
       {error && <p role="alert">{error}</p>}
-      {report && <ArchiveAnalyticsReport report={report} />}
+      {report && (
+        <>
+          <div role="group" aria-label="Export conditional statistics">
+            <button type="button" onClick={() => saveAnalytics('json', report, filters)}>
+              Download statistics JSON
+            </button>
+            <button
+              type="button"
+              disabled={!report.estimate_groups.length}
+              onClick={() => saveAnalytics('csv', report, filters)}
+            >
+              Download statistics CSV
+            </button>
+            <p>Downloads summary statistics, not recording images or individual shot positions.</p>
+          </div>
+          <ArchiveAnalyticsReport report={report} />
+        </>
+      )}
     </details>
   );
 }
