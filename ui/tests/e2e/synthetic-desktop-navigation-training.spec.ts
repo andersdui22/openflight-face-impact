@@ -134,14 +134,60 @@ test('desktop navigation and club changes keep one synthetic capture and the cor
     await go('My clubs', 'Club library');
     await page.getByRole('button', { name: 'New club profile' }).click();
     await page.getByLabel('Club name').fill('Desktop wedge');
-    await page.getByLabel('Reference pixels', { exact: false }).fill('25 25\n56 28\n23 65\n64 74');
+    await page.getByLabel('Reference pixels', { exact: false }).fill('75 55\n106 58\n73 95\n114 104');
     await page.getByRole('button', { name: 'Save and select club profile' }).click();
     const nextProfile = await page.getByLabel('Profile for this recording').inputValue();
     expect(nextProfile).toBeTruthy();
     expect(nextProfile).not.toBe(chosenProfile);
     await go('Live training');
+    const findNext = live.getByRole('button', { name: 'Find club for next ball' });
+    await expect(live.getByRole('button', { name: 'Use selected club for next ball' })).toBeVisible();
+    await expect(finder).toHaveCount(0);
+    await page.route('**/api/face-impact/camera-setup/live-setup-reference', (route) => route.fulfill(uncertain()));
+    await findNext.click();
+    await expect(live.getByLabel('Next club recognition result')).toContainText('No clear match');
+    expect(captureActions).toEqual(['continuous-live-start']);
+    await page.unroute('**/api/face-impact/camera-setup/live-setup-reference');
+
+    const lateNextMatch = Promise.withResolvers<void>();
+    const nextRecognitionStarted = Promise.withResolvers<void>();
+    await page.route('**/api/face-impact/camera-setup/live-setup-reference', async (route) => {
+      nextRecognitionStarted.resolve();
+      await lateNextMatch.promise;
+      await route.fulfill({ json: { recognition: { profile_index: 1 } } });
+    });
+    await findNext.click();
+    await nextRecognitionStarted.promise;
+    await quickClub.selectOption(chosenProfile);
+    lateNextMatch.resolve();
+    await expect(
+      live.getByText('The active player, camera or club selection changed.', { exact: false })
+    ).toBeVisible();
+    expect(captureActions).toEqual(['continuous-live-start']);
+    await page.unroute('**/api/face-impact/camera-setup/live-setup-reference');
+
+    expect((await fixture('second-club-at-address')).ok()).toBeTruthy();
+    // Let the real three-distinct-frame recognizer see the replacement
+    // reflectors, without losing the ball already locked to the previous club.
+    await expect
+      .poll(async () => {
+        const prepared = await request.post(`${backend}/api/face-impact/camera-setup/live-setup-reference`, {
+          headers: {
+            'X-OpenFlight-Camera-Setup': '1',
+            'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization',
+          },
+          data: {},
+        });
+        return prepared.ok() ? (await prepared.json()).reference_px : null;
+      })
+      .toEqual([
+        [75, 55],
+        [106, 58],
+        [73, 95],
+        [114, 104],
+      ]);
     const changed = page.waitForResponse('**/api/face-impact/camera-setup/continuous-live-next-club');
-    await live.getByRole('button', { name: 'Use selected club for next ball' }).click();
+    await findNext.click();
     const change = await changed;
     expect(change.ok(), await change.text()).toBeTruthy();
     expect(await change.json()).toMatchObject({
@@ -150,9 +196,11 @@ test('desktop navigation and club changes keep one synthetic capture and the cor
     await expect(
       live.getByText('Desktop wedge is queued for the next fresh ball address.', { exact: false })
     ).toBeVisible();
+    await expect(quickClub).toHaveValue(nextProfile);
     await expect(live.getByText('Active club · Desktop seven iron', { exact: true })).toBeVisible();
     if (process.env.OPENFLIGHT_NEXT_CLUB_SCREENSHOT) {
       await page.setViewportSize({ width: 1440, height: 900 });
+      await findNext.scrollIntoViewIfNeeded();
       await page.screenshot({ path: process.env.OPENFLIGHT_NEXT_CLUB_SCREENSHOT, type: 'jpeg' });
       await page.setViewportSize({ width: 1024, height: 600 });
     }
@@ -193,7 +241,8 @@ test('desktop navigation and club changes keep one synthetic capture and the cor
     await go('Players');
     await expect(page.getByLabel('Player or guest').locator('option:checked')).toHaveText('Desktop test golfer');
     await go('My clubs', 'Club library');
-    await expect(page.getByLabel('Profile for this recording')).toHaveValue(nextProfile);
+    // Recognition for training does not change the club chosen for replay.
+    await expect(page.getByLabel('Profile for this recording')).toHaveValue(chosenProfile);
     await go('History & replay', 'Shot history');
     const history = page.getByLabel('Automatic shot history', { exact: true });
     const summary = history.locator(':scope > summary');

@@ -50,7 +50,8 @@ export function FaceImpactAutomaticShots({
   desktop = false,
   artworkSide,
   onQuickClubTarget,
-  resolveStartClub,
+  resolveLiveClub,
+  onRunningChange,
 }: {
   threshold: number;
   minimumArea: number;
@@ -61,12 +62,14 @@ export function FaceImpactAutomaticShots({
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
   onQuickClubTarget?: (element: HTMLDivElement | null) => void;
-  resolveStartClub?: () => Promise<LiveClubCandidate | null>;
+  resolveLiveClub?: () => Promise<(LiveClubCandidate & { adopt: () => void }) | null>;
+  onRunningChange?: (running: boolean) => void;
 }) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<LivePlotView>('latest');
+  const [clubNotice, setClubNotice] = useState('');
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
@@ -108,6 +111,8 @@ export function FaceImpactAutomaticShots({
       ? `Active club · ${live?.armed_club_label ?? 'not assigned'}`
       : (club?.club ?? 'Training club');
 
+  useEffect(() => onRunningChange?.(running), [running, onRunningChange]);
+
   useEffect(() => {
     let closed = false;
     async function poll() {
@@ -131,8 +136,9 @@ export function FaceImpactAutomaticShots({
     ++generation.current;
     setBusy(true);
     setError('');
+    setClubNotice('');
     try {
-      const resolved = start && club === null ? await resolveStartClub?.() : null;
+      const resolved = start && club === null ? await resolveLiveClub?.() : null;
       const chosenClub = resolved?.club ?? club;
       const chosenProfile = resolved?.profile ?? profile;
       const response = await setupRequest(
@@ -153,6 +159,7 @@ export function FaceImpactAutomaticShots({
       const body = await response.json();
       ++generation.current;
       setLive(body.live);
+      resolved?.adopt();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Automatic camera capture unavailable');
     } finally {
@@ -160,21 +167,41 @@ export function FaceImpactAutomaticShots({
     }
   }
 
-  async function queueClubForNextAddress() {
-    if (!live?.run_id || !club || !profile || !canQueueClub || busy) return;
+  async function queueClubForNextAddress(recognize = false) {
+    const run = live?.run_id;
+    if (!run || !running || busy || (!recognize && !canQueueClub)) return;
     ++generation.current;
     setBusy(true);
     setError('');
+    setClubNotice('');
     try {
+      const matched = recognize ? await resolveLiveClub?.() : null;
+      if (recognize && !matched) {
+        setClubNotice('No clear match from the current camera view. The active and queued clubs were kept.');
+        return;
+      }
+      const selection = matched?.profile ?? profile;
+      const nextClub = matched?.club ?? club;
+      if (!selection || !nextClub) return;
+      const player = selection.guest ? null : selection.playerId;
+      if (player !== live.player_id) {
+        setClubNotice('Stop automatic shots before changing player.');
+        return;
+      }
+      if (recognize && selection.clubId === queuedSelection) {
+        setClubNotice(`${nextClub.club} is already selected for the next ball.`);
+        return;
+      }
       const response = await setupRequest('continuous-live-next-club', {
-        run_id: live.run_id,
-        player_id: selectedPlayer,
-        club_id: profile.clubId,
-        club_profile: club,
+        run_id: run,
+        player_id: player,
+        club_id: selection.clubId,
+        club_profile: nextClub,
       });
       const body = await response.json();
       ++generation.current;
       setLive(body.live);
+      matched?.adopt();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The club could not be selected for the next ball.');
     } finally {
@@ -195,6 +222,16 @@ export function FaceImpactAutomaticShots({
           controls={
             <div className="live-stage__setup">
               <div ref={onQuickClubTarget} />
+              {running && resolveLiveClub && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Find club for next ball"
+                  onClick={() => void queueClubForNextAddress(true)}
+                >
+                  Find next club
+                </button>
+              )}
               <button
                 type="button"
                 className="live-stage__record"
@@ -241,6 +278,11 @@ export function FaceImpactAutomaticShots({
           <button type="button" disabled={busy} onClick={() => void queueClubForNextAddress()}>
             Use selected club for next ball
           </button>
+        )}
+        {clubNotice && (
+          <p aria-label="Next club recognition result" aria-live="polite">
+            {clubNotice}
+          </p>
         )}
         {!desktop && (
           <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
