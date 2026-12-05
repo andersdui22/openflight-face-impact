@@ -118,7 +118,7 @@ export interface CameraDiagnostics {
     sample_time_100ns: number | null;
     sample_duration_100ns: number | null;
     discontinuity: boolean;
-    sequence: number | null;
+    delivery_sequence?: number | null;
   } | null;
   sensor_timestamp_available?: boolean;
   driver_controls?: Record<
@@ -147,6 +147,13 @@ export interface CameraDiagnostics {
     processed_frames: number;
     received_frames: number | null;
     payload_window?: { frames: number; unique: number; repeated: number } | null;
+    payload_host_cadence?: {
+      frames: number;
+      unique_payloads: number;
+      host_window_ms: number;
+      host_deliveries_per_second: number;
+      new_payloads_per_second: number;
+    } | null;
   } | null;
 }
 
@@ -720,10 +727,10 @@ export function FaceImpactCameraSetup({
           {diagnostics?.latest_driver_sample?.sample_time_100ns ?? 'Unknown'} /{' '}
           {diagnostics?.latest_driver_sample?.sample_duration_100ns ?? 'Unknown'}
         </dd>
-        <dt>Driver discontinuity / sequence</dt>
+        <dt>Driver discontinuity / delivery sequence</dt>
         <dd>
           {diagnostics?.latest_driver_sample ? String(diagnostics.latest_driver_sample.discontinuity) : 'Unknown'} /{' '}
-          {diagnostics?.latest_driver_sample?.sequence ?? 'Unknown'}
+          {diagnostics?.latest_driver_sample?.delivery_sequence ?? 'Unknown'}
         </dd>
         <dt>Selected native frame rate</dt>
         <dd>
@@ -802,6 +809,12 @@ export function FaceImpactCameraSetup({
                 ' / '
               )
             : 'Checksum tracing off or awaiting frames'}
+        </dd>
+        <dt>Host delivery / new raw payloads per second</dt>
+        <dd>
+          {capture?.payload_host_cadence
+            ? `${finite(capture.payload_host_cadence.host_deliveries_per_second)} / ${finite(capture.payload_host_cadence.new_payloads_per_second)} · ${capture.payload_host_cadence.frames} traced frames over ${finite(capture.payload_host_cadence.host_window_ms)} ms. Raw payload bytes, not independent sensor exposures.`
+            : 'Waiting for an uninterrupted window with checksum tracing.'}
         </dd>
         <dt>Timing quality</dt>
         <dd>

@@ -17,6 +17,7 @@ from typing import Callable
 
 import numpy as np
 
+from .native_payload_cadence import traced_payload_host_cadence
 from .triggered_buffer import CameraFrame, TriggeredFrameBuffer
 
 
@@ -158,6 +159,7 @@ class WindowsUsbCamera:
         return {
             "luminance": preview_luminance(frame.image) if frame is not None else None,
             "timing": diagnostic_timing(samples),
+            "payload_host_cadence": traced_payload_host_cadence(samples),
             "payload_window": {"frames": len(hashes), "unique": len(set(hashes)),
                                "repeated": len(hashes) - len(set(hashes))} if hashes else None,
             "buffer": self.ring.diagnostics(),
