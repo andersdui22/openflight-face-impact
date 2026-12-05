@@ -252,6 +252,7 @@ export function FaceImpactCameraSetup({
   const cameraOnly = onPage('camera');
   const visionOnly = onPage('vision');
   const diagnosticsOnly = onPage('diagnostics');
+  const waitingForBackend = typeof window !== 'undefined' && window.openFlightDesktop?.backendAvailable === false;
 
   return (
     <SetupContainer className="impact-controls" aria-label="Face Impact camera setup" hidden={!visible}>
@@ -264,12 +265,8 @@ export function FaceImpactCameraSetup({
       <div className="impact-controls__fields">
         <button
           {...cameraOnly}
-          disabled={busy || window.openFlightDesktop?.backendAvailable === false}
-          title={
-            window.openFlightDesktop?.backendAvailable === false
-              ? 'Wait for the local backend before scanning'
-              : undefined
-          }
+          disabled={busy || waitingForBackend}
+          title={waitingForBackend ? 'Wait for the local backend before scanning' : undefined}
           onClick={() =>
             void run(async () => {
               const payload = await (await setupRequest('inventory')).json();
