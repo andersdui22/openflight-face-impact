@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { RealShotHistoryTransfer } from './RealShotHistoryTransfer';
 
 export type ShotHistoryFilters = {
   player_id: string;
@@ -252,6 +253,7 @@ export function RealShotOutcomeHistory() {
             : 'No saved automatic outcomes match this view.'}
         </p>
       )}
+      <RealShotHistoryTransfer sessionId={selected?.session_id} filters={filters} />
       {(offset > 0 || page?.has_older) && (
         <p>
           <button disabled={offset === 0} onClick={() => void load(Math.max(0, offset - 200), filters)}>

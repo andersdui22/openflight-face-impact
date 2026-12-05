@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-_KINDS = ("synthetic", "real_metric_review", "real_live")
+_KINDS = ("synthetic", "real_metric_review", "real_live", "imported_live_metadata")
 _KIND = "COALESCE(json_extract(document, '$.measurement_kind'), 'synthetic')"
 _PLAYER = "COALESCE(json_extract(document, '$.evidence.player_id'), json_extract(document, '$.evidence.profile.playerId'))"
 _CLUB = "COALESCE(json_extract(document, '$.evidence.club_id'), json_extract(document, '$.evidence.profile.clubId'))"
@@ -166,6 +166,33 @@ class OfflineSessionArchive:
                 WHERE session_id = ? AND shot_id = ? AND {_KIND} = 'real_live'
             """, (*stamp, session_id, shot_id))
         return row.rowcount == 1
+
+    def live_session_for_transfer(self, filters, limit):
+        """Read selected live metadata including exclusions in one archive snapshot."""
+        clauses, values = _selection(filters)
+        where = " AND ".join([f"{_KIND} = 'real_live'", *clauses])
+        if not self.path.exists():
+            return []
+        uri = f"{self.path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
+            rows = connection.execute(f"""
+                SELECT document FROM offline_shots WHERE {where}
+                ORDER BY saved_at, session_id, shot_id LIMIT ?
+            """, (*values, limit)).fetchall()
+        return [json.loads(row[0]) for row in rows]
+
+    def transfer_batch(self, evaluate, *, commit=False):
+        """Give the transfer planner one consistent view; only explicit commit can insert."""
+        if not commit:
+            if not self.path.exists():
+                return evaluate(None)
+            uri = f"{self.path.resolve().as_uri()}?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as connection:
+                connection.execute("BEGIN")
+                return evaluate(connection)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return evaluate(connection)
 
     def save_diagnostic_manifest(self, manifest: dict) -> None:
         """Retain an export receipt without creating or admitting an impact shot."""
