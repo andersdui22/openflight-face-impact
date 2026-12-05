@@ -209,6 +209,10 @@ def assess_preview_sequence(
         payload_window=payload_window, suggest_marker_level=False,
     )
     sequence, measures = _sequence_report(distinct, len(images), options)
+    repeated_kind = None
+    if len(images) > 1 and len(distinct) == 1:
+        repeated_kind = "uniform" if result["luma"]["uniform_code"] is not None else "structured"
+    sequence["repeated_luma_kind"] = repeated_kind
     proposed = {}
     if sequence["status"] == "diagnostic":
         proposed = _persistent_hint(distinct, options, sequence["marker_candidate_counts"])

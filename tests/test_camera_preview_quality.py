@@ -93,3 +93,29 @@ def test_sequence_preview_reports_distinct_luma_without_changing_buffer_or_legac
     assert ring.buffered_frames == 4 and ring.session_id == identity
     assert ring.latest_frame.image is images[-1]
     assert not ring.capture_busy
+
+
+def test_reports_exact_raw_floor_without_equating_sparse_dots_with_uniform_image():
+    image = np.ones((120, 160), dtype=np.uint8)
+    image[18:21, 21:24] = 220
+    image.setflags(write=False)
+    options = PreviewView()
+
+    def inspect(luma):
+        return assess_camera_preview(
+            luma, options, host_fps=None, nominal_fps=None, payload_window=None,
+        )
+
+    sparse = inspect(image)
+    assert sparse["luma"]["floor_code_fraction"] == (image.size - 9) / image.size
+    assert sparse["luma"]["uniform_code"] is None
+    assert any("IR dots may still be visible" in note for note in sparse["suggestions"])
+    flat = inspect(np.ones_like(image))
+    assert flat["luma"]["floor_code_fraction"] == 1
+    assert flat["luma"]["uniform_code"] == 1
+    assert any("no spatial detail" in note for note in flat["suggestions"])
+    dark_ir = inspect(np.maximum(image, 10))
+    assert dark_ir["luma"]["near_black_fraction"] > .99
+    assert dark_ir["luma"]["floor_code_fraction"] == 0
+    assert dark_ir["luma"]["uniform_code"] is None
+    assert not any("floor codes" in note for note in dark_ir["suggestions"])

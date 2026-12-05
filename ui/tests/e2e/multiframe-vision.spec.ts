@@ -78,4 +78,41 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(preview.getByLabel('Frame view')).toHaveValue('marker');
   await expect.poll(() => applied).toBe(true);
   await expect(review.getByRole('button', { name: 'Try marker level 180 in preview only' })).toBeDisabled();
+
+  await page.route('**/api/camera/preview.jpg?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('quality') !== 'sequence') return route.fallback();
+    return route.fulfill({
+      json: {
+        source: 'recent_raw_preview_frames',
+        luma: {
+          median: 1,
+          near_black_fraction: 1,
+          near_ceiling_fraction: 0,
+          floor_code_fraction: 1,
+          mostly_floor_codes: true,
+          uniform_code: 1,
+        },
+        host_delivery_fps: 210,
+        advertised_mode_fps: 210,
+        payload_window: { frames: 16, unique: 1, repeated: 15 },
+        sequence: {
+          status: 'insufficient_distinct_frames',
+          sampled_frames: 6,
+          unique_frames: 1,
+          repeated_sampled_frames: 5,
+          repeated_luma_kind: 'uniform',
+          host_window_ms: 20,
+        },
+        sequence_suggestions: [],
+        preview_suggestions: {},
+        limitations: 'No inference about sensor exposure.',
+      },
+    });
+  });
+  await review.getByRole('button', { name: 'Review current image quality' }).click();
+  await expect(review).toContainText('Latest raw image is uniform at luminance code 1');
+  await expect(review).toContainText('This does not establish a frozen camera.');
+  await expect(review).toContainText('15 repeated payloads');
+  await expect(review.getByRole('button', { name: 'Try marker level 180 in preview only' })).toHaveCount(0);
 });

@@ -50,9 +50,19 @@ def assess_camera_preview(  # pylint: disable=too-many-arguments
     cumulative = histogram.cumsum()
     low, middle, high = map(int, np.searchsorted(cumulative, image.size * np.array([.05, .5, .95])))
     near_black = float(histogram[:16].sum() / image.size)
+    floor_fraction = float(histogram[:2].sum() / image.size)
+    uniform_code = int(image[0, 0]) if histogram.max() == image.size else None
+    mostly_floor = floor_fraction >= .999
     at_ceiling = float(histogram[250:].sum() / image.size)
     notes = []
-    if near_black >= 0.75:
+    if uniform_code is not None:
+        notes.append(f"The latest raw luma image is uniform at code {uniform_code}; it contains no spatial detail.")
+    elif mostly_floor:
+        notes.append(
+            "Almost all raw luminance pixels are at floor codes 0 or 1. Sparse IR dots may still be visible, "
+            "but brightening the preview cannot recover missing scene detail."
+        )
+    elif near_black >= 0.75:
         notes.append(
             "The preview has very dark background detail. For a brighter shot mode, first test "
             "more continuous scene light while preserving the working short-exposure IR profile."
@@ -87,7 +97,8 @@ def assess_camera_preview(  # pylint: disable=too-many-arguments
     return {
         "source": "one_raw_preview_frame",
         "luma": {"p05": low, "median": middle, "p95": high, "near_black_fraction": near_black,
-                 "near_ceiling_fraction": at_ceiling},
+                 "near_ceiling_fraction": at_ceiling, "floor_code_fraction": floor_fraction,
+                 "mostly_floor_codes": mostly_floor, "uniform_code": uniform_code},
         "host_delivery_fps": host_fps, "advertised_mode_fps": nominal_fps,
         "payload_window": payload_window, **detectors,
         "suggestions": notes,
