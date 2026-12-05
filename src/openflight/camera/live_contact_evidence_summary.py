@@ -102,3 +102,50 @@ def add_withheld_optical_review(summary, observations, report, shot):
         else:
             review.update(status="candidate_requires_review", sample_count=len(candidate.samples_xy_px))
         row["optical_review"] = review
+
+
+def saved_tracking_trace(observations, report, shot):
+    """Export the processing window's observed and estimated pixels without re-analysis."""
+    local = shot["local_clubhead"] if shot else {}
+    fitted = {row["index"]: row for row in local.get("frames", ())}
+    frames = {row["index"]: row for row in report["frames"]}
+    rows = []
+    for index, frame, duplicate in observations:
+        sample = frame.driver_sample or {}
+        row = frames.get(index) or {}
+        item = {
+            "frame_index": index,
+            "host_arrival_ns": frame.host_timestamp_ns,
+            "driver_sample_time_100ns": sample.get("sample_time_100ns"),
+            "delivery_sequence": sample.get("delivery_sequence"),
+            "duplicate_luminance": duplicate,
+            "ball_source": "duplicate" if duplicate else row.get("ball_source", "unavailable"),
+            "ball_observation_px": None,
+            "marker_observations": [],
+            "estimated_markers": [],
+        }
+        if not duplicate:
+            ball = row.get("ball")
+            if ball:
+                item["ball_observation_px"] = {key: float(ball[key]) for key in ("x", "y", "radius")}
+            marker = fitted.get(index)
+            positions = marker.get("positions_px", ()) if marker else row.get("marker_positions_px", ())
+            observed = marker.get("observed", ()) if marker else row.get("marker_positions_observed", ())
+            strength = marker.get("marker_evidence", ()) if marker else ()
+            for slot, (position, measured) in enumerate(zip(positions, observed)):
+                if position is None:
+                    continue
+                point = {"slot": slot + 1, "xy_px": [float(x) for x in position]}
+                if measured:
+                    point["quality"] = "weak" if slot < len(strength) and strength[slot] == "weak_observed" else "observed"
+                    item["marker_observations"].append(point)
+                else:
+                    item["estimated_markers"].append(point)
+        rows.append(item)
+    return {
+        "schema": "openflight-live-tracking-trace-v1",
+        "marker_slots_are_physical_ids": False,
+        "sensor_exposure_timing_verified": False,
+        "estimate_units": "image_pixels",
+        "frames": rows,
+    }

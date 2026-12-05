@@ -81,6 +81,11 @@ def test_two_live_shots_rearm_and_commit_metadata_without_media(tmp_path):
         assert not evidence["physically_validated"]
         assert evidence["sensor_exposure_timestamp"] is None
         assert provenance["native_media_retained"] is False
+        trace = provenance["tracking_trace"]
+        assert trace["schema"] == "openflight-live-tracking-trace-v1"
+        assert not trace["marker_slots_are_physical_ids"] and not trace["sensor_exposure_timing_verified"]
+        assert len(trace["frames"]) == provenance["analyzed_frame_count"]
+        assert any(frame["ball_observation_px"] is not None for frame in trace["frames"])
         assert "no_camera_mode_calibration_candidate" in evidence["measurement_blockers"]
         assert "no_observed_optical_ball_rim" in evidence["measurement_blockers"]
     assert not list(tmp_path.iterdir())

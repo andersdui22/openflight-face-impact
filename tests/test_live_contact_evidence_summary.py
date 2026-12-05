@@ -130,3 +130,33 @@ def test_optical_review_distinguishes_real_edge_candidate_from_dim_enlarged_patc
         "track_radius_px": 43., "address_track_radius_px": 24., "status": "withheld",
         "reason": "Insufficient independent ball-to-background contrast",
     }
+
+
+def test_saved_trace_distinguishes_observed_and_estimated_pixels_and_repeated_luma():
+    from types import SimpleNamespace
+    from openflight.camera.live_contact_evidence_summary import saved_tracking_trace
+
+    sample = SimpleNamespace(host_timestamp_ns=123, driver_sample={"delivery_sequence": 9, "sample_time_100ns": 10})
+    ball = {"x": 74.2, "y": 45.1, "radius": 8.5}
+    report = {"frames": [
+        {"index": 4, "ball": ball, "ball_source": "configured"},
+        {"index": 5, "ball": ball, "ball_source": "configured"},
+    ]}
+    shot = {"local_clubhead": {"frames": [
+        {"index": 4, "positions_px": [(1, 2), (3, 4), (5, 6)], "observed": [True, True, False],
+         "marker_evidence": ["observed", "weak_observed", "estimated"]},
+        {"index": 5, "positions_px": [(1, 2)], "observed": [True]},
+    ]}}
+    trace = saved_tracking_trace([(4, sample, False), (5, sample, True)], report, shot)
+    first, repeat = trace["frames"]
+    assert trace["sensor_exposure_timing_verified"] is False
+    assert trace["marker_slots_are_physical_ids"] is False
+    assert first["host_arrival_ns"] == 123 and first["driver_sample_time_100ns"] == 10
+    assert first["ball_observation_px"] == ball
+    assert first["marker_observations"] == [
+        {"slot": 1, "xy_px": [1., 2.], "quality": "observed"},
+        {"slot": 2, "xy_px": [3., 4.], "quality": "weak"},
+    ]
+    assert first["estimated_markers"] == [{"slot": 3, "xy_px": [5., 6.]}]
+    assert repeat["duplicate_luminance"] and repeat["ball_observation_px"] is None
+    assert not repeat["marker_observations"] and not repeat["estimated_markers"]
