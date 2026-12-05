@@ -7,6 +7,7 @@ import { RealShotOutcomeHistory } from './RealShotOutcomeHistory';
 import { RealShotMetricReview } from './RealShotMetricReview';
 import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
 import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
+import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
@@ -566,6 +567,7 @@ export function FaceImpactContinuousRecording({
       <FaceImpactDesktopArea page={page} area="calibration">
         {desktop && !recording && <p>Open a saved recording on Replay &amp; Recordings to review its calibration.</p>}
         {recording && <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} />}
+        {recording && <RealShotOpticalEdgeSupportReview key={'optical-edges-' + recording.id} recording={recording} />}
         {recording && (
           <RealShotContactEvidenceDraft
             key={JSON.stringify([recording.id, metricProfile?.playerId, metricProfile?.clubId, guidedOptics?.raw])}
