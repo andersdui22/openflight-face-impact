@@ -133,6 +133,53 @@ def _address_rim(images, tracks, lock, bracket, radius):
     return live_optical_rim(image, address["ball"], radius)
 
 
+def _independent_address_pair(images, tracks, before, radius):
+    """Corroborate radius with two adjacent stationary originals, not endpoint substitutes."""
+    stable = tracks[before]["ball"]
+    previous = None
+    for index in range(before - 1, max(-1, before - 6), -1):
+        image, track = images.get(index), tracks.get(index)
+        if image is None or track is None:
+            break
+        ball = track["ball"]
+        if (
+            np.hypot(ball["x"] - stable["x"], ball["y"] - stable["y"]) > max(1.0, min(3.0, radius * 0.15))
+            or not 0.85 <= ball["radius"] / radius <= 1.15
+            or np.array_equal(image, images[before])
+        ):
+            break
+        try:
+            rim = live_optical_rim(image, ball, radius)
+        except ValueError:
+            previous = None
+            continue
+        if previous is not None:
+            later_index, later = previous
+            if (
+                not np.array_equal(image, images[later_index])
+                and np.linalg.norm(np.subtract(rim.fitted_center_xy_px, later.fitted_center_xy_px)) <= 1
+                and abs(rim.fitted_radius_px - later.fitted_radius_px) <= 1
+            ):
+                return (rim.fitted_radius_px + later.fitted_radius_px) / 2, [index, later_index]
+            # Conflicting independently visible rims are not resolved by discarding one.
+            if not np.array_equal(image, images[later_index]):
+                break
+        previous = index, rim
+    raise ValueError("No compatible pair of independent stationary address contours")
+
+
+def _live_search_radius(images, tracks, lock, bracket, radius):
+    try:
+        return _address_rim(images, tracks, lock, bracket, radius).fitted_radius_px, [lock]
+    except ValueError as initial_error:
+        if not np.isfinite(radius) or radius <= 0:
+            raise
+        try:
+            return _independent_address_pair(images, tracks, bracket[0], radius)
+        except ValueError:
+            raise initial_error from None
+
+
 def estimate_live_metric(profile, observations, report, shot):
     """Use only the distinct adjacent departure images retained by the worker."""
     before, after = bracket = shot["departure_bracket_indexes"]
@@ -141,7 +188,7 @@ def estimate_live_metric(profile, observations, report, shot):
     lock = shot.get("lock_frame_index")
     if lock is None or lock >= before:
         raise ValueError("A prior stationary ball lock is required")
-    indices = {*bracket, lock}
+    indices = {*bracket, lock, *range(max(0, before - 5), before)}
     images = {
         index: frame.image
         for index, frame, duplicate in observations
@@ -164,11 +211,12 @@ def estimate_live_metric(profile, observations, report, shot):
         )
     sources = [tracks[index]["ball_source"] for index in bracket]
     dim_localization = "dim_ir" in sources
+    address_frames = []
     try:
         radius = shot["ball_lock_radius_px"]
         if dim_localization:
             # Fallback detection localizes search only; it is not raw contour evidence.
-            radius = _address_rim(images, tracks, lock, bracket, radius).fitted_radius_px
+            radius, address_frames = _live_search_radius(images, tracks, lock, bracket, radius)
         endpoints = [
             _endpoint(profile, images[index], tracks[index]["ball"], radius, markers[index])
             for index in bracket
@@ -195,9 +243,14 @@ def estimate_live_metric(profile, observations, report, shot):
             "endpoints": [
                 {"frame_index": index, **fit} for index, fit in zip(bracket, fits, strict=True)
             ],
+            **({"address_rim_support_frame_indexes": address_frames} if len(address_frames) > 1 else {}),
         },
         **(
-            {"address_rim_frame_index": lock, "ball_localization_sources": sources}
+            {
+                "address_rim_frame_index": address_frames[-1],
+                "ball_localization_sources": sources,
+                **({"address_rim_support_frame_indexes": address_frames} if len(address_frames) > 1 else {}),
+            }
             if dim_localization
             else {}
         ),

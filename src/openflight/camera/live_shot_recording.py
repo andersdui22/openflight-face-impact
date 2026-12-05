@@ -606,7 +606,8 @@ def _attach_live_estimate(evidence, provenance, profile, window):
         live_metric=metric,
     )
     address_index = metric.get("address_rim_frame_index")
-    used_indexes = {*evidence["departure_bracket_indexes"], address_index}
+    support = metric.get("address_rim_support_frame_indexes", ())
+    used_indexes = {*evidence["departure_bracket_indexes"], address_index, *support}
     selected = {i: sha256(frame.image).hexdigest() for i, frame, duplicate in observations
                 if not duplicate and i in used_indexes}
     provenance.update(
@@ -615,3 +616,5 @@ def _attach_live_estimate(evidence, provenance, profile, window):
     )
     if address_index is not None:
         provenance["address_rim_luma_sha256"] = selected[address_index]
+    if support:
+        provenance["address_rim_support_luma_sha256"] = [selected[index] for index in support]

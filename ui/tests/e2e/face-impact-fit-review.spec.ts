@@ -48,6 +48,7 @@ test('can inspect the optical and pose fits of a saved conditional Face Impact r
       fit_diagnostics: {
         schema: 'openflight-live-face-fit-diagnostics-v1',
         endpoints: [quality, { ...quality, frame_index: 42, strong_observed_dots: 4 }],
+        address_rim_support_frame_indexes: [37, 38],
       },
     },
   };
@@ -68,6 +69,8 @@ test('can inspect the optical and pose fits of a saved conditional Face Impact r
   await expect(check).toContainText('4 observed dots');
   await expect(check).toContainText('0.23 px fit residual');
   await expect(check).toContainText('1.20 mrad');
+  await expect(check).toContainText('Address frames 37–38 supported the radius search');
+  await expect(check).toContainText('did not replace the two contact endpoint contours');
   await expect(check).toContainText('not impact accuracy or physical validation');
   if (process.env.OPENFLIGHT_FACE_FIT_SCREENSHOT) {
     await check.screenshot({ path: process.env.OPENFLIGHT_FACE_FIT_SCREENSHOT, type: 'jpeg' });

@@ -1,5 +1,6 @@
 """Feed actual live contact math and raw optical evidence on generated images."""
 
+from hashlib import sha256
 from types import SimpleNamespace
 
 import cv2 as cv
@@ -8,7 +9,7 @@ import pytest
 from test_real_shot_live_metric_profile import _setup
 from test_real_shot_pose_3d import ROTATION, TRANSLATION
 
-from openflight.camera.live_shot_recording import LiveShotRecording
+from openflight.camera.live_shot_recording import LiveShotRecording, _attach_live_estimate
 from openflight.camera.offline_session_archive import OfflineSessionArchive
 from openflight.camera.real_shot_live_metric import estimate_live_metric
 from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
@@ -234,6 +235,54 @@ def test_low_light_localization_uses_independently_reviewed_raw_address_and_endp
     assert result["ball_localization_sources"] == ["dim_ir", "dim_ir"]
     assert result["physically_validated"] is False
     assert result["sensor_contact_time_known"] is False
+
+
+def _alternative_address_scene(case):
+    profile, observations, report, shot = _low_light_scene(False)
+    lock, stable, departure = observations
+    lock[1].image[lock[1].image == 116] = 37
+    stable_row = report["frames"][1]
+    alternatives, alternative_rows = [], []
+    for index in (6, 7):
+        image = stable[1].image.copy()
+        image[0, 0] += 7 if case == "repeated" else index
+        ball = stable_row["ball"].copy()
+        if case == "motion" and index == 6:
+            ball["x"] += 4
+        if case != "single" or index == 7:
+            alternatives.append((index, SimpleNamespace(image=image), False))
+            alternative_rows.append({**stable_row, "index": index, "ball": ball})
+    if case == "endpoint":
+        departure[1].image[departure[1].image == 116] = 37
+    observations[1:1] = alternatives
+    report["frames"][1:1] = alternative_rows
+    return profile, observations, report, shot
+
+
+def test_two_consistent_address_rims_can_replace_a_failed_initial_radius_check():
+    result = estimate_live_metric(*_alternative_address_scene("valid"))
+    assert result["address_rim_frame_index"] == 7
+    assert result["address_rim_support_frame_indexes"] == [6, 7]
+    assert result["departure_bracket_indexes"] == [8, 9]
+    assert result["impact"]["x_mm"] == pytest.approx(12, abs=2)
+    assert result["physically_validated"] is False
+    assert result["sensor_contact_time_known"] is False
+
+
+def test_alternate_radius_records_both_original_support_hashes_without_replacing_endpoint_hashes():
+    profile, observations, report, shot = _alternative_address_scene("valid")
+    evidence = {"departure_bracket_indexes": [8, 9]}
+    provenance = {}
+    _attach_live_estimate(evidence, provenance, profile, (observations, report, shot))
+    digests = {index: sha256(frame.image).hexdigest() for index, frame, _ in observations}
+    assert provenance["address_rim_support_luma_sha256"] == [digests[6], digests[7]]
+    assert provenance["original_luma_sha256"] == [digests[8], digests[9]]
+
+
+@pytest.mark.parametrize("case", ("single", "repeated", "motion", "endpoint"))
+def test_alternate_radius_requires_independent_stationary_rims_and_unchanged_endpoint_gates(case):
+    with pytest.raises(ValueError, match="contrast"):
+        estimate_live_metric(*_alternative_address_scene(case))
 
 
 @pytest.mark.parametrize(

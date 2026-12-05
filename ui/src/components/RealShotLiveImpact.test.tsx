@@ -78,4 +78,15 @@ describe('Archived original endpoint fit diagnostics', () => {
     const unrelated = { ...reviewed, departure_bracket_indexes: [45, 46] };
     expect(renderToStaticMarkup(<RealShotLiveImpact result={unrelated} />)).not.toContain('Face Impact fit checks');
   });
+  it('distinguishes preceding radius support from the two required endpoint contours', () => {
+    const fit = reviewed.fit_diagnostics as Record<string, unknown>;
+    const supported = { ...reviewed, fit_diagnostics: { ...fit, address_rim_support_frame_indexes: [37, 38] } };
+    const html = renderToStaticMarkup(<RealShotLiveImpact result={supported} />);
+    expect(html).toContain('Address frames 37–38 supported the radius search');
+    expect(html).toContain('did not replace the two contact');
+    const sameEndpoint = { ...reviewed, fit_diagnostics: { ...fit, address_rim_support_frame_indexes: [40, 41] } };
+    expect(renderToStaticMarkup(<RealShotLiveImpact result={sameEndpoint} />)).not.toContain(
+      'supported the radius search'
+    );
+  });
 });
