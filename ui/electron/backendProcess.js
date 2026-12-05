@@ -91,6 +91,13 @@ export function routeDesktopWindowClose({ isQuitting, quit, defer = setImmediate
   };
 }
 
+// A stalled Chromium teardown must not leave the desktop process alive
+// once its owned backend and local camera handle have already been released.
+export function armDesktopExitFallback(outcome, { onDeadline, schedule = setTimeout }) {
+  if (!['graceful', 'forced', 'already-exited'].includes(outcome)) return;
+  schedule(onDeadline, 5000).unref();
+}
+
 // Electron ignores app.quit() reentered before its previous before-quit
 // decision is unwound. A dead child has nothing to wait for; let the first
 // quit proceed. If the owner was alive, resume on a later native loop turn.
