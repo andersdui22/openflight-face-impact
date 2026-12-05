@@ -623,3 +623,13 @@ Acceptance: compatibility status and stale detection without rewriting the
 existing optics file; tracker and metric payloads never include the review.
 No physical qualification or automated correspondence, no benchmark or
 capture changes, and no merge.
+
+## Autonomous full software: portable profile backup and additive restore
+
+The owner authorizes inactive and camera-connected access to a local
+versioned named-player and club-reference backup. Scope: export of
+profile names, exact camera mode and ordered 2D points, preview and
+explicit additive restore in the existing profile store. Existing
+calibration, marker review, IDs and entries are never replaced. Exclude
+guest and active state, calibration and history evidence, media, tracking,
+benchmarks, physical validation and merge.

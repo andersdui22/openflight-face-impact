@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
-import { RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
+import { OfflineRealShotProfileBackup, RealShotClubProfiles, type ClubMarkerProfile } from './RealShotClubProfiles';
 import { RealShotMetricReview } from './RealShotMetricReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
@@ -460,6 +460,7 @@ export function FaceImpactContinuousRecording({
           Open recording
         </button>
       </div>
+      {!profileCamera && <OfflineRealShotProfileBackup disabled={busy || active} />}
       {profileCamera && (
         <RealShotClubProfiles
           sessionMarkerGeometry={profileGeometry}
