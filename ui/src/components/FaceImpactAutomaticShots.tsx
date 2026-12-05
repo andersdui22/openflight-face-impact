@@ -101,6 +101,7 @@ export function FaceImpactAutomaticShots({
   desktop = false,
   artworkSide,
   onQuickClubTarget,
+  onQuickPlayerTarget,
   resolveLiveClub,
   onRunningChange,
 }: {
@@ -124,6 +125,7 @@ export function FaceImpactAutomaticShots({
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
   onQuickClubTarget?: (element: HTMLDivElement | null) => void;
+  onQuickPlayerTarget?: (element: HTMLDivElement | null) => void;
   resolveLiveClub?: (armedMarkerThreshold?: number) => Promise<(LiveClubCandidate & { adopt: () => void }) | null>;
   onRunningChange?: (running: boolean) => void;
 }) {
@@ -357,6 +359,7 @@ export function FaceImpactAutomaticShots({
           hasSavedShot={!!displayedShot}
           view={view}
           setView={setView}
+          playerControl={<div ref={onQuickPlayerTarget} />}
           controls={
             <div className="live-stage__setup">
               <div ref={onQuickClubTarget} />

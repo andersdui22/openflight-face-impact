@@ -705,3 +705,7 @@
     height: clamp(10rem, 53vh, 20rem);
   }
 }
+
+.live-stage__identity select[aria-label='Live training player'] {
+  max-width: min(18ch, 14vw);
+}

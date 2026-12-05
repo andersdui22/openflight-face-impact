@@ -127,6 +127,7 @@ export function RealShotClubProfiles({
   sessionMarkerGeometry,
   sessionOpticsJson,
   quickClubTarget,
+  quickPlayerTarget,
   quickClubCamera,
   quickClubId,
   onQuickClubChange,
@@ -146,6 +147,7 @@ export function RealShotClubProfiles({
   sessionMarkerGeometry?: string | null;
   sessionOpticsJson?: string | null;
   quickClubTarget?: HTMLDivElement | null;
+  quickPlayerTarget?: HTMLDivElement | null;
   quickClubCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
   quickClubId?: string;
   onQuickClubChange?: (profile: ClubMarkerProfile | null, metricProfile: MetricProfile | null) => void;
@@ -728,6 +730,27 @@ export function RealShotClubProfiles({
 
   return (
     <>
+      {page === 'live' &&
+        quickPlayerTarget &&
+        createPortal(
+          <label>
+            <span aria-hidden="true">Player</span>{' '}
+            <select
+              aria-label="Live training player"
+              value={playerId}
+              disabled={locked || livePreviewPaused}
+              onChange={(event) => selectPlayer(event.target.value)}
+            >
+              {bag.players.map((player) => (
+                <option key={player.id} value={player.id}>
+                  {player.name}
+                </option>
+              ))}
+              <option value={guestId}>Guest</option>
+            </select>
+          </label>,
+          quickPlayerTarget
+        )}
       {page === 'live' &&
         quickClubTarget &&
         createPortal(
