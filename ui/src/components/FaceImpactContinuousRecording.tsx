@@ -156,6 +156,7 @@ export function FaceImpactContinuousRecording({
   const [reviewedGroundSole, setReviewedGroundSole] = useState<{ clubKey: string; input: GroundSoleInput }>();
   const [image, setImage] = useState<{ index: number; url: string } | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [liveShotsRunning, setLiveShotsRunning] = useState(false);
   const [previousReplayHidden, setPreviousReplayHidden] = useState(replayHidden);
   if (previousReplayHidden !== replayHidden) {
     setPreviousReplayHidden(replayHidden);
@@ -427,7 +428,7 @@ export function FaceImpactContinuousRecording({
     return (await response.json()).recognition?.profile_index ?? null;
   }
 
-  async function resolveStartClub() {
+  async function resolveLiveClub() {
     const snapshot = liveCandidates.current;
     if (!snapshot?.choices.length || snapshot.choices.length > 24) return null;
     const revision = liveSelectionRevision.current;
@@ -446,12 +447,24 @@ export function FaceImpactContinuousRecording({
       snapshot.cameraKey !== current?.cameraKey ||
       JSON.stringify(snapshot.choices) !== JSON.stringify(current?.choices)
     )
-      throw new Error('The active player, camera or club selection changed. Start shots again.');
+      throw new Error('The active player, camera or club selection changed. Try again.');
     if (!Number.isInteger(match) || !snapshot.choices[match]) return null;
     const selected = snapshot.choices[match];
-    liveSelectionRevision.current += 1;
-    setSelectedLiveProfile({ club: selected.club, identity: selected.profile });
-    return selected;
+    return {
+      ...selected,
+      adopt: () => {
+        // A manual selection made while the server was queuing this club is
+        // more recent. Keep it in the picker instead of replacing it.
+        if (
+          revision !== liveSelectionRevision.current ||
+          snapshot.cameraKey !== liveCandidates.current?.cameraKey ||
+          JSON.stringify(snapshot.choices) !== JSON.stringify(liveCandidates.current?.choices)
+        )
+          return;
+        liveSelectionRevision.current += 1;
+        setSelectedLiveProfile({ club: selected.club, identity: selected.profile });
+      },
+    };
   }
 
   async function download(first: number, end: number) {
@@ -481,7 +494,8 @@ export function FaceImpactContinuousRecording({
             desktop={desktop}
             artworkSide={artworkSide}
             onQuickClubTarget={setQuickClubTarget}
-            resolveStartClub={desktop && liveCamera ? resolveStartClub : undefined}
+            resolveLiveClub={desktop && liveCamera ? resolveLiveClub : undefined}
+            onRunningChange={setLiveShotsRunning}
           />
         )}
       </FaceImpactDesktopArea>
@@ -633,7 +647,7 @@ export function FaceImpactContinuousRecording({
             liveSelectionRevision.current += 1;
             setSelectedLiveProfile({ club, identity });
           }}
-          onQuickClubRecognize={liveCamera ? recognizeLiveClub : undefined}
+          onQuickClubRecognize={liveCamera && !liveShotsRunning ? recognizeLiveClub : undefined}
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={

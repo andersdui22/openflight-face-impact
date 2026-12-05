@@ -87,6 +87,15 @@ class TrainingDevice(FixtureDevice):
         """There is no driver exposure for generated images."""
         return None
 
+    def show_second_club_at_address(self):
+        """Change only the reflector pattern while keeping the same locked ball."""
+        address = synthetic_two_shot_sequence()["frames"][0].copy()
+        address[address == 255] = 12
+        yy, xx = np.ogrid[:address.shape[0], :address.shape[1]]
+        for x, y in ((25, 25), (56, 28), (23, 65), (64, 74)):
+            address[(xx - x) ** 2 + (yy - y) ** 2 <= 4] = 255
+        self.setup = address
+
     def read(self):
         sleep(1 / self._fps)
         if self.play.is_set():
@@ -215,6 +224,9 @@ def install_fixture(directory):
                     training.stamp_pixels = True
                     training.setup = synthetic_two_shot_sequence()["frames"][0]
                     return {"stationary_address": True}
+                if action == "second-club-at-address" and not isinstance(training, MetricTrainingDevice):
+                    training.show_second_club_at_address()
+                    return {"second_club_at_address": True}
             if action == "play" and training is not None and not training.released:
                 training.play.set()
                 return {"playing": True}
