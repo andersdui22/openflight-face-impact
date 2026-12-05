@@ -19,6 +19,7 @@ MAX_FRAMES = 16_384
 QUEUE_BYTES = 32 * 1024**2
 RESERVE_BYTES = 64 * 1024**2
 CHECKERBOARD_PURPOSE = "optics_checkerboard"
+LIVE_DIAGNOSTIC_PURPOSE = "automatic_candidate_diagnostic"
 CHECKERBOARD_VIEWS_PER_SECOND = 6
 
 
@@ -195,6 +196,32 @@ class LiveWindowRetention:
 
     def save(self, metadata, rows, event):
         """Write byte-identical originals and publish the directory only after completion."""
+        first = rows[0][0] if rows else 0
+        return self._save(metadata, rows, {
+            "capture_purpose": "automatic_shot_window",
+            "automatic_shot": {
+                **event,
+                "replay_departure_bracket_indexes": [index - first for index in event["departure_bracket_indexes"]],
+                "replay_confirmation_frame_index": event["analysis_window"]["confirmation_frame_index"] - first,
+            },
+        })
+
+    def save_diagnostic(self, metadata, rows, event):
+        """Keep diagnostic media outside the accepted shot and measurement archive."""
+        first = rows[0][0] if rows else 0
+        last = rows[-1][0] if rows else -1
+        return self._save(metadata, rows, {
+            "capture_purpose": LIVE_DIAGNOSTIC_PURPOSE,
+            "candidate_diagnostic": {
+                **event,
+                "replay_departure_bracket_indexes": [
+                    index - first if first <= index <= last else None
+                    for index in event["departure_bracket_indexes"]
+                ],
+            },
+        })
+
+    def _save(self, metadata, rows, purpose):
         synthetic = metadata["mode"]["pixel_format"] == "GRAY8"
         payload_bytes = [
             frame.image.nbytes if synthetic else len(frame.native_payload or b"")
@@ -216,16 +243,10 @@ class LiveWindowRetention:
         with TemporaryDirectory(dir=staging) as temporary:
             path = Path(temporary)
             self._write_frames(path, rows, synthetic)
-            offsets = [index - first for index in event["departure_bracket_indexes"]]
             _write_json(path / "recording.json", {
                 **metadata, "schema": "openflight-continuous-v1", "id": recording_id,
                 "physically_validated": False, "created_unix_ns": time.time_ns(),
-                "capture_purpose": "automatic_shot_window",
-                "automatic_shot": {
-                    **event,
-                    "replay_departure_bracket_indexes": offsets,
-                    "replay_confirmation_frame_index": event["analysis_window"]["confirmation_frame_index"] - first,
-                },
+                **purpose,
             })
             _write_json(path / "result.json", {
                 "state": "complete", "written": len(rows), "received": len(rows),
@@ -287,6 +308,8 @@ def shot_metadata(manifest):
         **({"capture_purpose": manifest["capture_purpose"], "sampling": manifest["sampling"]}
            if manifest.get("capture_purpose") == CHECKERBOARD_PURPOSE else {}),
         **({"automatic_shot": manifest["automatic_shot"]} if "automatic_shot" in manifest else {}),
+        **({"capture_purpose": LIVE_DIAGNOSTIC_PURPOSE, "candidate_diagnostic": manifest["candidate_diagnostic"]}
+           if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE else {}),
     }
 
 

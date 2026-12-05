@@ -8,6 +8,7 @@ from hashlib import blake2b, sha256
 from math import hypot
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
+from time import perf_counter_ns
 from uuid import uuid4
 
 from .live_ball_occlusion import unsupported_ball_occlusion
@@ -109,6 +110,18 @@ def _address_ball_reappears_immediately(report, shot, bracket):
         and hypot(ball["x"] - lock_x, ball["y"] - lock_y) <= max(2.0, radius * 0.35)
         for ball in observed.values()
     )
+
+
+def _rejection_reason(observations, report, shot, bracket):
+    if _faint_gapped_candidate(report, shot, bracket):
+        return "unconfirmed_faint_event"
+    if not _continued_gapped_ball_motion(report, shot, bracket):
+        return "unconfirmed_continued_ball_motion"
+    if _address_ball_reappears_immediately(report, shot, bracket):
+        return "ball_reappeared_at_address"
+    if unsupported_ball_occlusion(observations, report, shot, bracket):
+        return "unconfirmed_ball_occlusion"
+    return None
 
 
 class _BallOnlyTracker(RealShotTracker):
@@ -215,7 +228,8 @@ class _DeliveryAudit:
 class LiveShotRecording:
     """Keep acquisition observation independent of full shot analysis and saving."""
 
-    def __init__(self, metadata, size, *, observation, save_result, capture_window=None, retain_window=None):
+    def __init__(self, metadata, size, *, observation, save_result, capture_window=None,
+                 retain_window=None, retain_diagnostic=None):
         limits = {
             "threshold": (0, 254), "minimum_area": (25, 100_000), "marker_threshold": (0, 254),
         }
@@ -232,6 +246,9 @@ class LiveShotRecording:
         digest_window = min(capacity - prior_tail, max(7, round(fps * 0.25)))
         self.metadata, self._save_result = metadata, save_result
         self._retain_window = retain_window
+        self._retain_diagnostic = retain_diagnostic
+        self._diagnostic_count = 0
+        self._diagnostic_error = None
         self.queue = Queue(maxsize=max(2, min(64, _QUEUE_BYTES // footprint)))
         # Bound retained media to one executing and one waiting shot window.
         self._analysis_jobs = Queue(maxsize=1)
@@ -347,6 +364,9 @@ class LiveShotRecording:
             "capture_window": {"pre_frames": self.pre, "post_frames": self.post},
             "detection_settings": self._detection_settings.copy(),
             "retain_original_clips": self._retain_window is not None,
+            "retain_candidate_diagnostics": self._retain_diagnostic is not None,
+            "candidate_diagnostic_count": self._diagnostic_count,
+            "candidate_diagnostic_error": self._diagnostic_error,
             "input_diagnostics": {
                 "offered_frames": self._offered, "queue_skipped_frames": self.dropped_frames,
                 "observed_frames": self._observed, "repeated_luma_frames": self._repeat_luma,
@@ -383,6 +403,8 @@ class LiveShotRecording:
             "unconfirmed_ir_count": state["unconfirmed_ir_count"],
             "unconfirmed_motion_count": state["unconfirmed_motion_count"],
             "native_media_included": False,
+            "candidate_diagnostic_recordings": self._diagnostic_count,
+            "candidate_diagnostic_error": self._diagnostic_error,
             "sensor_timing_verified": False,
             **self._run_diagnostics.snapshot(),
         }
@@ -458,6 +480,7 @@ class LiveShotRecording:
                 self.analysis_backlog_rejections += 1
 
     def _commit(self, prepared, bracket, selection, confirmed):
+        started = perf_counter_ns() if self._retain_diagnostic is not None else None
         tracker = RealShotTracker(**self._ball_options, marker_threshold=self._club_options["marker_threshold"],
                                   club_profile=selection.club_profile)
         observations = []
@@ -476,21 +499,17 @@ class LiveShotRecording:
         report = tracker.report()
         shot = next((shot for shot in report["shots"]
                      if shot["departure_bracket_indexes"] == bracket), None)
-        if _faint_gapped_candidate(report, shot, bracket):
-            self._run_diagnostics.record("unconfirmed_faint_event", bracket, observations[-1][0])
-            self.unconfirmed_ir_count += 1
-            return
-        if not _continued_gapped_ball_motion(report, shot, bracket):
-            self._run_diagnostics.record("unconfirmed_continued_ball_motion", bracket, observations[-1][0])
-            self.unconfirmed_motion_count += 1
-            return
-        if _address_ball_reappears_immediately(report, shot, bracket):
-            self._run_diagnostics.record("ball_reappeared_at_address", bracket, observations[-1][0])
-            self.unconfirmed_motion_count += 1
-            return
-        if unsupported_ball_occlusion(observations, report, shot, bracket):
-            self._run_diagnostics.record("unconfirmed_ball_occlusion", bracket, observations[-1][0])
-            self.unconfirmed_motion_count += 1
+        rejection = _rejection_reason(observations, report, shot, bracket)
+        if rejection:
+            self._run_diagnostics.record(rejection, bracket, observations[-1][0])
+            if rejection == "unconfirmed_faint_event":
+                self.unconfirmed_ir_count += 1
+            else:
+                self.unconfirmed_motion_count += 1
+            if started is not None:
+                self._retain_candidate_evidence(
+                    observations, report, shot, bracket, confirmed, started, rejection, selection,
+                )
             return
         pose = shot["contact_pose_2d"] if shot else None
         estimate = pose["estimate"] if pose else None
@@ -552,11 +571,43 @@ class LiveShotRecording:
         if self._retain_window is not None:
             self._retain_original_clip(observations, evidence, provenance, selection.metric_profile)
         saved = self._save_result(evidence, provenance)
+        if started is not None:
+            self._retain_candidate_evidence(
+                observations, report, shot, bracket, confirmed, started, None, selection,
+                shot_id=evidence["shot_id"],
+            )
         with self._club_change_lock:
             self.latest_shot = {**saved, "recording_source": provenance["source"]}
             self.confirmed_count += 1
             if saved.get("measurement_status") == "calibrated_input_estimate":
                 self.supported_impact_count += 1
+
+    def _retain_candidate_evidence(self, rows, report, shot, bracket, confirmed, started,
+                                   rejection, selection, *, shot_id=None):
+        trace = saved_tracking_trace(rows, report, shot)
+        for out, frame in zip(trace["frames"], report["frames"], strict=True):
+            out["marker_candidates_px"] = [
+                [float(x), float(y)] for x, y in (frame.get("marker_candidates_px") or ())
+            ]
+        event = {
+            "schema": "openflight-live-candidate-diagnostic-v1", "run_id": self.run_id,
+            "decision": "rejected" if rejection else "accepted",
+            "reason": rejection or "departure_confirmed", "live_shot_id": shot_id,
+            "departure_bracket_indexes": bracket, "confirmation_frame_index": confirmed,
+            "decision_frame_index": rows[-1][0],
+            "analysis_wall_ns_before_diagnostic_write": perf_counter_ns() - started,
+            "detection_settings": self._detection_settings.copy(), "algorithm_version": VERSION,
+            "club_id": selection.club_id, "calibration_id": selection.calibration_id,
+            "stages": ["stationary_ball_seen", "departure_candidate", "classified_after_window"],
+            "tracking_trace": trace, "physically_validated": False, "sensor_exposure_timing_verified": False,
+        }
+        try:
+            self._retain_diagnostic(self.metadata, rows, event)
+        except (ValueError, OSError) as exc:
+            self._diagnostic_error = (str(exc) if not getattr(exc, "filename", None)
+                                      else "Cannot store the diagnostic original clip")
+        else:
+            self._diagnostic_count += 1
 
     def _retain_original_clip(self, observations, evidence, provenance, metric_profile):
         event = {

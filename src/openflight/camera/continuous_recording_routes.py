@@ -20,6 +20,7 @@ from flask import Response, current_app, request, send_file
 
 from .continuous_recording import (
     CHECKERBOARD_PURPOSE,
+    LIVE_DIAGNOSTIC_PURPOSE,
     RESERVE_BYTES,
     ContinuousRecording,
     open_recording,
@@ -199,13 +200,16 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         live_metadata = {**metadata, **ids, "player_label": player_label,
                          "club_label": _live_club_label(data, profile, ids)}
         limit = data.get("retention_limit_mib")
-        if limit is not None and not physical_authorized:
+        diagnostic_limit = data.get("diagnostic_limit_mib")
+        if (limit is not None or diagnostic_limit is not None) and not physical_authorized:
             return {"error": "Automatic original clips require the portable desktop app"}, 403
         retention = LiveWindowRetention(_root(), limit, size) if limit is not None else None
+        diagnostic = LiveWindowRetention(_root(), diagnostic_limit, size) if diagnostic_limit is not None else None
         _live = LiveShotRecording(
             live_metadata, size, observation=observation,
             capture_window=data.get("capture_window"),
             retain_window=retention.save if retention else None,
+            retain_diagnostic=diagnostic.save_diagnostic if diagnostic else None,
             save_result=lambda evidence, provenance: archive.save(evidence, provenance, kind="real_live"),
         )
         camera.continuous_recording = _live
@@ -405,6 +409,13 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         "continuous-open", "continuous-luma-window", "continuous-analyze", "continuous-frame", "continuous-export",
     ):
         raise ValueError("Imported originals are for Replay and image diagnostics, not the live calibration workflow")
+    if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE:
+        if not physical_authorized:
+            return {"error": "Native diagnostic access requires the portable desktop app"}, 403
+        if action not in (
+            "continuous-open", "continuous-luma-window", "continuous-analyze", "continuous-frame", "continuous-export",
+        ):
+            raise ValueError("Candidate diagnostics are for Replay and export, not physical measurement or calibration")
     if manifest.get("capture_purpose") == CHECKERBOARD_PURPOSE and action in (
         "continuous-analyze", "continuous-impact-review", "continuous-impact-draft-review",
     ):

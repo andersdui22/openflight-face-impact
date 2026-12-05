@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 import numpy as np
 import pytest
+from test_real_shot_metric_history import local_review  # noqa: F401
 
 from openflight.camera import continuous_recording as storage
 from openflight.camera.triggered_buffer import CameraFrame
@@ -319,3 +320,50 @@ def test_checkerboard_sampling_keeps_exact_payloads_and_marks_intentional_skips(
     metadata = storage.shot_metadata(manifest)
     assert metadata["capture_purpose"] == "optics_checkerboard"
     assert metadata["sensor_exposure_timestamp"] is None
+
+
+def test_opt_in_candidate_window_archives_originals_without_creating_a_shot(tmp_path):
+    recording = storage.LiveWindowRetention(tmp_path, 64, 12)
+    rows = [(index + 801, _frame(index), False) for index in range(4)]
+    result = recording.save_diagnostic(
+        {"mode": {"width": 4, "height": 2, "pixel_format": "NV12"}, "source": "native_camera_diagnostic"},
+        rows,
+        {"departure_bracket_indexes": [802, 803], "decision": "rejected",
+         "reason": "unconfirmed_ball_occlusion", "run_id": "test-run"},
+    )
+    manifest = storage.open_recording(tmp_path / result)
+    assert manifest["state"] == "complete"
+    assert manifest["capture_purpose"] == "automatic_candidate_diagnostic"
+    assert "automatic_shot" not in manifest
+    assert manifest["candidate_diagnostic"]["decision"] == "rejected"
+    assert manifest["candidate_diagnostic"]["replay_departure_bracket_indexes"] == [1, 2]
+    assert storage.shot_metadata(manifest)["candidate_diagnostic"]["reason"] == "unconfirmed_ball_occlusion"
+    with (tmp_path / result / "frames.bin").open("rb") as stream:
+        assert [storage.read_payload(stream, row) for row in manifest["frames"]] == [
+            frame.native_payload for _, frame, _ in rows
+        ]
+
+
+def test_candidate_diagnostic_exports_but_cannot_be_used_as_calibration(local_review):  # noqa: F811
+    from openflight.server import app
+
+    _, path, call, _ = local_review
+    retain = storage.LiveWindowRetention(path.parent, 64, 12)
+    rows = [(index, _frame(index), False) for index in range(3)]
+    result = retain.save_diagnostic(
+        {"mode": {"width": 4, "height": 2, "pixel_format": "NV12"}, "source": "native_camera_diagnostic"},
+        rows,
+        {"departure_bracket_indexes": [0, 1], "decision": "rejected", "reason": "unconfirmed_ball_occlusion"},
+    )
+    payload = {"id": result}
+    assert call("continuous-open", payload, desktop=False).status_code == 403
+    assert call("continuous-open", payload).json["candidate_diagnostic"]["decision"] == "rejected"
+    assert call("continuous-calibrate", payload).status_code == 422
+    ticket = call("continuous-export", payload).json["download"]
+    exported = app.test_client().get(ticket)
+    assert exported.status_code == 200
+    with ZipFile(io.BytesIO(exported.data)) as archive:
+        assert archive.testzip() is None
+        metadata = json.loads(archive.read("shot-metadata.json"))
+        assert metadata["candidate_diagnostic"]["decision"] == "rejected"
+        assert archive.read("frames/00000.bin") == rows[0][1].native_payload
