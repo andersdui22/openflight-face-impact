@@ -1,15 +1,94 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+
+type OpticsImage = { index: number; sha256: string };
 
 export type OpticsCandidate = {
   recording_id: string;
   camera_identity: string;
   mode: Record<string, unknown>;
   view_selection?: { fit_frame_indexes: number[]; validation_frame_indexes: number[]; sampled_frame_count: number };
+  fit_images?: OpticsImage[];
+  validation_images?: OpticsImage[];
   optics: { fit_rms_px: number; held_out_rms_px: number[] };
   geometry: object | null;
   candidate_sha256: string;
 };
+
+function OpticsSourceFrame({ recordingId, image }: { recordingId: string; image: OpticsImage }) {
+  const [preview, setPreview] = useState<{ url: string } | { error: string }>();
+
+  useEffect(() => {
+    const request = new AbortController();
+    let url = '';
+    void setupRequest('continuous-frame', { id: recordingId, index: image.index, view: 'raw' }, request.signal)
+      .then((response) => response.blob())
+      .then((blob) => {
+        if (request.signal.aborted) return;
+        if (blob.type !== 'image/png' || !blob.size) throw new Error('The saved frame could not be opened.');
+        url = URL.createObjectURL(blob);
+        setPreview({ url });
+      })
+      .catch((failure: unknown) => {
+        if (!request.signal.aborted) {
+          setPreview({ error: failure instanceof Error ? failure.message : 'The saved frame could not be opened.' });
+        }
+      });
+    return () => {
+      request.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [recordingId, image.index]);
+
+  if (!preview) return <p aria-live="polite">Loading saved frame {image.index}…</p>;
+  if ('error' in preview) return <p role="alert">{preview.error}</p>;
+  return (
+    <figure>
+      <img
+        alt={`Original checkerboard frame ${image.index}`}
+        src={preview.url}
+        style={{ display: 'block', maxWidth: 'min(100%, 36rem)', height: 'auto' }}
+      />
+      <figcaption>
+        Frame {image.index}. Original luminance, without tracking overlays or display enhancement.
+      </figcaption>
+    </figure>
+  );
+}
+
+function OpticsViewReview({ candidate }: { candidate: OpticsCandidate }) {
+  const [choice, setChoice] = useState('');
+  const row = [...(candidate.fit_images ?? []), ...(candidate.validation_images ?? [])].find(
+    (image) => String(image.index) === choice
+  );
+  return (
+    <details>
+      <summary>Review the saved checkerboard views</summary>
+      <p>Fit views were used to calculate the optics. Held-out views were not used to fit them.</p>
+      <label>
+        Checkerboard source frame
+        <select value={choice} onChange={(event) => setChoice(event.target.value)}>
+          <option value="">Select a saved frame</option>
+          <optgroup label="Fit views">
+            {candidate.fit_images?.map((image) => (
+              <option key={image.sha256} value={image.index}>
+                Fit frame {image.index}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Held-out validation views">
+            {candidate.validation_images?.map((image, offset) => (
+              <option key={image.sha256} value={image.index}>
+                Held-out frame {image.index} · {candidate.optics.held_out_rms_px[offset]?.toFixed(2)} px RMS
+              </option>
+            ))}
+          </optgroup>
+        </select>
+      </label>
+      {row && <OpticsSourceFrame key={`${row.index}-${row.sha256}`} recordingId={candidate.recording_id} image={row} />}
+    </details>
+  );
+}
 
 function frameList(value: string) {
   const values = value.trim().split(/[\s,]+/);
@@ -170,6 +249,9 @@ export function RealShotCalibration({
               {candidate.view_selection.validation_frame_indexes.join(', ')}.
             </p>
           )}
+          {candidate.recording_id === recordingId &&
+            !!candidate.fit_images?.length &&
+            !!candidate.validation_images?.length && <OpticsViewReview candidate={candidate} />}
           <button onClick={() => download(candidate, 'calibration-candidate')}>
             Export calibration candidate JSON
           </button>
