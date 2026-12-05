@@ -3,6 +3,8 @@ import { loadLocalClubMesh } from '../services/clubStudioMesh';
 import ClubStudioScaleReview from './ClubStudioScaleReview';
 import ClubStudioFaceReview from './ClubStudioFaceReview';
 import ClubStudioRegistrationReview from './ClubStudioRegistrationReview';
+import { ClubStudioVisualLibrary } from './ClubStudioVisualLibrary';
+import { MAX_VISUAL_MESH_BYTES } from '../utils/realShotVisualMeshStore';
 import './clubStudio.css';
 
 import {
@@ -16,7 +18,6 @@ import {
   type MeshPick,
 } from './clubStudioPreview';
 
-const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const TURN = Math.PI / 12;
 const DOT_LABELS = ['Dot 1', 'Dot 2', 'Dot 3', 'Dot 4', 'Dot 5'] as const;
 const FACE_LABELS = ['Face centre', 'Heel edge', 'Toe edge', 'Top edge', 'Sole edge'] as const;
@@ -43,7 +44,7 @@ type Props = {
 
 export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Props) {
   const [mesh, setMesh] = useState<ClubStudioMesh | null>(null);
-  const [name, setName] = useState('');
+  const [sourceFile, setSourceFile] = useState<File>();
   const [view, setView] = useState(INITIAL_MESH_VIEW);
   const [dotCount, setDotCount] = useState<4 | 5>(4);
   const [label, setLabel] = useState<PointLabel>('Dot 1');
@@ -88,9 +89,10 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
       return next;
     });
   };
-  const openMesh = async (file: File) => {
+  const openMesh = async (file: File, expectedSha256?: string) => {
     setMessage('');
     setMesh(null);
+    setSourceFile(undefined);
     setPoints({});
     setFacePicking(false);
     setRegistrationPicking(false);
@@ -100,14 +102,20 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     setDotCount(4);
     setLabel('Dot 1');
     setView(INITIAL_MESH_VIEW);
-    if (file.size === 0 || file.size > MAX_INPUT_BYTES) {
+    if (file.size === 0 || file.size > MAX_VISUAL_MESH_BYTES) {
       setMessage('Choose a nonempty mesh file of at most 8 MiB.');
       return;
     }
     setLoading(true);
     try {
-      setMesh(await loadMesh(file));
-      setName(file.name);
+      const imported = await loadMesh(file);
+      if (expectedSha256 && expectedSha256 !== imported.sourceSha256) {
+        throw new Error(
+          'Saved bytes no longer match their source identity. Open the original model and replace this copy.'
+        );
+      }
+      setMesh(imported);
+      setSourceFile(file);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'The mesh could not be opened.');
     } finally {
@@ -122,8 +130,8 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     <details aria-label="Club Studio" className="club-studio">
       <summary className="club-studio-title">3D Club Studio (optional)</summary>
       <p className="club-studio-note">
-        Visual preview only. No textures or materials are rendered. An optional reviewed landmark result can be saved
-        without saving the mesh itself. This model is not registered to the camera or validated for physical impact.
+        Visual preview only. No textures or materials are rendered. Saved visual files and landmark reviews are
+        separate. Neither registers a model to the camera or validates physical impact.
       </p>
       <label className="club-studio-label">
         Open local club mesh (OBJ, STL, PLY, GLB, GLTF)
@@ -140,10 +148,15 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
         />
       </label>
       <p role="status">{loading ? 'Opening mesh…' : message}</p>
+      <ClubStudioVisualLibrary
+        busy={loading}
+        model={mesh && sourceFile ? { file: sourceFile, sourceSha256: mesh.sourceSha256 } : undefined}
+        onOpen={({ file, sourceSha256 }) => openMesh(file, sourceSha256)}
+      />
       {mesh && preview && (
         <>
           <p className="club-studio-metadata">
-            {name} · {mesh.sourceFormat.toUpperCase()} · {mesh.triangles.length} triangles
+            {sourceFile?.name} · {mesh.sourceFormat.toUpperCase()} · {mesh.triangles.length} triangles
             <br />
             {mesh.units === 'unknown' ? 'Source units unknown' : 'Metres declared by file format; scale not verified'}
             <br />

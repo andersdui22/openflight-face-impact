@@ -5,6 +5,7 @@ import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './Real
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
+import { forgetVisualMesh } from '../utils/realShotVisualMeshStore';
 import {
   currentScanCandidate,
   defaultPlayer,
@@ -273,11 +274,18 @@ export function RealShotClubProfiles({
   }
 
   function remove() {
-    if (!current || !window.confirm(`Delete “${current.club}” from this player's bag?`)) return;
+    if (!current) return;
+    const addition = guest ? '' : ' Any saved local visual copy will be removed; the original scan is not changed.';
+    if (!window.confirm(`Delete “${current.club}” from this player's bag?${addition}`)) return;
     try {
       persistProfiles(entries.filter((entry) => entry.id !== selected));
       select(null);
       setNotice('Club profile deleted.');
+      if (!guest) {
+        void forgetVisualMesh(current).catch(() => {
+          setError('Club deleted, but the saved local visual copy could not be removed.');
+        });
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not delete the club profile');
     }

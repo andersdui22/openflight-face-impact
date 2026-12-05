@@ -262,3 +262,99 @@ test('reviews a synthetic face using disjoint fit and held-out surface points', 
   await expect(face.getByText('Model-only candidate: planar.', { exact: false })).toHaveCount(0);
   await expect(submit).toBeDisabled();
 });
+
+test('keeps only an explicit local visual copy per named club and reopens its exact bytes', async ({ page }, info) => {
+  const profileKey = 'openflight.face-impact.player-club-profiles.v2';
+  await page.addInitScript((key) => {
+    if (localStorage.getItem(key)) return;
+    const profile = {
+      id: 'driver',
+      playerId: 'player-a',
+      club: 'Driver',
+      camera_identity: 'test camera',
+      mode: { width: 640, height: 480, fps: 210, pixel_format: 'NV12' },
+      reference_px: [
+        [1, 1],
+        [40, 2],
+        [3, 35],
+        [42, 37],
+      ],
+      calibration_json: 'test optics remains unchanged',
+    };
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        players: [
+          { id: 'player-a', name: 'Test golfer A' },
+          { id: 'player-b', name: 'Test golfer B' },
+        ],
+        profiles: [profile, { ...profile, playerId: 'player-b', id: 'other-driver' }],
+      })
+    );
+  }, profileKey);
+  let studio = await openStudio(page);
+  let library = studio.getByLabel('Saved local visual models');
+  await library.getByText('Saved visual files for named clubs', { exact: true }).click();
+  let club = library.getByLabel('Named club for visual file');
+  await club.selectOption('driver');
+  await expect(library).toContainText('No local visual file is saved');
+  const before = await page.evaluate((key) => localStorage.getItem(key), profileKey);
+  await studio.getByLabel('Open local club mesh', { exact: false }).setInputFiles({
+    name: 'synthetic-visual-driver.obj',
+    mimeType: 'model/obj',
+    buffer: triangle,
+  });
+  const sha256 = createHash('sha256').update(triangle).digest('hex');
+  await expect(studio.locator('code')).toHaveText(sha256);
+  await library.getByRole('button', { name: 'Save opened visual file to club' }).click();
+  await expect(library.getByRole('status')).toContainText('Visual copy saved to this club.');
+  await club.selectOption('other-driver');
+  await expect(library).toContainText('No local visual file is saved');
+  await expect(library.getByRole('button', { name: 'Open saved visual file' })).toBeDisabled();
+
+  studio = await openStudio(page);
+  library = studio.getByLabel('Saved local visual models');
+  await library.getByText('Saved visual files for named clubs', { exact: true }).click();
+  club = library.getByLabel('Named club for visual file');
+  await expect(studio.locator('code')).toHaveCount(0);
+  await club.selectOption('driver');
+  await expect(library).toContainText('Saved visual file: synthetic-visual-driver.obj');
+  await library.getByRole('button', { name: 'Open saved visual file' }).click();
+  await expect(studio.locator('code')).toHaveText(sha256);
+  await expect(studio.getByLabel('Visual point review')).toContainText('0 of 9 points');
+  await library.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('studio-visual-library.jpg'), type: 'jpeg', quality: 72 });
+
+  // Simulate inconsistent local storage, not a change to the original fixture file.
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('openflight.local-visual-club-mesh', 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const transaction = db.transaction('visual-meshes', 'readwrite');
+        const store = transaction.objectStore('visual-meshes');
+        const key = ['player-a', 'driver'];
+        const row = store.get(key);
+        row.onsuccess = () => store.put({ ...row.result, sourceSha256: 'a'.repeat(64) }, key);
+        transaction.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        transaction.onabort = () => reject(transaction.error);
+      };
+    });
+  });
+  await club.selectOption('other-driver');
+  await expect(library).toContainText('No local visual file is saved');
+  await club.selectOption('driver');
+  await library.getByRole('button', { name: 'Open saved visual file' }).click();
+  await expect(studio.getByText('Saved bytes no longer match their source identity.', { exact: false })).toBeVisible();
+  await expect(studio.locator('code')).toHaveCount(0);
+
+  page.once('dialog', (dialog) => void dialog.accept());
+  await library.getByRole('button', { name: 'Remove saved visual copy' }).click();
+  await expect(library.getByRole('status')).toContainText('Local visual copy removed.');
+  await expect(library.getByRole('button', { name: 'Open saved visual file' })).toBeDisabled();
+  expect(await page.evaluate((key) => localStorage.getItem(key), profileKey)).toBe(before);
+});
