@@ -23,6 +23,7 @@ from .real_shot_tracking import VERSION, RealShotTracker, _distance, _shot_ball
 
 _WINDOW_BYTES = 48 * 1024**2
 _QUEUE_BYTES = 12 * 1024**2
+_MAX_PRETRIGGER_RESERVE = 12
 
 
 def _metric_blockers(profile, estimate, bracket):
@@ -260,7 +261,10 @@ class LiveShotRecording:
         self.unconfirmed_ir_count = 0
         self.unconfirmed_motion_count = 0
         self._last_frame = -1
-        self._history = deque(maxlen=self.pre + 1)
+        # Extend only delayed-confirmation windows, using otherwise unused
+        # storage from the existing per-window budget. Normal windows stay 41.
+        spare = min(_MAX_PRETRIGGER_RESERVE, capacity - self.pre - self.post - 1)
+        self._history = deque(maxlen=self.pre + 1 + spare)
         self._digests = deque(maxlen=digest_window)
         self._identical_luma_run = 0
         self._pending = None
@@ -429,7 +433,13 @@ class LiveShotRecording:
                 self._armed_club_id, self._armed_calibration_id, self._club_options["club_profile"],
                 self._metric_profile, self._metric_profile_error, self._armed_club_label,
             )
-            self._pending = (list(self._history), bracket, index, selection)
+            oldest_needed = index - self.pre
+            if before < oldest_needed:
+                # Replay must see the stable lead-in that established the
+                # ball lock, not just the last distinct observation.
+                oldest_needed = before - 4
+            rows = [row for row in self._history if row[0] >= oldest_needed]
+            self._pending = (rows, bracket, index, selection)
         else:
             self._run_diagnostics.record("pretrigger_original_unavailable", bracket, index)
 

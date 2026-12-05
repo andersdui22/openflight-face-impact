@@ -814,3 +814,29 @@ def test_live_does_not_save_ball_sized_reflection_on_large_occluder(occluder, af
     finally:
         live.stop()
         assert live.finished.wait(2)
+
+
+def test_delayed_confirmation_retains_last_distinct_stationary_original():
+    """Duplicate deliveries must not evict already observed departure evidence."""
+    import cv2 as cv
+
+    saved = []
+    live = _live(lambda evidence, provenance: saved.append((evidence, provenance)) or evidence, window=(7, 3))
+    try:
+        for index in range(25):
+            image = np.full((120, 160), 12, np.uint8)
+            x = 55 if index < 17 else 65 + 8 * (index - 17)
+            cv.circle(image, (x, 65), 12, 218, -1)  # pylint: disable=no-member
+            live._observe(index, _frame(index, image, content_index=index if index < 7 or index >= 17 else 6))
+        _wait_for(lambda: live.confirmed_count == 1 or live.diagnostics()["candidate_events_total"] > 0)
+        assert live.confirmed_count == 1, live.diagnostics()["recent_candidate_events"]
+        [(evidence, provenance)] = saved
+        assert evidence["departure_bracket_indexes"] == [6, 17]
+        assert provenance["analysis_window"]["first_frame_index"] == 2
+        assert provenance["analysis_window"]["actual_pre_frames"] == 16
+        assert provenance["analysis_window"]["configured_pre_frames"] == 7
+        assert provenance["analysis_window"]["actual_post_frames"] == 3
+        assert evidence["measurement_status"] == "withheld"
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
