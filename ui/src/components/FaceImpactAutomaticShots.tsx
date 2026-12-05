@@ -217,12 +217,13 @@ export function FaceImpactAutomaticShots({
           clubLabel={illustrationLabel}
           handedness={artworkSide}
           latest={latest?.live_metric}
+          hasSavedShot={!!latest}
           view={view}
           setView={setView}
           controls={
             <div className="live-stage__setup">
               <div ref={onQuickClubTarget} />
-              {running && resolveLiveClub && (
+              {running && live?.run_id && resolveLiveClub && (
                 <button
                   type="button"
                   disabled={busy}

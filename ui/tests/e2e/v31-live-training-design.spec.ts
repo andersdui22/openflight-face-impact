@@ -46,7 +46,14 @@ function syntheticShot(club_label: string, club_id: string, shot_id: string) {
       club_model_id: 'visual-model',
       geometry_revision: revision,
       outline_xy_mm: outline,
-      impact: { x_mm: 6, y_mm: 8, radial_mm: 10, x_bounds_mm: [5, 7], y_bounds_mm: [7, 9] },
+      impact: {
+        x_mm: 6,
+        y_mm: 8,
+        radial_mm: 10,
+        x_bounds_mm: [5, 7],
+        y_bounds_mm: [7, 9],
+        radial_bounds_mm: [9.3, 10.7],
+      },
     },
   };
 }
@@ -132,6 +139,7 @@ for (const [width, height] of sizes) {
       route.fulfill({ json: { recordings: [olderRecording.id] } })
     );
     let latest: ReturnType<typeof syntheticShot> | null = null;
+    let withholdLatest = false;
     let aggregateRequests = 0;
     await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
       route.request().method() === 'POST'
@@ -139,11 +147,19 @@ for (const [width, height] of sizes) {
             json: {
               live: {
                 state: latest ? 'locked' : 'stopped',
+                run_id: latest ? 'visual-run' : undefined,
                 dropped_frames: 0,
                 confirmed_count: latest ? 5 : 0,
                 armed_club_label: latest?.club_label,
                 error: null,
-                latest_shot: latest,
+                latest_shot: withholdLatest
+                  ? {
+                      ...latest,
+                      live_metric: undefined,
+                      measurement_status: 'withheld',
+                      failure_reason: 'No usable contact evidence',
+                    }
+                  : latest,
               },
             },
           })
@@ -219,6 +235,8 @@ for (const [width, height] of sizes) {
     await expect(stage).toContainText('7 iron');
     await expect(face).toHaveAttribute('data-club-art-family', 'iron');
     await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);
+    const sensitivity = stage.getByLabel('Model sensitivity range');
+    await expect(sensitivity).toHaveCount(0);
     const hero = (await face.boundingBox())!;
     expect(hero.width).toBeGreaterThan(width * 0.62);
     expect(hero.height).toBeGreaterThan(height * 0.48);
@@ -234,7 +252,14 @@ for (const [width, height] of sizes) {
     latest = syntheticShot('7 iron', 'iron', 'one');
     await expect(stage.getByTestId('live-latest-spot')).toBeVisible();
     await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['6.0 mm', '8.0 mm', '10.0 mm']);
+    await expect(sensitivity).toContainText('X +5.0 to +7.0 mm · Y +7.0 to +9.0 mm · From center 9.3 to 10.7 mm');
+    await expect(sensitivity).toContainText('Not a physical uncertainty bound.');
+    const metricsWithRange = (await stage.getByLabel('Latest strike offsets').boundingBox())!;
+    expect(metricsWithRange.y + metricsWithRange.height).toBeLessThanOrEqual(height);
     await page.screenshot({ path: info.outputPath('02-iron-shot.png') });
+    if (width === 1280 && process.env.OPENFLIGHT_LIVE_SENSITIVITY_SCREENSHOT) {
+      await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_SENSITIVITY_SCREENSHOT, type: 'jpeg' });
+    }
     latest = syntheticShot('Driver', 'driver', 'two');
     await expect(face).toHaveAttribute('data-club-art-family', 'driver');
     await page.screenshot({ path: info.outputPath('03-driver-shot.png') });
@@ -244,6 +269,7 @@ for (const [width, height] of sizes) {
     await page.screenshot({ path: info.outputPath('04-heatmap.png') });
     await stage.getByRole('button', { name: 'All strikes', exact: true }).click();
     await expect(stage.getByTestId('live-strike-cloud').locator('circle')).toHaveCount(points.length);
+    await expect(sensitivity).toHaveCount(0);
     expect(aggregateRequests).toBe(1);
     await page.screenshot({ path: info.outputPath('05-all-strikes.png') });
     if (width === 1920) {
@@ -251,6 +277,12 @@ for (const [width, height] of sizes) {
       await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
       await page.getByRole('button', { name: 'Exit full screen' }).click();
     }
+    withholdLatest = true;
+    await stage.getByRole('button', { name: 'Latest shot', exact: true }).click();
+    await expect(stage.getByText('Shot saved without a supported impact point.', { exact: false })).toBeVisible();
+    await expect(stage.getByTestId('live-latest-spot')).toHaveCount(0);
+    await expect(sensitivity).toHaveCount(0);
+    await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);
     await nav.getByRole('button', { name: 'Settings', exact: true }).click();
     await page
       .getByRole('navigation', { name: 'Face Impact section' })

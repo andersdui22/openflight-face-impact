@@ -7,7 +7,7 @@ export type LiveImpact = {
   physically_validated: boolean;
   sensor_contact_time_known: boolean;
   outline_xy_mm: MetricPoint[];
-  impact: MetricShot['impact'];
+  impact: MetricShot['impact'] & { radial_bounds_mm?: MetricPoint };
   departure_bracket_indexes?: number[];
   fit_diagnostics?: unknown;
 };

@@ -72,6 +72,22 @@ function heatRaster(counts: number[][]) {
   return canvas.toDataURL();
 }
 
+function validInterval(range: unknown, center: number): range is Point {
+  return (
+    Array.isArray(range) &&
+    range.length === 2 &&
+    range.every(Number.isFinite) &&
+    range[0] <= center &&
+    center <= range[1]
+  );
+}
+
+function rangeText([minimum, maximum]: Point, signed: boolean) {
+  const format = (value: number) => `${signed && value > 0 ? '+' : ''}${value.toFixed(1)}`;
+  // Round outward rather than presenting a narrower range than the model gave.
+  return `${format(Math.floor(minimum * 10) / 10)} to ${format(Math.ceil(maximum * 10) / 10)} mm`;
+}
+
 function validStageImpact(result?: LiveImpact | null): result is LiveImpact {
   const values = result?.impact;
   return !!(
@@ -89,13 +105,8 @@ function validStageImpact(result?: LiveImpact | null): result is LiveImpact {
     values &&
     [values.x_mm, values.y_mm, values.radial_mm].every(Number.isFinite) &&
     values.radial_mm >= 0 &&
-    [values.x_bounds_mm, values.y_bounds_mm].every(
-      (range) => Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && range[0] <= range[1]
-    ) &&
-    values.x_bounds_mm[0] <= values.x_mm &&
-    values.x_mm <= values.x_bounds_mm[1] &&
-    values.y_bounds_mm[0] <= values.y_mm &&
-    values.y_mm <= values.y_bounds_mm[1]
+    validInterval(values.x_bounds_mm, values.x_mm) &&
+    validInterval(values.y_bounds_mm, values.y_mm)
   );
 }
 
@@ -104,6 +115,7 @@ export function LiveImpactStage({
   clubLabel,
   handedness = 'right',
   latest,
+  hasSavedShot = false,
   view,
   setView,
   cohort,
@@ -115,6 +127,7 @@ export function LiveImpactStage({
   clubLabel: string;
   handedness?: 'left' | 'right';
   latest?: LiveImpact;
+  hasSavedShot?: boolean;
   view: LivePlotView;
   setView: (mode: LivePlotView) => void;
   cohort?: LiveStageCohort;
@@ -126,6 +139,10 @@ export function LiveImpactStage({
   const clip = useId();
   const valid = validStageImpact(latest) ? latest : undefined;
   const impact = valid?.impact;
+  const radiusRange =
+    impact && validInterval(impact.radial_bounds_mm, impact.radial_mm) && impact.radial_bounds_mm[0] >= 0
+      ? impact.radial_bounds_mm
+      : undefined;
   const outline = valid?.outline_xy_mm;
   const [artX, centerY, maxWidth, maxHeight] = artFace[asset.kind];
   const leftHand = handedness === 'left';
@@ -247,8 +264,16 @@ export function LiveImpactStage({
         </svg>
         <figcaption className="live-stage__caption">
           {valid
-            ? 'Illustration with calibrated input coordinates (mm); not physically validated.'
-            : 'No measured impacts yet. Club illustration only.'}
+            ? 'Calibrated-input estimate in face-plane coordinates. Not physically validated.'
+            : hasSavedShot
+              ? 'Shot saved without a supported impact point. Club illustration only.'
+              : 'No measured impacts yet. Club illustration only.'}
+          {view === 'latest' && impact && (
+            <span aria-label="Model sensitivity range">
+              Box: X {rangeText(impact.x_bounds_mm, true)} · Y {rangeText(impact.y_bounds_mm, true)}
+              {radiusRange && ` · From center ${rangeText(radiusRange, false)}`}. Not a physical uncertainty bound.
+            </span>
+          )}
           {view === 'heatmap' && raster && (
             <span className="live-stage__legend">Lower to higher strike concentration</span>
           )}

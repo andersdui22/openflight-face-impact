@@ -625,6 +625,23 @@
   flex-basis: 100%;
 }
 
+@media (min-width: 901px) and (max-height: 850px) {
+  .live-stage__toolbar {
+    font-size: 0.85em;
+    gap: 0.3rem 0.45rem;
+  }
+
+  .live-stage__toolbar button,
+  .live-stage__toolbar select {
+    min-height: 44px;
+    padding-inline: 0.42rem;
+  }
+
+  .live-stage__toolbar select {
+    max-width: 15vw;
+  }
+}
+
 @media (max-width: 900px) {
   .live-stage__surface {
     height: clamp(10rem, 53vh, 20rem);
