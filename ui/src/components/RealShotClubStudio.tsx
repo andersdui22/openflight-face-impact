@@ -1,9 +1,10 @@
-import { useMemo, useState, type PointerEvent } from 'react';
+import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import { loadLocalClubMesh } from '../services/clubStudioMesh';
 import ClubStudioScaleReview from './ClubStudioScaleReview';
 import ClubStudioFaceReview from './ClubStudioFaceReview';
 import ClubStudioRegistrationReview from './ClubStudioRegistrationReview';
 import { ClubStudioVisualLibrary } from './ClubStudioVisualLibrary';
+import { ClubStudioSoleReview } from './ClubStudioSoleReview';
 import { MAX_VISUAL_MESH_BYTES } from '../utils/realShotVisualMeshStore';
 import './clubStudio.css';
 
@@ -33,7 +34,7 @@ const REGISTRATION_LABELS = [
 type PointLabel = (typeof DOT_LABELS)[number] | (typeof FACE_LABELS)[number] | (typeof REGISTRATION_LABELS)[number];
 type VisualPoints = Partial<Record<PointLabel, MeshPick>>;
 type SampleKind = 'fit' | 'heldOut' | 'outline';
-type CaptureMode = 'annotation' | SampleKind;
+type CaptureMode = 'annotation' | 'sole' | SampleKind;
 const SAMPLE_LIMITS = { fit: 32, heldOut: 16, outline: 24 };
 const SAMPLE_NAMES = { fit: 'Fit', heldOut: 'Held-out', outline: 'Outline' };
 const EMPTY_FACE_SAMPLES: Record<SampleKind, MeshPoint[]> = { fit: [], heldOut: [], outline: [] };
@@ -52,6 +53,9 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
   const [facePicking, setFacePicking] = useState(false);
   const [registrationPicking, setRegistrationPicking] = useState(false);
   const [capture, setCapture] = useState<CaptureMode>('annotation');
+  const [soleTriangles, setSoleTriangles] = useState<number[]>([]);
+  const soleSelection = useMemo(() => new Set(soleTriangles), [soleTriangles]);
+  const previewRef = useRef<SVGSVGElement>(null);
   const [samples, setSamples] = useState(EMPTY_FACE_SAMPLES);
   const [outward, setOutward] = useState<MeshPoint | null>(null);
   const [loading, setLoading] = useState(false);
@@ -64,6 +68,16 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     if (!transform) return;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
     const next = pickStudioPoint(mesh, preview.projected, point.x, point.y);
+    if (capture === 'sole') {
+      if (next) {
+        setSoleTriangles((selected) =>
+          selected.includes(next.triangleIndex)
+            ? selected.filter((index) => index !== next.triangleIndex)
+            : [...selected, next.triangleIndex].sort((a, b) => a - b)
+        );
+      }
+      return;
+    }
     if (next && capture !== 'annotation') {
       if (samples[capture].length >= SAMPLE_LIMITS[capture]) {
         setMessage('This sample set is full.');
@@ -93,6 +107,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     setMessage('');
     setMesh(null);
     setSourceFile(undefined);
+    setSoleTriangles([]);
     setPoints({});
     setFacePicking(false);
     setRegistrationPicking(false);
@@ -224,6 +239,11 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                       <option value="fit">Fit surface</option>
                       <option value="heldOut">Held-out surface</option>
                       <option value="outline">Outline edge</option>
+                      {capture === 'sole' && (
+                        <option value="sole" disabled>
+                          Review sole triangles
+                        </option>
+                      )}
                     </select>
                   </label>
                   <button type="button" onClick={() => setOutward(studioViewOutward(view))}>
@@ -331,7 +351,9 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
               </label>
             </fieldset>
           )}
+          {capture === 'sole' && <p>Click original triangles to add or remove them from the sole region.</p>}
           <svg
+            ref={previewRef}
             aria-label="Mesh preview"
             className="club-studio-preview"
             viewBox={`0 0 ${PREVIEW_SIZE} ${PREVIEW_SIZE}`}
@@ -342,7 +364,8 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
               <polygon
                 key={index}
                 points={projected.map(([x, y]) => `${x},${y}`).join(' ')}
-                fill="#22547e"
+                fill={soleSelection.has(index) ? '#db922b' : '#22547e'}
+                data-selected-sole={soleSelection.has(index) ? index : undefined}
                 stroke="#8bbfdb"
                 strokeWidth={0.8}
               />
@@ -409,7 +432,9 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                 ? `Select the surface to place or replace ${label}. Dots are local labels, not tracking identities.`
                 : capture === 'outline'
                   ? 'Pick the striking-face edge in order. The dashed cyan line is a proposed outline, not a measured boundary.'
-                  : 'Select the striking surface: fit points are green; separate held-out points are purple.'}
+                  : capture === 'sole'
+                    ? 'Selected original sole triangles are shown in gold.'
+                    : 'Select the striking surface: fit points are green; separate held-out points are purple.'}
           </p>
           {!preview.sampled && (
             <section aria-label="Visual point review" className="club-studio-point-review">
@@ -455,6 +480,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                     type="button"
                     onClick={() => {
                       setPoints({});
+                      setSoleTriangles([]);
                       setSamples(EMPTY_FACE_SAMPLES);
                       setOutward(null);
                       setMessage('All mesh points cleared.');
@@ -488,6 +514,24 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                       labels={pickedLabels}
                       points={points}
                       scale={scale}
+                      renderSoleReview={(registration, measurementFrame) =>
+                        sourceFile && (
+                          <ClubStudioSoleReview
+                            key={'sole-' + JSON.stringify(registration)}
+                            meshSha={mesh.sourceSha256}
+                            file={sourceFile}
+                            registration={registration}
+                            frame={measurementFrame}
+                            selected={soleTriangles}
+                            selectable={!preview.sampled}
+                            onPick={() => {
+                              setCapture('sole');
+                              previewRef.current?.scrollIntoView({ block: 'center' });
+                            }}
+                            onClear={() => setSoleTriangles([])}
+                          />
+                        )
+                      }
                     />
                   </>
                 )}

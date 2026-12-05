@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MeshScaleInput } from '../services/clubStudioMesh';
 import { isRegistrationReview, type RegistrationReview } from '../utils/realShotNamedClubStore';
@@ -14,6 +14,7 @@ type Props = {
   labels: readonly string[];
   points: Readonly<Partial<Record<string, MeshPick>>>;
   scale: MeshScaleInput | null;
+  renderSoleReview?: (input: object, measurementFrame: string) => ReactNode;
 };
 
 const DEFAULT_POINT: PointForm = { group: '', axes: ['', '', ''] };
@@ -24,7 +25,7 @@ function toPoint(axes: PointForm['axes']): MeshPoint | null {
   return point.every((axis) => Number.isFinite(axis) && Math.abs(axis) <= 1e9) ? point : null;
 }
 
-export default function ClubStudioRegistrationReview({ sourceSha256, labels, points, scale }: Props) {
+export default function ClubStudioRegistrationReview({ sourceSha256, labels, points, scale, renderSoleReview }: Props) {
   const [picked, setPicked] = useState<Partial<Record<string, PointForm>>>({});
   const [evidence, setEvidence] = useState({ frame: '', scale: '', fit: '', held: '', limit: '' });
   const [confirmed, setConfirmed] = useState('');
@@ -200,6 +201,7 @@ export default function ClubStudioRegistrationReview({ sourceSha256, labels, poi
         </form>
       )}
       {shown?.result && <ClubStudioCandidateSave key={key} input={key} review={shown.result} />}
+      {input && shown?.result && renderSoleReview?.(input, input.evidence.measurement_frame_id)}
       <p className="club-studio-note">
         Not physically validated. A profile attachment is optional and does not enable camera registration or live
         impact.

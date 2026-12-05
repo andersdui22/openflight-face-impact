@@ -5,8 +5,9 @@ from itertools import pairwise
 
 import numpy as np
 
-from .club_mesh_candidate import ClubMeshCandidate
+from .club_mesh_candidate import ClubMeshCandidate, import_club_mesh_candidate
 from .club_mesh_landmark_registration import MeshLandmarkRegistration
+from .club_studio_registration_review import compute_club_studio_registration
 
 _MAX_TRIANGLES = 2048
 
@@ -81,4 +82,19 @@ def review_registered_mesh_sole(
     return ClubMeshSoleReview(
         mesh.source_sha256, measurement_frame_id, indexes,
         tuple(tuple(map(float, row)) for row in transformed), registration.held_out_max_error_mm,
+    )
+
+
+def review_original_studio_sole(mesh_bytes, media_format, data):
+    """Rebuild the registered patch from original mesh bytes and independent measurements."""
+    if not isinstance(data, dict) or set(data) != {
+        "registration", "triangle_indexes", "measurement_frame_id", "sole_patch_confirmed",
+    } or not isinstance(data["triangle_indexes"], list):
+        raise ValueError("Provide exact registered mesh evidence and original triangle indexes")
+    mesh = import_club_mesh_candidate(mesh_bytes, media_format)
+    registration = compute_club_studio_registration(data["registration"])
+    return review_registered_mesh_sole(
+        mesh, registration, tuple(data["triangle_indexes"]),
+        measurement_frame_id=data["measurement_frame_id"],
+        sole_patch_confirmed=data["sole_patch_confirmed"],
     )

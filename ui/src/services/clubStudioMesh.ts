@@ -78,3 +78,37 @@ export async function reviewLocalClubStudioFace(input: ClubStudioFaceInput): Pro
   const response = await setupRequest('club-studio-face-review', input);
   return response.json();
 }
+
+export type StudioSoleResult = {
+  schema: 'openflight-studio-sole-review-v1';
+  mesh_sha256: string;
+  measurement_frame_id: string;
+  triangle_indexes: number[];
+  vertex_count: number;
+  registration_max_check_mm: number;
+  archived: false;
+  physically_validated: false;
+};
+
+export async function reviewLocalStudioSole(file: File, evidence: object): Promise<StudioSoleResult> {
+  const format = file.name.split('.').pop()?.toLowerCase();
+  if (!format || !['obj', 'stl', 'ply', 'glb', 'gltf'].includes(format)) {
+    throw new Error('Choose an original OBJ, STL, PLY, GLB or GLTF mesh.');
+  }
+  const body = new FormData();
+  body.set('mesh', file);
+  body.set('evidence', JSON.stringify(evidence));
+  const response = await fetch(
+    `${getServerOrigin()}/api/face-impact/camera-setup/club-studio-sole-review?format=${format}`,
+    {
+      method: 'POST',
+      headers: { 'X-OpenFlight-Camera-Setup': '1' },
+      body,
+      cache: 'no-store',
+    }
+  );
+  const result = await response.json().catch(() => null);
+  if (!response.ok)
+    throw new Error(typeof result?.error === 'string' ? result.error : 'Original sole review unavailable.');
+  return result;
+}

@@ -26,9 +26,9 @@ def _pairs(value):
     return tuple(pairs)
 
 
-def review_club_studio_registration(data):
-    """Check current supplied evidence without storing a profile or claiming measurements."""
-    if set(data) != {"mesh_sha256", "scale", "fit", "held_out", "evidence", "confirmed_pairs"}:
+def compute_club_studio_registration(data):
+    """Build the measured transform directly from the reviewed inputs."""
+    if not isinstance(data, dict) or set(data) != {"mesh_sha256", "scale", "fit", "held_out", "evidence", "confirmed_pairs"}:
         raise ValueError(
             "Provide the current mesh digest, reviewed scale and two groups of paired landmarks"
         )
@@ -55,13 +55,18 @@ def review_club_studio_registration(data):
         raise ValueError(
             "Supply the measured frame, independent evidence IDs and an explicit error limit"
         )
-    result = register_club_mesh_landmarks(
+    return register_club_mesh_landmarks(
         _pairs(data["fit"]),
         _pairs(data["held_out"]),
         mesh_sha256=data["mesh_sha256"],
         scale=reviewed,
         evidence=LandmarkReviewEvidence(**evidence),
     )
+
+
+def review_club_studio_registration(data):
+    """Check current supplied evidence without storing a profile or claiming measurements."""
+    result = compute_club_studio_registration(data)
     reply = asdict(result)
     reply["mesh_to_face_after_scaling"] = {
         "rotation": result.mesh_to_face_after_scaling.rotation.tolist(),
