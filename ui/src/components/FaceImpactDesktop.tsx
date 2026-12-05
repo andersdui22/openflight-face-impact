@@ -10,7 +10,7 @@ import { FaceImpactShotCapture } from './FaceImpactShotCapture';
 import { OfflineImpactReview } from './OfflineImpactReview';
 import { SyntheticFaceImpactDemo } from './SyntheticFaceImpactDemo';
 import { SyntheticMotionDiagnostics } from './SyntheticMotionDiagnostics';
-import RealShotClubStudio from './RealShotClubStudio';
+import { LazyRealShotClubStudio } from './LazyRealShotClubStudio';
 import './faceImpactDesktop.css';
 
 const artSideKey = 'openflight.face-impact.club-artwork-side.v1';
@@ -64,6 +64,7 @@ export function FaceImpactDesktop({
   onPreferences: () => void;
 }) {
   const [page, setPage] = useState<FaceImpactPage>('live');
+  const [studioVisited, setStudioVisited] = useState(false);
   const [artSide, setArtSide] = useState<'left' | 'right'>(() => {
     try {
       return localStorage.getItem(artSideKey) === 'left' ? 'left' : 'right';
@@ -91,6 +92,7 @@ export function FaceImpactDesktop({
   function select(next: FaceImpactPage) {
     if (page === next) return;
     if (content.current) content.current.scrollTop = 0;
+    if (next === 'studio') setStudioVisited(true);
     setPage(next);
   }
 
@@ -219,7 +221,7 @@ export function FaceImpactDesktop({
             )}
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="studio">
-            <RealShotClubStudio />
+            {studioVisited && <LazyRealShotClubStudio />}
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="settings">
             <button type="button" className="impact-desktop__preferences" onClick={onPreferences}>
