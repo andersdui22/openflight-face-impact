@@ -2,6 +2,7 @@ import { useMemo, useState, type PointerEvent } from 'react';
 import { loadLocalClubMesh } from '../services/clubStudioMesh';
 import ClubStudioScaleReview from './ClubStudioScaleReview';
 import ClubStudioFaceReview from './ClubStudioFaceReview';
+import ClubStudioRegistrationReview from './ClubStudioRegistrationReview';
 import './clubStudio.css';
 
 import {
@@ -19,7 +20,16 @@ const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const TURN = Math.PI / 12;
 const DOT_LABELS = ['Dot 1', 'Dot 2', 'Dot 3', 'Dot 4', 'Dot 5'] as const;
 const FACE_LABELS = ['Face centre', 'Heel edge', 'Toe edge', 'Top edge', 'Sole edge'] as const;
-type PointLabel = (typeof DOT_LABELS)[number] | (typeof FACE_LABELS)[number];
+const REGISTRATION_LABELS = [
+  'Landmark 1',
+  'Landmark 2',
+  'Landmark 3',
+  'Landmark 4',
+  'Landmark 5',
+  'Landmark 6',
+  'Landmark 7',
+] as const;
+type PointLabel = (typeof DOT_LABELS)[number] | (typeof FACE_LABELS)[number] | (typeof REGISTRATION_LABELS)[number];
 type VisualPoints = Partial<Record<PointLabel, MeshPick>>;
 type SampleKind = 'fit' | 'heldOut' | 'outline';
 type CaptureMode = 'annotation' | SampleKind;
@@ -39,6 +49,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
   const [label, setLabel] = useState<PointLabel>('Dot 1');
   const [points, setPoints] = useState<VisualPoints>({});
   const [facePicking, setFacePicking] = useState(false);
+  const [registrationPicking, setRegistrationPicking] = useState(false);
   const [capture, setCapture] = useState<CaptureMode>('annotation');
   const [samples, setSamples] = useState(EMPTY_FACE_SAMPLES);
   const [outward, setOutward] = useState<MeshPoint | null>(null);
@@ -82,6 +93,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     setMesh(null);
     setPoints({});
     setFacePicking(false);
+    setRegistrationPicking(false);
     setCapture('annotation');
     setSamples(EMPTY_FACE_SAMPLES);
     setOutward(null);
@@ -103,7 +115,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     }
   };
   const dotLabels = DOT_LABELS.slice(0, dotCount);
-  const labels = [...dotLabels, ...FACE_LABELS];
+  const labels = [...dotLabels, ...FACE_LABELS, ...(registrationPicking ? REGISTRATION_LABELS : [])];
   const pickedLabels = labels.filter((name) => points[name]);
 
   return (
@@ -242,6 +254,19 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
             <fieldset className="club-studio-point-controls">
               <legend>Manual mesh annotations</legend>
               <label>
+                <input
+                  type="checkbox"
+                  checked={registrationPicking}
+                  onChange={(event) => {
+                    const selected = event.currentTarget.checked;
+                    setRegistrationPicking(selected);
+                    if (!selected && REGISTRATION_LABELS.some((name) => name === label)) setLabel('Dot 1');
+                    if (selected) setCapture('annotation');
+                  }}
+                />
+                Show additional measured landmarks
+              </label>
+              <label>
                 Marker layout
                 <select
                   value={dotCount}
@@ -282,6 +307,13 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                       <option key={name}>{name}</option>
                     ))}
                   </optgroup>
+                  {registrationPicking && (
+                    <optgroup label="Measured registration landmarks">
+                      {REGISTRATION_LABELS.map((name) => (
+                        <option key={name}>{name}</option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
             </fieldset>
@@ -422,21 +454,30 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
               <ClubStudioScaleReview
                 labels={pickedLabels}
                 points={points}
-                renderAdditionalReview={(scale) =>
-                  facePicking && (
-                    <ClubStudioFaceReview
-                      centre={points['Face centre']?.modelPoint}
-                      toe={points['Toe edge']?.modelPoint}
-                      top={points['Top edge']?.modelPoint}
-                      outward={outward}
-                      fit={samples.fit}
-                      heldOut={samples.heldOut}
-                      perimeter={samples.outline}
+                renderAdditionalReview={(scale) => (
+                  <>
+                    {facePicking && (
+                      <ClubStudioFaceReview
+                        centre={points['Face centre']?.modelPoint}
+                        toe={points['Toe edge']?.modelPoint}
+                        top={points['Top edge']?.modelPoint}
+                        outward={outward}
+                        fit={samples.fit}
+                        heldOut={samples.heldOut}
+                        perimeter={samples.outline}
+                        sourceSha256={mesh.sourceSha256}
+                        scale={scale}
+                      />
+                    )}
+                    <ClubStudioRegistrationReview
+                      key={mesh.sourceSha256}
                       sourceSha256={mesh.sourceSha256}
+                      labels={pickedLabels}
+                      points={points}
                       scale={scale}
                     />
-                  )
-                }
+                  </>
+                )}
               />
             </section>
           )}
