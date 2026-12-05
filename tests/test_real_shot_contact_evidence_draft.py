@@ -193,12 +193,42 @@ def test_draft_rechecks_frame_bytes_and_rejects_duplicate_luma_even_if_chroma_ch
         review_recorded_contact_draft(frames, manifest, data)
 
 
+@pytest.mark.parametrize("tolerance", (0.1, 1.0))
+def test_one_pixel_sensitivity_uses_real_contact_solver_without_changing_nominal(tolerance):
+    frames, manifest, data = _draft()
+    data["tangency_tolerance_mm"] = tolerance
+    baseline = review_recorded_contact_draft(frames, manifest, data)
+    assert "pixel_sensitivity" not in baseline
+    stress = review_recorded_contact_draft(frames, manifest, {**data, "check_pixel_sensitivity": True})
+    result = stress.pop("pixel_sensitivity")
+    assert stress == baseline
+    assert result["step_px"] == 1
+    assert not result["physically_validated"]
+    marker = result["groups"]["single_marker_shift"]
+    rim = result["groups"]["ball_rim_translation"]
+    assert marker["attempted"] == 32
+    assert 0 < rim["supported"] <= rim["attempted"] == 8
+    if tolerance == 0.1:
+        assert marker["supported"] == 0
+        assert marker["max_shift_mm"] is None
+    else:
+        assert 0 < marker["supported"] < 32
+        assert marker["max_shift_mm"] > 0
+    assert rim["max_shift_mm"] > 0
+    repeated = review_recorded_contact_draft(
+        frames, manifest, {**data, "check_pixel_sensitivity": True}
+    )
+    assert repeated["pixel_sensitivity"] == result
+
+
 def test_draft_withholds_mm_when_supported_phases_exceed_spread_limit():
     frames, manifest, data = _draft()
+    data["check_pixel_sensitivity"] = True
     data["max_spread_mm"] = 0.3
     result = review_recorded_contact_draft(frames, manifest, data)
     assert result["status"] == "insufficient_contact_evidence"
     assert result["impact"] is None
+    assert "pixel_sensitivity" not in result
     assert not result["archived"]
 
 

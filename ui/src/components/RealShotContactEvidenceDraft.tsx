@@ -16,6 +16,42 @@ type Endpoint = {
   rim: Point[];
 };
 
+type StressGroup = { attempted: number; supported: number; max_shift_mm: number | null };
+type PixelSensitivity = {
+  step_px: 1;
+  physically_validated: false;
+  method: 'one_axis_one_endpoint_pixel_stress';
+  groups: Record<'single_marker_shift' | 'ball_rim_translation', StressGroup>;
+};
+
+function PixelSensitivitySummary({ value }: { value: PixelSensitivity }) {
+  const cases = [
+    ['Single marker shifted', value.groups.single_marker_shift],
+    ['Whole ball rim shifted', value.groups.ball_rim_translation],
+  ] as const;
+  return (
+    <section aria-label="One-pixel sensitivity">
+      <h3>One-pixel sensitivity</h3>
+      <dl>
+        {cases.map(([label, group]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {group.supported} of {group.attempted} scenarios supported
+              {group.max_shift_mm === null
+                ? '; no supported shift.'
+                : `; largest estimated shift ${group.max_shift_mm.toFixed(2)} mm.`}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p>
+        Software stress test only. Unsupported scenarios are not zero error. This is not a physical uncertainty bound.
+      </p>
+    </section>
+  );
+}
+
 const ids = ['A', 'B', 'C', 'D', 'E'];
 
 function arrayOfNumbers(value: string) {
@@ -147,6 +183,7 @@ export function RealShotContactEvidenceDraft({
   const curved = family === 'driver' || family === 'wood';
   const [estimate, setEstimate] = useState<MetricShot | null>(null);
   const [error, setError] = useState('');
+  const [sensitivity, setSensitivity] = useState<PixelSensitivity | null>(null);
   const [withheld, setWithheld] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -157,6 +194,7 @@ export function RealShotContactEvidenceDraft({
 
   function invalidate() {
     setEstimate(null);
+    setSensitivity(null);
     setWithheld(false);
     setError('');
   }
@@ -227,6 +265,7 @@ export function RealShotContactEvidenceDraft({
         marker_ids_in_face_order: markerIds,
         marker_binding_source: value('binding'),
         departure_confirmed: form.has('confirmed'),
+        check_pixel_sensitivity: form.has('pixelSensitivity'),
         annotations: endpoints.map(({ index, frame_sha256, markers, rim }) => ({
           index,
           frame_sha256,
@@ -250,7 +289,16 @@ export function RealShotContactEvidenceDraft({
         throw new Error('The response did not identify a non-saving, unvalidated review.');
       }
       if (!result.impact) setWithheld(true);
-      else setEstimate(makeMetricShot(result, recording.id, null));
+      else {
+        setEstimate(makeMetricShot(result, recording.id, null));
+        const stress = result.pixel_sensitivity as PixelSensitivity | undefined;
+        if (
+          stress?.method === 'one_axis_one_endpoint_pixel_stress' &&
+          stress.physically_validated === false &&
+          stress.step_px === 1
+        )
+          setSensitivity(stress);
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Contact review failed.');
     } finally {
@@ -400,6 +448,10 @@ export function RealShotContactEvidenceDraft({
               />{' '}
               I verified the transition from stationary ball to departure on these two original frames.
             </label>
+            <label>
+              <input type="checkbox" name="pixelSensitivity" disabled={busy || !ready} onChange={invalidate} /> Check
+              sensitivity to one-pixel annotation shifts
+            </label>
             <button disabled={!ready || !confirmed || busy}>Review annotated contact without saving</button>
           </form>
         </>
@@ -417,6 +469,7 @@ export function RealShotContactEvidenceDraft({
             Hypothesis range X {estimate.impact.x_bounds_mm.map((value) => value.toFixed(2)).join(' to ')} mm; Y{' '}
             {estimate.impact.y_bounds_mm.map((value) => value.toFixed(2)).join(' to ')} mm.
           </p>
+          {sensitivity && <PixelSensitivitySummary value={sensitivity} />}
         </div>
       )}
     </details>

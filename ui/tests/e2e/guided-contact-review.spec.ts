@@ -204,7 +204,7 @@ for (const useSaved of [false, true]) {
         'Maximum spread in mm': '2',
       };
       for (const [label, value] of Object.entries(fields)) await review.getByLabel(label).fill(value);
-      await review.getByRole('checkbox').check();
+      await review.getByLabel('I verified the transition', { exact: false }).check();
       await submit.click();
       await expect(review.getByRole('status')).toContainText('not saved or physically validated');
       await expect(review.getByRole('status')).toContainText('X 9.00 mm; Y 6.00 mm');
