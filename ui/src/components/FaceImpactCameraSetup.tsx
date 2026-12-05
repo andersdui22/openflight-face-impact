@@ -22,7 +22,7 @@ function modeKey(mode: Mode) {
 
 const cameraPresets = [
   { label: 'Face Impact – IR Tracking', width: 640, height: 480, fps: 210, exposure: '-6', gain: '100' },
-  { label: 'Face Impact – Default', width: 640, height: 480, fps: 210, exposure: '-9', gain: '100' },
+  { label: '210 FPS – manual baseline', width: 640, height: 480, fps: 210, exposure: '-9', gain: '100' },
   { label: 'High Resolution', width: 1280, height: 800, fps: 120, exposure: '-9', gain: '100' },
   { label: 'High Speed', width: 320, height: 240, fps: 420, exposure: '-10', gain: '150' },
   { label: 'Ultra High Speed – Experimental', width: 160, height: 120, fps: 640, exposure: '-11', gain: '150' },
@@ -311,6 +311,10 @@ export function FaceImpactCameraSetup({
                 ))}
               </select>
             </label>
+            <p>
+              These are starter settings, not factory defaults. Restore driver defaults from the live controls once
+              connected.
+            </p>
             <button
               type="button"
               disabled={busy || modes.length === 0}

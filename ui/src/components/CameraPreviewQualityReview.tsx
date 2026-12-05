@@ -1,21 +1,45 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CameraPreviewView } from '../utils/cameraPreviewView';
 
+type Sequence = {
+  status: string;
+  sampled_frames: number;
+  unique_frames: number;
+  repeated_sampled_frames: number;
+  host_window_ms: number | null;
+  dark_frame_count?: number;
+  near_ceiling_frame_count?: number;
+  unique_round_contour_frames?: number;
+  marker_candidate_counts?: (number | null)[];
+  marker_local_contrast_median?: number | null;
+  face_outline_candidate_frames?: number;
+  temporal_noise_proxy?: { median_pair_p90_abs_delta_luma: number; eligible_pairs: number } | null;
+  edge_spread_proxy?: { median_transition_px: number; eligible_frames: number } | null;
+};
+
 type QualityReview = {
-  source: 'one_raw_preview_frame';
   luma: { median: number; near_black_fraction: number; near_ceiling_fraction: number };
   marker_candidates: number;
   round_contour_candidates: number;
   host_delivery_fps: number | null;
   advertised_mode_fps: number | null;
   payload_window: { frames: number; unique: number; repeated: number } | null;
-  suggestions: string[];
-  preview_suggestions: { marker_level?: number };
+  sequence_suggestions: string[];
+  preview_suggestions: { marker_level?: number; ball_edge?: number };
   limitations: string;
+  sequence: Sequence;
 };
 
 function percent(ratio: number) {
   return `${(ratio * 100).toFixed(1)}%`;
+}
+
+function metric(value: number | null | undefined, unit: string) {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} ${unit}` : 'Not enough evidence';
+}
+
+function basis(value: CameraPreviewView) {
+  return [value.markerLevel, value.ballEdge, value.faceEdge].join('/');
 }
 
 export function CameraPreviewQualityReview({
@@ -27,16 +51,22 @@ export function CameraPreviewQualityReview({
   value: CameraPreviewView;
   onChange: (value: CameraPreviewView) => void;
 }) {
-  const [review, setReview] = useState<QualityReview>();
+  const [review, setReview] = useState<{ data: QualityReview; basis: string }>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const requested = useRef(false);
+  const inFlight = useRef(false);
+
   async function check() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    requested.current = true;
     setPending(true);
     setError('');
     setReview(undefined);
     try {
       const params = new URLSearchParams({
-        quality: '1',
+        quality: 'sequence',
         marker_level: String(value.markerLevel),
         ball_edge: String(value.ballEdge),
         face_edge: String(value.faceEdge),
@@ -44,64 +74,113 @@ export function CameraPreviewQualityReview({
       const response = await fetch(`${origin}/api/camera/preview.jpg?${params}`, { cache: 'no-store' });
       if (!response.ok) throw new Error();
       const data = (await response.json()) as QualityReview;
-      if (data.source !== 'one_raw_preview_frame') throw new Error();
-      setReview(data);
+      if (!data.sequence || typeof data.sequence.unique_frames !== 'number') throw new Error();
+      setReview({ data, basis: basis(value) });
     } catch {
-      setError('Insufficient evidence: wait for a live preview frame, then review again.');
+      setError('Insufficient evidence: wait for live preview frames, then review again.');
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
+  const data = review?.data;
+  const signal = data?.sequence;
+  const stale = !!review && review.basis !== basis(value);
   return (
-    <section aria-label="Image quality recommendations">
+    <details
+      aria-label="Image quality recommendations"
+      onToggle={(event) => {
+        if (event.currentTarget.open && !requested.current) void check();
+      }}
+    >
+      <summary>Multi-frame image quality</summary>
+      <p>Review samples the recent preview only. Nothing here changes the driver, exported frames, or tracking.</p>
       <button type="button" disabled={pending} onClick={() => void check()}>
-        {pending ? 'Reviewing current frame…' : 'Review current image quality'}
+        {pending ? 'Reviewing buffered frames…' : 'Review current image quality'}
       </button>
       {error && <p role="status">{error}</p>}
-      {review && (
+      {data && signal && (
         <>
-          <p>
-            This frame: median luma {review.luma.median}; {percent(review.luma.near_black_fraction)} near black;{' '}
-            {percent(review.luma.near_ceiling_fraction)} near the luma ceiling. {review.marker_candidates} marker and{' '}
-            {review.round_contour_candidates} round contour candidates.
+          <p role="status">
+            {signal.sampled_frames} sampled frames: {signal.unique_frames} distinct luma images and{' '}
+            {signal.repeated_sampled_frames} repeats
+            {signal.host_window_ms !== null ? ` over ${signal.host_window_ms.toFixed(1)} ms of host arrivals` : ''}.
           </p>
-          {review.host_delivery_fps !== null && (
+          {signal.unique_frames < 3 && (
+            <p>Hold the scene in view and retry. This review needs at least three distinct images.</p>
+          )}
+          <dl>
+            <dt>Latest luminance</dt>
+            <dd>
+              Median {data.luma.median}; {percent(data.luma.near_black_fraction)} near black;{' '}
+              {percent(data.luma.near_ceiling_fraction)} near the luma ceiling.
+            </dd>
+            <dt>Visibility across distinct images</dt>
+            <dd>
+              Dark: {signal.dark_frame_count ?? '—'}, near ceiling: {signal.near_ceiling_frame_count ?? '—'}, single
+              round candidate: {signal.unique_round_contour_frames ?? '—'}, face-outline candidate:{' '}
+              {signal.face_outline_candidate_frames ?? '—'}.
+            </dd>
+            <dt>Reflective marker candidates</dt>
+            <dd>
+              {signal.marker_candidate_counts?.map((count) => count ?? 'unavailable').join(', ') ||
+                'Not enough evidence'}
+              ; median local contrast: {metric(signal.marker_local_contrast_median, 'luma levels')}.
+            </dd>
+            <dt>Noise and edge spread proxies, not exposure measurements</dt>
+            <dd>
+              Temporal noise: {metric(signal.temporal_noise_proxy?.median_pair_p90_abs_delta_luma, 'luma levels')}; edge
+              spread: {metric(signal.edge_spread_proxy?.median_transition_px, 'px')}.
+            </dd>
+          </dl>
+          {data.host_delivery_fps !== null && (
             <p>
-              Host delivery {review.host_delivery_fps.toFixed(1)} FPS
-              {review.advertised_mode_fps !== null
-                ? `; advertised mode ${review.advertised_mode_fps.toFixed(1)} FPS`
-                : ''}
-              .
+              Host delivery {data.host_delivery_fps.toFixed(1)} FPS
+              {data.advertised_mode_fps !== null ? `; advertised mode ${data.advertised_mode_fps.toFixed(1)} FPS` : ''}.
             </p>
           )}
-          {review.payload_window && (
+          {data.payload_window && (
             <p>
-              In {review.payload_window.frames} recent hashed frames: {review.payload_window.unique} unique,{' '}
-              {review.payload_window.repeated} repeated payloads.
+              In {data.payload_window.frames} recent hashed frames: {data.payload_window.unique} unique,{' '}
+              {data.payload_window.repeated} repeated payloads.
             </p>
           )}
-          {review.suggestions.length > 0 && (
+          {data.sequence_suggestions.length > 0 && (
             <ul>
-              {review.suggestions.map((note) => (
+              {data.sequence_suggestions.map((note) => (
                 <li key={note}>{note}</li>
               ))}
             </ul>
           )}
-          {review.preview_suggestions.marker_level !== undefined && (
+          {stale && <p>Preview settings changed. Refresh the review before applying any suggestion.</p>}
+          {data.preview_suggestions.marker_level !== undefined && (
             <button
               type="button"
+              disabled={stale || signal.unique_frames < 3}
               onClick={() => {
-                const markerLevel = review.preview_suggestions.marker_level;
+                const markerLevel = data.preview_suggestions.marker_level;
                 if (markerLevel !== undefined) onChange({ ...value, view: 'marker', markerLevel });
               }}
             >
-              Try marker level {review.preview_suggestions.marker_level} in preview only
+              Try marker level {data.preview_suggestions.marker_level} in preview only
             </button>
           )}
-          <small>{review.limitations}</small>
+          {data.preview_suggestions.ball_edge !== undefined && (
+            <button
+              type="button"
+              disabled={stale || signal.unique_frames < 3}
+              onClick={() => {
+                const ballEdge = data.preview_suggestions.ball_edge;
+                if (ballEdge !== undefined) onChange({ ...value, view: 'ball', ballEdge });
+              }}
+            >
+              Try ball edge level {data.preview_suggestions.ball_edge} in preview only
+            </button>
+          )}
+          <small>{data.limitations}</small>
         </>
       )}
-    </section>
+    </details>
   );
 }

@@ -522,3 +522,11 @@ detect checkerboard corners in existing hash-verified recording frames,
 require operator confirmation of the physical board axes and visible dot
 labels, and pass fit and held-out views to the existing multi-view tool.
 No new physical claim, benchmark changes, camera capture change, or merge.
+
+## Autonomous full software: Vision Engine milestone
+
+By the owner's consolidated instruction, stage 1 may extend the existing
+local preview review and camera preset UI, the bounded read-only ring
+snapshot and focused software tests. Review remains diagnostic; no
+automatic driver or production threshold write, camera-mode change,
+physical gate closure, benchmark tuning, new media retention or merge.

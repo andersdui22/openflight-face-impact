@@ -1738,7 +1738,7 @@ def windows_usb_camera_status():
     })
 
 
-def _quality_from_preview(camera):
+def _quality_from_preview(camera, *, sequence=False):
     from .camera.camera_preview_quality import assess_camera_preview
     from .camera.camera_preview_views import preview_view_options
 
@@ -1748,10 +1748,20 @@ def _quality_from_preview(camera):
     mode = camera.reported_native_mode or {}
     numerator, denominator = mode.get("numerator"), mode.get("denominator")
     nominal = numerator / denominator if numerator and denominator else None
-    quality = assess_camera_preview(
-        frame.image, preview_view_options(request.args), host_fps=camera.delivered_fps, nominal_fps=nominal,
-        payload_window=camera.native_diagnostics.get("payload_window"),
-    )
+    options = preview_view_options(request.args)
+    metadata = {"host_fps": camera.delivered_fps, "nominal_fps": nominal,
+                "payload_window": camera.native_diagnostics.get("payload_window")}
+    if sequence:
+        from .camera.camera_preview_temporal import assess_preview_sequence
+
+        frames = camera.ring.recent_quality_frames()
+        if not frames:
+            return {"error": "Insufficient evidence: wait for buffered preview frames"}, 409
+        quality = assess_preview_sequence([item.image for item in frames], options, **metadata)
+        span = frames[-1].host_timestamp_ns - frames[0].host_timestamp_ns
+        quality["sequence"]["host_window_ms"] = span / 1e6
+    else:
+        quality = assess_camera_preview(frame.image, options, **metadata)
     return jsonify(quality), 200, {"Cache-Control": "no-store"}
 
 
@@ -1769,10 +1779,10 @@ def camera_capture_preview():
         return "Physical preview requires the portable desktop app", 403
     try:
         view = request.args.get("view", "raw")
-        if request.args.get("quality") == "1":
+        if request.args.get("quality") in ("1", "sequence"):
             if windows_usb_runtime is None:
                 raise ValueError("Quality review requires the Windows USB camera")
-            return _quality_from_preview(source)
+            return _quality_from_preview(source, sequence=request.args.get("quality") == "sequence")
         if view == "raw":
             jpeg = source.capture_preview_jpeg()
         elif windows_usb_runtime is not None:

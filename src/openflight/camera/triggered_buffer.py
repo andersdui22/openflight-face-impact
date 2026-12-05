@@ -7,6 +7,7 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
+from itertools import islice
 from typing import Deque, Optional, Sequence
 
 import numpy as np
@@ -122,6 +123,28 @@ class TriggeredFrameBuffer:
         """Borrow a short snapshot without triggering or retaining any capture."""
         with self._condition:
             return tuple(self._pre)[-13:] if not self._capturing else ()
+
+    def recent_quality_frames(self) -> tuple[CameraFrame, ...]:
+        """Borrow at most twelve views from one short, uninterrupted buffer window."""
+        with self._condition:
+            if self._capturing:
+                return ()
+            newest_first = tuple(islice(reversed(self._pre), 48))
+        window = []
+        for older in newest_first:
+            if window:
+                newer = window[-1]
+                newer_sample, older_sample = newer.driver_sample or {}, older.driver_sample or {}
+                newer_seq = newer_sample.get("delivery_sequence")
+                older_seq = older_sample.get("delivery_sequence")
+                if (newer_sample.get("discontinuity") or older.host_timestamp_ns > newer.host_timestamp_ns
+                        or (newer_seq is not None and older_seq is not None and newer_seq != older_seq + 1)):
+                    break
+            window.append(older)
+        window.reverse()
+        if len(window) <= 12:
+            return tuple(window)
+        return tuple(window[i * (len(window) - 1) // 11] for i in range(12))
 
     def add_frame(self, frame: CameraFrame) -> None:
         """Add one frame from the camera callback."""

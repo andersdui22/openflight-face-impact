@@ -1,0 +1,224 @@
+"""Cautious diagnostics from a bounded collection of distinct preview frames."""
+
+from hashlib import sha256
+
+import cv2 as cv
+import numpy as np
+
+from .camera_preview_quality import _marker_preview_suggestion, assess_camera_preview
+from .camera_preview_views import _edges, _face_outlines, _marker_components, _round_contours
+
+# OpenCV members are supplied by the native extension.
+# pylint: disable=no-member
+
+MAX_PREVIEW_SAMPLES = 12
+MIN_DISTINCT_FRAMES = 3
+
+
+def _validate(images):
+    if not 1 <= len(images) <= MAX_PREVIEW_SAMPLES:
+        raise ValueError(f"Select between one and {MAX_PREVIEW_SAMPLES} preview frames")
+    shape = images[-1].shape
+    if (len(shape) != 2 or min(shape) < 32 or images[-1].size > 1920 * 1080
+            or any(image.shape != shape or image.dtype != np.uint8 for image in images)):
+        raise ValueError("Quality review requires same-mode raw luma")
+    distinct = {}
+    for image in reversed(images):
+        digest = sha256(image.tobytes()).digest()
+        distinct.setdefault(digest, image)
+    return list(reversed(distinct.values()))
+
+
+def _noise_proxy(images):
+    """Report only change in comparable flat midtone tiles, not sensor noise."""
+    scores = []
+    for before, after in zip(images, images[1:]):
+        h, w = before.shape
+        # Coarse spatial sampling makes a changing scene ineligible without optical flow.
+        step = max(1, min(h, w) // 160)
+        a, b = [image[::step, ::step].astype(np.int16) for image in (before, after)]
+        delta = b - a
+        if abs(np.median(delta)) > 2 or np.mean(np.abs(delta) > 12) > .08:
+            continue
+        stable = (a[1:-1, 1:-1] >= 16) & (a[1:-1, 1:-1] <= 240)
+        for image in (a, b):
+            center = image[1:-1, 1:-1]
+            stable &= np.abs(center - image[:-2, 1:-1]) <= 4
+            stable &= np.abs(center - image[2:, 1:-1]) <= 4
+            stable &= np.abs(center - image[1:-1, :-2]) <= 4
+            stable &= np.abs(center - image[1:-1, 2:]) <= 4
+        if np.count_nonzero(stable) < max(100, stable.size // 10):
+            continue
+        scores.append(float(np.percentile(np.abs(delta[1:-1, 1:-1][stable]), 90)))
+    return {"median_pair_p90_abs_delta_luma": round(float(np.median(scores)), 2),
+            "eligible_pairs": len(scores)} if len(scores) >= 2 else None
+
+
+def _radial_positions(ellipse):
+    (cx, cy), diameters, angle = ellipse
+    major, minor = np.asarray(diameters) / 2
+    phi = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    r = np.linspace(-5, 5, 21)
+    radians = np.deg2rad(angle)
+    x = (major + r) * np.cos(phi[:, None])
+    y = (minor + r) * np.sin(phi[:, None])
+    return (cx + np.cos(radians) * x - np.sin(radians) * y,
+            cy + np.sin(radians) * x + np.cos(radians) * y)
+
+
+def _transition_width(samples):
+    inner, outer = float(np.median(samples[:3])), float(np.median(samples[-3:]))
+    if abs(inner - outer) < 24:
+        return None
+    curve = (samples - outer) / (inner - outer)
+    if np.maximum(0, np.diff(curve)).sum() > .32:
+        return None
+    decreasing = np.minimum.accumulate(curve)
+    if decreasing[0] < .9 or decreasing[-1] > .1:
+        return None
+    inner_px, outer_px = np.interp([.9, .1], decreasing[::-1], np.linspace(5, -5, 21))
+    return float(outer_px - inner_px)
+
+
+def _edge_spread(image, circles):
+    if len(circles) != 1 or min(circles[0][1]) < 22:
+        return None
+    x, y = _radial_positions(circles[0])
+    h, w = image.shape
+    if x.min() < 1 or x.max() >= w - 1 or y.min() < 1 or y.max() >= h - 1:
+        return None
+    profiles = cv.remap(image, x.astype(np.float32), y.astype(np.float32), cv.INTER_LINEAR)
+    widths = [width for profile in profiles if (width := _transition_width(profile)) is not None]
+    return float(np.median(widths)) if len(widths) >= 20 else None
+
+
+def _frame_summary(image, options):
+    circles = list(_round_contours(_edges(image, options.ball_edge)))
+    try:
+        markers = _marker_components(image, options.marker_level)
+    except ValueError:
+        markers = None
+    return {
+        "dark": np.mean(image < 16) >= .75,
+        "near_ceiling": np.mean(image >= 250) >= .05,
+        "unique_round_contour": len(circles) == 1,
+        "round_count": len(circles),
+        "marker_count": None if markers is None else len(markers),
+        "marker_contrasts": [point.local_contrast for point in markers or ()],
+        "face_outline": next(_face_outlines(image, options.face_edge), None) is not None,
+        "spread": _edge_spread(image, circles),
+    }
+
+
+def _persistent_hint(images, options, counts):
+    agreements = [_marker_preview_suggestion(image, options, count).get("marker_level")
+                  for image, count in zip(images, counts)]
+    lower_hint = options.marker_level - 20
+    # At least three and all but one sample must support the same change.
+    agreed = agreements.count(lower_hint) >= max(3, len(images) - 1)
+    return {"marker_level": lower_hint} if agreed else {}
+
+
+def _ball_preview_hint(images, options, measures):
+    """Propose a display threshold only for a repeated stationary-looking shape."""
+    lowered = options.ball_edge - 20
+    if (lowered < 10 or any(row["round_count"] > 1 for row in measures)
+            or sum(row["unique_round_contour"] for row in measures) >= len(images) / 2):
+        return {}
+    candidates = []
+    for image in images:
+        circles = list(_round_contours(_edges(image, lowered)))
+        if len(circles) > 1:
+            return {}
+        if circles:
+            center, diameters, _ = circles[0]
+            candidates.append((*center, sum(diameters) / 4))
+    if len(candidates) < max(3, len(images) - 1):
+        return {}
+    stacked = np.array(candidates)
+    reference = np.median(stacked, axis=0)
+    if reference[2] < 8 or np.any(np.linalg.norm(stacked - reference, axis=1) > max(2, reference[2] * .1)):
+        return {}
+    return {"ball_edge": lowered}
+
+
+def _sequence_report(distinct, sampled, options):
+    eligible = len(distinct) >= MIN_DISTINCT_FRAMES
+    measures = [_frame_summary(image, options) for image in distinct] if eligible else []
+    contrasts = [contrast for row in measures for contrast in row["marker_contrasts"]]
+    marker_contrast = round(float(np.median(contrasts)), 2) if contrasts else None
+    widths = [row["spread"] for row in measures if row["spread"] is not None]
+
+    def count_frames(key):
+        return sum(bool(row[key]) for row in measures) if eligible else None
+
+    report = {
+        "status": "diagnostic" if eligible else "insufficient_distinct_frames",
+        "sampled_frames": sampled, "unique_frames": len(distinct),
+        "repeated_sampled_frames": sampled - len(distinct),
+        "dark_frame_count": count_frames("dark"),
+        "near_ceiling_frame_count": count_frames("near_ceiling"),
+        "unique_round_contour_frames": count_frames("unique_round_contour"),
+        "marker_candidate_counts": [row["marker_count"] for row in measures],
+        "marker_local_contrast_median": marker_contrast,
+        "face_outline_candidate_frames": count_frames("face_outline"),
+        "temporal_noise_proxy": _noise_proxy(distinct) if eligible else None,
+        "edge_spread_proxy": {"median_transition_px": round(float(np.median(widths)), 2),
+                              "eligible_frames": len(widths)} if len(widths) >= 2 else None,
+    }
+
+
+    return report, measures
+
+
+def _quality_notes(sequence, proposed):
+    count = sequence["unique_frames"]
+    if sequence["status"] != "diagnostic":
+        return ["Insufficient independent images. Wait for at least three distinct preview frames."]
+    notes = []
+    if sequence["dark_frame_count"] >= .75 * count:
+        notes.append(
+            "Across most sampled frames the scene is dark. First compare added continuous light "
+            "or a different light angle while retaining the working short-exposure IR profile."
+        )
+    if sequence["near_ceiling_frame_count"] >= .5 * count:
+        notes.append(
+            "Many frames have extensive near-ceiling luma. Compare reduced light or gain before "
+            "raising brightness. The driver clipping point is not measured by this preview."
+        )
+    if sequence["unique_round_contour_frames"] < .5 * count:
+        notes.append(
+            "The preview rarely shows one closed round contour. Check lighting and the ball mask."
+        )
+    if "marker_level" in proposed:
+        notes.append(
+            "A lower threshold repeatedly preserved four or five candidates. Preview it only."
+        )
+    if "ball_edge" in proposed:
+        notes.append("A lower ball-edge threshold repeatedly showed one stable round candidate. Compare the preview mask.")
+    return notes
+
+
+def assess_preview_sequence(
+    images, options, *, host_fps=None, nominal_fps=None, payload_window=None,
+):
+    """Keep the one-frame review compatible and never infer physical camera measurements."""
+    distinct = _validate(images)
+    result = assess_camera_preview(
+        images[-1], options, host_fps=host_fps, nominal_fps=nominal_fps,
+        payload_window=payload_window, suggest_marker_level=False,
+    )
+    sequence, measures = _sequence_report(distinct, len(images), options)
+    proposed = {}
+    if sequence["status"] == "diagnostic":
+        proposed = _persistent_hint(distinct, options, sequence["marker_candidate_counts"])
+        proposed.update(_ball_preview_hint(distinct, options, measures))
+    return {
+        **result, "source": "recent_raw_preview_frames", "sequence": sequence,
+        "sequence_suggestions": _quality_notes(sequence, proposed), "preview_suggestions": proposed,
+        "limitations": (
+            "Candidates are not object identities. Temporal luma variation may include scene "
+            "changes and driver processing. Edge spread may reflect lighting, focus, motion, and "
+            "processing. It cannot establish exposure duration, motion blur, cadence, or impact."
+        ),
+    }
