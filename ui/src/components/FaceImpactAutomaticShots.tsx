@@ -8,8 +8,22 @@ import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfile
 
 export type LiveCaptureWindow = { pre_frames: number; post_frames: number };
 
+export type LiveInputDiagnostics = {
+  offered_frames: number;
+  queue_skipped_frames: number;
+  observed_frames: number;
+  repeated_luma_frames: number;
+  comparable_sequence_pairs: number;
+  unseen_delivery_numbers: number;
+  driver_discontinuities: number;
+  nonforward_sequences: number;
+  interrupted_windows: number;
+  overlapping_departures: number;
+};
+
 type LiveState = {
   capture_window?: LiveCaptureWindow;
+  input_diagnostics?: LiveInputDiagnostics;
   state: string;
   confirmed_count: number;
   dropped_frames: number;
@@ -53,6 +67,7 @@ export function FaceImpactAutomaticShots({
   profile,
   manualActive,
   captureWindow,
+  onInputDiagnostics,
   desktop = false,
   artworkSide,
   onQuickClubTarget,
@@ -66,6 +81,7 @@ export function FaceImpactAutomaticShots({
   profile: MetricProfile | null;
   manualActive: boolean;
   captureWindow?: LiveCaptureWindow;
+  onInputDiagnostics?: (value: LiveInputDiagnostics | undefined) => void;
   desktop?: boolean;
   artworkSide?: 'left' | 'right';
   onQuickClubTarget?: (element: HTMLDivElement | null) => void;
@@ -80,6 +96,7 @@ export function FaceImpactAutomaticShots({
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
+  const inputDiagnostics = live?.input_diagnostics;
   const unconfirmed = live?.unconfirmed_ir_count ?? 0;
   const missingMotion = live?.unconfirmed_motion_count ?? 0;
   const analysisRejected = live?.analysis_backlog_rejections ?? 0;
@@ -121,6 +138,7 @@ export function FaceImpactAutomaticShots({
       : (club?.club ?? 'Training club');
 
   useEffect(() => onRunningChange?.(running), [running, onRunningChange]);
+  useEffect(() => onInputDiagnostics?.(inputDiagnostics), [inputDiagnostics, onInputDiagnostics]);
 
   useEffect(() => {
     let closed = false;
@@ -316,7 +334,13 @@ export function FaceImpactAutomaticShots({
         {live && (
           <p role="status">
             {phase[live.state] ?? live.state} · {live.confirmed_count} saved · {live.dropped_frames} skipped by
-            processing
+            processing (live queue)
+            {inputDiagnostics && inputDiagnostics.interrupted_windows > 0
+              ? ` · ${inputDiagnostics.interrupted_windows} interrupted capture windows`
+              : ''}
+            {inputDiagnostics && inputDiagnostics.overlapping_departures > 0
+              ? ` · ${inputDiagnostics.overlapping_departures} departures while the previous window was collecting`
+              : ''}
             {analysisRejected > 0
               ? ` · ${analysisRejected} ${analysisRejected === 1 ? 'shot' : 'shots'} not saved because analysis was busy`
               : ''}

@@ -146,6 +146,39 @@ def _capture_window(request, capacity):
     return pre, post
 
 
+def _delivery_number(sample):
+    value = (sample or {}).get("delivery_sequence")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+class _DeliveryAudit:
+    """Track readout sequence before the live queue can drop a frame."""
+
+    def __init__(self):
+        self.previous = None
+        self.comparable = 0
+        self.unseen = 0
+        self.discontinuities = 0
+        self.nonforward = 0
+
+    def observe(self, sample):
+        sequence = _delivery_number(sample)
+        if sample.get("discontinuity") is True:
+            self.discontinuities += 1
+            self.previous = None
+        if sequence is None:
+            self.previous = None
+            return
+        if self.previous is not None:
+            delta = sequence - self.previous
+            if delta > 0:
+                self.comparable += 1
+                self.unseen += delta - 1
+            else:
+                self.nonforward += 1
+        self.previous = sequence
+
+
 class LiveShotRecording:
     """Keep acquisition observation independent of full shot analysis and saving."""
 
@@ -170,6 +203,11 @@ class LiveShotRecording:
         self._analysis_jobs = Queue(maxsize=1)
         self._observer_finished = Event()
         self.analysis_backlog_rejections = 0
+        self._delivery_audit = _DeliveryAudit()
+        self._observed = 0
+        self._repeat_luma = 0
+        self._interrupted_windows = 0
+        self._overlapping_departures = 0
         self._ball_options = {"ball_threshold": observation["threshold"],
                               "ball_minimum_area": observation["minimum_area"]}
         self._club_options = {"marker_threshold": observation["marker_threshold"],
@@ -206,6 +244,7 @@ class LiveShotRecording:
             return
         index = self._offered
         self._offered += 1
+        self._delivery_audit.observe(frame.driver_sample or {})
         try:
             self.queue.put_nowait((index, frame))
         except Full:
@@ -264,6 +303,16 @@ class LiveShotRecording:
             else "analyzing" if self._saving and phase == "seeking" else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "capture_window": {"pre_frames": self.pre, "post_frames": self.post},
+            "input_diagnostics": {
+                "offered_frames": self._offered, "queue_skipped_frames": self.dropped_frames,
+                "observed_frames": self._observed, "repeated_luma_frames": self._repeat_luma,
+                "comparable_sequence_pairs": self._delivery_audit.comparable,
+                "unseen_delivery_numbers": self._delivery_audit.unseen,
+                "driver_discontinuities": self._delivery_audit.discontinuities,
+                "nonforward_sequences": self._delivery_audit.nonforward,
+                "interrupted_windows": self._interrupted_windows,
+                "overlapping_departures": self._overlapping_departures,
+            },
             "analysis_backlog_rejections": self.analysis_backlog_rejections,
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
             "unconfirmed_motion_count": self.unconfirmed_motion_count,
@@ -274,14 +323,16 @@ class LiveShotRecording:
 
     def _observe(self, index, frame):
         prior_sample = self._history[-1][1].driver_sample if self._history else None
-        prior_sequence = (prior_sample or {}).get("delivery_sequence")
+        prior_sequence = _delivery_number(prior_sample)
         sample = frame.driver_sample or {}
-        sequence = sample.get("delivery_sequence")
+        sequence = _delivery_number(sample)
         sequence_gap = (sequence is not None and prior_sequence is not None
                         and sequence != prior_sequence + 1)
         if index != self._last_frame + 1 or sample.get("discontinuity") or sequence_gap:
             self._tracker = _BallOnlyTracker(**self._ball_options)
-            self._pending = None
+            if self._pending is not None:
+                self._interrupted_windows += 1
+                self._pending = None
             self._history.clear()
             self._digests.clear()
         self._last_frame = index
@@ -293,11 +344,16 @@ class LiveShotRecording:
         )
         self._digests.append(digest)
         self._history.append((index, frame, duplicate))
+        self._observed += 1
         self._collect_tail(index)
         if duplicate:
+            self._repeat_luma += 1
             return
         bracket = self._tracker.observe_ball(frame.image, index)
-        if bracket is None or self._pending is not None:
+        if bracket is None:
+            return
+        if self._pending is not None:
+            self._overlapping_departures += 1
             return
         first = self._history[0][0]
         before, after = bracket
