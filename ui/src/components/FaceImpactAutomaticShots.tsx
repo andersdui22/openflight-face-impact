@@ -11,9 +11,11 @@ type LiveState = {
   dropped_frames: number;
   error: string | null;
   metric_profile_error?: string | null;
+  armed_club_label?: string | null;
   latest_shot: {
     departure_bracket_indexes: [number, number];
     failure_reason: string | null;
+    club_label?: string | null;
     live_metric?: LiveImpact;
   } | null;
 };
@@ -52,6 +54,11 @@ export function FaceImpactAutomaticShots({
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
+  const latest = live?.latest_shot;
+  const plannedIllustration = club?.club.match(/\b(hybrid|\d+h)\b/i)
+    ? club.club
+    : (club?.live_metric_setup?.face_reference.family ?? club?.club);
+  const illustration = latest ? (latest.club_label ?? undefined) : plannedIllustration;
 
   useEffect(() => {
     let closed = false;
@@ -107,15 +114,14 @@ export function FaceImpactAutomaticShots({
         <section className="impact-live-training__face" aria-label="Latest Face Impact">
           <h2>Latest Face Impact</h2>
           <div className="impact-live-training__art">
-            <ImpactClubArtwork
-              family={
-                club?.club.match(/\b(hybrid|\d+h)\b/i)
-                  ? club.club
-                  : (club?.live_metric_setup?.face_reference.family ?? club?.club)
-              }
-              handedness={artworkSide}
-            />
-            <small>{club ? 'Club illustration' : 'Example club · choose yours in My clubs'}</small>
+            <ImpactClubArtwork family={illustration} handedness={artworkSide} />
+            <small>
+              {latest
+                ? `Last shot · ${latest.club_label ?? 'club not assigned'}`
+                : club
+                  ? 'Club illustration'
+                  : 'Example club · choose yours in My clubs'}
+            </small>
           </div>
           {!live?.latest_shot?.live_metric ? (
             <div className="impact-live-training__empty">
@@ -134,9 +140,17 @@ export function FaceImpactAutomaticShots({
       <h3>Automatic shot registration</h3>
       <p>
         {club
-          ? `Selected live club: ${club.club}${desktop && profile ? ` · ${profile.playerName}` : ''}`
-          : 'No compatible live club selected; shots will be registered without a club.'}
+          ? `Selected training club: ${club.club}${desktop && profile ? ` · ${profile.playerName}` : ''}`
+          : 'No compatible training club selected.'}
       </p>
+      {running && live?.armed_club_label !== undefined && (
+        <p>
+          {live.armed_club_label
+            ? `Automatic registration is using ${live.armed_club_label}.`
+            : 'Automatic registration is active without a club.'}{' '}
+          Stop and re-enable automatic shots to apply a different club.
+        </p>
+      )}
       {!desktop && (
         <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>
       )}

@@ -30,13 +30,15 @@ def _frame(index, image, *, content_index=None):
     )
 
 
-def _live(save=None):
+def _live(save=None, *, club_profile=None):
     return LiveShotRecording({
         "mode": {"width": 160, "height": 120, "pixel_format": "NV12"},
         "requested_fps": 30, "camera_session_id": "session", "player_id": "player",
         "club_id": "iron", "calibration_id": None, "app_sha": "a" * 40,
         "source": "synthetic_camera_setup_fixture",
-    }, 28_800, observation={"threshold": 140, "minimum_area": 80, "marker_threshold": 200},
+    }, 28_800, observation={
+        "threshold": 140, "minimum_area": 80, "marker_threshold": 200, "club_profile": club_profile,
+    },
        save_result=save or (lambda evidence, _provenance: evidence))
 
 
@@ -254,3 +256,23 @@ def test_camera_fixture_trigger_commits_to_existing_archive_without_raw_storage(
         assert routes._live.finished.wait(2)
     finally:
         post("stop")
+
+
+
+def test_reported_club_is_the_registration_snapshot_not_a_changed_selection():
+    club = {
+        "club": "Captured driver",
+        "reference_px": [[10, 10], [50, 12], [35, 18], [9, 36]],
+    }
+    live = _live(club_profile=club)
+    try:
+        assert live.status()["armed_club_label"] == "Captured driver"
+        club["club"] = "Not the recorded club"
+        for index, image in enumerate(synthetic_two_shot_sequence()["frames"][:20]):
+            live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 1)
+        assert live.status()["latest_shot"]["club_label"] == "Captured driver"
+        assert live.status()["armed_club_label"] == "Captured driver"
+    finally:
+        live.stop()
+        assert live.finished.wait(2)

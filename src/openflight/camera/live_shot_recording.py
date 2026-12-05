@@ -91,6 +91,7 @@ class LiveShotRecording:
                               "ball_minimum_area": observation["minimum_area"]}
         self._club_options = {"marker_threshold": observation["marker_threshold"],
                               "club_profile": observation.get("club_profile")}
+        self._armed_club_label = (observation.get("club_profile") or {}).get("club")
         self._metric_profile = observation.get("metric_profile")
         self._metric_profile_error = observation.get("metric_profile_error")
         self.stopped, self.finished = Event(), Event()
@@ -131,6 +132,7 @@ class LiveShotRecording:
             else "analyzing" if self._saving else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "error": self.error, "latest_shot": self.latest_shot,
+            "armed_club_label": self._armed_club_label,
             "metric_profile_ready": self._metric_profile is not None,
             "metric_profile_error": self._metric_profile_error,
         }
@@ -197,7 +199,7 @@ class LiveShotRecording:
             "image_plane_contact_estimate": estimate,
             "measurement_status": "withheld", "failure_reason": reason,
             "player_label": self.metadata.get("player_label"),
-            "club_label": (self._club_options["club_profile"] or {}).get("club"),
+            "club_label": self._armed_club_label,
             "measurement_blockers": blockers,
             "x_mm": None, "y_mm": None, "confidence": None, "uncertainty_mm": None,
             "heel_toe_offset_mm": None, "high_low_offset_mm": None,
