@@ -298,6 +298,10 @@ export function FaceImpactCameraPreview({
           {physical && (
             <>
               <CameraPreviewViewControls value={frameView} onChange={updateView} />
+              <p>
+                After changing driver settings, wait for new preview images before reviewing quality. Arrival after a
+                driver command does not verify when the sensor exposed the image.
+              </p>
               <CameraPreviewQualityReview origin={origin} value={frameView} onChange={updateView} />
               <CameraPreviewFilterProfiles value={frameView} onChange={updateView} />
             </>

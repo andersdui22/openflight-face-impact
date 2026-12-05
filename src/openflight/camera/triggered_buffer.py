@@ -43,6 +43,9 @@ class TriggeredCapture:
         return len(self.frames) - self.pre_trigger_count
 
 
+_MAX_PREVIEW_QUALITY_HISTORY = 48
+
+
 class TriggeredFrameBuffer:
     """Continuously retain pre-trigger frames and freeze a post-trigger tail."""
 
@@ -67,6 +70,7 @@ class TriggeredFrameBuffer:
         self._condition = threading.Condition()
         self._reset_generation = 0
         self._history_evictions = 0
+        self._quality_arrivals = 0
 
     def reset(self) -> None:
         """Start a new acquisition session and discard stale capture state.
@@ -80,6 +84,7 @@ class TriggeredFrameBuffer:
             self._pending_shot_id = None
             self._pre.clear()
             self._history_evictions = 0
+            self._quality_arrivals = 0
             self._post.clear()
             self._frozen_pre = ()
             self._trigger_ns = 0
@@ -124,12 +129,17 @@ class TriggeredFrameBuffer:
         with self._condition:
             return tuple(self._pre)[-13:] if not self._capturing else ()
 
+    def mark_preview_settings_change(self) -> None:
+        """Exclude older arrivals from quality checks without clearing capture frames."""
+        with self._condition:
+            self._quality_arrivals = 0
+
     def recent_quality_frames(self) -> tuple[CameraFrame, ...]:
         """Borrow at most twelve views from one short, uninterrupted buffer window."""
         with self._condition:
             if self._capturing:
                 return ()
-            newest_first = tuple(islice(reversed(self._pre), 48))
+            newest_first = tuple(islice(reversed(self._pre), self._quality_arrivals))
         window = []
         for older in newest_first:
             if window:
@@ -153,6 +163,8 @@ class TriggeredFrameBuffer:
                 if len(self._pre) == self._pre.maxlen:
                     self._history_evictions += 1
                 self._pre.append(frame)
+                if self._quality_arrivals < _MAX_PREVIEW_QUALITY_HISTORY:
+                    self._quality_arrivals += 1
                 return
 
             self._post.append(frame)
@@ -189,6 +201,7 @@ class TriggeredFrameBuffer:
             self._frozen_pre = tuple(self._pre)[-pre:]
             self._active_post_count = post
             self._pre.clear()
+            self._quality_arrivals = 0
             self._post = []
             self._trigger_ns = host_timestamp_ns if host_timestamp_ns is not None else time.monotonic_ns()
             self._pending_shot_id = uuid.uuid4().hex
