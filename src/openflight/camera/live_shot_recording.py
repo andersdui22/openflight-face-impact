@@ -13,6 +13,26 @@ _WINDOW_BYTES = 48 * 1024**2
 _QUEUE_BYTES = 12 * 1024**2
 
 
+def _metric_blockers(profile, estimate, bracket):
+    if bracket[1] != bracket[0] + 1:
+        return ["non_adjacent_departure_frames"], "Departure endpoints are not adjacent frames"
+    candidate = (profile or {}).get("calibration")
+    blockers = [] if estimate is not None else ["insufficient_image_plane_tracking"]
+    if candidate is None:
+        blockers.append("no_camera_mode_calibration_candidate")
+        reason = "No camera-matched calibration candidate is attached to the active club"
+    elif not candidate.get("has_measured_geometry"):
+        blockers.append("no_measured_club_geometry")
+        reason = "The calibration candidate does not contain measured club geometry"
+    else:
+        blockers.append("unbound_physical_marker_geometry")
+        reason = "The attached calibration is a candidate, not a verified live marker-to-face binding"
+    blockers.extend(("no_observed_optical_ball_rim", "no_supported_contact_phase_model"))
+    if estimate is None:
+        reason = f"Insufficient image-plane tracking. {reason}"
+    return blockers, reason
+
+
 class _BallOnlyTracker(RealShotTracker):
     """Reuse the offline ball lock and confirming motion without live club fitting."""
 
@@ -160,9 +180,7 @@ class LiveShotRecording:
                      if shot["departure_bracket_indexes"] == bracket), None)
         pose = shot["contact_pose_2d"] if shot else None
         estimate = pose["estimate"] if pose else None
-        reason = "Physical contact evidence is not qualified for live measurement."
-        if estimate is None:
-            reason = "There is insufficient marker or ball evidence for a reliable contact pose."
+        blockers, reason = _metric_blockers(self._club_options["club_profile"], estimate, bracket)
         evidence = {
             "session_id": self.metadata["camera_session_id"],
             "shot_id": uuid4().hex,
@@ -173,6 +191,7 @@ class LiveShotRecording:
             "departure_bracket_indexes": bracket, "sensor_exposure_timestamp": None,
             "image_plane_contact_estimate": estimate,
             "measurement_status": "withheld", "failure_reason": reason,
+            "measurement_blockers": blockers,
             "x_mm": None, "y_mm": None, "confidence": None, "uncertainty_mm": None,
             "heel_toe_offset_mm": None, "high_low_offset_mm": None,
         }
