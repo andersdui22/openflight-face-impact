@@ -175,6 +175,9 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
         recorder.stop()
         assert recorder.finished.wait(2)
         assert recorder.confirmed_count == 1
+        trace = archive.recent_shots("real_live")[0]["provenance"]["tracking_trace"]
+        assert all(row["host_arrival_ns"] is None for row in trace["frames"])
+        assert trace["sensor_exposure_timing_verified"] is False
         [saved] = archive.recent_shots("real_live")
         result = saved["evidence"]
         assert result["departure_bracket_indexes"] == [8, 9]
