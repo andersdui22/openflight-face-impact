@@ -147,6 +147,9 @@ def test_slow_analysis_backlog_is_bounded_and_distinct_from_dropped_frames():
             live._observe(index, _frame(index, image, content_index=index))
         assert live.status()["dropped_frames"] == 0
         assert live.status()["analysis_backlog_rejections"] == 1
+        report = live.diagnostics()
+        assert report["analysis_backlog_rejections"] == report["candidate_events_total"] == 1
+        assert report["recent_candidate_events"][0]["reason"] == "analysis_queue_busy"
         assert live.status()["confirmed_count"] == 0
         live.stop()
         assert not live.finished.is_set()
@@ -497,6 +500,14 @@ def test_tiny_dim_gapped_events_need_other_evidence_to_save(gap, radius, level, 
             assert not committed[0]["physically_validated"]
         else:
             assert status["latest_shot"] is None
+            diagnostic = live.diagnostics()
+            assert diagnostic["native_media_included"] is diagnostic["sensor_timing_verified"] is False
+            assert "player_id" not in diagnostic and "latest_shot" not in diagnostic
+            assert diagnostic["recent_candidate_events"] == [{
+                "reason": "unconfirmed_faint_event",
+                "departure_bracket_indexes": [5, 6 + gap],
+                "decision_frame_index": 12,
+            }]
     finally:
         live.stop()
         assert live.finished.wait(2)

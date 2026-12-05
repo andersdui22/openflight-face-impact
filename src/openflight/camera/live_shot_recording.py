@@ -11,6 +11,7 @@ from threading import Event, Lock, Thread
 from uuid import uuid4
 
 from .live_contact_evidence_summary import add_withheld_optical_review, summarize_contact_evidence
+from .live_run_diagnostics import LiveRunDiagnostics
 from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
 from .real_shot_tracking import VERSION, RealShotTracker, _distance, _shot_ball
 
@@ -211,6 +212,7 @@ class LiveShotRecording:
         self._observer_finished = Event()
         self.analysis_backlog_rejections = 0
         self._delivery_audit = _DeliveryAudit()
+        self._run_diagnostics = LiveRunDiagnostics()
         self._observed = 0
         self._repeat_luma = 0
         self._interrupted_windows = 0
@@ -331,6 +333,28 @@ class LiveShotRecording:
             **club_state,
         }
 
+    def diagnostics(self):
+        """Snapshot current-run counters, with no shot coordinates, clips or user labels."""
+        state = self.status()
+        return {
+            "schema": "openflight-live-run-diagnostics-v1",
+            "run_id": self.run_id,
+            "app_sha": self.metadata.get("app_sha"),
+            "source": self.metadata["source"],
+            "mode": self.metadata["mode"],
+            "state": state["state"],
+            "capture_window": state["capture_window"],
+            "detection_settings": state["detection_settings"],
+            "input_diagnostics": state["input_diagnostics"],
+            "confirmed_count": state["confirmed_count"],
+            "analysis_backlog_rejections": state["analysis_backlog_rejections"],
+            "unconfirmed_ir_count": state["unconfirmed_ir_count"],
+            "unconfirmed_motion_count": state["unconfirmed_motion_count"],
+            "native_media_included": False,
+            "sensor_timing_verified": False,
+            **self._run_diagnostics.snapshot(),
+        }
+
     def _observe(self, index, frame):
         prior_sample = self._history[-1][1].driver_sample if self._history else None
         prior_sequence = _delivery_number(prior_sample)
@@ -341,6 +365,7 @@ class LiveShotRecording:
         if index != self._last_frame + 1 or sample.get("discontinuity") or sequence_gap:
             self._tracker = _BallOnlyTracker(**self._ball_options)
             if self._pending is not None:
+                self._run_diagnostics.record("capture_window_interrupted", self._pending[1], index)
                 self._interrupted_windows += 1
                 self._pending = None
             self._history.clear()
@@ -363,6 +388,7 @@ class LiveShotRecording:
         if bracket is None:
             return
         if self._pending is not None:
+            self._run_diagnostics.record("previous_window_still_collecting", bracket, index)
             self._overlapping_departures += 1
             return
         first = self._history[0][0]
@@ -373,6 +399,8 @@ class LiveShotRecording:
                 self._metric_profile, self._metric_profile_error, self._armed_club_label,
             )
             self._pending = (list(self._history), bracket, index, selection)
+        else:
+            self._run_diagnostics.record("pretrigger_original_unavailable", bracket, index)
 
     def _collect_tail(self, index):
         if self._pending is None:
@@ -385,6 +413,7 @@ class LiveShotRecording:
                 self._analysis_jobs.put_nowait((observations, bracket, selection, confirmed))
             except Full:
                 # Do not stop or rewind the camera observer to wait for analysis.
+                self._run_diagnostics.record("analysis_queue_busy", bracket, index)
                 self.analysis_backlog_rejections += 1
 
     def _commit(self, observations, bracket, selection, confirmed):
@@ -396,9 +425,11 @@ class LiveShotRecording:
         shot = next((shot for shot in report["shots"]
                      if shot["departure_bracket_indexes"] == bracket), None)
         if _faint_gapped_candidate(report, shot, bracket):
+            self._run_diagnostics.record("unconfirmed_faint_event", bracket, observations[-1][0])
             self.unconfirmed_ir_count += 1
             return
         if not _continued_gapped_ball_motion(report, shot, bracket):
+            self._run_diagnostics.record("unconfirmed_continued_ball_motion", bracket, observations[-1][0])
             self.unconfirmed_motion_count += 1
             return
         pose = shot["contact_pose_2d"] if shot else None
@@ -506,6 +537,8 @@ class LiveShotRecording:
         except Exception as error:
             self.stop(str(error))
         finally:
+            if self._pending is not None:
+                self._run_diagnostics.record("capture_ended_before_window_complete", self._pending[1], self._last_frame)
             self._pending = None
             self._history.clear()
             self._digests.clear()

@@ -8,6 +8,15 @@ function download(href: string, name: string) {
   anchor.click();
 }
 
+function downloadJson(value: unknown, name: string) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
+  try {
+    download(url, name);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 export async function downloadRecordingZip(id: string, interval?: { first: number; last: number }) {
   const response = await setupRequest('continuous-export', { id, ...interval });
   const result = await response.json();
@@ -27,12 +36,21 @@ export function downloadShotMetadata(evidence: { shot_id?: string }) {
     note: 'Tracking evidence is not a verified sensor timestamp or physical contact measurement.',
     evidence,
   };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }));
-  try {
-    download(url, `openflight-shot-${id}.json`);
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  downloadJson(data, `openflight-shot-${id}.json`);
+}
+
+export async function downloadLiveRunDiagnostics(runId: string) {
+  const response = await setupRequest('continuous-live-run-diagnostics', { run_id: runId });
+  const data = await response.json();
+  if (
+    !/^[a-f0-9]{32}$/.test(runId) ||
+    data?.schema !== 'openflight-live-run-diagnostics-v1' ||
+    data.run_id !== runId ||
+    data.native_media_included !== false ||
+    data.sensor_timing_verified !== false
+  )
+    throw new Error('The diagnostic export did not match the selected run.');
+  downloadJson(data, `openflight-run-diagnostics-${runId}.json`);
 }
 
 export async function downloadLiveResultsCsv(sessionId: string, shotIds?: string[]) {

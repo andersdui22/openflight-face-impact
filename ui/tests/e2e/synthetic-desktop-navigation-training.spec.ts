@@ -335,6 +335,28 @@ test('explicitly retains original shot clips and opens one directly in desktop r
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
   try {
     await expect(live.getByText('Original clip retention is on for this run.')).toBeVisible();
+    const diagnostics = live.getByRole('group', { name: 'Export run diagnostics' });
+    await diagnostics.getByText('Export data', { exact: true }).click();
+    const runDownload = page.waitForEvent('download');
+    await diagnostics.getByRole('button', { name: 'Download run diagnostics' }).click();
+    const report = await runDownload;
+    expect(report.suggestedFilename()).toMatch(/^openflight-run-diagnostics-[a-f0-9]{32}\.json$/);
+    const reportData = JSON.parse(await readFile(await report.path(), 'utf8'));
+    expect(reportData).toMatchObject({
+      schema: 'openflight-live-run-diagnostics-v1',
+      source: 'native_camera_diagnostic',
+      confirmed_count: 0,
+      native_media_included: false,
+      sensor_timing_verified: false,
+      detection_settings: { threshold: 217, minimum_area: 190, marker_threshold: 96 },
+    });
+    expect(reportData).not.toHaveProperty('latest_shot');
+    expect(reportData).not.toHaveProperty('player_id');
+    if (process.env.OPENFLIGHT_RUN_DIAGNOSTICS_SCREENSHOT) {
+      await diagnostics.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_RUN_DIAGNOSTICS_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    await diagnostics.getByText('Export data', { exact: true }).click();
     await nav.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Recording & trigger', exact: true }).click();
     await expect(options.getByText('Next start: do not save original clips.')).toBeVisible();

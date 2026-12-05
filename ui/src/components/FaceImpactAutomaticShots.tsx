@@ -7,6 +7,7 @@ import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import {
   downloadLiveResultsCsv,
+  downloadLiveRunDiagnostics,
   downloadRecordingZip,
   downloadShotMetadata,
 } from '../utils/faceImpactRecordingDownload';
@@ -117,6 +118,7 @@ export function FaceImpactAutomaticShots({
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
+  const runId = live?.run_id;
   const replayId = latest?.replay_recording_id;
   const sessionId = latest?.session_id;
   const inputDiagnostics = live?.input_diagnostics;
@@ -239,6 +241,18 @@ export function FaceImpactAutomaticShots({
       await downloadLiveResultsCsv(sessionId);
     } catch (failure) {
       setExportError(failure instanceof Error ? failure.message : 'Session CSV download failed');
+    } finally {
+      setExportingClip(false);
+    }
+  }
+
+  async function exportRunDiagnostics(runId: string) {
+    setExportingClip(true);
+    setExportError('');
+    try {
+      await downloadLiveRunDiagnostics(runId);
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : 'Run diagnostics unavailable.');
     } finally {
       setExportingClip(false);
     }
@@ -431,9 +445,22 @@ export function FaceImpactAutomaticShots({
                 Replay latest original clip
               </button>
             )}
-            {desktop && latest && (
-              <details aria-label="Export latest shot">
-                <summary>Export data</summary>
+            {latest?.replay_retention_error && (
+              <p role="alert">Original clip not saved: {latest.replay_retention_error}.</p>
+            )}
+            {!desktop && live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
+          </>
+        )}
+        {desktop && (latest || runId) && (
+          <details aria-label={latest ? 'Export latest shot' : 'Export run diagnostics'}>
+            <summary>Export data</summary>
+            {runId && (
+              <button type="button" disabled={exportingClip} onClick={() => void exportRunDiagnostics(runId)}>
+                Download run diagnostics
+              </button>
+            )}
+            {latest && (
+              <>
                 <button type="button" onClick={() => downloadShotMetadata(latest)}>
                   Download latest shot metadata
                 </button>
@@ -449,14 +476,10 @@ export function FaceImpactAutomaticShots({
                 ) : (
                   <p>No original clip was kept. Use Recording &amp; trigger to keep clips during a future run.</p>
                 )}
-                {exportError && <p role="alert">{exportError}</p>}
-              </details>
+              </>
             )}
-            {latest?.replay_retention_error && (
-              <p role="alert">Original clip not saved: {latest.replay_retention_error}.</p>
-            )}
-            {!desktop && live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
-          </>
+            {exportError && <p role="alert">{exportError}</p>}
+          </details>
         )}
         {(error || live?.error) && <p role="alert">{error || live?.error}</p>}
       </div>
