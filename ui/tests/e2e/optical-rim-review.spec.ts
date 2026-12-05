@@ -1,0 +1,89 @@
+import { expect, test } from '@playwright/test';
+import { gotoApp } from './helpers';
+
+test('compares two saved frames without promoting a rim candidate to physical evidence', async ({ page }) => {
+  const id = 'd'.repeat(32);
+  const mode = { width: 180, height: 120, pixel_format: 'GRAY8' };
+  const hashes = ['a'.repeat(64), 'b'.repeat(64)];
+  const boxes = [
+    [62, 16, 151, 97],
+    [65, 16, 154, 97],
+  ];
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
+    route.fulfill({ json: { recordings: [id] } })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) =>
+    route.fulfill({
+      json: {
+        id,
+        mode,
+        state: 'complete',
+        frames: hashes.map((sha256, index) => ({ index, sha256, driver_sample: null })),
+      },
+    })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) =>
+    route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-rim-review', (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      id,
+      mode,
+      indexes: [0, 1],
+      frame_sha256: hashes,
+      independent_roi_xyxy: boxes,
+      thresholds: [70, 100, 132],
+      radius_range_px: [16, 22],
+      clip_level: 230,
+    });
+    return route.fulfill({
+      json: {
+        recording_id: id,
+        status: 'pair_withheld',
+        physically_validated: false,
+        endpoints: hashes.map((sha256, index) => ({
+          sha256,
+          index,
+          roi_xyxy: boxes[index],
+          original_png_base64: png,
+          status: index === 0 ? 'candidate_requires_optical_review' : 'withheld',
+          reason: index === 0 ? null : 'contour touches or crosses image border margin',
+          samples_xy_px:
+            index === 0
+              ? [
+                  [105, 41],
+                  [106, 41],
+                ]
+              : [],
+        })),
+      },
+    });
+  });
+  await gotoApp(page);
+  const close = page.getByRole('button', { name: 'Close Select club' });
+  if (await close.isVisible()) await close.click();
+  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  await page.getByText('Continuous Recording and Frame Replay', { exact: true }).click();
+  await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  await page.getByLabel('Saved recording').selectOption(id);
+  await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  await page.getByText('Inspect optical rim candidates', { exact: true }).click();
+  const review = page.getByLabel('Diagnostic optical rim review');
+  await review.getByLabel('First saved frame').fill('0');
+  await review.getByLabel('First frame box X0, Y0, X1, Y1').fill(boxes[0].join(', '));
+  await review.getByLabel('Next frame box X0, Y0, X1, Y1').fill(boxes[1].join(', '));
+  await review.getByLabel('Three ascending luma levels').fill('70, 100, 132');
+  await review.getByLabel('Independent minimum and maximum radius (px)').fill('16, 22');
+  await review.getByLabel('Clipping code for the saved raster').fill('230');
+  await review.getByRole('button', { name: 'Inspect saved pair' }).click();
+  await expect(review.getByRole('status')).toContainText('Pair withheld');
+  await expect(review.getByRole('img', { name: /Original frame/ })).toHaveCount(2);
+  await expect(review.getByText(/2 candidate raster samples/)).toBeVisible();
+  await expect(review.getByText(/contour touches or crosses image border margin/)).toBeVisible();
+  await expect(
+    review.getByRole('button', { name: /save|archive/i, exact: false }).filter({
+      hasNotText: 'Inspect saved pair',
+    })
+  ).toHaveCount(0);
+});
