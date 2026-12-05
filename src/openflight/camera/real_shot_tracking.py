@@ -6,6 +6,7 @@ model, and not evidence that a physical shot was measured.
 """
 
 from copy import copy
+from functools import cache, partial
 from statistics import median
 
 import cv2 as cv
@@ -92,11 +93,9 @@ class RealShotTracker:
         else:
             ball, ball_source = _shot_ball(image, self.ball_threshold, self.ball_minimum_area)
             exclusion = ball if ball is not None else self._flight_exclusion(index)
-            points, strong = _shot_marker_points(image, exclusion, self.marker_threshold)
-            if self.club_profile is not None:
-                points, strong = _profile_candidates(
-                    image, exclusion, self.marker_threshold, points, strong
-                )
+            points, strong = _marker_observations(
+                image, exclusion, self.marker_threshold, use_profile=self.club_profile is not None
+            )
         tracking = self.clubhead.update(
             points if self.club_profile is None else None, duplicate=duplicate
         )
@@ -407,7 +406,18 @@ def _isolated_marker_components(image, ball, level):
     return points
 
 
-def _shot_marker_points(image, ball, threshold):
+def _marker_observations(image, ball, threshold, *, use_profile):
+    components = partial(_isolated_marker_components, image, ball)
+    if not use_profile:
+        return _shot_marker_points(image, ball, threshold, components)
+    # Both stages request the same image, exclusion and thresholds. Reuse only
+    # their extracted components; their candidate acceptance rules stay separate.
+    cached_components = cache(components)
+    points, strong = _shot_marker_points(image, ball, threshold, cached_components)
+    return _profile_candidates(threshold, points, strong, cached_components)
+
+
+def _shot_marker_points(image, ball, threshold, components):
     primary = marker_points(image, ball, mask_radius_margin=None, marker_threshold=threshold)
     if primary is None or len(primary) >= 4:
         return primary, primary
@@ -415,7 +425,7 @@ def _shot_marker_points(image, ball, threshold):
     # Pixel support preserves tiny and elongated spots rejected by contour-roundness.
     # Include weaker candidates only while the stronger set is still distinguishable.
     for factor in (1, 0.7, 0.55):
-        weaker = _isolated_marker_components(image, ball, max(1, round(factor * threshold)))
+        weaker = components(max(1, round(factor * threshold)))
         if not weaker or not len(primary) < len(weaker) <= 4:
             continue
         if not primary:
@@ -434,14 +444,14 @@ def _shot_marker_points(image, ball, threshold):
 
 
 
-def _profile_candidates(image, ball, level, primary, strong):
+def _profile_candidates(level, primary, strong, components):
     # A club reference can reject unrelated reflections but cannot create observations.
     if primary is None:
         return None, None
     combined = list(primary)
     reliable = list(strong or ())
     for factor in (1, 0.7, 0.55):
-        candidates = _isolated_marker_components(image, ball, max(1, round(factor * level)))
+        candidates = components(max(1, round(factor * level)))
         for point in candidates or ():
             xy = np.asarray(point)
             neighbors = [other for other in combined if np.linalg.norm(xy - other) <= 2]
