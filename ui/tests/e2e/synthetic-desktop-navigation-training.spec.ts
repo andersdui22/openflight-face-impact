@@ -701,6 +701,7 @@ test('captures original checkerboard sample views directly from Calibration', as
   await nav.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Calibration', exact: true }).click();
   const panel = page.getByLabel('Capture checkerboard views');
+  await expect(page.getByRole('img', { name: /Live USB camera preview/ })).toBeVisible();
   const start = page.waitForRequest('**/api/face-impact/camera-setup/continuous-start');
   await panel.getByRole('button', { name: 'Capture and keep checkerboard views' }).click();
   expect((await start).postDataJSON()).toEqual({ purpose: 'optics_checkerboard', seconds: 12, countdown: 3 });

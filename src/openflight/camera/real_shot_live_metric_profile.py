@@ -124,3 +124,26 @@ def check_replay_calibration(manifest, club_id, club):
     if prepared.revision != expected:
         raise ValueError("The saved calibration has changed since this recording")
     return {"revision": prepared.revision, "physically_validated": False}
+
+
+def calibration_receipt(profile):
+    """Serialize only reviewed numerical inputs, never the source images."""
+    return {
+        "revision": profile.revision,
+        "image_size_px": profile.calibration.image_size,
+        "camera_matrix": profile.calibration.camera_matrix.tolist(),
+        "distortion": profile.calibration.distortion.tolist(),
+        "optics_fit_rms_px": profile.calibration.fit_rms_px,
+        "optics_validation_rms_px": profile.calibration.validation_rms_px,
+        "face": asdict(profile.face),
+        "outline_xy_mm": profile.outline_xy_mm,
+        "reference_markers": [
+            {"id": label, "xyz_mm": xyz, "reference_xy_px": xy}
+            for label, xyz, xy in zip(profile.marker_ids, profile.marker_xyz_mm, profile.reference_xy_px, strict=True)
+        ],
+        "ball_radius_mm": profile.ball_radius_mm,
+        "ball_radius_source": profile.ball_radius_source,
+        "marker_binding_source": profile.marker_binding_source,
+        "reference_fit_rms_px": profile.reference_fit_rms_px,
+        "physically_validated": False,
+    }

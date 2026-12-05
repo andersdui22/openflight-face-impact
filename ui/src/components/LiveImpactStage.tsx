@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { impactClubAsset, type ImpactClubArtFamily } from '../utils/impactClubArt';
 import type { LiveImpact } from './RealShotLiveImpact';
 import type { MetricPoint as Point } from '../utils/realShotMetricHistory';
@@ -137,6 +137,28 @@ export function LiveImpactStage({
   shotCount: number;
   supportedImpactCount?: number;
 }) {
+  const surface = useRef<HTMLElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const caption = useRef<HTMLElement>(null);
+  const metrics = useRef<HTMLDListElement>(null);
+  useEffect(() => {
+    const stage = surface.current;
+    const container = stage?.closest('.impact-desktop__content');
+    const parts = [toolbar.current, caption.current, metrics.current];
+    if (!stage || !container || !parts.every((part) => part !== null) || !window.ResizeObserver) return;
+    const size = () => {
+      if (!stage.getClientRects().length) return;
+      const available =
+        container.getBoundingClientRect().bottom - stage.getBoundingClientRect().top - container.scrollTop;
+      const controls = parts.reduce((total, part) => total + (part?.getBoundingClientRect().height ?? 0), 2);
+      stage.style.setProperty('--live-stage-art-height', `${Math.max(0, Math.floor(available - controls))}px`);
+    };
+    const observer = new ResizeObserver(size);
+    observer.observe(container);
+    for (const part of parts) if (part) observer.observe(part);
+    size();
+    return () => observer.disconnect();
+  }, []);
   const asset = impactClubAsset(family);
   const clip = useId();
   const valid = validStageImpact(latest) ? latest : undefined;
@@ -171,8 +193,8 @@ export function LiveImpactStage({
   const ticks = (extent: number) =>
     Array.from({ length: 11 }, (_, i) => 10 * (i - 5)).filter((v) => v && Math.abs(v) <= extent);
   return (
-    <section className="live-stage" aria-label="Latest Face Impact">
-      <div className="live-stage__toolbar">
+    <section ref={surface} className="live-stage" aria-label="Latest Face Impact">
+      <div ref={toolbar} className="live-stage__toolbar">
         <div className="live-stage__identity">
           <span>{clubLabel}</span>
           <span aria-label="Registered shots">{shotCount} saved</span>
@@ -267,7 +289,7 @@ export function LiveImpactStage({
             </g>
           )}
         </svg>
-        <figcaption className="live-stage__caption">
+        <figcaption ref={caption} className="live-stage__caption">
           {valid
             ? 'Calibrated-input estimate in face-plane coordinates. Not physically validated.'
             : hasSavedShot
@@ -290,7 +312,7 @@ export function LiveImpactStage({
           )}
         </figcaption>
       </figure>
-      <dl className="live-stage__metrics" aria-label="Latest strike offsets">
+      <dl ref={metrics} className="live-stage__metrics" aria-label="Latest strike offsets">
         <div>
           <dt>{!impact || !impact.x_mm ? 'Heel / toe' : impact.x_mm > 0 ? 'Toward toe' : 'Toward heel'}</dt>
           <dd>{metric(impact?.x_mm)}</dd>

@@ -45,7 +45,7 @@ def test_preferred_route_uses_the_same_reconnecting_camera_owner(monkeypatch):
     monkeypatch.setattr(camera_setup_routes, "_managed", None)
     monkeypatch.setattr(camera_setup_routes, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "preferred-test")
-    scans, opens, controls = [], [], []
+    scans, opens, controls, presets = [], [], [], []
 
     def scan():
         scans.append(1)
@@ -59,6 +59,9 @@ def test_preferred_route_uses_the_same_reconnecting_camera_owner(monkeypatch):
 
         def validate_manual_profile(self, exposure, gain):
             assert (exposure, gain) == (-6, 100)
+
+        def apply_elp_ir_picture_settings(self):
+            presets.append(self.opened_identity)
 
         def isOpened(self):
             return True
@@ -96,6 +99,7 @@ def test_preferred_route_uses_the_same_reconnecting_camera_owner(monkeypatch):
         assert owner.reconnect_enabled
         assert opens == [(ELP["identity"], MODE, "manual")]
         assert (14, 100) in controls and (15, -6) in controls
+        assert presets == [ELP["identity"]]
         repeat = client.post(BASE + "restore-preferred-elp", json={}, headers=DESKTOP)
         assert repeat.json == {"state": "already-owned"}
         assert server.windows_usb_runtime is owner and len(scans) == 1

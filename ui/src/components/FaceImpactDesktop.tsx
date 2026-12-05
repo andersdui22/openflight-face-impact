@@ -271,7 +271,7 @@ export function FaceImpactDesktop({
                 onRemoveStudioSole={() => setStudioSole(undefined)}
               />
             </div>
-            <div className="impact-desktop__preview" hidden={!['camera', 'vision'].includes(page)}>
+            <div className="impact-desktop__preview" hidden={!['camera', 'vision', 'calibration'].includes(page)}>
               <FaceImpactCameraPreview
                 page={page === 'live' ? 'diagnostics' : page}
                 onDiagnostics={setDiagnostics}

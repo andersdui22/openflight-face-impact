@@ -183,10 +183,13 @@ export function FaceImpactCameraPreview({
   const frameStyle = {
     width: imageWidth,
     height: 'auto',
-    ...(page === 'camera' && !actualPixels && zoom === 1 ? { maxHeight: '42vh', objectFit: 'contain' as const } : {}),
+    ...((page === 'camera' || page === 'calibration') && !actualPixels && zoom === 1
+      ? { maxHeight: '42vh', objectFit: 'contain' as const }
+      : {}),
     filter: frameViewQuery ? undefined : displayFilter,
   };
-  const showPreview = page === undefined || page === 'live' || page === 'camera' || page === 'vision';
+  const showPreview =
+    page === undefined || page === 'live' || page === 'camera' || page === 'vision' || page === 'calibration';
   const showControls = page === undefined || page === 'camera' || page === 'vision';
   const active = showPreview && state === 'running' && previewState === 'on' && !previewFailed;
   return (

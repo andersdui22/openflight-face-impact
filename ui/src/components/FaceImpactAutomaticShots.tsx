@@ -144,7 +144,17 @@ export function FaceImpactAutomaticShots({
   const samePlayer = live?.player_id === selectedPlayer;
   const queuedSelection = live?.queued_club_id ?? live?.armed_club_id;
   const canQueueClub = running && !!live?.run_id && !!profile && samePlayer && queuedSelection !== profile.clubId;
-  const displayedShot = profile && latest?.club_id && profile.clubId !== latest.club_id ? null : latest;
+  const chosenClubId = profile?.clubId ?? null;
+  const [displayChoice, setDisplayChoice] = useState({ chosenClubId, shotAtSelection: latest?.shot_id });
+  const changingClub = displayChoice.chosenClubId !== chosenClubId;
+  const shotAtSelection = changingClub ? latest?.shot_id : displayChoice.shotAtSelection;
+  if (changingClub) setDisplayChoice({ chosenClubId, shotAtSelection });
+  // A later backend result can reflect a queued or automatically recognized club.
+  // Hide only the earlier shot that was on screen when the operator switched.
+  const displayedShot =
+    chosenClubId && latest?.club_id && latest.club_id !== chosenClubId && latest.shot_id === shotAtSelection
+      ? null
+      : latest;
   const {
     group,
     pending: cohortPending,

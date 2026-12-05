@@ -102,12 +102,16 @@ export function RealShotCalibration({
   frameIndex,
   markerThreshold,
   onCandidate,
+  sessionOptics,
+  onOpenClubLibrary,
 }: {
   recordingId: string;
   disabled: boolean;
   frameIndex: number;
   markerThreshold: number;
   onCandidate: (value: OpticsCandidate) => void;
+  sessionOptics?: OpticsCandidate | null;
+  onOpenClubLibrary?: () => void;
 }) {
   const [columns, setColumns] = useState('');
   const [rows, setRows] = useState('');
@@ -135,18 +139,18 @@ export function RealShotCalibration({
   }
 
   async function estimateScale() {
-    if (!optics) return;
+    if (!optics && !sessionOptics) return;
     setScale(null);
     setError('');
     setBusy(true);
     try {
-      if (optics.size > 64 * 1024) throw new Error('Choose an optics candidate file up to 64 KiB.');
+      if (optics && optics.size > 64 * 1024) throw new Error('Choose an optics candidate file up to 64 KiB.');
       const response = await setupRequest('continuous-setup-reference', {
         id: recordingId,
         index: frameIndex,
         marker_threshold: markerThreshold,
         scale_board_index: Number(boardFrame),
-        scale_calibration_json: await optics.text(),
+        scale_calibration_json: optics ? await optics.text() : JSON.stringify(sessionOptics),
         reference_is_coplanar: coplanar,
       });
       setScale(await response.json());
@@ -252,6 +256,11 @@ export function RealShotCalibration({
           {candidate.recording_id === recordingId &&
             !!candidate.fit_images?.length &&
             !!candidate.validation_images?.length && <OpticsViewReview candidate={candidate} />}
+          {onOpenClubLibrary && (
+            <button type="button" onClick={onOpenClubLibrary}>
+              Continue in Club library with these optics
+            </button>
+          )}
           <button onClick={() => download(candidate, 'calibration-candidate')}>
             Export calibration candidate JSON
           </button>
@@ -264,10 +273,18 @@ export function RealShotCalibration({
           a jig to keep the flat club dots in the same plane and within the former board footprint. Select the club
           frame in replay ({frameIndex}). Do not use this for curved faces.
         </p>
-        <label>
-          Optics candidate for this camera and mode
-          <input type="file" accept=".json,application/json" onChange={(e) => setOptics(e.target.files?.[0] ?? null)} />
-        </label>
+        {sessionOptics && <p>Reuses compatible optics fitted earlier in this session unless you choose a file.</p>}
+        <details>
+          <summary>Optional optics file instead of the in-app fit</summary>
+          <label>
+            Optics candidate for this camera and mode
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => setOptics(e.target.files?.[0] ?? null)}
+            />
+          </label>
+        </details>
         <label>
           Board frame index
           <input type="number" min="0" value={boardFrame} onChange={(e) => setBoardFrame(e.target.value)} />
@@ -277,7 +294,7 @@ export function RealShotCalibration({
           placed the dots on the board plane and kept the camera fixed.
         </label>
         <button
-          disabled={disabled || busy || !optics || !coplanar || boardFrame === ''}
+          disabled={disabled || busy || (!optics && !sessionOptics) || !coplanar || boardFrame === ''}
           onClick={() => void estimateScale()}
         >
           Estimate planar marker scale
