@@ -687,3 +687,36 @@ def test_control_command_starts_new_quality_window_even_after_partial_rejection(
     finally:
         finish.set()
         camera.stop()
+
+
+def test_delivered_dimensions_survive_consuming_a_diagnostic_with_no_new_preview_frame():
+    tail, resumed = Event(), Event()
+
+    class HeldTailCamera(FakeCamera):
+        def read(self):
+            if self.reads == 2:
+                tail.wait(2)
+            if self.reads == 4:
+                resumed.wait(2)
+            return super().read()
+
+    reader = HeldTailCamera()
+    camera = WindowsUsbCamera(
+        UsbCameraSettings(width=12, height=8, pre_frames=2, post_frames=2),
+        camera_factory=lambda _index: reader,
+    )
+    camera.start()
+    try:
+        wait_until(lambda: camera.frames_received == 2)
+        assert camera.delivered_size == (12, 8)
+        assert camera.trigger()
+        tail.set()
+        assert camera.ring.wait_for_capture(timeout_s=2) is not None
+        assert camera.ring.latest_frame is None  # The diagnostic consumed the completed buffer.
+        assert camera.is_running
+        assert camera.delivered_size == (12, 8)
+    finally:
+        resumed.set()
+        tail.set()
+        camera.stop()
+    assert camera.delivered_size is None

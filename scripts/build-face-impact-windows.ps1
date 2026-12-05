@@ -77,6 +77,7 @@ Use Settings > Calibration to fit optics and link them to the club profile.
 Use Export data in Live training for the session evidence ZIP. It contains
 saved ball and marker pixels, separate estimates and calibration receipts
 when available. Include original clips only if they were retained.
+Ordinary diagnostics do not disconnect or change the proven camera mode.
 In Settings > Image quality & profiles, Normal Vision uses driver-supported
 auto exposure for setup. High Speed Tracking is an advertised-mode starter,
 not a verified sensor cadence. The backend runs without radar.
