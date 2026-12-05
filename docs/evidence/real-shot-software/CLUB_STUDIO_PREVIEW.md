@@ -45,3 +45,25 @@ verify the measurements or the correspondence, calibrate the camera, save
 a profile, or unlock any metric impact features. The current result is
 hidden when its input points, readings or limit change, and is lost when
 the mesh is replaced.
+
+## Optional face candidate and held-out model check
+
+On an unreduced mesh, turn on face candidate picking and annotate the centre,
+toe and top of the striking surface. Rotate until you are looking at the
+strike side, then confirm that direction; this records the view direction,
+not a fourth mesh point, camera pose, or measured normal.
+
+Choose Fit surface and pick at least eight well-spread points. Choose
+Held-out surface and pick at least four separate, well-spread points that
+did not define the fit, scale or axes. Undo and clear are separate for the
+two groups. Both groups sample the same model: the held-out check tests
+consistency with that model, not physical accuracy of the scan or club.
+
+Complete the two-span scale review with independently entered readings.
+Then choose planar or curved explicitly and request the face candidate
+under Review model scale. The existing bounded geometry solver checks
+coverage, right-handed face side, fit and held-out residuals using the
+entered error budget. Curved mode only gives candidate bulge and roll
+when both radii are resolvable. A planar candidate has no radii. No metric
+profile, camera registration, tracking binding, physical activation or
+saved calibration is created. Editing inputs hides a prior result.

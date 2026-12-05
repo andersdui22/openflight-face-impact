@@ -643,3 +643,13 @@ millimetre values and discrepancy limit, existing scale math, visual
 review on the current file. Do not infer alignment, face scale precision,
 physical validity, measurement readiness, or persistent calibration.
 No camera, benchmark, release or merge changes.
+
+## Autonomous full software: review a Studio face candidate
+
+The owner authorizes transient explicit face axes and planar or curved
+surface review on an optional imported club mesh. Scope: existing verified
+mesh picks and two independently entered span readings, specified toe, top
+and outward directions, distinct fit and held-out mesh points, reuse of the
+existing surface solver and synthetic software evidence. No camera
+registration, automatic face recognition, calibration attachment, metric
+activation, benchmark changes, physical tests, release or merge.

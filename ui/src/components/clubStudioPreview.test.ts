@@ -4,6 +4,7 @@ import {
   INITIAL_MESH_VIEW,
   pickStudioPoint,
   projectStudioMesh,
+  studioViewOutward,
   type ClubStudioMesh,
   type MeshPoint,
 } from './clubStudioPreview';
@@ -22,6 +23,17 @@ const mesh: ClubStudioMesh = {
 };
 
 describe('Club Studio visual projection', () => {
+  it('records the direction toward the viewer, not an inferred mesh normal', () => {
+    const view = { yaw: 0.65, pitch: -0.3, zoom: 2 };
+    const ray = studioViewOutward(view);
+    expect(Math.hypot(...ray)).toBeCloseTo(1);
+    const { project } = projectStudioMesh(mesh, view);
+    const [ax, ay, az] = project([0, 0, 0]);
+    const [bx, by, bz] = project(ray);
+    expect(bx).toBeCloseTo(ax);
+    expect(by).toBeCloseTo(ay);
+    expect(bz).toBeGreaterThan(az);
+  });
   it('picks the same unscaled model point through rotation and zoom', () => {
     const source: MeshPoint = [0.25, 0.5, 0];
     for (const view of [INITIAL_MESH_VIEW, { yaw: 0.56, pitch: -0.3, zoom: 2 }]) {

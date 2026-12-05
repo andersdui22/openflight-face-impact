@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 
 import {
   reviewLocalClubMeshScale,
@@ -11,6 +11,7 @@ import type { MeshPick } from './clubStudioPreview';
 type Props = {
   labels: readonly string[];
   points: Readonly<Partial<Record<string, MeshPick>>>;
+  renderAdditionalReview?: (scale: MeshScaleInput | null) => ReactNode;
 };
 type SpanForm = { start: string; end: string; reading: string };
 type ReviewState = { key: string; result?: MeshScaleReview; error?: string };
@@ -82,7 +83,7 @@ function SpanFields({
   );
 }
 
-export default function ClubStudioScaleReview({ labels, points }: Props) {
+export default function ClubStudioScaleReview({ labels, points, renderAdditionalReview }: Props) {
   const [reference, setReference] = useState(EMPTY_SPAN);
   const [check, setCheck] = useState(EMPTY_SPAN);
   const [limit, setLimit] = useState('');
@@ -170,6 +171,7 @@ export default function ClubStudioScaleReview({ labels, points }: Props) {
           </p>
         </form>
       )}
+      {renderAdditionalReview?.(displayed?.result ? input : null)}
     </details>
   );
 }

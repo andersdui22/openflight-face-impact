@@ -25,6 +25,11 @@ export type MeshPick = {
   modelPoint: MeshPoint;
 };
 
+/** The source-space direction toward the orthographic viewer, not a mesh point. */
+export function studioViewOutward({ yaw, pitch }: PreviewView): MeshPoint {
+  return [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+}
+
 export function projectStudioMesh(mesh: ClubStudioMesh, view: PreviewView) {
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];

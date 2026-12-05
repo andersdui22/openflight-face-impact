@@ -249,6 +249,10 @@ def _camera_action(action, server):
         from .club_mesh_scale_review import review_club_mesh_scale
 
         return review_club_mesh_scale(data)
+    if action == "club-studio-face-review":
+        from .club_studio_face_review import review_club_studio_face
+
+        return review_club_studio_face(data)
     if action == "inventory":
         return {"devices": scan_devices() if sys.platform == "win32" else [], "fixture_identity": FIXTURE_ID}
     if action in ("continuous-analyze", "continuous-calibrate", "continuous-setup-reference",

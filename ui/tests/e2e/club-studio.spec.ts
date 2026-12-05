@@ -162,3 +162,75 @@ test('reviews only confirmed, independently entered synthetic span readings', as
   await studio.getByRole('button', { name: 'Clear Dot 1' }).click();
   await expect(review.getByRole('status')).toHaveCount(0);
 });
+
+test('reviews a synthetic face using disjoint fit and held-out surface points', async ({ page }, info) => {
+  const studio = await openStudio(page);
+  const mesh = Buffer.from('v -40 -40 0\nv 60 -40 0\nv -40 60 0\nf 1 2 3\n');
+  await studio.getByLabel('Open local club mesh', { exact: false }).setInputFiles({
+    name: 'planar-face.obj',
+    mimeType: 'model/obj',
+    buffer: mesh,
+  });
+  const svg = studio.locator('svg');
+  const pick = (x: number, y: number) => {
+    const u = (x + 40) / 100;
+    const v = (y + 40) / 100;
+    return pickOnTriangle(page, svg, [1 - u - v, u, v], false);
+  };
+  await studio.getByLabel('Show face candidate picking').check();
+  await studio.getByRole('button', { name: 'Confirm strike side faces me' }).click();
+  const axes: [string, number, number][] = [
+    ['Face centre', 0, 0],
+    ['Toe edge', 8, 0],
+    ['Top edge', 0, 8],
+    ['Dot 1', -12, -8],
+    ['Dot 2', -2, -8],
+    ['Dot 3', -16, -7],
+    ['Dot 4', -16, 3],
+  ];
+  for (const [label, x, y] of axes) {
+    await studio.getByLabel('Point to place').selectOption(label);
+    await pick(x, y);
+    await expect(studio.getByRole('button', { name: `Clear ${label}` })).toBeVisible();
+  }
+  const mode = studio.getByLabel('Mesh pick mode');
+  await mode.selectOption('fit');
+  for (const x of [-19, -11, -3, 5]) {
+    for (const y of [-14, -4]) await pick(x, y);
+  }
+  await expect(studio.getByText('Fit points: 8', { exact: true })).toBeVisible();
+  await mode.selectOption('heldOut');
+  for (const x of [-15, -5]) {
+    for (const y of [4, 12]) await pick(x, y);
+  }
+  await expect(studio.getByText('Held-out points: 4', { exact: true })).toBeVisible();
+
+  await studio.getByText('Review model scale (optional)').click();
+  const scale = studio.getByLabel('Model scale review', { exact: true });
+  await scale.getByLabel('Reference start').selectOption('Dot 1');
+  await scale.getByLabel('Reference end').selectOption('Dot 2');
+  await scale.getByLabel('Check start').selectOption('Dot 3');
+  await scale.getByLabel('Check end').selectOption('Dot 4');
+  await scale.getByLabel('Reference measured length (mm)').fill('20');
+  await scale.getByLabel('Check measured length (mm)').fill('20');
+  await scale.getByLabel('Check discrepancy limit (mm)').fill('0.75');
+  await scale.getByLabel('I entered two independent readings', { exact: false }).check();
+  await scale.getByRole('button', { name: 'Check entered scale' }).click();
+  await expect(scale.getByText('Candidate only:', { exact: false })).toBeVisible();
+  await scale.getByText('Review face axes and surface (optional)').click();
+
+  const face = studio.getByLabel('Face candidate review', { exact: true });
+  const submit = face.getByRole('button', { name: 'Check face candidate' });
+  await face.getByLabel('Face surface').selectOption('planar');
+  await expect(submit).toBeDisabled();
+  await face.getByRole('checkbox').check();
+  await submit.click();
+  await expect(face.getByText('Model-only candidate: planar.', { exact: false })).toBeVisible();
+  await expect(face.getByText('8 fit points, 4 separate held-out points from this same mesh.')).toBeVisible();
+  await expect(face.getByText('Candidate bulge radius', { exact: false })).toHaveCount(0);
+  await face.getByRole('status').screenshot({ path: info.outputPath('synthetic-planar-face-candidate.png') });
+
+  await studio.getByRole('button', { name: 'Undo held-out point' }).click();
+  await expect(face.getByText('Model-only candidate: planar.', { exact: false })).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+});

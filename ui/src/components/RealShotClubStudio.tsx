@@ -1,6 +1,7 @@
 import { useMemo, useState, type PointerEvent } from 'react';
 import { loadLocalClubMesh } from '../services/clubStudioMesh';
 import ClubStudioScaleReview from './ClubStudioScaleReview';
+import ClubStudioFaceReview from './ClubStudioFaceReview';
 import './clubStudio.css';
 
 import {
@@ -8,7 +9,9 @@ import {
   PREVIEW_SIZE,
   pickStudioPoint,
   projectStudioMesh,
+  studioViewOutward,
   type ClubStudioMesh,
+  type MeshPoint,
   type MeshPick,
 } from './clubStudioPreview';
 
@@ -18,6 +21,10 @@ const DOT_LABELS = ['Dot 1', 'Dot 2', 'Dot 3', 'Dot 4', 'Dot 5'] as const;
 const FACE_LABELS = ['Face centre', 'Heel edge', 'Toe edge', 'Top edge', 'Sole edge'] as const;
 type PointLabel = (typeof DOT_LABELS)[number] | (typeof FACE_LABELS)[number];
 type VisualPoints = Partial<Record<PointLabel, MeshPick>>;
+type SampleKind = 'fit' | 'heldOut';
+type CaptureMode = 'annotation' | SampleKind;
+const SAMPLE_LIMITS = { fit: 32, heldOut: 16 };
+const EMPTY_FACE_SAMPLES: Record<SampleKind, MeshPoint[]> = { fit: [], heldOut: [] };
 
 type Props = {
   loadMesh?: (file: File) => Promise<ClubStudioMesh>;
@@ -30,6 +37,10 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
   const [dotCount, setDotCount] = useState<4 | 5>(4);
   const [label, setLabel] = useState<PointLabel>('Dot 1');
   const [points, setPoints] = useState<VisualPoints>({});
+  const [facePicking, setFacePicking] = useState(false);
+  const [capture, setCapture] = useState<CaptureMode>('annotation');
+  const [samples, setSamples] = useState(EMPTY_FACE_SAMPLES);
+  const [outward, setOutward] = useState<MeshPoint | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -40,6 +51,17 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     if (!transform) return;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
     const next = pickStudioPoint(mesh, preview.projected, point.x, point.y);
+    if (next && capture !== 'annotation') {
+      if (samples[capture].length >= SAMPLE_LIMITS[capture]) {
+        setMessage('This sample set is full.');
+      } else if ([...samples.fit, ...samples.heldOut].some((p) => p.every((axis, i) => axis === next.modelPoint[i]))) {
+        setMessage('This point is already in a surface sample set.');
+      } else {
+        setSamples((previous) => ({ ...previous, [capture]: [...previous[capture], next.modelPoint] }));
+        setMessage(capture === 'fit' ? 'Fit point added.' : 'Held-out point added.');
+      }
+      return;
+    }
     if (next) setPoints((previous) => ({ ...previous, [label]: next }));
     setMessage(next ? `${label} selected on the mesh.` : 'No surface at this point. Previous picks were kept.');
   };
@@ -54,6 +76,10 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     setMessage('');
     setMesh(null);
     setPoints({});
+    setFacePicking(false);
+    setCapture('annotation');
+    setSamples(EMPTY_FACE_SAMPLES);
+    setOutward(null);
     setDotCount(4);
     setLabel('Dot 1');
     setView(INITIAL_MESH_VIEW);
@@ -138,6 +164,73 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
             </button>
           </div>
           {!preview.sampled && (
+            <div className="club-studio-label">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={facePicking}
+                  onChange={(event) => {
+                    setFacePicking(event.currentTarget.checked);
+                    if (!event.currentTarget.checked) setCapture('annotation');
+                  }}
+                />
+                Show face candidate picking
+              </label>
+              {facePicking && (
+                <fieldset className="club-studio-point-controls">
+                  <legend>Face candidate picks</legend>
+                  <label>
+                    Mesh pick mode
+                    <select
+                      value={capture}
+                      onChange={(event) => {
+                        const choice = event.currentTarget.value;
+                        setCapture(choice === 'fit' || choice === 'heldOut' ? choice : 'annotation');
+                      }}
+                    >
+                      <option value="annotation">Labelled annotation</option>
+                      <option value="fit">Fit surface</option>
+                      <option value="heldOut">Held-out surface</option>
+                    </select>
+                  </label>
+                  <button type="button" onClick={() => setOutward(studioViewOutward(view))}>
+                    Confirm strike side faces me
+                  </button>
+                  <button type="button" disabled={!outward} onClick={() => setOutward(null)}>
+                    Clear strike side
+                  </button>
+                  {outward && <span>Strike-side viewing direction recorded.</span>}
+                  {(['fit', 'heldOut'] as const).map((kind) => {
+                    const name = kind === 'fit' ? 'Fit' : 'Held-out';
+                    return (
+                      <div className="club-studio-controls" key={kind}>
+                        <span>
+                          {name} points: {samples[kind].length}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!samples[kind].length}
+                          onClick={() =>
+                            setSamples((previous) => ({ ...previous, [kind]: previous[kind].slice(0, -1) }))
+                          }
+                        >
+                          Undo {name.toLowerCase()} point
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!samples[kind].length}
+                          onClick={() => setSamples((previous) => ({ ...previous, [kind]: [] }))}
+                        >
+                          Clear {name.toLowerCase()} points
+                        </button>
+                      </div>
+                    );
+                  })}
+                </fieldset>
+              )}
+            </div>
+          )}
+          {!preview.sampled && (
             <fieldset className="club-studio-point-controls">
               <legend>Manual mesh annotations</legend>
               <label>
@@ -167,6 +260,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                   onChange={(event) => {
                     const choice = labels.find((name) => name === event.currentTarget.value);
                     if (choice) setLabel(choice);
+                    setCapture('annotation');
                     setMessage('');
                   }}
                 >
@@ -223,11 +317,27 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                 </g>
               );
             })}
+            {facePicking &&
+              samples.fit.map((point, index) => {
+                const [x, y] = preview.project(point);
+                return (
+                  <rect key={index} x={x - 2} y={y - 2} width={4} height={4} fill="#6ee7b7" pointerEvents="none" />
+                );
+              })}
+            {facePicking &&
+              samples.heldOut.map((point, index) => {
+                const [x, y] = preview.project(point);
+                return (
+                  <rect key={index} x={x - 2} y={y - 2} width={4} height={4} fill="#f0abfc" pointerEvents="none" />
+                );
+              })}
           </svg>
           <p className="club-studio-note">
             {preview.sampled
               ? 'Reduced preview. Point picking is off for this mesh.'
-              : `Select the surface to place or replace ${label}. Dots are local labels, not tracking identities.`}
+              : capture === 'annotation'
+                ? `Select the surface to place or replace ${label}. Dots are local labels, not tracking identities.`
+                : 'Select the striking surface: fit points are green; separate held-out points are purple.'}
           </p>
           {!preview.sampled && (
             <section aria-label="Visual point review" className="club-studio-point-review">
@@ -250,6 +360,7 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                             type="button"
                             onClick={() => {
                               setLabel(name);
+                              setCapture('annotation');
                               setMessage('');
                             }}
                           >
@@ -272,6 +383,8 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                     type="button"
                     onClick={() => {
                       setPoints({});
+                      setSamples(EMPTY_FACE_SAMPLES);
+                      setOutward(null);
                       setMessage('All mesh points cleared.');
                     }}
                   >
@@ -279,7 +392,23 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                   </button>
                 </>
               )}
-              <ClubStudioScaleReview labels={pickedLabels} points={points} />
+              <ClubStudioScaleReview
+                labels={pickedLabels}
+                points={points}
+                renderAdditionalReview={(scale) =>
+                  facePicking && (
+                    <ClubStudioFaceReview
+                      centre={points['Face centre']?.modelPoint}
+                      toe={points['Toe edge']?.modelPoint}
+                      top={points['Top edge']?.modelPoint}
+                      outward={outward}
+                      fit={samples.fit}
+                      heldOut={samples.heldOut}
+                      scale={scale}
+                    />
+                  )
+                }
+              />
             </section>
           )}
         </>
