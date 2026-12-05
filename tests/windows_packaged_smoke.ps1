@@ -36,6 +36,9 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
   $env:OPENFLIGHT_GATE11_CLOSE_MODE = $closeMode
   $env:OPENFLIGHT_GATE11_EXPECT_SAVED_SESSION = if ($launch -gt 1) { '1' } else { '0' }
   $env:OPENFLIGHT_GATE11_EXPECT_REJECTED_SHOT = if ($launch -eq 4) { '1' } else { '0' }
+  $exerciseExitFallback = $launch -eq 4 -and $WithBackend -and !$UsbFixtureExecutable
+  $env:OPENFLIGHT_GATE11_TEST_EXIT_FALLBACK = if ($exerciseExitFallback) { '1' } else { '0' }
+
   $cameraLauncher = $launch -eq 1 -and $WithBackend -and !$UsbFixtureExecutable
   if ($cameraLauncher) {
     $process = Start-Process -FilePath $env:ComSpec -WorkingDirectory (Split-Path -Parent $exe) -ArgumentList '/d /c call "Record with ELP camera.cmd"' -PassThru
@@ -73,6 +76,9 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
       throw 'Unexpected dashboard or backend state'
     }
     if (!(Test-Path -LiteralPath $env:OPENFLIGHT_GATE11_SCREENSHOT)) { throw 'Missing dashboard screenshot' }
+    if ($exerciseExitFallback -and !$result.desktop_exit_fallback) {
+      throw 'Expected bounded desktop exit after confirmed backend release'
+    }
     if ($WithBackend) {
       $expectedShutdown = if ($closeMode -eq 'backend-loss') { 'already-exited' } else { 'graceful' }
       if ($result.backend_shutdown -ne $expectedShutdown) {
@@ -81,7 +87,7 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
       if (Get-Process -Id $result.backend_pid -ErrorAction SilentlyContinue) { throw 'Owned backend process still running' }
     }
     Wait-BackendPortReleased
-    Write-Host "Packaged Electron launch ${launch}: six menu groups and thirteen desktop pages, mock backend ready=$($result.backend_ready), $($result.camera), restored session=$($result.restored_session), exported session=$($result.exported_session), reconnected=$($result.reconnected), original PLY colors checked=$($result.colored_ply_checked), close=$closeMode, backend shutdown=$($result.backend_shutdown), port 8080 released."
+    Write-Host "Packaged Electron launch ${launch}: six menu groups and thirteen desktop pages, mock backend ready=$($result.backend_ready), $($result.camera), restored session=$($result.restored_session), exported session=$($result.exported_session), reconnected=$($result.reconnected), original PLY colors checked=$($result.colored_ply_checked), close=$closeMode, desktop exit fallback=$($result.desktop_exit_fallback), backend shutdown=$($result.backend_shutdown), port 8080 released."
   } finally {
     if (!$process.HasExited) { taskkill.exe /PID $process.Id /T /F }
     $process.Dispose()

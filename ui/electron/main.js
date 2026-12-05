@@ -11,7 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { resolveTargetUrl } from './resolveTargetUrl.js';
 import {
-  backendReadyTimeoutMs, finishOwnedBackendBeforeQuit, loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
+  armDesktopExitFallback, backendReadyTimeoutMs, finishOwnedBackendBeforeQuit, loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
   routeDesktopWindowClose, startBackend, stopBackend, waitForBackendReady,
 } from './backendProcess.js';
 import { classifyBackendOutput, classifyBackendStages, recordBackendStartup } from './backendStartupLog.js';
@@ -833,19 +833,38 @@ app.on('before-quit', (event) => {
     console.error('Could not stop the owned OpenFlight backend', error);
     app.exit(1);
   };
+  const emitShutdownEvidence = (outcome, desktopExitFallback = false) => {
+    if (!smokeResult) return;
+    writeFileSync(process.env.OPENFLIGHT_GATE11_RESULT, JSON.stringify({
+      ...smokeResult, backend_shutdown: outcome, backend_pid: child.pid,
+      desktop_exit_fallback: desktopExitFallback,
+    }));
+  };
+  const exerciseExitFallback = process.env.OPENFLIGHT_GATE11_SMOKE === '1' &&
+    process.env.OPENFLIGHT_GATE11_TEST_EXIT_FALLBACK === '1';
   try {
     void finishOwnedBackendBeforeQuit(child, event, {
       finalize(outcome) {
         backendStopped = outcome !== 'timeout';
-        if (smokeResult) {
-          writeFileSync(process.env.OPENFLIGHT_GATE11_RESULT, JSON.stringify({
-            ...smokeResult, backend_shutdown: outcome, backend_pid: child.pid,
-          }));
+        if (portable && process.platform === 'win32') {
+          armDesktopExitFallback(outcome, {
+            onDeadline() {
+              logStartup('desktop-quit-deadline-after-backend-release', { outcome });
+              try {
+                emitShutdownEvidence(outcome, true);
+              } finally {
+                app.exit(0);
+              }
+            },
+          });
         }
+        emitShutdownEvidence(outcome);
       },
       resume(outcome) {
         if (outcome === 'timeout') app.exit(1);
-        else app.quit();
+        // The packaged fixture can model Chromium failing to resume a normal
+        // close after backend cleanup. Regular application quits never skip it.
+        else if (!exerciseExitFallback) app.quit();
       },
     })?.catch(failedQuit);
   } catch (error) {

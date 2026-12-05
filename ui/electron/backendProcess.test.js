@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { backendArguments, finishOwnedBackendBeforeQuit, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth, routeDesktopWindowClose } from './backendProcess.js';
+import { armDesktopExitFallback, backendArguments, finishOwnedBackendBeforeQuit, resolveBackendExecutable, stopBackend, waitForBackendReady, probeBackendHealth, routeDesktopWindowClose } from './backendProcess.js';
 
 test('ELP launcher keeps the backend in radar-free mode', () => {
   const ordinaryLaunch = backendArguments({});
@@ -256,4 +256,21 @@ test('native window close starts one deferred app quit and does not intercept it
   close(event);
   assert.equal(calls.at(-1), 'quit');
   assert.equal(calls.length, 4);
+});
+
+test('desktop exit fallback is armed only after known backend completion and does not keep a healthy exit alive', () => {
+  const calls = [];
+  let fire;
+  const schedule = (callback, timeoutMs) => {
+    calls.push(timeoutMs);
+    fire = callback;
+    return { unref: () => calls.push('unref') };
+  };
+  const onDeadline = () => calls.push('exit');
+  armDesktopExitFallback('timeout', { onDeadline, schedule });
+  assert.deepEqual(calls, []);
+  armDesktopExitFallback('graceful', { onDeadline, schedule });
+  assert.deepEqual(calls, [5000, 'unref']);
+  fire();
+  assert.deepEqual(calls, [5000, 'unref', 'exit']);
 });
