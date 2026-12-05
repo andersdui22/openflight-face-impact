@@ -37,6 +37,7 @@ type LiveState = {
   retain_original_clips?: boolean;
   state: string;
   confirmed_count: number;
+  supported_impact_count?: number;
   dropped_frames: number;
   analysis_backlog_rejections?: number;
   unconfirmed_ir_count?: number;
@@ -85,6 +86,9 @@ export function FaceImpactAutomaticShots({
   captureWindow,
   retentionLimit,
   onRetentionStarted,
+  onChangeRetention,
+  onOpenRecordings,
+  onOpenHistory,
   onOpenReplay,
   onOpenSetup,
   onInputDiagnostics,
@@ -103,6 +107,9 @@ export function FaceImpactAutomaticShots({
   captureWindow?: LiveCaptureWindow;
   retentionLimit?: number;
   onRetentionStarted?: () => void;
+  onChangeRetention?: (limit?: number) => void;
+  onOpenRecordings?: () => void;
+  onOpenHistory?: () => void;
   onOpenReplay?: (recordingId: string) => void;
   onOpenSetup?: (area: LiveSetupArea) => void;
   onInputDiagnostics?: (value: LiveInputDiagnostics | undefined) => void;
@@ -135,11 +142,12 @@ export function FaceImpactAutomaticShots({
   const samePlayer = live?.player_id === selectedPlayer;
   const queuedSelection = live?.queued_club_id ?? live?.armed_club_id;
   const canQueueClub = running && !!live?.run_id && !!profile && samePlayer && queuedSelection !== profile.clubId;
+  const displayedShot = profile && latest?.club_id && profile.clubId !== latest.club_id ? null : latest;
   const {
     group,
     pending: cohortPending,
     error: cohortError,
-  } = useLiveImpactCohort(view === 'points' ? 'shots' : view, latest);
+  } = useLiveImpactCohort(view === 'points' ? 'shots' : view, displayedShot);
   const cohort =
     group && group.plotted_estimates
       ? {
@@ -154,13 +162,13 @@ export function FaceImpactAutomaticShots({
     : (club?.live_metric_setup?.face_reference.family ?? club?.club ?? profile?.clubName);
   const armedSelectionDiffers =
     running && live?.armed_club_id !== undefined && live.armed_club_id !== (profile?.clubId ?? null);
-  const illustration = latest
-    ? (latest.club_label ?? undefined)
-    : armedSelectionDiffers
+  const illustration = displayedShot
+    ? (displayedShot.club_label ?? undefined)
+    : armedSelectionDiffers && !profile
       ? (live?.armed_club_label ?? undefined)
       : plannedIllustration;
-  const illustrationLabel = latest
-    ? `Last shot · ${latest.club_label ?? 'club not assigned'}`
+  const illustrationLabel = displayedShot
+    ? `Last shot · ${displayedShot.club_label ?? 'club not assigned'}`
     : armedSelectionDiffers
       ? `Active club · ${live?.armed_club_label ?? 'not assigned'}`
       : (club?.club ?? profile?.clubName ?? 'Training club');
@@ -312,8 +320,8 @@ export function FaceImpactAutomaticShots({
           family={illustration}
           clubLabel={illustrationLabel}
           handedness={artworkSide}
-          latest={latest?.live_metric}
-          hasSavedShot={!!latest}
+          latest={displayedShot?.live_metric}
+          hasSavedShot={!!displayedShot}
           view={view}
           setView={setView}
           controls={
@@ -338,9 +346,66 @@ export function FaceImpactAutomaticShots({
               >
                 {running ? 'Stop shots' : 'Start shots'}
               </button>
+              {onOpenHistory && (
+                <button type="button" onClick={onOpenHistory}>
+                  Shot history
+                </button>
+              )}
+              {onOpenRecordings && (
+                <button type="button" onClick={onOpenRecordings}>
+                  Replay &amp; recordings
+                </button>
+              )}
+              {onChangeRetention && (
+                <button
+                  type="button"
+                  disabled={running || busy}
+                  aria-pressed={running ? !!live?.retain_original_clips : retentionLimit !== undefined}
+                  onClick={() => onChangeRetention(retentionLimit === undefined ? 512 : undefined)}
+                >
+                  Keep original clips
+                </button>
+              )}
+              {desktop && (
+                <details
+                  className="live-stage__export"
+                  aria-label={latest ? 'Export latest shot' : runId ? 'Export run diagnostics' : 'Export data'}
+                >
+                  <summary>Export data</summary>
+                  <div className="live-stage__export-menu">
+                    {!runId && !latest && <p>No data from this run yet. Start shots or open Shot history.</p>}
+                    {runId && (
+                      <button type="button" disabled={exportingClip} onClick={() => void exportRunDiagnostics(runId)}>
+                        Download run diagnostics
+                      </button>
+                    )}
+                    {latest && (
+                      <>
+                        <button type="button" onClick={() => downloadShotMetadata(latest)}>
+                          Download latest shot metadata
+                        </button>
+                        {sessionId && (
+                          <button type="button" disabled={exportingClip} onClick={() => void exportSession(sessionId)}>
+                            Download current session CSV
+                          </button>
+                        )}
+                        {replayId ? (
+                          <button type="button" disabled={exportingClip} onClick={() => void exportClip(replayId)}>
+                            Download original clip ZIP
+                          </button>
+                        ) : (
+                          <p>No original clip was kept. Turn on Keep original clips before the next start.</p>
+                        )}
+                      </>
+                    )}
+                    {exportError && <p role="alert">{exportError}</p>}
+                  </div>
+                </details>
+              )}
             </div>
           }
           shotCount={live?.confirmed_count ?? 0}
+          supportedImpactCount={live?.supported_impact_count ?? (live?.confirmed_count ? undefined : 0)}
           cohort={cohort}
           cohortStatus={
             cohortPending
@@ -466,36 +531,6 @@ export function FaceImpactAutomaticShots({
             )}
             {!desktop && live.latest_shot.live_metric && <RealShotLiveImpact result={live.latest_shot.live_metric} />}
           </>
-        )}
-        {desktop && (latest || runId) && (
-          <details aria-label={latest ? 'Export latest shot' : 'Export run diagnostics'}>
-            <summary>Export data</summary>
-            {runId && (
-              <button type="button" disabled={exportingClip} onClick={() => void exportRunDiagnostics(runId)}>
-                Download run diagnostics
-              </button>
-            )}
-            {latest && (
-              <>
-                <button type="button" onClick={() => downloadShotMetadata(latest)}>
-                  Download latest shot metadata
-                </button>
-                {sessionId && (
-                  <button type="button" disabled={exportingClip} onClick={() => void exportSession(sessionId)}>
-                    Download current session CSV
-                  </button>
-                )}
-                {replayId ? (
-                  <button type="button" disabled={exportingClip} onClick={() => void exportClip(replayId)}>
-                    Download original clip ZIP
-                  </button>
-                ) : (
-                  <p>No original clip was kept. Use Recording &amp; trigger to keep clips during a future run.</p>
-                )}
-              </>
-            )}
-            {exportError && <p role="alert">{exportError}</p>}
-          </details>
         )}
         {(error || live?.error) && <p role="alert">{error || live?.error}</p>}
       </div>

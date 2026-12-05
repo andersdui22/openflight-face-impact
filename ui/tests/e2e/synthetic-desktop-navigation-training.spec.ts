@@ -332,6 +332,22 @@ test('explicitly retains original shot clips and opens one directly in desktop r
 
   await nav.getByRole('button', { name: 'Live training', exact: true }).click();
   const live = page.getByLabel('Automatic shot registration', { exact: true });
+  const toolbar = live.getByLabel('Latest Face Impact').locator('.live-stage__toolbar');
+  await expect(toolbar.getByRole('button', { name: 'Keep original clips' })).toHaveAttribute('aria-pressed', 'true');
+  await toolbar.getByRole('button', { name: 'Keep original clips' }).click();
+  await expect(toolbar.getByRole('button', { name: 'Keep original clips' })).toHaveAttribute('aria-pressed', 'false');
+  await toolbar.getByRole('button', { name: 'Keep original clips' }).click();
+  await expect(toolbar.getByRole('button', { name: 'Keep original clips' })).toHaveAttribute('aria-pressed', 'true');
+  await toolbar.getByRole('button', { name: 'Shot history' }).click();
+  await expect(page.getByRole('heading', { name: 'Shot history', level: 1 })).toBeVisible();
+  await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+  await toolbar.getByRole('button', { name: 'Replay & recordings' }).click();
+  await expect(page.getByRole('heading', { name: 'Replay & recordings', level: 1 })).toBeVisible();
+  await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+  if (process.env.OPENFLIGHT_LIVE_TOOLBAR_SCREENSHOT) {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_TOOLBAR_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
   try {
     await expect(live.getByText('Original clip retention is on for this run.')).toBeVisible();
@@ -377,6 +393,8 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(page.getByRole('heading', { name: 'Club library', level: 1 })).toBeVisible();
     await nav.getByRole('button', { name: 'Live training', exact: true }).click();
     await expect(live.getByRole('status')).toContainText('2 saved');
+    await expect(toolbar.getByLabel('Registered shots')).toHaveText('2 saved');
+    await expect(toolbar.getByLabel('Supported impact estimates')).toHaveText('0 impact estimates');
     await expect(live.getByRole('button', { name: 'Stop automatic shots' })).toBeEnabled();
     const data = live.getByLabel('Export latest shot');
     await data.getByText('Export data', { exact: true }).click();

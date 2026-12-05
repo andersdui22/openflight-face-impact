@@ -262,6 +262,8 @@ export function FaceImpactDesktop({
                 liveDetection={liveDetection}
                 retentionLimit={retentionLimit}
                 onRetentionStarted={() => setRetentionLimit(undefined)}
+                onChangeRetention={setRetentionLimit}
+                onOpenHistory={() => select('history')}
                 onOpenSavedReplay={() => select('replay')}
                 onOpenSetup={select}
                 onInputDiagnostics={page === 'diagnostics' ? setInputDiagnostics : undefined}

@@ -63,6 +63,7 @@ def test_two_live_shots_rearm_and_commit_metadata_without_media(tmp_path):
                 _wait_for(lambda: live.confirmed_count == 1)
         _wait_for(lambda: live.confirmed_count == 2)
         assert live.status()["dropped_frames"] == 0
+        assert live.status()["supported_impact_count"] == 0
         assert live.status()["latest_shot"] == {**saved[1][0], "recording_source": saved[1][1]["source"]}
         assert "recording_source" not in saved[1][0]
     finally:

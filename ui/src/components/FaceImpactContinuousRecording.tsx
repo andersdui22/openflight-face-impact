@@ -141,6 +141,8 @@ export function FaceImpactContinuousRecording({
   liveDetection,
   retentionLimit,
   onRetentionStarted,
+  onChangeRetention,
+  onOpenHistory,
   onOpenSavedReplay,
   onOpenSetup,
   onInputDiagnostics,
@@ -154,6 +156,8 @@ export function FaceImpactContinuousRecording({
   liveDetection?: LiveDetectionSettings;
   retentionLimit?: number;
   onRetentionStarted?: () => void;
+  onChangeRetention?: (limit?: number) => void;
+  onOpenHistory?: () => void;
   onOpenSavedReplay?: () => void;
   onOpenSetup?: (area: LiveSetupArea) => void;
   onInputDiagnostics?: (value: LiveInputDiagnostics | undefined) => void;
@@ -610,6 +614,9 @@ export function FaceImpactContinuousRecording({
             captureWindow={captureWindow}
             retentionLimit={retentionLimit}
             onRetentionStarted={onRetentionStarted}
+            onChangeRetention={onChangeRetention}
+            onOpenRecordings={onOpenSavedReplay}
+            onOpenHistory={onOpenHistory}
             onOpenReplay={openHistoryReplay}
             onOpenSetup={onOpenSetup}
             onInputDiagnostics={onInputDiagnostics}
