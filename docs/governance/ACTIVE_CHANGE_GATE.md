@@ -726,3 +726,14 @@ distinct frames and mode, separate manual observations from model outputs,
 and require the evidence needed by the existing metric solver. Refuse
 insufficient data and leave archive, capture, tracking, solver,
 benchmark data, physical gates, merge and release unchanged.
+
+## Autonomous full software: verify the continuous training flow in Chromium
+
+The owner authorizes a test-only flow across the existing simulated camera
+adapter, actual loopback Flask routes, UI and isolated SQLite archive.
+Base: draft #96 at `616e805e985756d845e578acdd4cdcb79b43cd58`. Scope:
+USB fixture server, its existing browser lane, a synthetic training spec
+and evidence. Verify player and club setup, recognition from visible dots,
+two shots after one activation, rearming and reopening history without
+saved media or unsupported metric values. No product, benchmark, device,
+physical acceptance, merge or release change.
