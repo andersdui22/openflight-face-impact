@@ -17,7 +17,11 @@ from .experimental_face_markers import (
     extract_unlabelled_bright_markers,
 )
 from .offline_marker_tracking import MarkerTracker, TrackingConfig
-from .real_shot_marker_profile import contact_marker_window, match_profile_window
+from .real_shot_marker_profile import (
+    GEOMETRIC_REACQUISITION,
+    contact_marker_window,
+    match_profile_window,
+)
 
 # OpenCV's native members are not visible to pylint.
 # pylint: disable=no-member
@@ -595,6 +599,7 @@ def _contact_pose(shot, local):
     a, b = result["endpoints"]
     if (a is None or b is None or a["image_plane_center_px"] is None
             or b["image_plane_center_px"] is None
+            or any(row.get("candidate_policy") == GEOMETRIC_REACQUISITION for row in (a, b))
             or sum(left and right for left, right in zip(
                 _reliable_observations(a), _reliable_observations(b)
             )) < 3):
