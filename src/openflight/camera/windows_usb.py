@@ -122,6 +122,7 @@ class WindowsUsbCamera:
         self._last_error: str | None = None
         self.negotiated: dict[str, float] | None = None
         self._frames = 0
+        self._delivered_dimensions: tuple[int, int] | None = None
         self._started_ns = None
         self._arrival_times_ns = deque(maxlen=256)
         self._timing_samples = deque(maxlen=256)
@@ -245,12 +246,8 @@ class WindowsUsbCamera:
 
     @property
     def delivered_size(self) -> tuple[int, int] | None:
-        """Width and height of the latest delivered frame, in pixels."""
-        frame = self.ring.latest_frame
-        if frame is None:
-            return None
-        height, width = frame.image.shape
-        return width, height
+        """Dimensions observed by this active reader, even between ring fills."""
+        return self._delivered_dimensions if self.is_running and not self._stop.is_set() else None
 
     @property
     def identity_diagnostics(self) -> dict:
@@ -363,6 +360,7 @@ class WindowsUsbCamera:
             self._preview_cache = None
             self._preview_at_ns = 0
         self._camera = camera
+        self._delivered_dimensions = None
         self._last_error = None
         with self._arrival_lock:
             self._arrival_times_ns.clear()
@@ -500,7 +498,10 @@ class WindowsUsbCamera:
                     raise RuntimeError("unsupported USB frame format")
                 if shape is not None and shape != image.shape:
                     raise RuntimeError("USB frame dimensions changed during acquisition")
-                shape = image.shape
+                if shape is None:
+                    shape = image.shape
+                    height, width = shape
+                    self._delivered_dimensions = (width, height)
                 frame = CameraFrame(
                     image=np.array(image, copy=True, order="C"),
                     sensor_timestamp_ns=host_ns,  # host-clock alias; NOT sensor exposure
