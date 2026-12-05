@@ -23,9 +23,11 @@ test('compares two saved frames without promoting a rim candidate to physical ev
       },
     })
   );
-  await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) =>
-    route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') })
-  );
+  const previewRequests: unknown[] = [];
+  await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) => {
+    previewRequests.push(route.request().postDataJSON());
+    return route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
+  });
   await page.route('**/api/face-impact/camera-setup/continuous-rim-review', (route) => {
     expect(route.request().postDataJSON()).toEqual({
       id,
@@ -71,7 +73,20 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await page.getByText('Inspect optical rim candidates', { exact: true }).click();
   const review = page.getByLabel('Diagnostic optical rim review');
   await review.getByLabel('First saved frame').fill('0');
-  await review.getByLabel('First frame box X0, Y0, X1, Y1').fill(boxes[0].join(', '));
+  await review.getByRole('button', { name: 'Load original pair' }).click();
+  const original = review.getByRole('img', { name: /Original frame 0/ });
+  await original.scrollIntoViewIfNeeded();
+  const frame = (await original.boundingBox())!;
+  const [x0, y0, x1, y1] = boxes[0];
+  await page.mouse.move(frame.x + (frame.width * x1) / 180, frame.y + (frame.height * y1) / 120);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + (frame.width * x0) / 180, frame.y + (frame.height * y0) / 120);
+  await page.mouse.up();
+  await expect(review.getByLabel('First frame box X0, Y0, X1, Y1')).toHaveValue(boxes[0].join(', '));
+  expect(previewRequests.slice(-2)).toEqual([
+    { id, index: 0, view: 'raw' },
+    { id, index: 1, view: 'raw' },
+  ]);
   await review.getByLabel('Next frame box X0, Y0, X1, Y1').fill(boxes[1].join(', '));
   await review.getByLabel('Three ascending luma levels').fill('70, 100, 132');
   await review.getByLabel('Independent minimum and maximum radius (px)').fill('16, 22');
@@ -86,4 +101,8 @@ test('compares two saved frames without promoting a rim candidate to physical ev
       hasNotText: 'Inspect saved pair',
     })
   ).toHaveCount(0);
+  await review.getByLabel('First saved frame').fill('1');
+  await expect(review.getByRole('img', { name: /Original frame/ })).toHaveCount(0);
+  await expect(review.getByLabel('First frame box X0, Y0, X1, Y1')).toHaveValue('');
+  await expect(review.getByLabel('Next frame box X0, Y0, X1, Y1')).toHaveValue('');
 });

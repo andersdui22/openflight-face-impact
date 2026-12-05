@@ -60,8 +60,12 @@ uv run --extra camera pytest -q tests/test_optical_rim_candidate.py \
 
 Open Face Impact → **Continuous Recording and Frame Replay**. Open a diagnostic
 recording and then **Inspect optical rim candidates**. Choose the first frame
-of an adjacent pair and manually enter each box as `X0,Y0,X1,Y1` in original
-pixel coordinates (right and bottom excluded). Obtain the coarse projected
+of an adjacent pair, select **Load original pair**, then drag a box on each
+raw luma image. You can also enter or edit each box using the keyboard as
+`X0,Y0,X1,Y1` (original pixels; right and bottom excluded). The two inputs
+are updated with the exact coordinates from each drag, and changing the
+first frame clears both boxes and the previous results. A selected box is
+not evidence of an observed ball. Obtain the coarse projected
 radius bounds from a separate setup reference; do not use the suspected
 bright spot to size its own proposal. Supply the luminance levels and clipping
 code for this recording. They are deliberately not inferred from gain,
@@ -75,7 +79,7 @@ withheld. The displayed pair does not establish a measured contact bracket,
 save a metric row or change the original recording. The separate calibrated
 review still requires corroborated observed evidence.
 
-![Synthetic saved-pair diagnostic view](optical-rim-review.jpg)
+![Synthetic saved-pair diagnostic view with graphically selected boxes](optical-rim-selection.jpg)
 
 Route and algorithm regression tests:
 `uv run --extra camera pytest -q tests/test_recorded_rim_review.py tests/test_optical_rim_candidate.py`.
