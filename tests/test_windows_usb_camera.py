@@ -1,5 +1,6 @@
 """Hardware-free tests of the Windows USB adapter."""
 import time
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import numpy as np
@@ -538,3 +539,49 @@ def test_preview_luminance_samples_owned_raster_without_modifying_codes():
     assert result["count"] == sum(result["histogram"])
     assert result["nominal_range"] is None
     assert np.array_equal(raster, original)
+
+
+@pytest.mark.parametrize("reject", (False, True))
+def test_control_command_starts_new_quality_window_even_after_partial_rejection(reject):
+    entered, finish = Event(), Event()
+
+    class NativeControlFixture(FakeCamera):
+        def change_controls(self, _data):
+            entered.set()
+            assert finish.wait(2)
+            self.pixel_value = 120
+            if reject:
+                raise ValueError("fixture rejected one change after partial application")
+            return {"results": {}, "controls": {}}
+
+        def exposure_diagnostics(self):
+            return {}
+
+    fake = NativeControlFixture()
+    camera = WindowsUsbCamera(
+        UsbCameraSettings(width=12, height=8, pre_frames=12, post_frames=2),
+        camera_factory=lambda _index: fake,
+    )
+    camera.start()
+    try:
+        wait_until(lambda: camera.frames_received >= 5)
+        identity = camera.ring.session_id
+        assert {int(frame.image[0, 0]) for frame in camera.ring.recent_quality_frames()} == {80}
+        with ThreadPoolExecutor() as executor:
+            change = executor.submit(camera.change_native_controls, {"gain": 20})
+            try:
+                assert entered.wait(1)
+                assert camera.ring.recent_quality_frames() == ()
+                assert camera.ring.buffered_frames >= 5 and camera.ring.session_id == identity
+            finally:
+                finish.set()
+            if reject:
+                with pytest.raises(ValueError, match="partial application"):
+                    change.result()
+            else:
+                assert change.result()["results"] == {}
+        wait_until(lambda: len(camera.ring.recent_quality_frames()) >= 3)
+        assert {int(frame.image[0, 0]) for frame in camera.ring.recent_quality_frames()} == {120}
+    finally:
+        finish.set()
+        camera.stop()

@@ -1,8 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { gotoApp } from './helpers';
 
 test('automatically reviews distinct preview frames and applies suggestions only to preview', async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 480 });
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
   let calls = 0;
   let applied = false;
   await page.route('**/api/camera/usb/status', (route) =>
@@ -11,6 +15,7 @@ test('automatically reviews distinct preview frames and applies suggestions only
         enabled: true,
         state: 'running',
         delivered_size: [640, 480],
+        native_mode: { width: 640, height: 480, pixel_format: 'NV12', numerator: 210, denominator: 1, format: 2 },
         identity: {
           opened: 'synthetic-camera',
           selected: 'synthetic-camera',
@@ -67,12 +72,19 @@ test('automatically reviews distinct preview frames and applies suggestions only
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#222"/><circle cx="330" cy="275" r="13" fill="#eee"/></svg>',
     });
   });
-  await gotoApp(page);
-  const close = page.getByRole('button', { name: 'Close Select club' });
-  if (await close.isVisible()) await close.click();
-  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Image quality & profiles', exact: true })
+    .click();
   const preview = page.getByLabel('USB camera preview');
   await preview.getByText('Software preview controls').click();
+  await expect(preview).toContainText('After changing driver settings, wait for new preview images');
+  await expect(preview).toContainText('does not verify when the sensor exposed the image');
   expect(calls).toBe(0);
   await preview.getByText('Multi-frame image quality', { exact: true }).click();
   const review = preview.getByLabel('Image quality recommendations');
@@ -123,7 +135,9 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(review).toContainText('does not confirm ball identity, a moving rim, or contact');
   await expect(review).toContainText('4 frames: The ball is too close to the image boundary');
   if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
-    await review.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
+    const note = preview.getByText('After changing driver settings, wait for new preview images', { exact: false });
+    await note.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
   }
   await page.route('**/api/camera/preview.jpg?*', (route) => {
     const params = new URL(route.request().url()).searchParams;

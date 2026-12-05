@@ -737,3 +737,22 @@ def test_quality_borrow_is_bounded_and_never_uses_frames_before_a_sequence_gap()
     assert [frame.image[0, 0] for frame in ring.recent_quality_frames()] == [50, 51]
     assert ring.trigger()
     assert ring.recent_quality_frames() == ()
+
+
+def test_settings_boundary_excludes_only_quality_frames_not_trigger_history():
+    ring = TriggeredFrameBuffer(4, 1)
+    for index in range(4):
+        ring.add_frame(make_frame(index))
+    original_id = ring.session_id
+    ring.mark_preview_settings_change()
+    assert ring.recent_quality_frames() == ()
+    assert ring.latest_frame.image[0, 0] == 3
+    assert ring.buffered_frames == 4 and ring.session_id == original_id
+    for index in (4, 5):
+        ring.add_frame(make_frame(index))
+    assert [frame.image[0, 0] for frame in ring.recent_quality_frames()] == [4, 5]
+    assert ring.trigger()
+    ring.add_frame(make_frame(6))
+    assert [frame.image[0, 0] for frame in ring.pop_capture().frames] == [2, 3, 4, 5, 6]
+    ring.add_frame(make_frame(7))
+    assert [frame.image[0, 0] for frame in ring.recent_quality_frames()] == [7]

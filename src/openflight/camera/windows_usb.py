@@ -386,6 +386,9 @@ class WindowsUsbCamera:
             return
         if not future.set_running_or_notify_cancel():
             return
+        # A partial application or a driver error can also change the image.
+        # Mark the host-arrival boundary without resetting acquisition.
+        self.ring.mark_preview_settings_change()
         try:
             result = self._camera.change_controls(data)
             for name in ("exposure", "gain"):
