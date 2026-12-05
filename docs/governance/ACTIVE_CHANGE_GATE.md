@@ -514,3 +514,11 @@ Scope: snapshot the existing capture ring without media retention, reuse the
 existing conservative setup/reference matcher, expose a compatible bag in
 the current UI, and software-test stale, repeated and ambiguous evidence.
 No threshold, physical gate or benchmark changes.
+
+## Software-only continuation: annotate calibration views in the UI
+
+The owner continues software development and defers physical tests. Scope:
+detect checkerboard corners in existing hash-verified recording frames,
+require operator confirmation of the physical board axes and visible dot
+labels, and pass fit and held-out views to the existing multi-view tool.
+No new physical claim, benchmark changes, camera capture change, or merge.

@@ -477,6 +477,7 @@ export function FaceImpactContinuousRecording({
         <RealShotMultiviewCalibration
           key={`multiview-${recording.id}`}
           recordingId={recording.id}
+          frameIndex={index}
           disabled={busy || active}
         />
       )}
