@@ -101,14 +101,24 @@ def _endpoint(profile, image, ball, stationary_radius, matched):
         radius_mm=profile.ball_radius_mm,
         max_residual_rad=0.003,
     )
-    return pose.camera_from_face, sphere.center_camera_mm
+    fit = {
+        "strong_observed_dots": len(indexes),
+        "pose_method": pose.method,
+        "pose_rms_px": pose.rms_px,
+        "optical_rim_samples": len(rim.samples_xy_px),
+        "optical_rim_threshold_shift_px": rim.max_threshold_shift_px,
+        "sphere_max_residual_rad": sphere.max_residual_rad,
+    }
+    return (pose.camera_from_face, sphere.center_camera_mm), fit
 
 
 def _address_rim(images, tracks, lock, bracket, radius):
     image = images.get(lock)
     address = tracks.get(lock)
-    if image is None or address is None or any(
-        np.array_equal(image, images[index]) for index in bracket
+    if (
+        image is None
+        or address is None
+        or any(np.array_equal(image, images[index]) for index in bracket)
     ):
         raise ValueError("Low-light localization needs a distinct independent raw address image")
     stable = tracks[bracket[0]]
@@ -117,7 +127,9 @@ def _address_rim(images, tracks, lock, bracket, radius):
         address["ball"]["y"] - stable["ball"]["y"],
     )
     if not displacement <= max(2.0, radius * 0.35):
-        raise ValueError("Low-light localization does not match the independently locked address ball")
+        raise ValueError(
+            "Low-light localization does not match the independently locked address ball"
+        )
     return live_optical_rim(image, address["ball"], radius)
 
 
@@ -138,15 +150,15 @@ def estimate_live_metric(profile, observations, report, shot):
     tracks = {
         row["index"]: row
         for row in report["frames"]
-        if row["index"] in indices and not row["duplicate"]
-        and row["ball"] is not None and row["ball_source"] in ("configured", "dim_ir")
+        if row["index"] in indices
+        and not row["duplicate"]
+        and row["ball"] is not None
+        and row["ball_source"] in ("configured", "dim_ir")
     }
     markers = {
         row["index"]: row for row in shot["local_clubhead"]["frames"] if row["index"] in bracket
     }
-    if not all(
-        all(index in lookup for lookup in (images, tracks, markers)) for index in bracket
-    ):
+    if not all(all(index in lookup for lookup in (images, tracks, markers)) for index in bracket):
         raise ValueError(
             "Both original frames need a directly localized ball and bound marker observations"
         )
@@ -158,12 +170,11 @@ def estimate_live_metric(profile, observations, report, shot):
             # Fallback detection localizes search only; it is not raw contour evidence.
             radius = _address_rim(images, tracks, lock, bracket, radius).fitted_radius_px
         endpoints = [
-            _endpoint(
-                profile, images[index], tracks[index]["ball"], radius, markers[index]
-            )
+            _endpoint(profile, images[index], tracks[index]["ball"], radius, markers[index])
             for index in bracket
         ]
-        outcome = solve_live_contact_bracket(profile, *endpoints)
+        geometries, fits = zip(*endpoints, strict=True)
+        outcome = solve_live_contact_bracket(profile, *geometries)
     except (cv.error, np.linalg.LinAlgError) as error:
         raise ValueError("Optical or face geometry could not be resolved") from error
     if outcome is None:
@@ -179,6 +190,15 @@ def estimate_live_metric(profile, observations, report, shot):
         "club_model_id": profile.face.model_id,
         "geometry_revision": profile.revision,
         "impact": asdict(outcome),
-        **({"address_rim_frame_index": lock, "ball_localization_sources": sources}
-           if dim_localization else {}),
+        "fit_diagnostics": {
+            "schema": "openflight-live-face-fit-diagnostics-v1",
+            "endpoints": [
+                {"frame_index": index, **fit} for index, fit in zip(bracket, fits, strict=True)
+            ],
+        },
+        **(
+            {"address_rim_frame_index": lock, "ball_localization_sources": sources}
+            if dim_localization
+            else {}
+        ),
     }
