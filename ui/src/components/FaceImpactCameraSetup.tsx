@@ -126,6 +126,11 @@ export interface CameraDiagnostics {
     { requested: number | null; accepted_by_driver: boolean | null; reported: number | null }
   >;
   driver_ranges?: Record<string, ControlRange | null> | null;
+  live_control_restore?: {
+    state: 'restored' | 'partial' | 'unavailable' | 'different-mode';
+    confirmed: string[];
+    unconfirmed: string[];
+  } | null;
   capture_diagnostics?: {
     luminance?: {
       mean: number;
@@ -693,6 +698,17 @@ export function FaceImpactCameraSetup({
       </p>
       {physicalRunning && (
         <FaceImpactDesktopArea page={page} area="vision">
+          {diagnostics?.live_control_restore && (
+            <p aria-label="Camera setting recovery" aria-live="polite">
+              {diagnostics.live_control_restore.confirmed.length > 0 &&
+                `Restored and confirmed after reconnect: ${diagnostics.live_control_restore.confirmed.map((name) => name.replace(/_/g, ' ')).join(', ')}. `}
+              {diagnostics.live_control_restore.state === 'different-mode'
+                ? 'Live settings were not reapplied because the native camera mode changed.'
+                : diagnostics.live_control_restore.unconfirmed.length > 0
+                  ? `Not confirmed: ${diagnostics.live_control_restore.unconfirmed.map((name) => name.replace(/_/g, ' ')).join(', ')}. Read driver controls before training.`
+                  : ''}
+            </p>
+          )}
           <FaceImpactNativeControls
             key={diagnostics?.identity?.opened ?? identity}
             identity={diagnostics?.identity?.opened ?? identity}

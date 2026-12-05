@@ -139,6 +139,9 @@ class WindowsUsbCamera:
         self._reported_controls = {}
         self.reported_native_mode = None
         self.reported_exposure_mode = None
+        self._live_control_scope = None
+        self._live_control_overrides = {}
+        self.live_control_restore = None
 
     @property
     def reported_controls(self) -> dict:
@@ -340,6 +343,7 @@ class WindowsUsbCamera:
             if hasattr(camera, "mode_diagnostics"):
                 self.reported_native_mode = camera.mode_diagnostics()
                 self.reported_exposure_mode = camera.exposure_diagnostics()
+            self._restore_live_controls(camera)
         except Exception:
             camera.release()
             self._opened_identity = None
@@ -393,17 +397,82 @@ class WindowsUsbCamera:
         self.ring.mark_preview_settings_change()
         try:
             result = self._camera.change_controls(data)
-            for name in ("exposure", "gain"):
-                if name in result["results"]:
-                    self._reported_controls = {
-                        **self._reported_controls,
-                        name: {**result["results"][name], "reported": result["controls"].get(name, {}).get("reported")},
-                    }
-            self.reported_exposure_mode = self._camera.exposure_diagnostics()
+            self._update_control_readback(self._camera, result)
+            self._remember_confirmed_live_controls(result, reset=data.get("restore_all") is True)
         except (ValueError, RuntimeError, OSError) as exc:
             future.set_exception(exc)
         else:
             future.set_result(result)
+
+    def _update_control_readback(self, camera, receipt):
+        for name in ("exposure", "gain"):
+            if name in receipt["results"]:
+                row = receipt["controls"].get(name, {})
+                self._reported_controls = {
+                    **self._reported_controls,
+                    name: {**receipt["results"][name], "reported": row.get("reported")},
+                }
+        self.reported_exposure_mode = camera.exposure_diagnostics()
+
+    def _control_scope(self):
+        if (self._identity_status != "handle_match" or not self._opened_identity
+                or not self.reported_native_mode):
+            return None
+        return self._opened_identity.casefold(), dict(self.reported_native_mode)
+
+    @staticmethod
+    def _confirmed_control_changes(receipt):
+        confirmed = {}
+        for name, result in receipt["results"].items():
+            if not result.get("accepted_by_driver"):
+                continue
+            mode = result.get("requested_mode")
+            value = result.get("requested")
+            actual = receipt["controls"].get(name, {})
+            if mode == "auto" and actual.get("reported_mode") == "auto":
+                confirmed[name] = {"mode": "auto"}
+            elif mode in ("manual", "default") and isinstance(value, int) and not isinstance(value, bool):
+                matches = actual.get("reported_mode") == "manual" and actual.get("reported") == value
+                if matches and result.get("observed_as_requested", True) is True:
+                    confirmed[name] = {"mode": mode}
+                    if mode == "manual":
+                        confirmed[name]["value"] = value
+        return confirmed
+
+    def _remember_confirmed_live_controls(self, receipt, *, reset):
+        scope = self._control_scope()
+        if scope is None or not self.reconnect_enabled or (not receipt["results"] and not reset):
+            return
+        if reset or self._live_control_scope != scope:
+            self._live_control_overrides = {}
+        self._live_control_scope = scope
+        # A newer request with missing/different readback must not leave the
+        # earlier confirmed value queued for a later reconnect.
+        for name in receipt["results"]:
+            self._live_control_overrides.pop(name, None)
+        self._live_control_overrides.update(self._confirmed_control_changes(receipt))
+        self.live_control_restore = None
+
+    def _restore_live_controls(self, camera):
+        if not self.reconnect_enabled or not self._live_control_overrides:
+            return
+        pending = set(self._live_control_overrides)
+        confirmed = {}
+        notice = "different-mode"
+        if self._control_scope() == self._live_control_scope:
+            try:
+                receipt = camera.change_controls({"changes": self._live_control_overrides})
+                self._update_control_readback(camera, receipt)
+                confirmed = self._confirmed_control_changes(receipt)
+                notice = "partial" if pending - confirmed.keys() else "restored"
+            except (ValueError, RuntimeError, OSError):
+                # Loss of a driver setting must not prevent ordinary camera
+                # acquisition from resuming. Report uncertainty separately.
+                notice = "unavailable"
+        self.live_control_restore = {
+            "state": notice, "confirmed": sorted(pending & confirmed.keys()),
+            "unconfirmed": sorted(pending - confirmed.keys()),
+        }
 
     def _read_loop(self) -> None:
         shape = None
@@ -466,6 +535,9 @@ class WindowsUsbCamera:
                     raise TimeoutError("USB camera recovery did not stop; device still owned")
                 self._recovery = None
             self._stop_reader(timeout_s)
+            self._live_control_overrides.clear()
+            self._live_control_scope = None
+            self.live_control_restore = None
 
     def _stop_reader(self, timeout_s):
         self._stop.set()

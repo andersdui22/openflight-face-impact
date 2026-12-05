@@ -1715,6 +1715,7 @@ def windows_usb_camera_status():
         "last_error": error,
         "capture_diagnostics": getattr(camera, "native_diagnostics", None),
         "driver_ranges": getattr(camera, "driver_ranges", None),
+        "live_control_restore": getattr(camera, "live_control_restore", None),
         "last_frame_age_ms": getattr(camera, "last_frame_age_ms", None),
         "negotiated": camera.negotiated,
         "timestamp_source": "host_arrival_monotonic",
