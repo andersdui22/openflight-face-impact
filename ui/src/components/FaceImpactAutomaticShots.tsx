@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ImpactClubArtwork } from './ImpactClubArtwork';
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -103,23 +104,12 @@ export function FaceImpactAutomaticShots({
       {desktop && (
         <section className="impact-live-training__face" aria-label="Latest Face Impact">
           <h2>Latest Face Impact</h2>
+          <div className="impact-live-training__art">
+            <ImpactClubArtwork family={club?.live_metric_setup?.face_reference.family ?? club?.club ?? 'iron'} />
+            <small>{club ? 'Club illustration' : 'Example club · choose yours in My clubs'}</small>
+          </div>
           {!live?.latest_shot?.live_metric ? (
             <div className="impact-live-training__empty">
-              <svg aria-hidden="true" viewBox="0 0 128 90" width="320">
-                <path
-                  d="M17 37 Q23 24 48 24 L103 24 Q113 26 113 37 L109 56 Q107 64 96 65 L34 65 Q22 64 18 55 Z"
-                  fill="none"
-                  stroke="currentColor"
-                  opacity="0.35"
-                />
-                <path
-                  d="M23 45 H110 M64 25 V65"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeDasharray="2 2"
-                  opacity="0.25"
-                />
-              </svg>
               <strong>No measured impacts yet</strong>
               <p>
                 {live?.latest_shot
@@ -128,7 +118,7 @@ export function FaceImpactAutomaticShots({
               </p>
             </div>
           ) : (
-            <RealShotLiveImpact result={live.latest_shot.live_metric} />
+            <RealShotLiveImpact result={live.latest_shot.live_metric} enhanced />
           )}
         </section>
       )}

@@ -678,58 +678,7 @@ function AppContent() {
 
       <main className="panel-app__main">
         {desktop && (
-          <FaceImpactDesktop
-            connected={connected}
-            onExit={openShutdown}
-            extras={{
-              history: (
-                <details className="impact-desktop__legacy">
-                  <summary>Classic session shots</summary>
-                  {auxiliaryPanels.shots}
-                </details>
-              ),
-              stats: (
-                <details className="impact-desktop__legacy">
-                  <summary>Classic session statistics</summary>
-                  {auxiliaryPanels.stats}
-                </details>
-              ),
-              camera: (
-                <details className="impact-desktop__legacy">
-                  <summary>Classic camera capture settings</summary>
-                  {auxiliaryPanels.camera}
-                </details>
-              ),
-              players: (
-                <details className="impact-desktop__legacy">
-                  <summary>Classic session profiles</summary>
-                  {auxiliaryPanels.profiles}
-                </details>
-              ),
-              settings: (
-                <>
-                  <button type="button" onClick={() => setMenuOpen(true)}>
-                    Application preferences
-                  </button>
-                  <details className="impact-desktop__legacy">
-                    <summary>Classic live instruments</summary>
-                    {legacyLive}
-                    {mockMode && (
-                      <button type="button" onClick={() => socketService.simulateShot()}>
-                        {isSwingSpeedMode ? t('app.simulateSwing') : t('app.simulateShot')}
-                      </button>
-                    )}
-                  </details>
-                </>
-              ),
-              diagnostics: (
-                <details className="impact-desktop__legacy">
-                  <summary>Classic capture and debug controls</summary>
-                  {auxiliaryPanels.debug}
-                </details>
-              ),
-            }}
-          />
+          <FaceImpactDesktop connected={connected} onExit={openShutdown} onPreferences={() => setMenuOpen(true)} />
         )}
         {!desktop && currentView === 'live' && dashboardOpen && (
           <FaceImpactDashboard

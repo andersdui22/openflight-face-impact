@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import { useDragScroll } from '../hooks/useDragScroll';
 import { useSyntheticMotionStore } from '../stores/useSyntheticMotionStore';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
@@ -29,17 +29,42 @@ const pages: { id: FaceImpactPage; label: string; detail: string }[] = [
   { id: 'diagnostics', label: 'Diagnostics', detail: 'Inspect acquisition, timing and synthetic test tools.' },
 ];
 
+const groups: { id: string; label: string; views: FaceImpactPage[]; icon: string }[] = [
+  {
+    id: 'live',
+    label: 'Live training',
+    views: ['live'],
+    icon: 'M12 2v3m0 14v3M2 12h3m14 0h3m-4 0a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z',
+  },
+  { id: 'stats', label: 'Statistics', views: ['stats'], icon: 'M4 20V4m0 16h16M8 16v-4m4 4V8m4 8V5' },
+  { id: 'records', label: 'History & replay', views: ['history', 'replay'], icon: 'M5 5h14v14H5z M10 9l5 3-5 3z' },
+  { id: 'clubs', label: 'My clubs', views: ['clubs', 'studio'], icon: 'M19 3 9 16m0 0-5 1-1 4h6l2-4z' },
+  {
+    id: 'players',
+    label: 'Players',
+    views: ['players'],
+    icon: 'M12 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm-6 15a6 6 0 0 1 12 0',
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    views: ['settings', 'camera', 'vision', 'calibration', 'diagnostics'],
+    icon: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
+  },
+];
+
 export function FaceImpactDesktop({
   connected,
   onExit,
-  extras,
+  onPreferences,
 }: {
   connected: boolean;
   onExit: () => void;
-  extras: Partial<Record<FaceImpactPage, ReactNode>>;
+  onPreferences: () => void;
 }) {
   const [page, setPage] = useState<FaceImpactPage>('live');
   const current = pages.find((item) => item.id === page)!;
+  const group = groups.find((item) => item.views.includes(page))!;
   const navigation = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const navigationDrag = useDragScroll(navigation);
@@ -74,15 +99,27 @@ export function FaceImpactDesktop({
           }}
           aria-label="Face Impact navigation"
         >
-          {pages.map(({ id, label }) => (
+          {groups.map(({ id, label, views, icon }) => (
             <button
               type="button"
               key={id}
-              data-impact-page={id}
-              aria-current={page === id ? 'page' : undefined}
-              onClick={() => select(id)}
+              data-impact-group={id}
+              aria-current={group.id === id ? 'page' : undefined}
+              onClick={() => select(views[0])}
             >
-              {label}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="21"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d={icon} />
+              </svg>
+              <span>{label}</span>
             </button>
           ))}
         </nav>
@@ -108,6 +145,21 @@ export function FaceImpactDesktop({
           </div>
         </header>
 
+        {group.views.length > 1 && (
+          <nav className="impact-desktop__section-nav" aria-label="Face Impact section">
+            {group.views.map((id) => (
+              <button
+                type="button"
+                key={id}
+                data-impact-page={id}
+                aria-current={page === id ? 'page' : undefined}
+                onClick={() => select(id)}
+              >
+                {pages.find((item) => item.id === id)?.label}
+              </button>
+            ))}
+          </nav>
+        )}
         <div ref={content} {...contentDrag} className="impact-desktop__content">
           <div className={page === 'live' ? 'impact-desktop__live' : 'impact-desktop__columns'}>
             <div
@@ -161,6 +213,9 @@ export function FaceImpactDesktop({
             <RealShotClubStudio />
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="settings">
+            <button type="button" className="impact-desktop__preferences" onClick={onPreferences}>
+              Application preferences
+            </button>
             <FaceImpactControls />
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="diagnostics">
@@ -173,11 +228,6 @@ export function FaceImpactDesktop({
               <SyntheticMotionDiagnostics payload={motion} />
             </details>
           </FaceImpactDesktopArea>
-          {pages.map(({ id }) => (
-            <FaceImpactDesktopArea key={id} page={page} area={id}>
-              {extras[id]}
-            </FaceImpactDesktopArea>
-          ))}
         </div>
       </div>
     </section>
