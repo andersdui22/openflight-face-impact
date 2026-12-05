@@ -73,7 +73,7 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
         $result.restored_rejection -ne ($launch -eq 4) -or [bool]$result.recording_import -ne ($launch -eq 4) -or $result.close_mode -ne $closeMode -or
         $result.reconnected -ne ($WithBackend -and $launch -eq 1) -or
         $result.colored_ply_checked -ne $cameraLauncher -or
-        $result.usb_fixture -ne [bool]$UsbFixtureExecutable) {
+        $result.usb_fixture -ne [bool]$UsbFixtureExecutable -or [bool]$result.original_zip_import -ne $cameraLauncher) {
       throw 'Unexpected dashboard or backend state'
     }
     if (!(Test-Path -LiteralPath $env:OPENFLIGHT_GATE11_SCREENSHOT)) { throw 'Missing dashboard screenshot' }
