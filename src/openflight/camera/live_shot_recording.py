@@ -251,6 +251,8 @@ class LiveShotRecording:
         self._diagnostic_jobs = Queue(maxsize=1) if retain_diagnostic is not None else None
         self._diagnostic_missed = 0
         self._diagnostic_count = 0
+        self._diagnostic_recording_ids = deque(maxlen=256)
+        self._diagnostic_export_lock = Lock()
         self._diagnostic_error = None
         self.queue = Queue(maxsize=max(2, min(64, _QUEUE_BYTES // footprint)))
         # Bound retained media to one executing and one waiting shot window.
@@ -417,6 +419,11 @@ class LiveShotRecording:
             "sensor_timing_verified": False,
             **self._run_diagnostics.snapshot(),
         }
+
+    def diagnostic_export_snapshot(self, include_originals):
+        """Freeze only report data and retained recording identities for one ZIP request."""
+        with self._diagnostic_export_lock:
+            return self.diagnostics(), tuple(self._diagnostic_recording_ids) if include_originals else ()
 
     def _observe(self, index, frame):
         prior_sample = self._history[-1][1].driver_sample if self._history else None
@@ -645,12 +652,15 @@ class LiveShotRecording:
 
     def _write_candidate_evidence(self, rows, event):
         try:
-            self._retain_diagnostic(self.metadata, rows, event)
+            recording_id = self._retain_diagnostic(self.metadata, rows, event)
         except (ValueError, OSError) as exc:
             self._diagnostic_error = (str(exc) if not getattr(exc, "filename", None)
                                       else "Cannot store the diagnostic original clip")
         else:
-            self._diagnostic_count += 1
+            with self._diagnostic_export_lock:
+                self._diagnostic_count += 1
+                if recording_id:
+                    self._diagnostic_recording_ids.append(recording_id)
 
     def _retain_original_clip(self, observations, evidence, provenance, metric_profile):
         event = {

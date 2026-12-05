@@ -5,7 +5,14 @@ import shutil
 from tempfile import SpooledTemporaryFile, TemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .continuous_recording import RESERVE_BYTES, open_recording, read_payload, shot_metadata
+from .continuous_recording import (
+    LIVE_DIAGNOSTIC_PURPOSE,
+    RESERVE_BYTES,
+    open_recording,
+    read_live_candidate_review,
+    read_payload,
+    shot_metadata,
+)
 from .live_result_csv import _identity, render_csv, selected_live_rows
 
 MAX_MEDIA_BYTES = 2 * 1024**3
@@ -89,6 +96,53 @@ def session_bundle(archive, root, selection, include_originals):
         length = output.tell()
         output.seek(0)
         return session_id, output, length
+    except Exception:
+        output.close()
+        raise
+
+
+def diagnostic_run_bundle(root, report, recording_ids):
+    """Export a run snapshot and its retained diagnostic originals, not training statistics."""
+    run_id = report.get("run_id")
+    if not _identity(run_id):
+        raise ValueError("The diagnostic snapshot has no valid run identity")
+    root.mkdir(exist_ok=True, parents=True)
+    total_bytes = 0
+    output = TemporaryFile(mode="w+b", dir=root)
+    try:
+        with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=3) as package:
+            package.writestr("run-diagnostics.json", json.dumps(report, allow_nan=False))
+            for clip in recording_ids:
+                if not _identity(clip):
+                    raise ValueError("Invalid candidate recording identity")
+                path = root / clip
+                manifest = open_recording(path)
+                if (manifest.get("capture_purpose") != LIVE_DIAGNOSTIC_PURPOSE
+                        or manifest.get("candidate_diagnostic", {}).get("run_id") != run_id
+                        or manifest.get("id") != clip
+                        or manifest["state"] != "complete"
+                        or not manifest["frames"]):
+                    raise ValueError("Candidate recording belongs to a different run or is incomplete")
+                needed = sum(frame["size"] for frame in manifest["frames"])
+                total_bytes += needed
+                if total_bytes > MAX_MEDIA_BYTES:
+                    raise ValueError("This run exceeds 2 GiB of originals. Export candidate clips individually.")
+                if shutil.disk_usage(root).free < needed + RESERVE_BYTES:
+                    raise OSError("Insufficient free disk space for original candidate clips")
+                _write_clip(package, path, {**manifest, "candidate_review": read_live_candidate_review(path)}, clip)
+            package.writestr("manifest.json", json.dumps({
+                "schema": "openflight-run-evidence-export-v1",
+                "run_id": run_id, "candidate_recordings": len(recording_ids),
+                "retained_recordings_not_included": max(
+                    0, report.get("candidate_diagnostic_recordings", len(recording_ids)) - len(recording_ids),
+                ),
+                "original_payload_bytes": total_bytes,
+                "physical_accuracy_validated_by_export": False,
+                "sensor_exposure_timing_verified": False,
+            }, allow_nan=False, indent=2))
+        length = output.tell()
+        output.seek(0)
+        return output, length
     except Exception:
         output.close()
         raise

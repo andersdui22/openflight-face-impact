@@ -110,3 +110,20 @@ export async function downloadLiveSessionBundle(sessionId: string, includeOrigin
   }
   download(`${getServerOrigin()}${result.download}`, '');
 }
+
+export async function downloadLiveDiagnosticBundle(runId: string, includeOriginals: boolean) {
+  if (!/^[a-f0-9]{32}$/.test(runId)) throw new Error('The run to export could not be identified.');
+  const result = await (
+    await setupRequest('continuous-live-diagnostic-bundle', {
+      run_id: runId,
+      include_originals: includeOriginals,
+    })
+  ).json();
+  if (
+    typeof result.download !== 'string' ||
+    !/^\/api\/face-impact\/camera-setup\/continuous-download\/[a-zA-Z0-9_-]+$/.test(result.download)
+  ) {
+    throw new Error('The local diagnostic ZIP is unavailable.');
+  }
+  download(`${getServerOrigin()}${result.download}`, '');
+}

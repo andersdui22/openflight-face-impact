@@ -239,3 +239,62 @@ test('Diagnostics reports work times without conflating them with camera deliver
     await page.screenshot({ path: process.env.OPENFLIGHT_PERFORMANCE_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
 });
+
+test('run diagnostic ZIP includes camera originals only by explicit export choice', async ({ page }) => {
+  const run = 'a'.repeat(32);
+  const requests: unknown[] = [];
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+    route.fulfill({
+      json: {
+        live: {
+          run_id: run,
+          state: 'stopped',
+          confirmed_count: 0,
+          dropped_frames: 0,
+          error: null,
+          latest_shot: null,
+          candidate_diagnostic_count: 1,
+        },
+      },
+    })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-live-diagnostic-bundle', (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { download: '/api/face-impact/camera-setup/continuous-download/test-ticket' } });
+  });
+  await page.route('**/api/face-impact/camera-setup/continuous-download/test-ticket', (route) =>
+    route.fulfill({
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': 'attachment; filename="openflight-run-evidence.zip"',
+      },
+      body: 'fixture',
+    })
+  );
+  await page.goto('/');
+  const menu = page.getByLabel('Export run diagnostics');
+  await menu.getByText('Export data', { exact: true }).click();
+  const checkbox = menu.getByLabel('Include original candidate clips');
+  await expect(checkbox).not.toBeChecked();
+  const download = menu.getByRole('button', { name: 'Download diagnostic ZIP', exact: true });
+  const first = page.waitForEvent('download');
+  await download.click();
+  expect((await first).suggestedFilename()).toBe('openflight-run-evidence.zip');
+  await checkbox.check();
+  if (process.env.OPENFLIGHT_DIAGNOSTIC_BUNDLE_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: process.env.OPENFLIGHT_DIAGNOSTIC_BUNDLE_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  const second = page.waitForEvent('download');
+  await download.click();
+  await second;
+  expect(requests).toEqual([
+    { run_id: run, include_originals: false },
+    { run_id: run, include_originals: true },
+  ]);
+});
