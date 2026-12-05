@@ -38,3 +38,30 @@ export async function reviewLocalClubMeshScale(input: MeshScaleInput): Promise<M
   const response = await setupRequest('club-mesh-scale-review', input);
   return response.json();
 }
+
+export type ClubStudioFaceInput = {
+  surface: 'planar' | 'curved';
+  axes: { centre: MeshPoint; toe: MeshPoint; top: MeshPoint; view_outward: MeshPoint };
+  scale: MeshScaleInput;
+  fit: MeshPoint[];
+  held_out: MeshPoint[];
+  confirmed_review: true;
+};
+
+export type ClubStudioFaceCandidate = {
+  surface: ClubStudioFaceInput['surface'];
+  axes_in_source_coordinates: [MeshPoint, MeshPoint, MeshPoint];
+  fit_count: number;
+  held_out_count: number;
+  fit_rms_mm: number;
+  held_out_max_error_mm: number;
+  bulge_radius_mm: number | null;
+  roll_radius_mm: number | null;
+  max_error_mm: number;
+  physically_validated: false;
+};
+
+export async function reviewLocalClubStudioFace(input: ClubStudioFaceInput): Promise<ClubStudioFaceCandidate> {
+  const response = await setupRequest('club-studio-face-review', input);
+  return response.json();
+}
