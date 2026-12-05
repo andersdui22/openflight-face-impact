@@ -23,7 +23,14 @@ test('shows faint unsaved events without inflating the desktop training shot cou
   await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
     route.fulfill({
       json: {
-        live: { state: 'seeking', confirmed_count: 0, unconfirmed_ir_count: 2, dropped_frames: 0, latest_shot: null },
+        live: {
+          state: 'seeking',
+          confirmed_count: 0,
+          unconfirmed_ir_count: 2,
+          dropped_frames: 0,
+          analysis_backlog_rejections: 1,
+          latest_shot: null,
+        },
       },
     })
   );
@@ -33,6 +40,7 @@ test('shows faint unsaved events without inflating the desktop training shot cou
   await expect(note).toBeVisible();
   await expect(page.getByText('Camera connected', { exact: true })).toBeVisible();
   await expect(note).toContainText('0 saved · 0 skipped by processing');
+  await expect(note).toContainText('1 shot not saved because analysis was busy');
   await expect(live.getByTestId('live-latest-spot')).toHaveCount(0);
   await expect(live.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);
   if (process.env.OPENFLIGHT_FAINT_EVENT_SCREENSHOT) {

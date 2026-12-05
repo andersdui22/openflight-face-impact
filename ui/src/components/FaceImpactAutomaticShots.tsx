@@ -10,6 +10,7 @@ type LiveState = {
   state: string;
   confirmed_count: number;
   dropped_frames: number;
+  analysis_backlog_rejections?: number;
   unconfirmed_ir_count?: number;
   identical_luma_run?: number;
   error: string | null;
@@ -74,6 +75,7 @@ export function FaceImpactAutomaticShots({
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
   const unconfirmed = live?.unconfirmed_ir_count ?? 0;
+  const analysisRejected = live?.analysis_backlog_rejections ?? 0;
   const repeatedImages =
     (live?.identical_luma_run ?? 0) >= 16 && (live?.state === 'seeking' || live?.state === 'cooldown');
   const selectedPlayer = profile && !profile.guest ? profile.playerId : null;
@@ -302,6 +304,9 @@ export function FaceImpactAutomaticShots({
           <p role="status">
             {phase[live.state] ?? live.state} · {live.confirmed_count} saved · {live.dropped_frames} skipped by
             processing
+            {analysisRejected > 0
+              ? ` · ${analysisRejected} ${analysisRejected === 1 ? 'shot' : 'shots'} not saved because analysis was busy`
+              : ''}
             {Number.isInteger(unconfirmed) && unconfirmed > 0
               ? ` · ${unconfirmed} faint ${unconfirmed === 1 ? 'event' : 'events'} not saved`
               : ''}
