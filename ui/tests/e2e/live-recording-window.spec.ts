@@ -182,3 +182,60 @@ test('candidate originals are an explicit next-run opt-in only', async ({ page }
   expect(starts).toEqual([100, null]);
   await expect(page.getByText('Candidate diagnostic clips: 2')).toHaveCount(0);
 });
+
+test('Diagnostics reports work times without conflating them with camera delivery', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+    route.fulfill({
+      json: {
+        live: {
+          state: 'stopped',
+          confirmed_count: 7,
+          dropped_frames: 3,
+          error: null,
+          latest_shot: null,
+          input_diagnostics: {
+            offered_frames: 700,
+            observed_frames: 697,
+            queue_skipped_frames: 3,
+            repeated_luma_frames: 5,
+            comparable_sequence_pairs: 699,
+            unseen_delivery_numbers: 0,
+            driver_discontinuities: 0,
+            nonforward_sequences: 0,
+            interrupted_windows: 1,
+            overlapping_departures: 0,
+          },
+          processing_diagnostics: {
+            clock: 'process_monotonic_wall',
+            detector_queue_peak: 15,
+            detector: { samples: 256, mean_ns: 660000, p95_ns: 800000, max_ns: 1200000 },
+            analysis_and_save: { samples: 7, mean_ns: 6000000, p95_ns: 11000000, max_ns: 11000000 },
+          },
+        },
+      },
+    })
+  );
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  await page.locator('[data-impact-page="diagnostics"]').click();
+  await page.getByText('Automatic shot input diagnostics', { exact: true }).click();
+  const timings = page.getByLabel('Automatic shot processing timings');
+  await expect(timings).toContainText('15 frames');
+  await expect(timings).toContainText('256 recent samples · mean 0.66 ms · p95 0.80 ms · maximum 1.20 ms');
+  await expect(timings).toContainText('7 recent samples · mean 6.00 ms · p95 11.00 ms · maximum 11.00 ms');
+  await expect(
+    page.getByText('Readout sequence numbers are not sensor exposure numbers.', { exact: false })
+  ).toBeVisible();
+  if (process.env.OPENFLIGHT_PERFORMANCE_SCREENSHOT) {
+    await timings.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_PERFORMANCE_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+});

@@ -498,6 +498,30 @@ export function FaceImpactDesktop({
                       {inputDiagnostics.interrupted_windows} / {inputDiagnostics.overlapping_departures}
                     </dd>
                   </dl>
+                  {inputDiagnostics.processing && (
+                    <dl aria-label="Automatic shot processing timings">
+                      <dt>Observed peak detector queue depth</dt>
+                      <dd>{inputDiagnostics.processing.detector_queue_peak} frames</dd>
+                      {[
+                        { label: 'Detector per frame', sample: inputDiagnostics.processing.detector },
+                        {
+                          label: 'Analysis and saving per candidate',
+                          sample: inputDiagnostics.processing.analysis_and_save,
+                        },
+                      ].map(({ label, sample }) => {
+                        const format = (ns: number | null) => (ns === null ? '—' : `${(ns / 1e6).toFixed(2)} ms`);
+                        return (
+                          <div key={label}>
+                            <dt>{label}</dt>
+                            <dd>
+                              {sample.samples} recent samples · mean {format(sample.mean_ns)} · p95{' '}
+                              {format(sample.p95_ns)} · maximum {format(sample.max_ns)}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  )}
                   <p>
                     Readout sequence numbers are not sensor exposure numbers. Repeated luminance does not establish
                     repeated native payloads or an exact exposure time.
