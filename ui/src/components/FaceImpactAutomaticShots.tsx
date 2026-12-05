@@ -10,6 +10,7 @@ type LiveState = {
   state: string;
   confirmed_count: number;
   dropped_frames: number;
+  unconfirmed_ir_count?: number;
   error: string | null;
   metric_profile_error?: string | null;
   armed_club_label?: string | null;
@@ -61,6 +62,7 @@ export function FaceImpactAutomaticShots({
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
+  const unconfirmed = live?.unconfirmed_ir_count ?? 0;
   const {
     group,
     pending: cohortPending,
@@ -195,6 +197,9 @@ export function FaceImpactAutomaticShots({
           <p role="status">
             {phase[live.state] ?? live.state} · {live.confirmed_count} saved · {live.dropped_frames} skipped by
             processing
+            {Number.isInteger(unconfirmed) && unconfirmed > 0
+              ? ` · ${unconfirmed} faint ${unconfirmed === 1 ? 'event' : 'events'} not saved`
+              : ''}
           </p>
         )}
         {live?.metric_profile_error && (

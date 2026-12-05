@@ -8,6 +8,7 @@ from threading import Event, Thread
 from uuid import uuid4
 
 from .live_contact_evidence_summary import summarize_contact_evidence
+from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
 from .real_shot_tracking import VERSION, RealShotTracker, _distance, _shot_ball
 
 _WINDOW_BYTES = 48 * 1024**2
@@ -32,6 +33,19 @@ def _metric_blockers(profile, estimate, bracket):
     if estimate is None:
         reason = f"Insufficient image-plane tracking. {reason}"
     return blockers, reason
+
+
+def _faint_gapped_candidate(report, shot, bracket):
+    if (shot is None or bracket[1] == bracket[0] + 1
+            or shot["ball_lock_radius_px"] >= MIN_OPTICAL_RIM_RADIUS_PX
+            or shot["local_clubhead"]["anchor_index"] is not None):
+        return False
+    # A small fallback patch with no adjacent transition and no supported
+    # local club match is an unconfirmed event, not an automatic saved shot.
+    tracks = {
+        row["index"]: row["ball_source"] for row in report["frames"] if row["index"] in bracket
+    }
+    return all(tracks.get(index) == "dim_ir" for index in bracket)
 
 
 class _BallOnlyTracker(RealShotTracker):
@@ -97,6 +111,7 @@ class LiveShotRecording:
         self._metric_profile_error = observation.get("metric_profile_error")
         self.stopped, self.finished = Event(), Event()
         self.confirmed_count = self.dropped_frames = self._offered = 0
+        self.unconfirmed_ir_count = 0
         self._last_frame = -1
         self._history = deque(maxlen=self.pre)
         self._digests = deque(maxlen=self.pre)
@@ -132,6 +147,7 @@ class LiveShotRecording:
             "state": ("error" if self.error else "stopped") if self.stopped.is_set()
             else "analyzing" if self._saving else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
+            "unconfirmed_ir_count": self.unconfirmed_ir_count,
             "error": self.error, "latest_shot": self.latest_shot,
             "armed_club_label": self._armed_club_label,
             "metric_profile_ready": self._metric_profile is not None,
@@ -186,6 +202,9 @@ class LiveShotRecording:
         report = tracker.report()
         shot = next((shot for shot in report["shots"]
                      if shot["departure_bracket_indexes"] == bracket), None)
+        if _faint_gapped_candidate(report, shot, bracket):
+            self.unconfirmed_ir_count += 1
+            return
         pose = shot["contact_pose_2d"] if shot else None
         estimate = pose["estimate"] if pose else None
         blockers, reason = _metric_blockers(self._club_options["club_profile"], estimate, bracket)
