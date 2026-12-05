@@ -108,6 +108,9 @@ test('simulated USB training recognizes a saved club, rearms, and reopens two re
   await expect(page.getByText('No saved metric estimates on this page.')).toBeVisible();
   await openDetails(page.getByText('Impact heatmap and session comparison · full archive', { exact: true }));
   await page.getByRole('button', { name: 'Load full archive analytics' }).click();
-  await expect(page.getByText(/0 matching archive reviews across all pages: 0 eligible estimate/)).toBeVisible();
+  await expect(
+    page.getByText(/2 matching archive records across all pages: 0 eligible estimate\(s\), 2 withheld/)
+  ).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Full archive heatmap for selected estimate group' })).toHaveCount(0);
   await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
 });
