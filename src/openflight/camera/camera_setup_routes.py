@@ -119,9 +119,17 @@ def _record(camera, data):
     if preview is not None and preview not in ("on", "paused", "off"):
         raise ValueError("Invalid preview state")
     pre, post = _recording_window(camera, data)
-    if not camera.trigger(window=(pre, post)):
+    include_anchor = data.get("include_trigger_frame", False)
+    if type(include_anchor) is not bool:
+        raise ValueError("Invalid trigger frame setting")
+    # Manual diagnostics have no observed shot event. The first delivered frame
+    # after arming is an explicit application anchor, not a sensor exposure time.
+    tail = post + int(include_anchor)
+    if pre + tail > camera.ring.capture_capacity:
+        raise ValueError("Reduce the recording window to include its trigger frame")
+    if not camera.trigger(window=(pre, tail)):
         raise ValueError(f"Wait for {pre} fresh pre-trigger frames before recording")
-    capture = camera.ring.wait_for_capture(min(30, 2 + post / camera.settings.requested_fps))
+    capture = camera.ring.wait_for_capture(min(30, 2 + tail / camera.settings.requested_fps))
     if capture is None:
         camera.ring.cancel_capture()
         raise ValueError("No complete post-trigger frame sequence")
@@ -163,6 +171,8 @@ def _record(camera, data):
                     "live_diagnostics": camera.native_diagnostics,
                     "exported_frames": len(capture.frames),
                     "preview_state": preview,
+                    **({"trigger_frame": {"index": pre, "source": "first_delivery_after_application_trigger"}}
+                       if include_anchor else {}),
                     "preview_state_source": "renderer_at_trigger" if preview is not None else None,
                     "unique_native_payloads": len({entry["sha256"] for entry in native}) if physical else None,
                     "adjacent_equal_native_payloads": sum(a["sha256"] == b["sha256"] for a, b in zip(native, native[1:]))

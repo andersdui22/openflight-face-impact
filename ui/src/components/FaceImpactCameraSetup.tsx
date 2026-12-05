@@ -1,3 +1,4 @@
+import { defaultCaptureFrames } from '../utils/liveCaptureWindowPreference';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactNativeControls } from './FaceImpactNativeControls';
@@ -217,8 +218,8 @@ export function FaceImpactCameraSetup({
   const [resolution, setResolution] = useState('320x200');
   const [fps, setFps] = useState('30');
   const [windowUnit, setWindowUnit] = useState('frames');
-  const [preFrames, setPreFrames] = useState('3');
-  const [postFrames, setPostFrames] = useState('3');
+  const [preFrames, setPreFrames] = useState(String(defaultCaptureFrames));
+  const [postFrames, setPostFrames] = useState(String(defaultCaptureFrames));
   const [purpose, setPurpose] = useState('diagnostic');
   const [exposure, setExposure] = useState('');
   const [gain, setGain] = useState('');
@@ -489,8 +490,8 @@ export function FaceImpactCameraSetup({
                   setGain(preset.gain);
                   setWindowUnit('frames');
                   setApplyProposedProfile(true);
-                  setPreFrames('20');
-                  setPostFrames('20');
+                  setPreFrames(String(defaultCaptureFrames));
+                  setPostFrames(String(defaultCaptureFrames));
                   setStatus(
                     presetIndex === '0'
                       ? 'Provisional IR profile. Use IR illumination and check driver readback after start.'
@@ -767,6 +768,12 @@ export function FaceImpactCameraSetup({
         {capture?.buffer.capture_capacity != null && (
           <p {...diagnosticsOnly}>Recording limit for this mode: {capture.buffer.capture_capacity} total frames.</p>
         )}
+        {page !== undefined && (
+          <p {...diagnosticsOnly}>
+            The desktop export includes one trigger frame. That is the first delivered frame after the diagnostic
+            request, not a verified sensor timestamp or a detected golf shot.
+          </p>
+        )}
         <label {...diagnosticsOnly}>
           Capture purpose
           <select value={purpose} onChange={(event) => setPurpose(event.target.value)}>
@@ -789,6 +796,7 @@ export function FaceImpactCameraSetup({
               const response = await setupRequest('record', {
                 purpose,
                 ...windowSettings,
+                ...(page !== undefined ? { include_trigger_frame: true } : {}),
                 preview_state: previewState,
               });
               const blob = await response.blob();

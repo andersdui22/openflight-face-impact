@@ -15,6 +15,12 @@ import { SyntheticMotionDiagnostics } from './SyntheticMotionDiagnostics';
 import { LazyRealShotClubStudio } from './LazyRealShotClubStudio';
 import { DesktopStartupDiagnostics } from './DesktopStartupDiagnostics';
 import { LiveDetectionSettingsForm } from './LiveDetectionSettingsForm';
+import {
+  defaultCaptureFrames,
+  readCaptureFrameWindow,
+  saveCaptureFrameWindow,
+  validCaptureFrameWindow,
+} from '../utils/liveCaptureWindowPreference';
 import { readLiveDetection } from '../utils/liveDetectionSettings';
 import './faceImpactDesktop.css';
 
@@ -115,7 +121,8 @@ export function FaceImpactDesktop({
   const content = useRef<HTMLDivElement>(null);
   const navigationDrag = useDragScroll(navigation);
   const contentDrag = useDragScroll(content);
-  const [captureWindow, setCaptureWindow] = useState<LiveCaptureWindow>();
+  const [captureWindow, setCaptureWindow] = useState<LiveCaptureWindow | undefined>(readCaptureFrameWindow);
+  const [windowNotSaved, setWindowNotSaved] = useState(false);
   const [liveDetection, setLiveDetection] = useState(readLiveDetection);
   const [retentionLimit, setRetentionLimit] = useState<number>();
   const [inputDiagnostics, setInputDiagnostics] = useState<LiveInputDiagnostics>();
@@ -351,17 +358,43 @@ export function FaceImpactDesktop({
                 onSubmit={(event) => {
                   event.preventDefault();
                   const data = new FormData(event.currentTarget);
-                  setCaptureWindow({ pre_frames: Number(data.get('pre')), post_frames: Number(data.get('post')) });
+                  const window = { pre_frames: Number(data.get('pre')), post_frames: Number(data.get('post')) };
+                  if (!validCaptureFrameWindow(window)) return;
+                  setCaptureWindow(window);
+                  setWindowNotSaved(!saveCaptureFrameWindow(window));
                 }}
-                onReset={() => setCaptureWindow(undefined)}
+                onReset={(event) => {
+                  event.preventDefault();
+                  setCaptureWindow(undefined);
+                  setWindowNotSaved(!saveCaptureFrameWindow());
+                  const fields = event.currentTarget.elements;
+                  (fields.namedItem('pre') as HTMLInputElement).value = String(defaultCaptureFrames);
+                  (fields.namedItem('post') as HTMLInputElement).value = String(defaultCaptureFrames);
+                }}
               >
                 <label>
                   Frames before confirmation
-                  <input type="number" name="pre" min={7} max={120} step={1} defaultValue={20} required />
+                  <input
+                    type="number"
+                    name="pre"
+                    min={7}
+                    max={120}
+                    step={1}
+                    defaultValue={captureWindow?.pre_frames ?? defaultCaptureFrames}
+                    required
+                  />
                 </label>
                 <label>
                   Frames after confirmation
-                  <input type="number" name="post" min={3} max={120} step={1} defaultValue={20} required />
+                  <input
+                    type="number"
+                    name="post"
+                    min={3}
+                    max={120}
+                    step={1}
+                    defaultValue={captureWindow?.post_frames ?? defaultCaptureFrames}
+                    required
+                  />
                 </label>
                 <button type="submit">Use this window</button>
                 <button type="reset">Use default window</button>
@@ -370,6 +403,9 @@ export function FaceImpactDesktop({
                     ? `Next start: ${captureWindow.pre_frames} before and ${captureWindow.post_frames} after confirmation.`
                     : 'Next start: use the default window.'}
                 </output>
+                {windowNotSaved && (
+                  <p role="status">This window was applied for this session, but could not be saved.</p>
+                )}
               </form>
             </details>
             <section className="impact-controls" aria-label="Original shot clips">

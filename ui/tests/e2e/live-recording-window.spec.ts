@@ -51,3 +51,41 @@ test('advanced recording window applies at the next start and can be reset', asy
   await expect(page.getByLabel('Active recording window')).toHaveText('Window: 20 before and 20 after confirmation.');
   expect(starts).toEqual([{ pre_frames: 12, post_frames: 8 }, null]);
 });
+
+test('desktop diagnostic starts at 20 plus the trigger, and saved training window survives restart', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await page.goto('/');
+  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-impact-page="diagnostics"]').click();
+  await expect(page.getByLabel('Frames before trigger')).toHaveValue('20');
+  await expect(page.getByLabel('Frames after trigger')).toHaveValue('20');
+  if (process.env.OPENFLIGHT_DIAGNOSTIC_WINDOW_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByLabel('Frames before trigger').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_DIAGNOSTIC_WINDOW_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+
+  await page.locator('[data-impact-page="recording"]').click();
+  await page.getByText('Advanced automatic recording window', { exact: true }).click();
+  await expect(page.getByLabel('Frames before confirmation')).toHaveValue('20');
+  await expect(page.getByLabel('Frames after confirmation')).toHaveValue('20');
+  await page.getByLabel('Frames before confirmation').fill('16');
+  await page.getByLabel('Frames after confirmation').fill('24');
+  await page.getByRole('button', { name: 'Use this window' }).click();
+  await page.reload();
+  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-impact-page="recording"]').click();
+  await page.getByText('Advanced automatic recording window', { exact: true }).click();
+  await expect(page.getByText('Next start: 16 before and 24 after confirmation.')).toBeVisible();
+  await expect(page.getByLabel('Frames before confirmation')).toHaveValue('16');
+  await page.getByRole('button', { name: 'Use default window' }).click();
+  await expect(page.getByLabel('Frames before confirmation')).toHaveValue('20');
+  await expect(page.getByLabel('Frames after confirmation')).toHaveValue('20');
+});
