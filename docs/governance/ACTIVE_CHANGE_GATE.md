@@ -682,3 +682,14 @@ without leaving the dashboard, recreating components, resetting live state,
 or changing camera acquisition or measurement rules. Scope is the existing
 dashboard UI, synthetic browser coverage and documentation only. No legacy
 view rewrites, duplicate views, benchmark changes, physical tests or merge.
+
+## Autonomous full software: transfer automatic history metadata
+
+The owner authorizes operator-initiated export of one selected local
+automatic-shot session, explicit preview and additive restore of supported
+metadata, and reopening imports in the existing archive. V1 includes
+withheld outcome metadata only, retaining original IDs and exclusion state
+without changing a local outcome or storing media or calibrated coordinates.
+Imported metadata uses a separate evidence kind inside the same archive and
+never participates in normal history, restore actions, or physical metrics.
+No capture, benchmark, physical gate, merge or release changes.

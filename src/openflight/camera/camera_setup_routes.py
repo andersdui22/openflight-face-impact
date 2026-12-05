@@ -257,7 +257,9 @@ def _camera_action(action, server):
         return {"devices": scan_devices() if sys.platform == "win32" else [], "fixture_identity": FIXTURE_ID}
     if action in ("continuous-analyze", "continuous-calibrate", "continuous-setup-reference",
                   "continuous-impact-review", "multiview-board-annotation", "multiview-marker-calibration",
-                  "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics"):
+                  "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics",
+                  "history-transfer-preview", "history-transfer-restore",
+                  "history-transfer-list", "history-transfer-export"):
         return recording_action(action, None, data, physical_authorized=physical_camera_authorized())
     if action in ("club-marker-geometry-review", "club-marker-geometry-review-status"):
         if not physical_camera_authorized():

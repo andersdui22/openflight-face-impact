@@ -158,9 +158,32 @@ def _metric_analytics(data, *, physical_authorized):
         _analytics_lock.release()
 
 
+def _history_transfer(action, data, *, physical_authorized):
+    from .offline_session_archive import OfflineSessionArchive
+    from .real_shot_history_transfer import (
+        export_live_history,
+        list_imported_history,
+        review_live_history,
+    )
+
+    if not physical_authorized:
+        return {"error": "History transfer requires the portable desktop app"}, 403
+    archive = OfflineSessionArchive(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
+    if action == "history-transfer-export":
+        return export_live_history(archive, data.get("filters"))
+    if action == "history-transfer-list":
+        return list_imported_history(archive, data.get("offset", 0))
+    restoring = action == "history-transfer-restore"
+    return review_live_history(archive, data.get("backup"), commit=restoring,
+                               expected=data.get("preview_sha256"))
+
+
 def recording_action(action, camera, data, *, physical_authorized):
     global _job  # pylint: disable=global-statement
     root = _root()
+    if action in ("history-transfer-preview", "history-transfer-restore",
+                  "history-transfer-list", "history-transfer-export"):
+        return _history_transfer(action, data, physical_authorized=physical_authorized)
     if action == "continuous-metric-analytics":
         return _metric_analytics(data, physical_authorized=physical_authorized)
     if action.startswith("continuous-live-"):
