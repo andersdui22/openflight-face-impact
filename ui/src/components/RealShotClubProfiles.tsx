@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
+import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
+import type { ProfileBag } from '../utils/realShotProfileBackup';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 
 export type ClubMarkerProfile = {
@@ -38,6 +40,34 @@ function storedBag(): Bag {
   } catch {
     return { players: [defaultPlayer], profiles: [] };
   }
+}
+
+function checkedBackupAdditions(next: ProfileBag, expected: ProfileBag): Bag {
+  const current = storedBag();
+  if (
+    JSON.stringify(current) !== JSON.stringify(expected) ||
+    JSON.stringify(next.players.slice(0, current.players.length)) !== JSON.stringify(current.players) ||
+    JSON.stringify(next.profiles.slice(0, current.profiles.length)) !== JSON.stringify(current.profiles)
+  ) {
+    throw new Error('Saved profiles changed. Preview the backup again; existing entries were not replaced.');
+  }
+  return next;
+}
+
+export function OfflineRealShotProfileBackup({ disabled }: { disabled: boolean }) {
+  const [bag, setBag] = useState(storedBag);
+  return (
+    <RealShotProfileBackupPanel
+      bag={bag}
+      readCurrentBag={storedBag}
+      addProfiles={(next, expected) => {
+        const updated = checkedBackupAdditions(next, expected);
+        localStorage.setItem(key, JSON.stringify(updated));
+        setBag(updated);
+      }}
+      disabled={disabled}
+    />
+  );
 }
 
 function storedSession(): Session {
@@ -455,6 +485,12 @@ export function RealShotClubProfiles({
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       <p>Image reference only. For a metric face model, use separately measured club geometry.</p>
+      <RealShotProfileBackupPanel
+        bag={bag}
+        readCurrentBag={storedBag}
+        addProfiles={(next, expected) => persistBag(checkedBackupAdditions(next, expected))}
+        disabled={locked}
+      />
     </details>
   );
 }
