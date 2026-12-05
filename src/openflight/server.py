@@ -5187,6 +5187,11 @@ def _apply_kld7_device_defaults(args, dev_root: Path = Path("/dev")) -> None:
         args.kld7_horizontal_port = str(horizontal)
 
 
+def _desktop_startup_stage(name):
+    if os.environ.get("OPENFLIGHT_DESKTOP_INSTANCE"):
+        print(f"OPENFLIGHT_STARTUP_STAGE:{name}", file=sys.stderr, flush=True)
+
+
 def main():
     """Run the server."""
     import argparse  # pylint: disable=import-outside-toplevel
@@ -5661,6 +5666,7 @@ def main():
         help="K-LD7 horizontal angle offset in degrees (default: 0.0)",
     )
     args = parser.parse_args()
+    _desktop_startup_stage("arguments-parsed")
     _apply_kld7_device_defaults(args)
     if args.camera_shot_analysis:
         args.camera_capture = True
@@ -6080,6 +6086,7 @@ def main():
     if args.swing_speed:
         print("Running in SWING SPEED mode - no ball impact trigger required")
 
+    _desktop_startup_stage("runtime-prepared")
     print(f"Server starting at http://{args.host}:{args.web_port}")
     print()
     startup_status.start("server", "Starting OpenFlight server")
@@ -6090,6 +6097,7 @@ def main():
     try:
         # Note: Flask debug mode (reloader) is disabled to prevent duplicate processes
         # fighting over the serial port. OpenFlight --debug enables verbose logging only.
+        _desktop_startup_stage("loopback-listen-start")
         socketio.run(
             app, host=args.host, port=args.web_port, debug=False, allow_unsafe_werkzeug=True
         )

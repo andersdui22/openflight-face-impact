@@ -264,7 +264,12 @@ export function FaceImpactCameraSetup({
       <div className="impact-controls__fields">
         <button
           {...cameraOnly}
-          disabled={busy}
+          disabled={busy || window.openFlightDesktop?.backendAvailable === false}
+          title={
+            window.openFlightDesktop?.backendAvailable === false
+              ? 'Wait for the local backend before scanning'
+              : undefined
+          }
           onClick={() =>
             void run(async () => {
               const payload = await (await setupRequest('inventory')).json();

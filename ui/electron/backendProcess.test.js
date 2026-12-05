@@ -102,6 +102,35 @@ test('readiness retries until backend is reachable', async () => {
   assert.equal(calls, 3);
 });
 
+for (const delay of [10_000, 20_000, 40_000]) {
+  test(`accepts an owned backend becoming ready after ${delay / 1000} simulated seconds`, async () => {
+    let ms = 0;
+    const progress = [];
+    assert.equal(await waitForBackendReady({
+      now: () => ms, wait: async (time) => { ms += time; },
+      probe: async () => ms >= delay, onProgress: (row) => progress.push(row),
+    }), true);
+    assert.equal(ms, delay);
+    assert.equal(progress[0].timeoutMs, 60_000);
+    assert.equal(progress.at(-1).elapsedMs, delay);
+  });
+}
+
+test('a backend with no owned health response stops at a 60-second wall-clock deadline', async () => {
+  let ms = 0;
+  let lastProbe = 0;
+  assert.equal(await waitForBackendReady({
+    now: () => ms, wait: async (time) => { ms += time; },
+    probe: async ({ timeoutMs }) => {
+      lastProbe = timeoutMs;
+      ms += timeoutMs;
+      return false;
+    },
+  }), false);
+  assert.equal(ms, 60_000);
+  assert.ok(lastProbe > 0 && lastProbe <= 1000);
+});
+
 test('readiness stops when backend child has exited', async () => {
   let calls = 0;
   const ready = await waitForBackendReady({

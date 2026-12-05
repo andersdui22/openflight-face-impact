@@ -29,7 +29,7 @@ export function startBackend(executable, options = {}) {
     cwd: options.cwd,
     windowsHide: true,
     shell: false,
-    env: { ...process.env, OPENFLIGHT_DESKTOP_INSTANCE: instance, OPENFLIGHT_PHYSICAL_CAMERA_TOKEN: options.cameraToken ?? '' },
+    env: { ...process.env, PYTHONUNBUFFERED: '1', OPENFLIGHT_DESKTOP_INSTANCE: instance, OPENFLIGHT_PHYSICAL_CAMERA_TOKEN: options.cameraToken ?? '' },
     stdio: ['pipe', options.onOutput ? 'pipe' : 'ignore', options.onOutput ? 'pipe' : 'ignore'],
   });
   child.openFlightInstance = instance;
@@ -165,19 +165,31 @@ export function probeBackendHealth({
   });
 }
 
+export const backendReadyTimeoutMs = 60_000;
+
 export async function waitForBackendReady({
-  probe = probeBackendHealth, attempts = 20, delayMs = 250,
-  isRunning = () => true,
+  probe = probeBackendHealth, attempts, delayMs = 250, timeoutMs = backendReadyTimeoutMs,
+  isRunning = () => true, now = () => performance.now(),
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), onProgress,
 } = {}) {
-  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 120) {
+  if (attempts !== undefined && (!Number.isInteger(attempts) || attempts < 1 || attempts > 240)) {
     throw new Error('Invalid readiness attempt budget');
   }
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (!isRunning()) return false;
-    if (await probe()) return isRunning();
-    if (attempt + 1 < attempts) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || !Number.isFinite(delayMs) || delayMs < 0) {
+    throw new Error('Invalid backend readiness deadline');
+  }
+  const start = now();
+  for (let attempt = 1; attempts === undefined || attempt <= attempts; attempt++) {
+    const elapsedMs = Math.max(0, now() - start);
+    const remaining = timeoutMs - elapsedMs;
+    if (!isRunning() || remaining <= 0) return false;
+    onProgress?.({ attempt, elapsedMs: Math.round(elapsedMs), timeoutMs });
+    if (await probe({ timeoutMs: Math.min(1000, Math.ceil(remaining)) })) {
+      return isRunning() && now() - start <= timeoutMs;
     }
+    const waitMs = Math.min(delayMs, timeoutMs - (now() - start));
+    if (waitMs <= 0 && delayMs > 0) return false;
+    if (attempts === undefined || attempt < attempts) await wait(waitMs);
   }
   return false;
 }

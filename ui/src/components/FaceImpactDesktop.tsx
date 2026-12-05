@@ -71,6 +71,25 @@ export function FaceImpactDesktop({
     document.addEventListener('fullscreenchange', next);
     return () => document.removeEventListener('fullscreenchange', next);
   }, []);
+  const [backendStartup, setBackendStartup] =
+    useState<Awaited<ReturnType<NonNullable<NonNullable<Window['openFlightDesktop']>['readBackendStartup']>>>>(null);
+  useEffect(() => {
+    const read = window.openFlightDesktop?.readBackendStartup;
+    if (!read) return;
+    let active = true;
+    const poll = () =>
+      void read()
+        .then((value) => {
+          if (active) setBackendStartup(value);
+        })
+        .catch(() => undefined);
+    poll();
+    const timer = window.setInterval(poll, 750);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
   const [studioVisited, setStudioVisited] = useState(false);
   const [artSide, setArtSide] = useState<'left' | 'right'>(() => {
     try {
@@ -157,9 +176,21 @@ export function FaceImpactDesktop({
               aria-label={connected ? 'Server connected' : 'Server disconnected'}
               className="impact-desktop__connection"
             >
-              {connected ? 'Backend connected' : 'Backend disconnected'}
+              {connected
+                ? 'Backend connected'
+                : backendStartup?.phase === 'starting'
+                  ? `Starting backend · ${Math.floor(backendStartup.elapsedMs / 1000)} / ${Math.ceil(backendStartup.timeoutMs / 1000)} s`
+                  : backendStartup?.phase === 'retrying'
+                    ? 'Retrying backend connection'
+                    : 'Backend disconnected'}
             </span>
-            <span>{liveCamera ? 'Camera connected' : 'Camera offline'}</span>
+            <span>
+              {liveCamera
+                ? 'Camera connected'
+                : backendStartup?.phase === 'starting' || backendStartup?.phase === 'retrying'
+                  ? 'Camera scan available after backend startup'
+                  : 'Camera offline'}
+            </span>
             {page === 'live' && (
               <button
                 type="button"
