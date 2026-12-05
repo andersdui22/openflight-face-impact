@@ -47,6 +47,7 @@ export type RealShotReport = {
     distinct_payloads_with_repeated_luma: number;
   };
   shots: RealShotSummary[];
+  frames?: { index: number; duplicate: boolean }[];
 };
 
 const caption: CSSProperties = { color: 'var(--color-text-muted)', margin: '0 0 var(--space-sm)' };

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import './RealShotContactEvidenceDraft.css';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import type { ReplayContactBracket } from '../utils/replayContactBrackets';
 import { makeMetricShot, type MetricPoint as Point, type MetricShot } from '../utils/realShotMetricHistory';
 import { RealShotImpactDiagram } from './RealShotImpactDiagram';
 import type { LiveMetricSetup } from './RealShotLiveMetricSetup';
@@ -188,11 +189,13 @@ export function RealShotContactEvidenceDraft({
   optics,
   savedGeometry,
   rimGuide,
+  suggestedPairs = [],
 }: {
   recording: ContactRecording;
   optics: { raw: string; digest: string; source: string } | null;
   savedGeometry?: { setup: LiveMetricSetup; clubName: string };
   rimGuide?: OpticalRimGuide;
+  suggestedPairs?: ReplayContactBracket[];
 }) {
   const [first, setFirst] = useState('');
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
@@ -226,16 +229,18 @@ export function RealShotContactEvidenceDraft({
     setError('');
   }
 
-  async function loadPair() {
+  async function loadPair(suggestion?: ReplayContactBracket) {
+    const requestedFirst = suggestion ? String(suggestion.first) : first;
+    if (suggestion) setFirst(requestedFirst);
     invalidate();
     setEndpoints([]);
     setConfirmed(false);
     setBusy(true);
     try {
-      const index = Number(first);
+      const index = Number(requestedFirst);
       const pair = recording.frames.slice(index, index + 2);
       if (
-        first.trim() === '' ||
+        requestedFirst.trim() === '' ||
         !Number.isSafeInteger(index) ||
         index < 0 ||
         pair.length !== 2 ||
@@ -372,6 +377,18 @@ export function RealShotContactEvidenceDraft({
           <p>
             {optics.source} · independent candidate {optics.digest.slice(0, 12)}
           </p>
+          {suggestedPairs.length > 0 && (
+            <section aria-label="Replay departure suggestions">
+              <p>These are candidate frame pairs, not confirmed departures or sensor times. Check both originals.</p>
+              <div className="contact-review__actions">
+                {suggestedPairs.map((pair) => (
+                  <button type="button" key={pair.first} disabled={busy} onClick={() => void loadPair(pair)}>
+                    Inspect shot {pair.shot} · frames {pair.first}–{pair.last}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <label>
             Last stationary ball frame{' '}
             <input

@@ -1,5 +1,6 @@
 import { savedContactOptics } from '../utils/savedContactOptics';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { replayContactBrackets } from '../utils/replayContactBrackets';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import {
@@ -48,6 +49,7 @@ type Frame = {
   index: number;
   host_timestamp_ns: number;
   driver_sample: {
+    discontinuity?: boolean;
     sample_time_100ns?: number | null;
     native_callback_qpc_ticks?: number | null;
     qpc_frequency_hz?: number | null;
@@ -74,12 +76,14 @@ type Observation = {
   marker_candidates: [number, number][] | null;
   marker_shapes?: { area_px2: number; elongation: number | null; peak_luma: number }[];
   duplicate_of_index: number | null;
+  payload_sha256?: string;
   delivery_sequence_delta: number | null;
   host_timestamp_ns: number;
   driver_sample_time_100ns: number | null;
   native_callback_qpc_ticks: number | null;
 };
 type Analysis = {
+  recording_id?: string;
   frames: Observation[];
   unique_payloads: number;
   repeated_payloads: number;
@@ -216,6 +220,10 @@ export function FaceImpactContinuousRecording({
             source: 'Optics fitted in this session',
           }
         : null;
+  const suggestedContactPairs = useMemo(
+    () => (recording && analysis ? replayContactBrackets(recording, analysis) : []),
+    [recording, analysis]
+  );
   const observation = analysis?.frames[index];
   const fiveMarkerReplay = analysis?.expected_markers === 5;
   const profileDots =
@@ -711,6 +719,7 @@ export function FaceImpactContinuousRecording({
             optics={guidedOptics}
             savedGeometry={savedFaceGeometry}
             rimGuide={opticalRimGuide}
+            suggestedPairs={suggestedContactPairs}
           />
         )}
         {recording && (
