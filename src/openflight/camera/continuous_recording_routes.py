@@ -19,6 +19,7 @@ from zipfile import ZipFile
 from flask import Response, current_app, request, send_file
 
 from .continuous_recording import (
+    CHECKERBOARD_PURPOSE,
     RESERVE_BYTES,
     ContinuousRecording,
     open_recording,
@@ -330,7 +331,7 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if type(seconds) is not int or type(countdown) is not int:
             raise ValueError("Use integer seconds and countdown")
         metadata, size, fps = _recording_config(camera)
-        _job = ContinuousRecording(root, metadata, seconds, countdown, size, fps)
+        _job = ContinuousRecording(root, metadata, seconds, countdown, size, fps, purpose=data.get("purpose"))
         camera.continuous_recording = _job
         return _job.status()
     if action == "continuous-stop":
@@ -362,6 +363,10 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
     manifest = _load_index(path)
     if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:
         return {"error": "Native recording access requires the portable desktop app"}, 403
+    if manifest.get("capture_purpose") == CHECKERBOARD_PURPOSE and action in (
+        "continuous-analyze", "continuous-impact-review", "continuous-impact-draft-review",
+    ):
+        raise ValueError("The sampled checkerboard clip is for optics calibration, not impact analysis")
     if action == "continuous-open":
         return manifest
     if action == "continuous-luma-window":

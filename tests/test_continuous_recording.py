@@ -253,3 +253,35 @@ def test_failed_opt_in_retention_has_no_visible_recording_and_preserves_existing
     with pytest.raises(OSError, match="free space"):
         retain.save(metadata, rows, event)
     assert [file.parent.name for file in tmp_path.glob("*/recording.json")] == [result]
+
+
+def test_checkerboard_sampling_keeps_exact_payloads_and_marks_intentional_skips(tmp_path, monkeypatch):
+    from time import time_ns
+    from types import SimpleNamespace
+
+    clock = [100.0]
+    monkeypatch.setattr(storage, "time", SimpleNamespace(perf_counter=lambda: clock[0], time_ns=time_ns))
+    mode = {"pixel_format": "NV12"}
+    writer = storage.ContinuousRecording(
+        tmp_path, {"mode": mode, "requested_fps": 210}, 3, 0, 12, 210, purpose="optics_checkerboard",
+    )
+    for index, offset in enumerate((0., .04, .09, .18, .2, .4, .45, .6)):
+        clock[0] = 100. + offset
+        writer.offer(_frame(index))
+    writer.stop()
+    assert writer.finished.wait(2)
+    manifest = storage.open_recording(writer.path)
+    assert manifest["state"] == "complete"
+    assert manifest["requested_fps"] == 210  # Exact camera mode, not the sampled view rate.
+    assert manifest["capture_purpose"] == "optics_checkerboard"
+    assert manifest["sampling"] == {"max_views_per_second": 6, "clock": "application_observation_time"}
+    assert manifest["result"]["intentionally_unsampled"] == 4
+    assert writer.status()["rejected"] == 0
+    assert writer.estimated_bytes == 19 * 12
+    with (writer.path / "frames.bin").open("rb") as stream:
+        assert [storage.read_payload(stream, row) for row in manifest["frames"]] == [
+            _frame(index).native_payload for index in (0, 3, 5, 7)
+        ]
+    metadata = storage.shot_metadata(manifest)
+    assert metadata["capture_purpose"] == "optics_checkerboard"
+    assert metadata["sensor_exposure_timestamp"] is None
