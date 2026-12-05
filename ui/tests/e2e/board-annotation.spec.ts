@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { gotoApp } from './helpers';
 
-test('annotates a hash-bound replay frame with explicit board orientation and a measured dot', async ({ page }) => {
+test('keeps model-assisted marker suggestions separate from clicked and held-out observations', async ({ page }) => {
+  test.setTimeout(75_000);
   await page.setViewportSize({ width: 800, height: 480 });
   const id = 'a'.repeat(32);
   await page.route('**/api/face-impact/camera-setup/continuous-status', (route) =>
@@ -14,7 +15,11 @@ test('annotates a hash-bound replay frame with explicit board orientation and a 
     route.fulfill({
       json: {
         id,
-        frames: [{ index: 0, host_timestamp_ns: 10, driver_sample: null }],
+        frames: Array.from({ length: 6 }, (_, index) => ({
+          index,
+          host_timestamp_ns: 10 + index,
+          driver_sample: null,
+        })),
         state: 'complete',
         mode: { width: 640, height: 480 },
       },
@@ -23,18 +28,19 @@ test('annotates a hash-bound replay frame with explicit board orientation and a 
   await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) =>
     route.fulfill({
       contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#222"/><rect x="140" y="130" width="360" height="240" fill="#555"/><circle cx="330" cy="275" r="8" fill="#eee"/></svg>',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#222"/><rect x="140" y="130" width="360" height="240" fill="#555"/><path d="M317 260h8v8h-8z M336 255h8v8h-8z M321 285h8v8h-8z M343 289h8v8h-8z" fill="#eee"/></svg>',
     })
   );
   const origin = [160, 150];
   const right = [480, 150];
   const bottom = [160, 350];
   await page.route('**/api/face-impact/camera-setup/multiview-board-annotation', (route) => {
-    expect(route.request().postDataJSON()).toEqual({ id, index: 0, optics_candidate_json: '{}' });
+    const { index } = route.request().postDataJSON() as { index: number };
+    expect(route.request().postDataJSON()).toEqual({ id, index, optics_candidate_json: '{}' });
     return route.fulfill({
       json: {
-        index: 0,
-        frame_sha256: 'b'.repeat(64),
+        index,
+        frame_sha256: (index + 1).toString(16).repeat(64),
         image_size: [640, 480],
         requires_orientation_confirmation: true,
         board_choices: [
@@ -45,6 +51,37 @@ test('annotates a hash-bound replay frame with explicit board orientation and a 
             board_pixels_px: [origin, right, bottom, [480, 350]],
           },
         ],
+      },
+    });
+  });
+  await page.route('**/api/face-impact/camera-setup/multiview-marker-calibration', (route) => {
+    const { annotations } = route.request().postDataJSON();
+    expect(annotations.fit_views).toHaveLength(3);
+    expect(annotations.validation_views).toHaveLength(2);
+    return route.fulfill({
+      json: { geometry: { marker_ids: ['A', 'B', 'C', 'D'], marker_quality: [] }, physically_validated: false },
+    });
+  });
+  let requestedSuggestions = 0;
+  await page.route('**/api/face-impact/camera-setup/multiview-marker-correspondence', (route) => {
+    requestedSuggestions++;
+    expect(route.request().postDataJSON()).toMatchObject({
+      id,
+      anchor_index: 0,
+      rigid_board_attachment_confirmed: true,
+      target: { index: 5, frame_sha256: '6'.repeat(64), board_pixels_px: [origin, right, bottom, [480, 350]] },
+    });
+    return route.fulfill({
+      json: {
+        frame_sha256: '6'.repeat(64),
+        matches: [{ marker_id: 'A', pixel_xy: [321, 264] }],
+        abstentions: [
+          ['B', 'ambiguous'],
+          ['C', 'missing'],
+          ['D', 'missing'],
+        ],
+        physically_validated: false,
+        evidence_class: 'suggested_correspondence_requires_review',
       },
     });
   });
@@ -75,14 +112,14 @@ test('annotates a hash-bound replay frame with explicit board orientation and a 
   await confirm.check();
   await expect(add).toBeDisabled();
   const raw = editor.getByRole('img', { name: 'Raw saved frame for marker annotation' });
-  await raw.scrollIntoViewIfNeeded();
-  const bounds = await raw.boundingBox();
-  if (!bounds) throw new Error('No raw image dimensions');
-  await raw.click({ position: { x: (bounds.width * 330) / 640, y: (bounds.height * 275) / 480 } });
-  await expect(editor.getByLabel('Clicked marker coordinates')).toContainText('A:');
-  if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
-    await editor.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
+  async function clickImage(x: number, y: number) {
+    await raw.scrollIntoViewIfNeeded();
+    const bounds = await raw.boundingBox();
+    if (!bounds) throw new Error('No raw image dimensions');
+    await raw.click({ position: { x: (bounds.width * x) / 640, y: (bounds.height * y) / 480 } });
   }
+  await clickImage(321, 264);
+  await expect(editor.getByLabel('Clicked marker coordinates')).toContainText('A:');
   await add.click();
   await expect(editor.getByText('1 fit frames · 0 held-out frames')).toBeVisible();
   await expect(panel.getByLabel('Evidence source')).toHaveValue('collected');
@@ -91,4 +128,53 @@ test('annotates a hash-bound replay frame with explicit board orientation and a 
   await expect(add).toBeDisabled();
   await editor.getByRole('button', { name: 'Remove frame 0' }).click();
   await expect(editor.getByText('0 fit frames · 0 held-out frames')).toBeVisible();
+
+  for (let index = 0; index < 5; index++) {
+    if (index > 0) await page.getByRole('button', { name: 'Next frame', exact: true }).click();
+    await editor.getByRole('button', { name: `Detect board on replay frame ${index}` }).click();
+    await editor.getByLabel('Board orientation').selectOption('0');
+    await confirm.check();
+    await editor.getByLabel('Use this frame for').selectOption(index < 3 ? 'fit_views' : 'validation_views');
+    for (const [label, x, y] of [
+      ['A', 321, 264],
+      ['B', 340, 259],
+      ['C', 325, 289],
+      ['D', 347, 293],
+    ] as const) {
+      await editor.getByLabel('Marker to annotate').selectOption(label);
+      await clickImage(x, y);
+    }
+    await add.click();
+  }
+  await panel.getByLabel('The board was rigidly fixed to the club throughout all views').check();
+  await panel.getByRole('button', { name: 'Fit and check multi-view marker candidate' }).click();
+  await expect(panel.getByText(/4 candidate markers/)).toBeVisible();
+  await page.getByRole('button', { name: 'Next frame', exact: true }).click();
+  await editor.getByRole('button', { name: 'Detect board on replay frame 5' }).click();
+  await editor.getByLabel('Board orientation').selectOption('0');
+  await editor.getByLabel('Confirmed marker anchor').selectOption('1'.repeat(64));
+  const suggest = editor.getByRole('button', { name: 'Suggest marker identities' });
+  await expect(suggest).toBeDisabled();
+  await confirm.check();
+  await suggest.click();
+  await expect(editor.getByRole('status')).toContainText('Suggested matches: 1 · 3 unresolved');
+  await expect(editor.getByLabel('Clicked marker coordinates').locator('li')).toHaveCount(0);
+  await expect(add).toBeDisabled();
+  await expect(editor.getByLabel('Use this frame for')).toHaveValue('fit_views');
+  await expect(editor.getByRole('option', { name: 'Held-out validation' })).toHaveAttribute('disabled', '');
+  await expect(editor.getByText('This reviewed frame is not independent held-out evidence.')).toBeVisible();
+  if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await raw.locator('..').screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
+    await page.setViewportSize({ width: 800, height: 480 });
+  }
+  await editor.getByRole('button', { name: 'Detect board on replay frame 5' }).click();
+  await editor.getByLabel('Board orientation').selectOption('0');
+  await confirm.check();
+  await expect(editor.getByText('This reviewed frame is not independent held-out evidence.')).toBeVisible();
+  await clickImage(322, 263);
+  await expect(editor.getByLabel('Clicked marker coordinates')).toContainText('A:');
+  await add.click();
+  await expect(editor.getByText('4 fit frames · 2 held-out frames')).toBeVisible();
+  expect(requestedSuggestions).toBe(1);
 });
