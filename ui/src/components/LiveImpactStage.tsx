@@ -124,6 +124,7 @@ export function LiveImpactStage({
   cohortStatus,
   controls,
   playerControl,
+  runReadiness,
   strikeControl,
   selectedStrikeIndex = -1,
   shotCount,
@@ -142,6 +143,7 @@ export function LiveImpactStage({
   cohortStatus?: string;
   controls?: ReactNode;
   playerControl?: ReactNode;
+  runReadiness?: ReactNode;
   strikeControl?: ReactNode;
   selectedStrikeIndex?: number;
   shotCount: number;
@@ -310,6 +312,7 @@ export function LiveImpactStage({
           )}
         </svg>
         <figcaption ref={caption} className="live-stage__caption">
+          {runReadiness}
           {strikeControl}
           {valid
             ? 'Calibrated-input estimate in face-plane coordinates. Not physically validated.'

@@ -62,6 +62,8 @@ type LiveState = {
   candidate_diagnostic_count?: number;
   candidate_diagnostic_error?: string | null;
   state: string;
+  registration_stage?: string;
+  metric_profile_ready?: boolean;
   confirmed_count: number;
   supported_impact_count?: number;
   dropped_frames: number;
@@ -87,6 +89,18 @@ const phase: Record<string, string> = {
   cooldown: 'Waiting to rearm',
   collecting: 'Collecting contact-window frames',
   analyzing: 'Analyzing shot',
+  stopped: 'Automatic capture stopped',
+  error: 'Automatic capture failed',
+};
+
+const registrationStage: Record<string, string> = {
+  waiting_for_ball: 'Waiting for ball',
+  ball_detected: 'Ball detected · checking stability',
+  ready_for_shot: 'Ball stable · ready for a shot',
+  impact_candidate: 'Ball movement candidate · checking departure',
+  collecting_departure_evidence: 'Ball motion confirmed · collecting evidence',
+  processing: 'Checking and saving shot evidence',
+  waiting_for_new_ball: 'Waiting for a new ball',
   stopped: 'Automatic capture stopped',
   error: 'Automatic capture failed',
 };
@@ -185,6 +199,7 @@ export function FaceImpactAutomaticShots({
       : live?.latest_eligible_shot === undefined
         ? displayedShot
         : live.latest_eligible_shot;
+  const stageLabel = live?.registration_stage ? registrationStage[live.registration_stage] : undefined;
   const earlierImpact = !!(impactShot?.live_metric && impactShot.shot_id !== displayedShot?.shot_id);
   const {
     group,
@@ -397,6 +412,18 @@ export function FaceImpactAutomaticShots({
           clubLabel={illustrationLabel}
           handedness={artworkSide}
           latest={impactShot?.live_metric}
+          runReadiness={
+            live && stageLabel ? (
+              <span aria-label="Live registration and calibration status">
+                {stageLabel}
+                {running &&
+                  live.metric_profile_ready !== undefined &&
+                  (live.metric_profile_ready ? ' · Reviewed setup attached' : ' · No compatible metric setup')}
+                {unconfirmed + missingMotion + analysisRejected > 0 &&
+                  ` · ${unconfirmed + missingMotion + analysisRejected} analyzed or queued candidates not saved`}
+              </span>
+            ) : undefined
+          }
           earlierImpact={earlierImpact}
           latestWithheldReason={displayedShot && !displayedShot.live_metric ? displayedShot.failure_reason : null}
           hasSavedShot={!!displayedShot}

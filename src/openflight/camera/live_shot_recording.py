@@ -348,6 +348,24 @@ class LiveShotRecording:
         self._history.clear()
         self._digests.clear()
 
+    def _registration_stage(self):
+        if self.stopped.is_set():
+            return "error" if self.error else "stopped"
+        if self._pending is not None:
+            return "collecting_departure_evidence"
+        if self._saving:
+            return "processing"
+        tracker = self._tracker
+        if tracker.phase == "cooldown":
+            return "waiting_for_new_ball"
+        if tracker.pending is not None:
+            return "impact_candidate"
+        if tracker.phase == "locked":
+            return "ready_for_shot"
+        if tracker.samples and tracker.missing == 0:
+            return "ball_detected"
+        return "waiting_for_ball"
+
     def status(self):
         """Expose current acquisition, queued selection and the last committed result."""
         with self._club_change_lock:
@@ -367,6 +385,7 @@ class LiveShotRecording:
         return {
             "state": ("error" if self.error else "stopped") if self.stopped.is_set()
             else "analyzing" if self._saving and phase == "seeking" else phase,
+            "registration_stage": self._registration_stage(),
             "dropped_frames": self.dropped_frames,
             "capture_window": {"pre_frames": self.pre, "post_frames": self.post},
             "detection_settings": self._detection_settings.copy(),
@@ -404,6 +423,7 @@ class LiveShotRecording:
             "source": self.metadata["source"],
             "mode": self.metadata["mode"],
             "state": state["state"],
+            "registration_stage": state["registration_stage"],
             "capture_window": state["capture_window"],
             "detection_settings": state["detection_settings"],
             "input_diagnostics": state["input_diagnostics"],

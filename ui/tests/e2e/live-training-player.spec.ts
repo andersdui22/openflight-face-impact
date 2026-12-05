@@ -32,7 +32,10 @@ test('Live player picker uses that player’s clubs and cannot change the active
     await route.fulfill({
       json: {
         live: {
-          state: running ? 'seeking' : 'stopped',
+          state: running ? 'locked' : 'stopped',
+          registration_stage: running ? 'ready_for_shot' : 'stopped',
+          metric_profile_ready: false,
+          unconfirmed_motion_count: running ? 2 : 0,
           player_id: 'bob',
           club_id: 'iron',
           confirmed_count: 0,
@@ -57,6 +60,13 @@ test('Live player picker uses that player’s clubs and cannot change the active
     await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_PLAYER_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  const readiness = live.getByLabel('Live registration and calibration status');
+  await expect(readiness).toContainText('Ball stable · ready for a shot');
+  await expect(readiness).toContainText('No compatible metric setup');
+  await expect(readiness).toContainText('2 analyzed or queued candidates not saved');
+  if (process.env.OPENFLIGHT_SHOT_STAGE_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OPENFLIGHT_SHOT_STAGE_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
   await expect(player).toBeDisabled();
   await expect(club).toBeEnabled();
   await live.getByRole('button', { name: 'Stop automatic shots' }).click();
