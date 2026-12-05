@@ -65,3 +65,34 @@ def test_absent_or_inconsistent_marker_evidence_is_unknown_not_zero(marker_row):
     )["endpoints"][0]
     assert endpoint == {"frame_index": 4, "frame_state": "distinct_original",
                         "ball_localization": "not_detected", "marker_evidence": None}
+
+
+def test_gap_summary_distinguishes_recorded_ambiguous_repeat_and_unavailable_frames():
+    rows = [
+        {"index": 10, "duplicate": False, "ball_source": "configured"},
+        {"index": 11, "duplicate": False, "ball_source": "ambiguous"},
+        {"index": 12, "duplicate": True, "ball_source": "configured"},
+        {"index": 14, "duplicate": False, "ball_source": "configured"},
+    ]
+    evidence = summarize_contact_evidence(
+        [(10, object(), False), (11, object(), False), (12, object(), True), (14, object(), False)],
+        {"frames": rows}, None, [10, 14], metric_profile_ready=False,
+    )
+    gap = evidence["intervening_frames"]
+    assert gap["count"] == 3 and not gap["truncated"]
+    assert [(row["frame_index"], row["frame_state"], row["ball_localization"]) for row in gap["rows"]] == [
+        (11, "distinct_original", "ambiguous"),
+        (12, "duplicate", "unavailable"),
+        (13, "unavailable", "unavailable"),
+    ]
+
+
+def test_large_gap_summary_is_bounded_and_does_not_invent_observations():
+    evidence = summarize_contact_evidence([], {"frames": []}, None, [2, 200_000], metric_profile_ready=False)
+    gap = evidence["intervening_frames"]
+    assert gap["count"] == 199_997 and gap["truncated"]
+    assert len(gap["rows"]) == 8
+    for row in gap["rows"]:
+        assert row["frame_state"] == "unavailable"
+        assert row["ball_localization"] == "unavailable"
+        assert row["marker_evidence"] is None

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LiveImpactStage, type LivePlotView } from './LiveImpactStage';
 import { useLiveImpactCohort, type LiveImpactCohortEvidence } from '../hooks/useLiveImpactCohort';
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
+import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfiles';
@@ -46,6 +47,7 @@ type LiveState = {
         failure_reason: string | null;
         club_label?: string | null;
         live_metric?: LiveImpact;
+        contact_evidence?: SavedContactEvidence;
         replay_recording_id?: string;
         replay_retention_error?: string;
       })
@@ -380,6 +382,9 @@ export function FaceImpactAutomaticShots({
               Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}.
               {!live.latest_shot.live_metric && <> Physical impact withheld: {live.latest_shot.failure_reason}.</>}
             </p>
+            {latest?.contact_evidence?.intervening_frames && !latest.live_metric && (
+              <SavedLiveContactEvidence evidence={latest.contact_evidence} bracket={latest.departure_bracket_indexes} />
+            )}
             {replayId && onOpenReplay && (
               <button type="button" onClick={() => onOpenReplay(replayId)}>
                 Replay latest original clip
