@@ -115,9 +115,13 @@ def test_automatic_live_estimator_abstains_instead_of_filling_missing_geometry(d
 
 
 @pytest.mark.parametrize("curved", (False, True))
-def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_path, curved):
+@pytest.mark.parametrize("dim", (False, True))
+def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_path, curved, dim):
     profile, frames, _, _ = _scene(curved, fast=True)
     pre, post = (item[1].image for item in frames)
+    if dim:
+        pre[pre == 195] = 116
+        post[post == 195] = 116
     archive = OfflineSessionArchive(tmp_path / "session.sqlite3")
     recorder = LiveShotRecording(
         {
@@ -132,7 +136,7 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
         },
         640 * 480 * 3 // 2,
         observation={
-            "threshold": 100,
+            "threshold": 205 if dim else 100,
             "minimum_area": 160,
             "marker_threshold": 210,
             "metric_profile": profile,
@@ -156,6 +160,15 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
         assert not result["physically_validated"]
         assert not saved["provenance"]["native_media_retained"]
         assert len(set(saved["provenance"]["original_luma_sha256"])) == 2
+        if dim:
+            assert result["live_metric"]["ball_localization_sources"] == ["dim_ir", "dim_ir"]
+            assert result["live_metric"]["address_rim_frame_index"] < 8
+            address_digest = saved["provenance"]["address_rim_luma_sha256"]
+            assert address_digest not in saved["provenance"]["original_luma_sha256"]
+            assert len(address_digest) == 64
+        else:
+            assert "address_rim_luma_sha256" not in saved["provenance"]
+
         summary = metric_archive_analytics(archive)
         assert summary["counts"]["eligible_estimates"] == 1
         assert summary["physical_statistics"] is None
@@ -166,3 +179,62 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
     finally:
         recorder.stop()
         recorder.finished.wait(2)
+
+
+def _low_light_scene(curved):
+    profile, observations, report, shot = _scene(curved)
+    for (_, frame, _), row in zip(observations, report["frames"]):
+        frame.image[frame.image == 195] = 116
+        row["ball"], row["ball_source"] = _shot_ball(frame.image, 205, 160)
+        assert row["ball_source"] == "dim_ir"
+    address = observations[0][1].image.copy()
+    address[0, 0] += 1
+    ball, source = _shot_ball(address, 205, 160)
+    assert source == "dim_ir"
+    lock = shot["lock_frame_index"]
+    observations.insert(0, (lock, SimpleNamespace(image=address), False))
+    report["frames"].insert(0, {"index": lock, "ball": ball, "ball_source": source, "duplicate": False})
+    return profile, observations, report, shot
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_low_light_localization_uses_independently_reviewed_raw_address_and_endpoint_rims(curved):
+    result = estimate_live_metric(*_low_light_scene(curved))
+    assert result["status"] == "calibrated_input_estimate"
+    assert result["impact"]["x_mm"] == pytest.approx(12, abs=2)
+    assert result["impact"]["y_mm"] == pytest.approx(-9, abs=2)
+    assert result["address_rim_frame_index"] == 5
+    assert result["ball_localization_sources"] == ["dim_ir", "dim_ir"]
+    assert result["physically_validated"] is False
+    assert result["sensor_contact_time_known"] is False
+
+
+@pytest.mark.parametrize(
+    ("bad_evidence", "reason"),
+    [
+        ("missing_address", "independent raw address"),
+        ("repeat_address_luma", "independent raw address"),
+        ("different_address", "independently locked address"),
+        ("address_specular_plateau", "clipped plateau"),
+        ("endpoint_low_contrast", "contrast"),
+        ("endpoint_ambiguous", "directly localized"),
+    ],
+)
+def test_low_light_branch_does_not_promote_weak_or_repeated_optical_evidence(bad_evidence, reason):
+    profile, observations, report, shot = _low_light_scene(False)
+    address = observations[0][1]
+    if bad_evidence == "missing_address":
+        observations.pop(0)
+    elif bad_evidence == "repeat_address_luma":
+        address.image = observations[1][1].image.copy()
+    elif bad_evidence == "different_address":
+        report["frames"][0]["ball"]["x"] += 50
+    elif bad_evidence == "address_specular_plateau":
+        address.image[address.image == 116] = 255
+    elif bad_evidence == "endpoint_low_contrast":
+        departure = observations[-1][1]
+        departure.image[departure.image == 116] = 37
+    else:
+        report["frames"][-1]["ball_source"] = "ambiguous"
+    with pytest.raises(ValueError, match=reason):
+        estimate_live_metric(profile, observations, report, shot)
