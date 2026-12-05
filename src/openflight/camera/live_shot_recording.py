@@ -10,7 +10,11 @@ from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
-from .live_contact_evidence_summary import add_withheld_optical_review, summarize_contact_evidence
+from .live_contact_evidence_summary import (
+    add_withheld_optical_review,
+    saved_tracking_trace,
+    summarize_contact_evidence,
+)
 from .live_run_diagnostics import LiveRunDiagnostics
 from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
 from .real_shot_marker_profile import contact_marker_window
@@ -503,6 +507,12 @@ class LiveShotRecording:
                 else "synthetic_camera_setup_fixture"
             ),
             "mode": self.metadata["mode"], "native_media_retained": False,
+            "camera_settings": {
+                "requested_fps": self.metadata.get("requested_fps"),
+                "driver_controls": self.metadata.get("driver_controls"),
+                "exposure_mode": self.metadata.get("exposure_mode"),
+            },
+            "tracking_trace": saved_tracking_trace(observations, report, shot),
             "analyzed_frame_count": len(observations),
             "analysis_window": {
                 "configured_pre_frames": self.pre, "configured_post_frames": self.post,

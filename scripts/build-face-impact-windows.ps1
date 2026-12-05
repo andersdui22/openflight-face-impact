@@ -72,6 +72,11 @@ choose Camera setup.
 Scan for and select the ELP Media Foundation device, enable physical diagnostics
 and select a mode. Use Players and My clubs to choose a profile, then use
 Live training to enable automatic shots. Navigation does not stop training.
+In Club library, freeze and correct a live image to save a 2D reference.
+Use Settings > Calibration to fit optics and link them to the club profile.
+Use Export data in Live training for the session evidence ZIP. It contains
+saved ball and marker pixels, separate estimates and calibration receipts
+when available. Include original clips only if they were retained.
 In Settings > Image quality & profiles, Normal Vision uses driver-supported
 auto exposure for setup. High Speed Tracking is an advertised-mode starter,
 not a verified sensor cadence. The backend runs without radar.
