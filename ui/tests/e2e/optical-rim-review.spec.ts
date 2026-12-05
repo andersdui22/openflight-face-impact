@@ -44,6 +44,50 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
     route.fulfill({ json: { recordings: [id] } })
   );
+  const allHashes = [...hashes, 'c'.repeat(64)];
+  await page.route('**/api/face-impact/camera-setup/continuous-analyze', (route) =>
+    route.fulfill({
+      json: {
+        recording_id: id,
+        indexed: 3,
+        unique_payloads: 3,
+        repeated_payloads: 0,
+        expected_markers: 4,
+        marker_tracking: { reference: null },
+        departure_candidate_index: 1,
+        frames: allHashes.map((payload_sha256, index) => ({
+          index,
+          payload_sha256,
+          delivery_sequence_delta: 1,
+          duplicate_of_index: null,
+          state: 'ball_stable',
+          marker_candidates: [],
+          ball: null,
+        })),
+        real_shot_tracking: {
+          evidence_class: 'unverified_image_sequence',
+          physically_validated: false,
+          sensor_exposure_known: false,
+          frames: allHashes.map((_sha, index) => ({ index, duplicate: false })),
+          shots: [
+            [0, 1],
+            [0, 2],
+          ].map((departure_bracket_indexes, index) => ({
+            shot_number: index + 1,
+            departure_bracket_indexes,
+            departure_confirmed_index: 2,
+            contact_frame_estimate: null,
+            coordinate_status: 'unavailable',
+            face_u: null,
+            face_v: null,
+            x_mm: null,
+            y_mm: null,
+            physically_validated: false,
+          })),
+        },
+      },
+    })
+  );
   await page.route('**/api/face-impact/camera-setup/continuous-open', (route) =>
     route.fulfill({
       json: {
@@ -51,7 +95,7 @@ test('compares two saved frames without promoting a rim candidate to physical ev
         mode,
         state: 'complete',
         identity: { opened: camera },
-        frames: [...hashes, 'c'.repeat(64)].map((sha256, index) => ({ index, sha256, driver_sample: null })),
+        frames: allHashes.map((sha256, index) => ({ index, sha256, driver_sample: null })),
       },
     })
   );
@@ -118,6 +162,8 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await page.getByRole('button', { name: 'Refresh recordings' }).click();
   await page.getByLabel('Saved recording').selectOption(id);
   await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  await page.getByRole('button', { name: 'Analyze Recording', exact: true }).click();
+  await expect(page.getByText('3 indexed · 3 unique · 0 repeated payloads')).toBeVisible();
   await page.getByText('Inspect optical rim candidates', { exact: true }).click();
   const review = page.getByLabel('Diagnostic optical rim review');
   await review.getByLabel('First saved frame').fill('0');
@@ -159,8 +205,11 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   const contact = page.getByLabel('Guided contact review');
   await contact.getByText('Build a contact review from original frames', { exact: true }).click();
   const loadContact = contact.getByRole('button', { name: 'Load original contact frames' });
-  await contact.getByLabel('Last stationary ball frame').fill('0');
-  await loadContact.click();
+  const suggestions = contact.getByLabel('Replay departure suggestions');
+  await expect(suggestions.getByRole('button')).toHaveCount(1);
+  await suggestions.getByRole('button', { name: 'Inspect shot 1 · frames 0–1' }).click();
+  await expect(contact.getByLabel('Last stationary ball frame')).toHaveValue('0');
+  await expect(contact.getByLabel('I verified the transition', { exact: false })).not.toBeChecked();
   const hints = contact.getByLabel('Diagnostic rim hints, not annotations');
   await expect(hints.locator('circle')).toHaveCount(2);
   await expect(contact.getByText('0 markers · 0 rim points', { exact: false })).toHaveCount(2);
