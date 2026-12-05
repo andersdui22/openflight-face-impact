@@ -7,6 +7,7 @@ import type { PreviewState } from './FaceImpactCameraPreview';
 const fixture = 'fixture:camera-setup-v1';
 const storageKey = 'openflight.face-impact.camera-identity';
 const restoreKey = `${storageKey}.restore.v1`;
+const preferredOptOutKey = `${storageKey}.preferred-opt-out.v1`;
 type Mode = {
   width: number;
   height: number;
@@ -88,6 +89,30 @@ function restoreRequest(): RestoreCamera | null {
 }
 
 type Device = { identity: string; name: string; status: string };
+type CameraStartupPlan = { action: 'restore-selected'; request: RestoreCamera } | { action: 'restore-preferred-elp' };
+type CameraStartupReply = {
+  state?: 'preferred' | 'already-owned' | 'not-found' | 'ambiguous-device' | 'no-preferred-mode' | 'ambiguous-mode';
+  device?: Device;
+  mode?: Mode;
+  already_owned?: boolean;
+};
+
+function cameraStartupPlan(): CameraStartupPlan | null {
+  if (typeof window === 'undefined' || !window.openFlightDesktop?.backendAvailable) return null;
+  const saved = restoreRequest();
+  if (saved) return { action: 'restore-selected', request: saved };
+  try {
+    if (
+      window.openFlightDesktop.preferredCameraStartup &&
+      !localStorage.getItem(storageKey) &&
+      !localStorage.getItem(preferredOptOutKey)
+    )
+      return { action: 'restore-preferred-elp' };
+  } catch {
+    // Missing storage cannot grant automatic device selection.
+  }
+  return null;
+}
 
 type IntervalStats = { min: number; max: number; median: number; stddev: number; p95: number; p99: number };
 type ControlRange = {
@@ -166,10 +191,12 @@ export function FaceImpactCameraSetup({
   diagnostics,
   previewState,
   page,
+  backendGeneration = 0,
 }: {
   diagnostics: CameraDiagnostics | null;
   previewState?: PreviewState;
   page?: FaceImpactPage;
+  backendGeneration?: number;
 }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [identity, setIdentity] = useState(() =>
@@ -198,7 +225,9 @@ export function FaceImpactCameraSetup({
   const [profile, setProfile] = useState<File | null>(null);
   const [clubEvidence, setClubEvidence] = useState<File | null>(null);
   const [revision, setRevision] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [startupPlan] = useState(cameraStartupPlan);
+  const [preferredRequest, setPreferredRequest] = useState<RestoreCamera | null>(null);
+  const [busy, setBusy] = useState(startupPlan !== null);
   const [status, setStatus] = useState('');
   const [exportedFrames, setExportedFrames] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -217,25 +246,106 @@ export function FaceImpactCameraSetup({
   const ranges = physicalRunning ? diagnostics?.driver_ranges : null;
   const finite = (value?: number | null) => (value == null ? 'Unknown' : value.toFixed(1));
 
-  const restoreTask = useRef<Promise<void> | null>(null);
+  const restoreTask = useRef<{
+    generation: number;
+    plan: CameraStartupPlan;
+    request: Promise<CameraStartupReply>;
+  } | null>(null);
   useEffect(() => {
-    if (!window.openFlightDesktop?.backendAvailable) return;
-    const saved = restoreRequest();
-    if (!saved) return;
     let active = true;
-    restoreTask.current ??= setupRequest('restore-selected', saved).then(() => undefined);
-    void restoreTask.current.then(
-      () => {
-        if (active) setStatus('Saved camera requested. Waiting for the same device and native mode.');
-      },
-      (failure: unknown) => {
-        if (active) setError(failure instanceof Error ? failure.message : 'Saved camera could not reconnect.');
-      }
-    );
+    // The first IPC snapshot identifies the backend the mount already used.
+    // Only a *different* subsequently ready backend starts another request.
+    if (restoreTask.current?.generation === 0 && backendGeneration > 0) {
+      restoreTask.current.generation = backendGeneration;
+    }
+    if (restoreTask.current?.generation !== backendGeneration) {
+      const plan = backendGeneration > 0 ? cameraStartupPlan() : startupPlan;
+      if (!plan) return;
+      const request = Promise.resolve().then(() => {
+        if (active) setBusy(true);
+        return setupRequest(plan.action, plan.action === 'restore-selected' ? plan.request : {}).then((response) =>
+          response.json()
+        );
+      });
+      restoreTask.current = { generation: backendGeneration, plan, request };
+    }
+    const task = restoreTask.current;
+    void task.request
+      .then(
+        (result) => {
+          if (!active) return;
+          if (task.plan.action === 'restore-selected') {
+            setStatus(
+              result.already_owned
+                ? 'The current camera was kept.'
+                : 'Saved camera requested. Waiting for the same device and native mode.'
+            );
+          } else if (result.state === 'preferred' && result.device && result.mode) {
+            setIdentity(result.device.identity);
+            setDevices([result.device]);
+            setModes([result.mode]);
+            setNativeMode(modeKey(result.mode));
+            setActivatePhysical(true);
+            setAutoReconnect(true);
+            setApplyProposedProfile(true);
+            setExposureMode('manual');
+            setExposure(cameraPresets[0].exposure);
+            setGain(cameraPresets[0].gain);
+            setPreferredRequest({
+              identity: result.device.identity,
+              mode: result.mode,
+              activate_physical: true,
+              exposure_mode: 'manual',
+              apply_proposed_profile: true,
+              trace_payload: false,
+              exposure: Number(cameraPresets[0].exposure),
+              gain: Number(cameraPresets[0].gain),
+            });
+            setStatus('Preferred ELP OV9281 requested. Waiting for the advertised 640 × 480 NV12 mode.');
+          } else if (result.state === 'ambiguous-device' || result.state === 'ambiguous-mode') {
+            setStatus('More than one preferred camera or mode matched. Use Scan Windows cameras to choose manually.');
+          } else if (result.state !== 'already-owned') {
+            setStatus('No unique preferred ELP camera mode found. Use Scan Windows cameras to choose manually.');
+          }
+        },
+        (failure: unknown) => {
+          if (active)
+            setError(
+              failure instanceof Error ? failure.message : 'Automatic camera setup failed. Use Scan Windows cameras.'
+            );
+        }
+      )
+      .finally(() => {
+        if (active) setBusy(false);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [startupPlan, backendGeneration]);
+
+  useEffect(() => {
+    if (
+      !preferredRequest ||
+      diagnostics?.identity?.status !== 'handle_match' ||
+      diagnostics.identity.opened !== preferredRequest.identity ||
+      !diagnostics.native_mode ||
+      modeKey(diagnostics.native_mode) !== modeKey(preferredRequest.mode) ||
+      diagnostics.delivered_size?.[0] !== preferredRequest.mode.width ||
+      diagnostics.delivered_size?.[1] !== preferredRequest.mode.height ||
+      diagnostics.driver_controls?.exposure?.reported !== preferredRequest.exposure ||
+      diagnostics.driver_controls?.gain?.reported !== preferredRequest.gain
+    )
+      return;
+    try {
+      // Remember only a delivering, verified match, never a request in flight.
+      // An explicit choice or Stop made in the meantime takes precedence.
+      if (localStorage.getItem(storageKey) || localStorage.getItem(preferredOptOutKey)) return;
+      localStorage.setItem(restoreKey, JSON.stringify(preferredRequest));
+      localStorage.setItem(storageKey, preferredRequest.identity);
+    } catch {
+      // The current camera still works if browser preferences cannot be written.
+    }
+  }, [diagnostics, preferredRequest]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -565,7 +675,9 @@ export function FaceImpactCameraSetup({
               await setupRequest('start', requested);
               if (physicalSelected && selectedMode) {
                 try {
+                  localStorage.setItem(storageKey, identity);
                   if (autoReconnect) {
+                    localStorage.removeItem(preferredOptOutKey);
                     localStorage.setItem(
                       restoreKey,
                       JSON.stringify({
@@ -609,9 +721,16 @@ export function FaceImpactCameraSetup({
           disabled={busy}
           onClick={() =>
             void run(async () => {
-              localStorage.removeItem(restoreKey);
-              setAutoReconnect(false);
               await setupRequest('stop');
+              setAutoReconnect(false);
+              setPreferredRequest(null);
+              try {
+                localStorage.removeItem(restoreKey);
+                localStorage.setItem(preferredOptOutKey, 'true');
+              } catch {
+                setStatus('Camera capture stopped. Browser storage could not save the startup preference.');
+                return;
+              }
               setStatus('Camera capture stopped.');
             })
           }
@@ -696,6 +815,11 @@ export function FaceImpactCameraSetup({
               ? 'Diagnostic fixture'
               : 'Camera inactive'}
       </p>
+      {diagnostics?.reconnect_enabled && !physicalRunning && diagnostics.last_error && (
+        <p {...cameraOnly} role="alert">
+          Camera not ready: {diagnostics.last_error}. Stop capture and use Scan Windows cameras to choose manually.
+        </p>
+      )}
       {physicalRunning && (
         <FaceImpactDesktopArea page={page} area="vision">
           {diagnostics?.live_control_restore && (

@@ -224,7 +224,12 @@ export function FaceImpactDesktop({
           </nav>
         )}
         <div ref={content} {...contentDrag} className="impact-desktop__content">
-          <FaceImpactCameraSetup page={page} diagnostics={diagnostics} previewState={previewState} />
+          <FaceImpactCameraSetup
+            page={page}
+            diagnostics={diagnostics}
+            previewState={previewState}
+            backendGeneration={backendStartup?.backendGeneration}
+          />
           <div className={page === 'live' ? 'impact-desktop__live' : 'impact-desktop__columns'}>
             <div
               className="impact-desktop__operations"
