@@ -8,7 +8,7 @@ const BASE_URL = `http://${HOST}:${PORT}`;
 const CONFIG_DIR = fileURLToPath(new URL('.', import.meta.url));
 const BACKEND_ARGS = `--mock --host ${HOST} --web-port 8080 --no-logging`;
 const USB_FIXTURE = process.env.OPENFLIGHT_PLAYWRIGHT_USB_FIXTURE === '1';
-const USB_FIXTURE_SPEC = '**/face-impact-usb-fixture.spec.ts';
+const USB_FIXTURE_SPECS = ['**/face-impact-usb-fixture.spec.ts', '**/synthetic-usb-training-flow.spec.ts'];
 // Synthetic Face Impact imports OpenCV from the existing optional camera extra.
 // This installs the dependency for CI without initializing or opening a camera.
 const BACKEND_COMMAND = USB_FIXTURE
@@ -28,14 +28,17 @@ function backendEnv(): { [key: string]: string } {
 
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: USB_FIXTURE ? USB_FIXTURE_SPEC : '**/*.spec.ts',
-  testIgnore: USB_FIXTURE ? [] : [USB_FIXTURE_SPEC],
+  testMatch: USB_FIXTURE ? USB_FIXTURE_SPECS : '**/*.spec.ts',
+  testIgnore: USB_FIXTURE ? [] : USB_FIXTURE_SPECS,
   ...(USB_FIXTURE && { outputDir: 'test-results/usb-fixture' }),
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI
-    ? [['html', { outputFolder: USB_FIXTURE ? 'playwright-report-usb' : 'playwright-report', open: 'never' }], ['github']]
+    ? [
+        ['html', { outputFolder: USB_FIXTURE ? 'playwright-report-usb' : 'playwright-report', open: 'never' }],
+        ['github'],
+      ]
     : 'list',
   use: {
     baseURL: BASE_URL,

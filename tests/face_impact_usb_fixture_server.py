@@ -2,18 +2,22 @@
 
 import os
 import sys
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Event, Lock
 from time import sleep
+from uuid import uuid4
 
 import numpy as np
 
 from openflight import server
+from openflight.camera import camera_setup_routes as setup_routes
 from openflight.camera.calibration_profile import CameraCalibrationProfile
 from openflight.camera.calibration_store import save_calibration_profile
 from openflight.camera.checkerboard_calibration import CheckerboardCalibration
 from openflight.camera.offline_capture_preflight import preflight_offline_capture
+from openflight.camera.real_shot_tracking import synthetic_two_shot_sequence
 from openflight.camera.windows_usb import UsbCameraSettings, WindowsUsbCamera
 
 
@@ -46,7 +50,62 @@ class FixtureDevice:
         self.released = True
 
 
-def install_fixture():
+class TrainingDevice(FixtureDevice):
+    """Simulate the native adapter boundary, not contact or metric validation."""
+
+    opened_identity = "synthetic-training-camera"
+    capture_backend = "media_foundation"
+    _width = 320
+    _height = 200
+    _fps = 30
+
+    def __init__(self):
+        super().__init__(self._width, self._height, 0)
+        self.play = Event()
+        self.sample_metadata = None
+        self.native_payload = None
+        self.sequence = 0
+        frames = synthetic_two_shot_sequence()["frames"]
+        blank = np.full_like(frames[0], 12)
+        self.setup = frames[0].copy()
+        self.setup[self.setup == 180] = 12
+        self.scene = iter([*frames, *[blank] * 12])
+
+    def get(self, prop):
+        return {3: self._width, 4: self._height, 5: self._fps}[prop]
+
+    def mode_diagnostics(self):
+        """Report the generated raster mode through the native adapter shape."""
+        return {
+            "width": self._width, "height": self._height, "numerator": self._fps,
+            "denominator": 1, "pixel_format": "NV12", "format": 2,
+        }
+
+    def exposure_diagnostics(self):
+        """There is no driver exposure for generated images."""
+        return None
+
+    def read(self):
+        sleep(1 / self._fps)
+        if self.play.is_set():
+            scene = next(self.scene, np.full_like(self.setup, 12))
+        else:
+            scene = self.setup
+        image = np.full((self._height, self._width), 12, np.uint8)
+        image[30:150, 50:210] = scene
+        image[image == 180] = 230
+        self.sequence += 1
+        image[0, 0] = self.sequence % 251
+        self.native_payload = image.tobytes() + bytes(image.size // 2)
+        self.sample_metadata = {
+            "delivery_sequence": self.sequence,
+            "python_received_sha256": sha256(self.native_payload).hexdigest(),
+        }
+        return True, image
+
+
+def install_fixture(directory):
+    """Install mutually exclusive loopback test feeds and their controls."""
     devices = []
 
     def open_device(_index):
@@ -61,6 +120,41 @@ def install_fixture():
     )
     server.windows_usb_runtime = camera
     lifecycle = Lock()
+    training = None
+
+    @server.app.post("/api/test/usb-training/<action>")
+    def training_fixture(action):
+        nonlocal training
+        if server.request.remote_addr != "127.0.0.1" or server.request.headers.get(
+            "X-OpenFlight-Smoke"
+        ) != "usb-fixture":
+            return {"error": "fixture control unavailable"}, 404
+        with lifecycle:
+            if action == "connect":
+                current = server.windows_usb_runtime
+                if current is not None:
+                    current.stop()
+                    recording = current.continuous_recording
+                    if recording is not None and not recording.finished.wait(2):
+                        return {"error": "previous training observer still active"}, 409
+                training = TrainingDevice()
+                os.environ["OPENFLIGHT_PHYSICAL_CAMERA_TOKEN"] = "synthetic-training-authorization"
+                archive = directory / f"training-{uuid4().hex}.sqlite3"
+                server.app.config["OFFLINE_IMPACT_ARCHIVE_PATH"] = archive
+                training_camera = WindowsUsbCamera(
+                    UsbCameraSettings(width=320, height=200, requested_fps=30),
+                    selected_identity=training.opened_identity,
+                    identity_factory=lambda _, device=training: device,
+                )
+                # Exercise the actual camera routes with a managed adapter.
+                setup_routes._managed = training_camera  # pylint: disable=protected-access
+                server.windows_usb_runtime = training_camera
+                training_camera.start()
+                return {"connected": True}
+            if action == "play" and training is not None and not training.released:
+                training.play.set()
+                return {"playing": True}
+            return {"error": "unknown or unavailable training fixture action"}, 404
 
     @server.app.post("/api/test/usb-camera/<action>")
     def control_fixture(action):
@@ -96,7 +190,8 @@ def install_fixture():
 
 
 def main():
-    sys.argv[1:] = ["--mock", "--host", "127.0.0.1", "--web-port", "8080", "--no-logging"]
+    port = str(int(os.environ.get("OPENFLIGHT_USB_TEST_PORT", "8080")))
+    sys.argv[1:] = ["--mock", "--host", "127.0.0.1", "--web-port", port, "--no-logging"]
     with TemporaryDirectory(prefix="openflight-usb-fixture-") as directory:
         profile = Path(directory) / "optics.json"
         calibration = CheckerboardCalibration(
@@ -105,7 +200,7 @@ def main():
         )
         save_calibration_profile(profile, CameraCalibrationProfile(calibration, "fixture:96x64"))
         os.environ["OPENFLIGHT_FACE_IMPACT_CALIBRATION_PROFILE"] = str(profile)
-        install_fixture()
+        install_fixture(Path(directory))
         server.windows_usb_runtime.start()
         try:
             server.main()
