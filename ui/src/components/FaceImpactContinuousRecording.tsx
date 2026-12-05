@@ -4,6 +4,7 @@ import { groundSoleClubBinding } from '../utils/groundSoleClubBinding';
 import { currentScanCandidate, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { replayContactBrackets } from '../utils/replayContactBrackets';
+import { opticalAddressProposal } from '../utils/opticalAddressProposal';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { validLiveDetection, type LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import { downloadRecordingZip } from '../utils/faceImpactRecordingDownload';
@@ -277,6 +278,10 @@ export function FaceImpactContinuousRecording({
   const suggestedContactPairs = useMemo(
     () => (recording && analysis ? replayContactBrackets(recording, analysis) : []),
     [recording, analysis]
+  );
+  const addressProposal = useMemo(
+    () => (recording ? opticalAddressProposal(recording, analysis, index) : undefined),
+    [recording, analysis, index]
   );
   const observation = analysis?.frames[index];
   const profileReplayCount =
@@ -862,7 +867,13 @@ export function FaceImpactContinuousRecording({
         {recording && (
           <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} onGuide={setOpticalRimGuide} />
         )}
-        {recording && <RealShotOpticalEdgeSupportReview key={'optical-edges-' + recording.id} recording={recording} />}
+        {recording && (
+          <RealShotOpticalEdgeSupportReview
+            key={'optical-edges-' + recording.id}
+            recording={recording}
+            proposal={addressProposal}
+          />
+        )}
         {recording && (
           <RealShotGroundBoardReview
             key={JSON.stringify([recording.id, index, guidedOptics?.digest])}

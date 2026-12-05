@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import type { OpticalAddressProposal } from '../utils/opticalAddressProposal';
 
 type Point = [number, number];
 type Frame = { index: number; sha256?: string };
@@ -108,12 +109,15 @@ function SectorRing({ sectors }: { sectors: Sector[] }) {
 
 export function RealShotOpticalEdgeSupportReview({
   recording,
+  proposal,
 }: {
   recording: { id: string; mode: Mode; frames: Frame[] };
+  proposal?: OpticalAddressProposal;
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [applied, setApplied] = useState<{ value: OpticalAddressProposal; revision: number }>();
 
   async function inspect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -170,7 +174,21 @@ export function RealShotOpticalEdgeSupportReview({
         setup or your review of the original image, not the zoomed preview. Darkness or a highlight alone does not
         establish a ball edge or an occlusion.
       </p>
+      {proposal && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setApplied({ value: proposal, revision: (applied?.revision ?? 0) + 1 });
+            setReview(null);
+            setError('');
+          }}
+        >
+          Use tracked address proposal (frames {proposal.first}–{proposal.first + proposal.count - 1})
+        </button>
+      )}
       <form
+        key={applied?.revision}
         onSubmit={(event) => void inspect(event)}
         onChange={() => {
           setReview(null);
@@ -179,19 +197,37 @@ export function RealShotOpticalEdgeSupportReview({
       >
         <fieldset className="impact-controls__fields" disabled={busy || !recording.frames.length}>
           <label>
-            First address frame <input name="first" type="number" min="0" max={recording.frames.length - 1} required />
+            First address frame{' '}
+            <input
+              name="first"
+              type="number"
+              min="0"
+              max={recording.frames.length - 1}
+              defaultValue={applied?.value.first}
+              required
+            />
           </label>
           <label>
-            Consecutive frames <input name="count" type="number" min="1" max="8" defaultValue="3" required />
+            Consecutive frames{' '}
+            <input name="count" type="number" min="1" max="8" defaultValue={applied?.value.count ?? 3} required />
           </label>
           <label>
-            Center X (px) <input name="x" type="number" step="any" required />
+            Center X (px) <input name="x" type="number" step="any" defaultValue={applied?.value.x} required />
           </label>
           <label>
-            Center Y (px) <input name="y" type="number" step="any" required />
+            Center Y (px) <input name="y" type="number" step="any" defaultValue={applied?.value.y} required />
           </label>
           <label>
-            Proposal radius (px) <input name="radius" type="number" step="any" min="8" max="128" required />
+            Proposal radius (px){' '}
+            <input
+              name="radius"
+              type="number"
+              step="any"
+              min="8"
+              max="128"
+              defaultValue={applied?.value.radius}
+              required
+            />
           </label>
           <label>
             <input name="stationary" type="checkbox" required /> The ball is stationary across these frames
