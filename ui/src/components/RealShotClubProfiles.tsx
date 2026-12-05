@@ -17,6 +17,7 @@ import {
   writeClubBag,
   type NamedClub as Entry,
   type NamedClubBag as Bag,
+  type TrainingClub,
 } from '../utils/realShotNamedClubStore';
 
 export type ClubMarkerProfile = {
@@ -28,7 +29,7 @@ export type ClubMarkerProfile = {
   mode: Record<string, unknown> & { width: number; height: number };
 };
 
-type Session = { playerId: string; profiles: Entry[] };
+type Session = { playerId: string; profiles: Entry[]; uncalibrated?: TrainingClub[] };
 export type LiveClubCandidate = { club: ClubMarkerProfile; profile: MetricProfile };
 export type LiveClubCandidates = { cameraKey: string; choices: LiveClubCandidate[] };
 
@@ -40,11 +41,13 @@ function checkedBackupAdditions(next: ProfileBag, expected: ProfileBag): Bag {
   if (
     JSON.stringify(current) !== JSON.stringify(expected) ||
     JSON.stringify(next.players.slice(0, current.players.length)) !== JSON.stringify(current.players) ||
-    JSON.stringify(next.profiles.slice(0, current.profiles.length)) !== JSON.stringify(current.profiles)
+    JSON.stringify(next.profiles.slice(0, current.profiles.length)) !== JSON.stringify(current.profiles) ||
+    JSON.stringify((next.uncalibrated ?? []).slice(0, current.uncalibrated?.length ?? 0)) !==
+      JSON.stringify(current.uncalibrated ?? [])
   ) {
     throw new Error('Saved profiles changed. Preview the backup again; existing entries were not replaced.');
   }
-  return next;
+  return { ...current, ...next };
 }
 
 export function OfflineRealShotProfileBackup({ disabled }: { disabled: boolean }) {
@@ -145,8 +148,13 @@ export function RealShotClubProfiles({
 }) {
   const [bag, setBag] = useState(readClubBag);
   const [session, setSession] = useState(storedSession);
+  const storedDrafts = session.playerId === guestId ? session.uncalibrated : bag.uncalibrated;
+  const initialDraft = Array.isArray(storedDrafts)
+    ? storedDrafts.find((entry) => entry && entry.id === quickClubId && entry.playerId === session.playerId)
+    : undefined;
   const [selected, setSelected] = useState('');
-  const [club, setClub] = useState('');
+  const [draftClubId, setDraftClubId] = useState(initialDraft?.id ?? '');
+  const [club, setClub] = useState(initialDraft?.club ?? '');
   const [points, setPoints] = useState('');
   const [playerName, setPlayerName] = useState('');
   const [error, setError] = useState('');
@@ -162,6 +170,12 @@ export function RealShotClubProfiles({
       : bag.players[0].id;
   const guest = playerId === guestId;
   const entries = guest ? session.profiles : bag.profiles;
+  const drafts = Array.isArray(storedDrafts)
+    ? storedDrafts.filter((entry) => entry && typeof entry.id === 'string' && typeof entry.club === 'string')
+    : [];
+  const playerDrafts = drafts.filter((entry) => entry.playerId === playerId);
+  const draftClub = playerDrafts.find((entry) => entry.id === draftClubId);
+
   const available = entries.filter(
     (entry) =>
       mode && entry.playerId === playerId && entry.camera_identity === cameraIdentity && sameMode(entry.mode, mode)
@@ -174,6 +188,24 @@ export function RealShotClubProfiles({
           sameMode(entry.mode, quickClubCamera.mode)
       )
     : [];
+  const quickChoices = [
+    ...quickAvailable,
+    ...entries.filter((entry) => entry.playerId === playerId && !quickAvailable.includes(entry)),
+    ...playerDrafts,
+  ];
+  function identityFor(entry: TrainingClub): MetricProfile {
+    return {
+      playerId: entry.playerId,
+      playerName:
+        entry.playerId === guestId
+          ? 'Guest'
+          : (bag.players.find((player) => player.id === entry.playerId)?.name ?? defaultPlayer.name),
+      clubId: entry.id,
+      clubName: entry.club,
+      guest: entry.playerId === guestId,
+    };
+  }
+
   useEffect(() => {
     onQuickClubCandidates?.(
       page === 'live' && quickClubCamera
@@ -211,25 +243,13 @@ export function RealShotClubProfiles({
   function select(entry: Entry | null) {
     draftRevision.current += 1;
     setSelected(entry?.id ?? '');
+    setDraftClubId('');
     setClub(entry?.club ?? '');
     setPoints(entry ? formatPoints(entry.reference_px) : '');
     setCalibration(entry?.calibration_json);
     setError('');
     setNotice('');
     onChange(entry ? replayProfile(entry) : null, entry ? identityFor(entry) : null);
-  }
-
-  function identityFor(entry: Entry): MetricProfile {
-    return {
-      playerId: entry.playerId,
-      playerName:
-        entry.playerId === guestId
-          ? 'Guest'
-          : (bag.players.find((player) => player.id === entry.playerId)?.name ?? defaultPlayer.name),
-      clubId: entry.id,
-      clubName: entry.club,
-      guest: entry.playerId === guestId,
-    };
   }
 
   function selectPlayer(id: string) {
@@ -266,6 +286,48 @@ export function RealShotClubProfiles({
     else persistBag({ ...bag, profiles });
   }
 
+  function selectDraft(entry: TrainingClub) {
+    select(null);
+    setDraftClubId(entry.id);
+    setClub(entry.club);
+    onQuickClubChange?.(null, identityFor(entry));
+  }
+
+  function saveUncalibrated() {
+    try {
+      const name = club.trim();
+      if (!name || name.length > 80) throw new Error('Enter a club name.');
+      if (
+        [...entries, ...playerDrafts].some(
+          (entry) =>
+            entry.playerId === playerId && entry.id !== draftClubId && entry.club.toLowerCase() === name.toLowerCase()
+        )
+      )
+        throw new Error('This player already has a club with that name.');
+      const entry = { id: draftClub?.id ?? crypto.randomUUID(), playerId, club: name };
+      const next = [...drafts.filter((item) => item.id !== entry.id), entry];
+      if (guest) persistSession({ ...session, uncalibrated: next });
+      else persistBag({ ...bag, uncalibrated: next });
+      selectDraft(entry);
+      setNotice('Club saved without calibration. Select it in Live training to label your shots.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save this club');
+    }
+  }
+
+  function removeUncalibrated(entry: TrainingClub) {
+    if (!window.confirm(`Delete “${entry.club}” from this player's bag? Saved shots will be kept.`)) return;
+    try {
+      const next = drafts.filter((item) => item.id !== entry.id);
+      if (guest) persistSession({ ...session, uncalibrated: next });
+      else persistBag({ ...bag, uncalibrated: next });
+      if (quickClubId === entry.id) onQuickClubChange?.(null, null);
+      select(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not remove this club');
+    }
+  }
+
   function persistReview(snapshot: Entry, sidecar: MarkerGeometrySidecar | undefined) {
     const latest = readClubBag();
     const previous = latest.profiles.find((item) => item.id === snapshot.id && item.playerId === snapshot.playerId);
@@ -292,7 +354,7 @@ export function RealShotClubProfiles({
       }
       const result: Entry = {
         club: name,
-        id: current?.id ?? crypto.randomUUID(),
+        id: current?.id ?? draftClub?.id ?? crypto.randomUUID(),
         playerId,
         reference_px: parsePoints(points, mode),
         camera_identity: cameraIdentity,
@@ -302,9 +364,16 @@ export function RealShotClubProfiles({
         studio_registration_candidate: reviewDraftChanged ? undefined : current?.studio_registration_candidate,
         live_metric_setup: reviewDraftChanged ? undefined : current?.live_metric_setup,
       };
-      persistProfiles(
-        current ? entries.map((entry) => (entry.id === current.id ? result : entry)) : [...entries, result]
-      );
+      const updatedProfiles = current
+        ? entries.map((entry) => (entry.id === current.id ? result : entry))
+        : [...entries, result];
+      if (draftClub) {
+        const uncalibrated = drafts.filter((entry) => entry.id !== draftClub.id);
+        if (guest) persistSession({ ...session, profiles: updatedProfiles, uncalibrated });
+        else persistBag({ ...bag, profiles: updatedProfiles, uncalibrated });
+      } else {
+        persistProfiles(updatedProfiles);
+      }
       select(result);
       setNotice(guest ? 'Club saved for this guest session.' : 'Club saved for this player.');
     } catch (failure) {
@@ -453,10 +522,43 @@ export function RealShotClubProfiles({
           </button>
         </FaceImpactDesktopArea>
       )}
-      <label hidden={clubsHidden || !mode}>
+      <label hidden={clubsHidden || (!mode && !desktop)}>
         Club name{' '}
         <input maxLength={80} disabled={locked} value={club} onChange={(event) => setClub(event.target.value)} />
       </label>
+      {desktop && !current && !clubsHidden && (
+        <button type="button" disabled={locked || !club.trim()} onClick={saveUncalibrated}>
+          {draftClub ? 'Save uncalibrated club name' : 'Add club without calibration'}
+        </button>
+      )}
+      {desktop && !clubsHidden && playerDrafts.length > 0 && (
+        <div className="impact-controls__fields">
+          <label>
+            Clubs without calibration
+            <select
+              value={draftClub?.id ?? ''}
+              disabled={locked}
+              onChange={(event) => {
+                const entry = playerDrafts.find((item) => item.id === event.target.value);
+                if (entry) selectDraft(entry);
+                else select(null);
+              }}
+            >
+              <option value="">Select a club</option>
+              {playerDrafts.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.club}
+                </option>
+              ))}
+            </select>
+          </label>
+          {draftClub && (
+            <button type="button" disabled={locked} onClick={() => removeUncalibrated(draftClub)}>
+              Delete uncalibrated club
+            </button>
+          )}
+        </div>
+      )}
       <p hidden={clubsHidden || !mode}>
         Show all dots clearly on a head-on reference view. Replay does not require every dot to be visible.
       </p>
@@ -591,14 +693,20 @@ export function RealShotClubProfiles({
               playerId,
               quickClubCamera,
               quickAvailable.map((entry) => [entry.id, entry.reference_px]),
+              quickChoices.map(({ id, club }) => [id, club]),
             ])}
-            choices={quickAvailable}
+            choices={quickChoices.map((entry) => ({
+              ...entry,
+              labelOnly: !quickAvailable.some((candidate) => candidate.id === entry.id),
+            }))}
+            recognitionChoices={quickAvailable}
             selected={quickClubId}
             disabled={locked}
             onSelect={(id) => {
-              const entry = quickAvailable.find((item) => item.id === id);
-              onQuickClubChange?.(entry ? replayProfile(entry) : null, entry ? identityFor(entry) : null);
-              if (entry && available.some((item) => item.id === entry.id)) select(entry);
+              const compatible = quickAvailable.find((item) => item.id === id);
+              const entry = quickChoices.find((item) => item.id === id);
+              onQuickClubChange?.(compatible ? replayProfile(compatible) : null, entry ? identityFor(entry) : null);
+              if (compatible && available.some((item) => item.id === compatible.id)) select(compatible);
             }}
             recognize={
               onQuickClubRecognize

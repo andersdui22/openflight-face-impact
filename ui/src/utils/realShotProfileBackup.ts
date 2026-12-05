@@ -1,13 +1,15 @@
 import type { ClubMarkerProfile } from '../components/RealShotClubProfiles';
+import type { TrainingClub } from './realShotNamedClubStore';
 
 type NamedPlayer = { id: string; name: string };
 type NamedClub = ClubMarkerProfile & { id: string; playerId: string };
 type ClubReference = Omit<NamedClub, 'calibration_json'>;
-export type ProfileBag = { players: NamedPlayer[]; profiles: NamedClub[] };
+export type ProfileBag = { players: NamedPlayer[]; profiles: NamedClub[]; uncalibrated?: TrainingClub[] };
 export type ProfileBackup = {
   schema: 'openflight-named-profile-backup-v1';
   players: NamedPlayer[];
   profiles: ClubReference[];
+  uncalibrated?: TrainingClub[];
 };
 type Conflict = { kind: 'player' | 'club'; id: string; cause: 'matching_name' | 'different_value' | 'owner_conflict' };
 const schema = 'openflight-named-profile-backup-v1';
@@ -111,6 +113,16 @@ function club(value: unknown): ClubReference {
   };
 }
 
+function trainingClub(value: unknown): TrainingClub {
+  const input = record(value);
+  exactKeys(input, ['id', 'playerId', 'club']);
+  return { id: text(input.id, 128), playerId: text(input.playerId, 128), club: text(input.club, 80) };
+}
+
+function trainingName(row: TrainingClub) {
+  return JSON.stringify([row.playerId, row.club.trim().toLowerCase()]);
+}
+
 function comparableMode(mode: ClubMarkerProfile['mode']) {
   return Object.entries(mode).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
 }
@@ -130,26 +142,39 @@ function unique<T>(rows: T[], key: (row: T) => string) {
 
 function validate(value: unknown): ProfileBackup {
   const input = record(value);
-  exactKeys(input, ['schema', 'players', 'profiles']);
+  exactKeys(input, ['schema', 'players', 'profiles', 'uncalibrated']);
   if (input.schema !== schema || !Array.isArray(input.players) || !Array.isArray(input.profiles)) {
     throw new Error('Unknown named profile backup version.');
   }
-  if (input.players.length > 250 || input.profiles.length > 1000) throw new Error('Named profile backup is too large.');
+  if (input.uncalibrated !== undefined && !Array.isArray(input.uncalibrated))
+    throw new Error('Invalid uncalibrated club list.');
+  const rows = input.uncalibrated ?? [];
+  if (input.players.length > 250 || input.profiles.length + rows.length > 1000)
+    throw new Error('Named profile backup is too large.');
   const players = input.players.map(player);
   const profiles = input.profiles.map(club);
+  const uncalibrated = rows.map(trainingClub);
   unique(players, (row) => row.id);
   unique(players, (row) => row.name.trim().toLowerCase());
-  unique(profiles, (row) => row.id);
+  unique([...profiles, ...uncalibrated], (row) => row.id);
   unique(profiles, nameKey);
+  unique(uncalibrated, trainingName);
+  const calibratedNames = new Set(profiles.map(trainingName));
+  if (uncalibrated.some((row) => calibratedNames.has(trainingName(row))))
+    throw new Error('The same club is listed with and without calibration.');
   const owners = new Set(players.map((row) => row.id));
-  if (profiles.some((row) => !owners.has(row.playerId))) throw new Error('Backup club has no named player.');
-  return { schema, players, profiles };
+  if ([...profiles, ...uncalibrated].some((row) => !owners.has(row.playerId)))
+    throw new Error('Backup club has no named player.');
+  return { schema, players, profiles, ...(uncalibrated.length && { uncalibrated }) };
 }
 
 export function encodeNamedProfileBackup(bag: ProfileBag): string {
   const players = bag.players.filter((row) => row.id !== 'guest').map(({ id, name }) => ({ id, name }));
   const profiles = bag.profiles.filter((row) => row.playerId !== 'guest').map(referenceOnly);
-  const result = JSON.stringify(validate({ schema, players, profiles }));
+  const uncalibrated = bag.uncalibrated
+    ?.filter((row) => row.playerId !== 'guest')
+    .map(({ id, playerId, club: name }) => ({ id, playerId, club: name }));
+  const result = JSON.stringify(validate({ schema, players, profiles, uncalibrated }));
   if (new TextEncoder().encode(result).length > MAX_BACKUP_BYTES) throw new Error('Named profile backup is too large.');
   return result;
 }
@@ -171,6 +196,7 @@ export function planNamedProfileRestore(current: ProfileBag, backup: ProfileBack
   const input = validate(backup);
   const players = [...current.players];
   const profiles = [...current.profiles];
+  const uncalibrated = [...(current.uncalibrated ?? [])];
   const conflicts: Conflict[] = [];
   const blockedOwners = new Set<string>();
   let unchanged = 0;
@@ -185,18 +211,31 @@ export function planNamedProfileRestore(current: ProfileBag, backup: ProfileBack
   }
   for (const row of input.profiles) {
     const sameId = profiles.find((entry) => entry.id === row.id);
-    const sameName = profiles.some((entry) => nameKey(entry) === nameKey(row));
+    const draftId = uncalibrated.some((entry) => entry.id === row.id);
+    const sameName =
+      profiles.some((entry) => nameKey(entry) === nameKey(row)) ||
+      uncalibrated.some((entry) => trainingName(entry) === trainingName(row));
     if (blockedOwners.has(row.playerId)) conflicts.push({ kind: 'club', id: row.id, cause: 'owner_conflict' });
     else if (sameId && sameReference(row, sameId)) unchanged += 1;
-    else if (sameId || sameName)
-      conflicts.push({ kind: 'club', id: row.id, cause: sameId ? 'different_value' : 'matching_name' });
+    else if (sameId || draftId || sameName)
+      conflicts.push({ kind: 'club', id: row.id, cause: sameId || draftId ? 'different_value' : 'matching_name' });
     else profiles.push(row);
   }
+  for (const row of input.uncalibrated ?? []) {
+    const same = uncalibrated.find((entry) => entry.id === row.id);
+    const identityUsed = same || profiles.some((entry) => entry.id === row.id);
+    const nameUsed = [...profiles, ...uncalibrated].some((entry) => trainingName(entry) === trainingName(row));
+    if (blockedOwners.has(row.playerId)) conflicts.push({ kind: 'club', id: row.id, cause: 'owner_conflict' });
+    else if (same?.playerId === row.playerId && same.club === row.club) unchanged += 1;
+    else if (identityUsed || nameUsed)
+      conflicts.push({ kind: 'club', id: row.id, cause: identityUsed ? 'different_value' : 'matching_name' });
+    else uncalibrated.push(row);
+  }
   return {
-    next: { players, profiles },
+    next: { players, profiles, ...(uncalibrated.length && { uncalibrated }) },
     conflicts,
     unchanged,
     playersToAdd: players.length - current.players.length,
-    clubsToAdd: profiles.length - current.profiles.length,
+    clubsToAdd: profiles.length - current.profiles.length + uncalibrated.length - (current.uncalibrated?.length ?? 0),
   };
 }

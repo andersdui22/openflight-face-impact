@@ -109,6 +109,19 @@ def _matching_profile(manifest, club_profile):
     return validated_profile
 
 
+def _live_club_label(selection, profile, ids):
+    if profile is not None:
+        return profile["club"]
+    label = selection.get("club_label")
+    if label is None:
+        return None
+    if not isinstance(label, str) or not 1 <= len(label.strip()) <= 80 or not ids["club_id"]:
+        raise ValueError("An uncalibrated club needs a name and a club identity")
+    if ids["calibration_id"] is not None:
+        raise ValueError("An uncalibrated club cannot supply a calibration identity")
+    return label.strip()
+
+
 def _live_profile_configuration(metadata, data):
     ids = {key: data.get(key) for key in ("player_id", "club_id", "calibration_id")}
     if any(value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 128)
@@ -166,7 +179,8 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         player_label = data.get("player_label")
         if not isinstance(player_label, str) or not 1 <= len(player_label.strip()) <= 80:
             player_label = ids["player_id"]
-        live_metadata = {**metadata, **ids, "player_label": player_label}
+        live_metadata = {**metadata, **ids, "player_label": player_label,
+                         "club_label": _live_club_label(data, profile, ids)}
         limit = data.get("retention_limit_mib")
         if limit is not None and not physical_authorized:
             return {"error": "Automatic original clips require the portable desktop app"}, 403
@@ -192,10 +206,11 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         if data.get("player_id") != _live.metadata["player_id"]:
             return {"error": "Stop automatic registration before selecting a different player"}, 409
         ids, profile, metric_profile, metric_profile_error = _live_profile_configuration(metadata, data)
-        if profile is None or ids["club_id"] is None:
-            raise ValueError("Select a compatible club for the next ball address")
+        club_label = _live_club_label(data, profile, ids)
+        if club_label is None or ids["club_id"] is None:
+            raise ValueError("Select a named club for the next ball address")
         _live.queue_club_change(LiveClubChange(
-            ids["club_id"], ids["calibration_id"], profile, metric_profile, metric_profile_error,
+            ids["club_id"], ids["calibration_id"], profile, metric_profile, metric_profile_error, club_label,
         ))
     elif action == "continuous-live-stop" and _live and not _live.finished.is_set():
         _live.stop()

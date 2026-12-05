@@ -126,6 +126,12 @@ class LiveClubChange:
     club_profile: dict | None
     metric_profile: object | None
     metric_profile_error: str | None
+    club_label: str | None = None
+
+    @property
+    def label(self):
+        """Use the verified geometry name or the independent training label."""
+        return (self.club_profile or {}).get("club") or self.club_label
 
 
 def _capture_window(request, capacity):
@@ -213,7 +219,7 @@ class LiveShotRecording:
                               "ball_minimum_area": observation["minimum_area"]}
         self._club_options = {"marker_threshold": observation["marker_threshold"],
                               "club_profile": deepcopy(observation.get("club_profile"))}
-        self._armed_club_label = (observation.get("club_profile") or {}).get("club")
+        self._armed_club_label = (observation.get("club_profile") or {}).get("club") or metadata.get("club_label")
         self._armed_club_id = metadata["club_id"]
         self._armed_calibration_id = metadata["calibration_id"]
         self.run_id = uuid4().hex
@@ -276,7 +282,7 @@ class LiveShotRecording:
             _, selection = entry
             self._club_options["club_profile"] = selection.club_profile
             self._armed_club_id = selection.club_id
-            self._armed_club_label = selection.club_profile["club"]
+            self._armed_club_label = selection.label
             self._armed_calibration_id = selection.calibration_id
             self._metric_profile = selection.metric_profile
             self._metric_profile_error = selection.metric_profile_error
@@ -294,7 +300,7 @@ class LiveShotRecording:
                 "run_id": self.run_id, "player_id": self.metadata["player_id"],
                 "armed_club_id": self._armed_club_id, "armed_club_label": self._armed_club_label,
                 "queued_club_id": queued.club_id if queued else None,
-                "queued_club_label": queued.club_profile["club"] if queued else None,
+                "queued_club_label": queued.label if queued else None,
                 "metric_profile_ready": self._metric_profile is not None,
                 "metric_profile_error": self._metric_profile_error,
             }
@@ -362,7 +368,7 @@ class LiveShotRecording:
         if first <= before < after:
             selection = LiveClubChange(
                 self._armed_club_id, self._armed_calibration_id, self._club_options["club_profile"],
-                self._metric_profile, self._metric_profile_error,
+                self._metric_profile, self._metric_profile_error, self._armed_club_label,
             )
             self._pending = (list(self._history), bracket, index, selection)
 
@@ -411,7 +417,7 @@ class LiveShotRecording:
             "image_plane_contact_estimate": estimate,
             "measurement_status": "withheld", "failure_reason": reason,
             "player_label": self.metadata.get("player_label"),
-            "club_label": (selection.club_profile or {}).get("club"),
+            "club_label": selection.label,
             "measurement_blockers": blockers,
             "x_mm": None, "y_mm": None, "confidence": None, "uncertainty_mm": None,
             "heel_toe_offset_mm": None, "high_low_offset_mm": None,

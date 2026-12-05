@@ -406,13 +406,16 @@ def test_camera_fixture_trigger_commits_to_existing_archive_without_raw_storage(
     post("start", {"identity": "fixture:camera-setup-v1", "width": 320, "height": 200, "fps": 60})
     try:
         _wait_for(lambda: server.windows_usb_runtime.delivered_size is not None)
-        post("continuous-live-start", {"threshold": 140, "minimum_area": 80, "player_id": "p", "club_id": "iron"})
+        post("continuous-live-start", {"threshold": 140, "minimum_area": 80, "player_id": "p", "club_id": "iron",
+                                       "club_label": "Seven iron before calibration"})
         play.set()
         archive = OfflineSessionArchive(archive_path)
         _wait_for(lambda: post("continuous-live-status").json["live"]["confirmed_count"] == 1)
         latest = post("continuous-live-status").json["live"]["latest_shot"]
         assert latest["measurement_status"] == "withheld"
         assert latest["club_id"] == "iron"
+        assert latest["club_label"] == "Seven iron before calibration"
+        assert latest["x_mm"] is latest["y_mm"] is None
         archive_row = archive.recent_shots(kind="real_live")[0]
         assert latest == {**archive_row["evidence"], "recording_source": archive_row["provenance"]["source"]}
         assert latest["recording_source"] == "synthetic_camera_setup_fixture"
@@ -555,7 +558,8 @@ def test_large_mode_uses_a_bounded_default_and_rejects_an_explicit_oversized_win
         _capture_window({"pre_frames": 8}, 48)
 
 
-def test_twenty_frame_tail_keeps_first_shot_club_when_next_address_changes_early():
+@pytest.mark.parametrize("label_only", [False, True])
+def test_twenty_frame_tail_keeps_first_shot_club_when_next_address_changes_early(label_only):
     rows = []
     markers = [[60, 45], [100, 45], [56, 75], [104, 75]]
     live = _live(lambda evidence, provenance: rows.append((evidence, provenance)) or evidence,
@@ -567,7 +571,7 @@ def test_twenty_frame_tail_keeps_first_shot_club_when_next_address_changes_early
             live._observe(index, _frame(index, image, content_index=index))
         live._offered = 10
         live.queue_club_change(LiveClubChange(
-            "wedge", None, {"club": "Wedge", "reference_px": markers}, None, None,
+            "wedge", None, None if label_only else {"club": "Wedge", "reference_px": markers}, None, None, "Wedge",
         ))
         for index, image in enumerate([*scene[10:], *[np.zeros_like(scene[0])] * 20], 10):
             live._observe(index, _frame(index, image, content_index=index))
@@ -576,6 +580,7 @@ def test_twenty_frame_tail_keeps_first_shot_club_when_next_address_changes_early
         live.stop()
         assert live.finished.wait(2)
     assert [row["club_id"] for row, _ in rows] == ["iron", "wedge"]
+    assert [row["club_label"] for row, _ in rows] == ["Iron", "Wedge"]
     assert [row["departure_bracket_indexes"] for row, _ in rows] == [[9, 10], [36, 37]]
     assert [p["analysis_window"]["actual_post_frames"] for _, p in rows] == [20, 20]
 
@@ -666,3 +671,15 @@ def test_opted_in_replay_write_does_not_change_measurement_or_hide_storage_failu
         assert "replay_recording_id" not in evidence and not provenance["native_media_retained"]
     else:
         assert evidence["replay_recording_id"] == "a" * 32 and provenance["native_media_retained"]
+
+
+def test_club_training_label_cannot_supply_calibration_without_matching_geometry():
+    from openflight.camera.continuous_recording_routes import _live_club_label
+
+    identity = {"club_id": "wedge", "calibration_id": None}
+    assert _live_club_label({"club_label": " Wedge "}, None, identity) == "Wedge"
+    with pytest.raises(ValueError, match="identity"):
+        _live_club_label({"club_label": "Wedge"}, None, {**identity, "club_id": None})
+    with pytest.raises(ValueError, match="cannot supply a calibration"):
+        _live_club_label({"club_label": "Wedge"}, None, {**identity, "calibration_id": "not-bound"})
+    assert _live_club_label({"club_label": "Different"}, {"club": "Verified Wedge"}, identity) == "Verified Wedge"

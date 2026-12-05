@@ -362,3 +362,79 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     }
   }
 });
+
+test('can name and train an uncalibrated club without borrowing measurement geometry', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const log = (action: string) =>
+    request.post(`${backend}/api/test/usb-training/${action}`, {
+      headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+    });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const headers = { 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' };
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({ headers: { ...route.request().headers(), ...headers } })
+  );
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
+  await nav.getByRole('button', { name: 'Players', exact: true }).click();
+  await page.getByLabel('New player name').fill('Before calibration golfer');
+  await page.getByRole('button', { name: 'Add player' }).click();
+  await nav.getByRole('button', { name: 'My clubs', exact: true }).click();
+  await page.getByLabel('Club name').fill('Practice 7-iron');
+  await page.getByRole('button', { name: 'Add club without calibration' }).click();
+  const draft = page.getByLabel('Clubs without calibration');
+  const clubId = await draft.inputValue();
+  expect(clubId).toBeTruthy();
+  await page.reload();
+  await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+  const live = page.getByLabel('Automatic shot registration', { exact: true });
+  const picker = live.getByLabel('Quick club selection');
+  await expect(picker.locator('option').filter({ hasText: 'Practice 7-iron' })).toContainText('not calibrated');
+  await picker.selectOption(clubId);
+  await expect(live.getByText('No matching marker calibration.', { exact: false })).toBeVisible();
+  await expect(live.getByRole('button', { name: 'Recognize training club from camera' })).toHaveCount(0);
+  if (process.env.OPENFLIGHT_LABEL_ONLY_CLUB_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OPENFLIGHT_LABEL_ONLY_CLUB_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+
+  expect((await log('connect')).ok()).toBeTruthy();
+  const started = page.waitForRequest('**/api/face-impact/camera-setup/continuous-live-start');
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  try {
+    expect((await started).postDataJSON()).toMatchObject({ club_id: clubId, club_label: 'Practice 7-iron' });
+    expect((await started).postDataJSON()).not.toHaveProperty('club_profile');
+    expect((await log('hold-address')).ok()).toBeTruthy();
+    await expect(live.getByRole('status')).toContainText('Ball locked');
+    expect((await log('play')).ok()).toBeTruthy();
+    await expect(live.getByRole('status')).toContainText('2 saved', { timeout: 15_000 });
+    const status = await request.post(`${backend}/api/face-impact/camera-setup/continuous-live-status`, {
+      headers: { ...headers, 'X-OpenFlight-Camera-Setup': '1' },
+      data: {},
+    });
+    expect((await status.json()).live.latest_shot).toMatchObject({
+      club_id: clubId,
+      club_label: 'Practice 7-iron',
+      measurement_status: 'withheld',
+      x_mm: null,
+      y_mm: null,
+      physically_validated: false,
+    });
+  } finally {
+    if (await live.getByRole('button', { name: 'Stop automatic shots' }).count()) {
+      await live.getByRole('button', { name: 'Stop automatic shots' }).click();
+    }
+  }
+
+  expect((await log('connect')).ok()).toBeTruthy();
+  await nav.getByRole('button', { name: 'My clubs', exact: true }).click();
+  await draft.selectOption(clubId);
+  await page.getByRole('button', { name: 'Detect four or five dots' }).click();
+  await page.getByRole('button', { name: 'Save and select club profile' }).click();
+  await expect(page.getByLabel('Profile for this recording')).toHaveValue(clubId);
+  await expect(draft).toHaveCount(0);
+});

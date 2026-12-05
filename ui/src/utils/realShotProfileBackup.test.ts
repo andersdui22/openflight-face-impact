@@ -100,3 +100,23 @@ describe('named profile backup', () => {
     expect(() => parseNamedProfileBackup(' '.repeat(1024 * 1024 + 1))).toThrow('too large');
   });
 });
+
+it('includes named uncalibrated clubs without adding geometry or overwriting calibrated clubs', () => {
+  const simple = { id: 'without-reference', playerId: named.id, club: 'Practice wedge' };
+  const saved = parseNamedProfileBackup(
+    encodeNamedProfileBackup({
+      players: [named],
+      profiles: [reference],
+      uncalibrated: [simple, { ...simple, playerId: 'guest' }],
+    })
+  );
+  expect(saved.uncalibrated).toEqual([simple]);
+  const plan = planNamedProfileRestore({ players: [named], profiles: [reference] }, saved);
+  expect(plan.next.uncalibrated).toEqual([simple]);
+  expect(plan.clubsToAdd).toBe(1);
+  expect(planNamedProfileRestore(plan.next, saved).clubsToAdd).toBe(0);
+  const colliding = { ...saved, profiles: [], uncalibrated: [{ ...simple, id: reference.id }] };
+  expect(planNamedProfileRestore({ players: [named], profiles: [reference] }, colliding).conflicts).toEqual([
+    { kind: 'club', id: reference.id, cause: 'different_value' },
+  ]);
+});

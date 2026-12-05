@@ -506,7 +506,7 @@ export function FaceImpactContinuousRecording({
             minimumArea={minimumArea}
             markerThreshold={markerThreshold}
             club={liveClub}
-            profile={liveClub ? liveIdentity : null}
+            profile={desktop || liveClub ? liveIdentity : null}
             manualActive={active}
             captureWindow={captureWindow}
             retentionLimit={retentionLimit}
