@@ -187,6 +187,7 @@ export function RealShotMetricReview({
         )}
         {historyError && <p role="alert">{historyError}</p>}
         <ShotHistoryFilter prefix="Review" options={options} onApply={(next) => void reloadHistory(0, next)} />
+        <RealShotHistoryAnalytics key={JSON.stringify(filters ?? {})} filters={filters} />
         {(offset > 0 || hasOlder) && (
           <p>
             <button disabled={offset === 0} onClick={() => void reloadHistory(Math.max(0, offset - 200))}>
@@ -244,7 +245,6 @@ export function RealShotMetricReview({
               </p>
             )}
             <button onClick={() => downloadHistory(shots)}>Export selected metric history</button>
-            {selected !== transient && <RealShotHistoryAnalytics selected={selected} entries={history} />}
           </>
         )}
       </details>

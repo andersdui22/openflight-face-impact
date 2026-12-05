@@ -1,57 +1,147 @@
-import { useState } from 'react';
-import { comparableSessionSummaries, metricHeatCells, type MetricShot } from '../utils/realShotMetricHistory';
+import { useId, useState } from 'react';
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import type { ShotHistoryFilters } from './RealShotOutcomeHistory';
 
-export function RealShotHistoryAnalytics({ selected, entries }: { selected: MetricShot; entries: MetricShot[] }) {
-  const [first, setFirst] = useState('');
-  const [second, setSecond] = useState('');
-  const sessions = comparableSessionSummaries(entries);
-  const slots = [sessions.find((entry) => entry.id === first), sessions.find((entry) => entry.id === second)];
-  const cells = metricHeatCells(selected, entries);
-  const count = cells.reduce((sum, cell) => sum + cell.count, 0);
-  const max = Math.max(1, ...cells.map((cell) => cell.count));
-  const outline = selected.outline_xy_mm;
+type Point = [number, number];
+type Estimates = {
+  count: number;
+  mean_xy_mm: Point;
+  population_covariance_mm2: [Point, Point] | null;
+  rms_spread_mm: number | null;
+  mean_radial_distance_mm?: number;
+  axis_population_std_mm?: Point | null;
+  spread_ellipse?: { semi_axes_mm: Point; major_angle_deg: number } | null;
+};
+type ArchiveEstimateGroup = Estimates & {
+  group_id: string;
+  player_name: string;
+  club_name: string;
+  calibration_id: string;
+  club_model_id: string;
+  geometryRevision: string;
+  recording_source: string;
+  hypothesis_method: string;
+  evidence_class: 'calibrated_input_estimate';
+  physically_validated: false;
+  sessions: (Estimates & { session_id: string })[];
+  session_count: number;
+  sessions_truncated: boolean;
+  outline_xy_mm: Point[];
+  heatmap: { origin_xy_mm: Point; cell_size_xy_mm: Point; counts_low_to_high_y: number[][] };
+};
+export type ArchiveAnalytics = {
+  schema: 'openflight-metric-analytics-v1';
+  scope: 'all_matching_archive_rows';
+  physical_statistics: null;
+  physical_statistics_status: 'no_physically_validated_admission_path';
+  counts: {
+    records: number;
+    withheld: number;
+    ineligible: number;
+    repeat_evidence: number;
+    eligible_estimates: number;
+  };
+  estimate_group_count: number;
+  estimate_groups_truncated: boolean;
+  estimate_groups: ArchiveEstimateGroup[];
+};
+
+function groupLabel(group: ArchiveEstimateGroup) {
+  return `${group.player_name} / ${group.club_name} · ${group.calibration_id} · ${group.geometryRevision.slice(0, 8)} · ${group.recording_source} · ${group.hypothesis_method}`;
+}
+
+function ArchiveImpactHeatmap({ group }: { group: ArchiveEstimateGroup }) {
+  const clipId = useId();
+  const outline = group.outline_xy_mm;
   const scale = 45 / Math.max(1, ...outline.flat().map(Math.abs));
   const viewport = outline.map(([x, y]) => `${64 + x * scale},${52 - y * scale}`).join(' ');
-
+  const {
+    origin_xy_mm: [minX, minY],
+    cell_size_xy_mm: [width, height],
+    counts_low_to_high_y: counts,
+  } = group.heatmap;
+  const max = Math.max(1, ...counts.flat());
+  const [meanX, meanY] = [64 + group.mean_xy_mm[0] * scale, 52 - group.mean_xy_mm[1] * scale];
+  const ellipse = group.spread_ellipse;
   return (
-    <details>
-      <summary>Impact heatmap and session comparison</summary>
-      {count > 0 ? (
-        <>
-          <p>Heatmap: {count} saved calibrated-input estimate(s), this player, club and calibration on this page.</p>
-          <svg
-            width="220"
-            viewBox="0 0 128 104"
-            role="img"
-            aria-label="Heatmap of comparable calibrated impact estimates"
-          >
-            <defs>
-              <clipPath id="metric-heat-outline">
-                <polygon points={viewport} />
-              </clipPath>
-            </defs>
-            <g clipPath="url(#metric-heat-outline)">
-              {cells.map((cell) => (
+    <svg width="220" viewBox="0 0 128 104" role="img" aria-label="Full archive heatmap for selected estimate group">
+      <defs>
+        <clipPath id={clipId}>
+          <polygon points={viewport} />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${clipId})`}>
+        {counts.flatMap((row, y) =>
+          row.map(
+            (count, x) =>
+              count > 0 && (
                 <rect
-                  key={`${cell.x},${cell.y}`}
-                  x={64 + cell.x * scale}
-                  y={52 - (cell.y + cell.height) * scale}
-                  width={cell.width * scale}
-                  height={cell.height * scale}
+                  key={`${x},${y}`}
+                  x={64 + (minX + x * width) * scale}
+                  y={52 - (minY + (y + 1) * height) * scale}
+                  width={width * scale}
+                  height={height * scale}
                   fill="var(--color-accent)"
-                  opacity={0.28 + (0.72 * cell.count) / max}
+                  opacity={0.28 + (0.72 * count) / max}
                 >
-                  <title>{cell.count} estimate(s) in this bin</title>
+                  <title>{count} estimate(s) in this bin</title>
                 </rect>
-              ))}
-            </g>
-            <polygon points={viewport} fill="none" stroke="currentColor" />
-          </svg>
-        </>
-      ) : (
-        <p>No saved comparable estimates for this heatmap.</p>
+              )
+          )
+        )}
+      </g>
+      <polygon points={viewport} fill="none" stroke="currentColor" />
+      {ellipse && (
+        <ellipse
+          cx={meanX}
+          cy={meanY}
+          rx={ellipse.semi_axes_mm[0] * scale}
+          ry={ellipse.semi_axes_mm[1] * scale}
+          fill="none"
+          stroke="currentColor"
+          strokeDasharray="2 2"
+          transform={`rotate(${-ellipse.major_angle_deg}, ${meanX}, ${meanY})`}
+        >
+          <title>One-standard-deviation spread ellipse, not a confidence region</title>
+        </ellipse>
       )}
-      {sessions.length > 1 && (
+      <circle cx={meanX} cy={meanY} r="1.5" fill="currentColor">
+        <title>Mean estimated impact</title>
+      </circle>
+    </svg>
+  );
+}
+
+function EstimateSummary({ result }: { result: Estimates }) {
+  const { mean_xy_mm: mean, rms_spread_mm: spread, population_covariance_mm2: covariance } = result;
+  return (
+    <p>
+      {result.count} estimate(s) · mean X/Y {mean[0].toFixed(1)}, {mean[1].toFixed(1)} mm ·{' '}
+      {spread === null ? 'too few estimates for spread' : `RMS spread ${spread.toFixed(1)} mm`}
+      {result.mean_radial_distance_mm !== undefined &&
+        ` · mean distance from face origin ${result.mean_radial_distance_mm.toFixed(1)} mm`}
+      {result.axis_population_std_mm &&
+        ` · X/Y standard deviation ${result.axis_population_std_mm.map((value) => value.toFixed(1)).join(' / ')} mm`}
+      {covariance &&
+        ` · covariance XX/XY/YY ${[covariance[0][0], covariance[0][1], covariance[1][1]].map((value) => value.toFixed(2)).join(' / ')} mm²`}
+    </p>
+  );
+}
+
+function ArchiveGroupDetails({ group }: { group: ArchiveEstimateGroup }) {
+  const [first, setFirst] = useState('');
+  const [second, setSecond] = useState('');
+  const selected = [first, second].map((id) => group.sessions.find((session) => session.session_id === id));
+  return (
+    <>
+      <EstimateSummary result={group} />
+      <ArchiveImpactHeatmap group={group} />
+      {group.spread_ellipse && <p>Dashed ellipse: one-standard-deviation spread, not a confidence region.</p>}
+      <p>{group.session_count} session(s) in this compatibility group.</p>
+      {group.sessions_truncated && (
+        <p>Only the newest {group.sessions.length} sessions are listed; group totals are not truncated.</p>
+      )}
+      {group.sessions.length > 1 && (
         <>
           {(
             [
@@ -60,35 +150,113 @@ export function RealShotHistoryAnalytics({ selected, entries }: { selected: Metr
             ] as const
           ).map(([label, value, setValue]) => (
             <label key={label}>
-              Compare session and club {label}
+              Compare archived session {label}
               <select value={value} onChange={(event) => setValue(event.target.value)}>
                 <option value="">Choose one</option>
-                {sessions.map(({ id, reference }) => (
+                {group.sessions.map(({ session_id: id }) => (
                   <option key={id} value={id}>
-                    {reference.session_id?.slice(0, 8)} · {reference.profile?.playerName} /{' '}
-                    {reference.profile?.clubName} · {reference.calibration_id} ·{' '}
-                    {reference.geometryRevision.slice(0, 8)}
+                    {id}
                   </option>
                 ))}
               </select>
             </label>
           ))}
-          {slots.map(
-            (entry, index) =>
-              entry && (
-                <p key={index}>
-                  {index === 0 ? 'A' : 'B'} · {entry.stats.count} estimate(s) · mean X/Y {entry.stats.x.toFixed(1)},{' '}
-                  {entry.stats.y.toFixed(1)} mm
-                  {entry.stats.rms !== null && ` · RMS spread ${entry.stats.rms.toFixed(1)} mm`}
-                </p>
+          {selected.map(
+            (row, index) =>
+              row && (
+                <div key={index}>
+                  <p>
+                    {index === 0 ? 'A' : 'B'} · session {row.session_id}
+                  </p>
+                  <EstimateSummary result={row} />
+                </div>
               )
           )}
-          <p>
-            Groups are shown separately. No samples are pooled across sessions or calibration revisions. Estimates are
-            not physically validated.
-          </p>
         </>
       )}
+    </>
+  );
+}
+
+export function ArchiveAnalyticsReport({ report }: { report: ArchiveAnalytics }) {
+  const [selection, setSelection] = useState('');
+  const { counts, estimate_groups: groups } = report;
+  const selected = groups.find((group) => group.group_id === selection) ?? groups[0];
+  return (
+    <>
+      <p role="status">
+        {counts.records} matching archive reviews across all pages: {counts.eligible_estimates} eligible estimate(s),{' '}
+        {counts.withheld} withheld, {counts.ineligible} ineligible, {counts.repeat_evidence} repeat evidence.
+      </p>
+      <p>Physical statistics unavailable: no physically validated admission path.</p>
+      <p>
+        Conditional estimates only. Calibration, face geometry, recording source and hypothesis method must match.
+        Spread and covariance describe estimates, not measurement uncertainty, accuracy or repeatability.
+      </p>
+      {report.estimate_groups_truncated && (
+        <p>
+          Only the newest {groups.length} of {report.estimate_group_count} groups are listed; archive counts are not
+          truncated.
+        </p>
+      )}
+      {selected ? (
+        <>
+          <label>
+            Archive estimate group
+            <select value={selected.group_id} onChange={(event) => setSelection(event.target.value)}>
+              {groups.map((group) => (
+                <option key={group.group_id} value={group.group_id}>
+                  {groupLabel(group)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <ArchiveGroupDetails key={selected.group_id} group={selected} />
+        </>
+      ) : (
+        <p>No comparable conditional estimates match the applied review filters.</p>
+      )}
+    </>
+  );
+}
+
+export function RealShotHistoryAnalytics({ filters }: { filters?: ShotHistoryFilters }) {
+  const [report, setReport] = useState<ArchiveAnalytics>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function load() {
+    setPending(true);
+    setError('');
+    setReport(undefined);
+    try {
+      const result: ArchiveAnalytics = await (await setupRequest('continuous-metric-analytics', { filters })).json();
+      if (
+        result.schema !== 'openflight-metric-analytics-v1' ||
+        result.scope !== 'all_matching_archive_rows' ||
+        result.physical_statistics !== null ||
+        result.physical_statistics_status !== 'no_physically_validated_admission_path' ||
+        !result.estimate_groups.every(
+          (group) => group.evidence_class === 'calibrated_input_estimate' && group.physically_validated === false
+        )
+      ) {
+        throw new Error('Unsupported archive analytics response.');
+      }
+      setReport(result);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Archive analytics unavailable.');
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <details>
+      <summary>Impact heatmap and session comparison · full archive</summary>
+      <p>Uses the applied review filters, not the current page or a transient estimate.</p>
+      <button type="button" disabled={pending} onClick={() => void load()}>
+        {pending ? 'Reading archive analytics…' : 'Load full archive analytics'}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {report && <ArchiveAnalyticsReport report={report} />}
     </details>
   );
 }

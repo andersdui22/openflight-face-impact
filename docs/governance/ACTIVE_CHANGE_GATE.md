@@ -559,3 +559,13 @@ with a compatible separately checked seed; abstain on missing/competing dots;
 never accept model-assisted views as independent held-out inputs in this
 review. Stop short of physical qualification, automatic initial seed
 creation, production threshold changes, benchmark changes and merge.
+
+## Autonomous full software: full-archive calibrated-estimate analytics
+
+The owner requests statistics across the entire filtered archive, not the
+current page. Scope: existing archive read path, protected desktop history
+action, current history review and synthetic tests. Acceptance: all
+matching rows counted, ineligible/withheld/repeated evidence distinguished,
+incompatible calibrations and geometry separate, no archive writes, and
+conditional estimates never passed off as physical measurements. No changes
+to capture, tracking, benchmark infrastructure, stored data or physical gates.
