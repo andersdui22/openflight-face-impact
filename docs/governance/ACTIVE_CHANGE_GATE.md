@@ -703,3 +703,13 @@ selection on changing frames. Keep explicitly supplied independent radius
 and clipping information. This is only UI preparation of existing review
 inputs. No tracking, observation qualification, physical metrics,
 camera, recording, benchmark, release or merge changes.
+
+## Autonomous full software: review a candidate striking-face outline
+
+The owner authorizes a transient visible perimeter and centre check on the
+current optional Studio mesh, using its exact preview source identifier,
+existing reviewed axes and scale, and disjoint fit and held-out samples.
+Check manually picked convex bounds and return projected model chords
+only. No scan accuracy claim, persistent measurement model, automatic
+face activation, change to camera-only workflows, physical tests, benchmarks,
+release or merge.

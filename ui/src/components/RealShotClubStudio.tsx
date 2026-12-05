@@ -21,10 +21,11 @@ const DOT_LABELS = ['Dot 1', 'Dot 2', 'Dot 3', 'Dot 4', 'Dot 5'] as const;
 const FACE_LABELS = ['Face centre', 'Heel edge', 'Toe edge', 'Top edge', 'Sole edge'] as const;
 type PointLabel = (typeof DOT_LABELS)[number] | (typeof FACE_LABELS)[number];
 type VisualPoints = Partial<Record<PointLabel, MeshPick>>;
-type SampleKind = 'fit' | 'heldOut';
+type SampleKind = 'fit' | 'heldOut' | 'outline';
 type CaptureMode = 'annotation' | SampleKind;
-const SAMPLE_LIMITS = { fit: 32, heldOut: 16 };
-const EMPTY_FACE_SAMPLES: Record<SampleKind, MeshPoint[]> = { fit: [], heldOut: [] };
+const SAMPLE_LIMITS = { fit: 32, heldOut: 16, outline: 24 };
+const SAMPLE_NAMES = { fit: 'Fit', heldOut: 'Held-out', outline: 'Outline' };
+const EMPTY_FACE_SAMPLES: Record<SampleKind, MeshPoint[]> = { fit: [], heldOut: [], outline: [] };
 
 type Props = {
   loadMesh?: (file: File) => Promise<ClubStudioMesh>;
@@ -54,11 +55,15 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
     if (next && capture !== 'annotation') {
       if (samples[capture].length >= SAMPLE_LIMITS[capture]) {
         setMessage('This sample set is full.');
-      } else if ([...samples.fit, ...samples.heldOut].some((p) => p.every((axis, i) => axis === next.modelPoint[i]))) {
+      } else if (
+        Object.values(samples)
+          .flat()
+          .some((p) => p.every((axis, i) => axis === next.modelPoint[i]))
+      ) {
         setMessage('This point is already in a surface sample set.');
       } else {
         setSamples((previous) => ({ ...previous, [capture]: [...previous[capture], next.modelPoint] }));
-        setMessage(capture === 'fit' ? 'Fit point added.' : 'Held-out point added.');
+        setMessage(`${SAMPLE_NAMES[capture]} point added.`);
       }
       return;
     }
@@ -185,12 +190,15 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                       value={capture}
                       onChange={(event) => {
                         const choice = event.currentTarget.value;
-                        setCapture(choice === 'fit' || choice === 'heldOut' ? choice : 'annotation');
+                        setCapture(
+                          choice === 'fit' || choice === 'heldOut' || choice === 'outline' ? choice : 'annotation'
+                        );
                       }}
                     >
                       <option value="annotation">Labelled annotation</option>
                       <option value="fit">Fit surface</option>
                       <option value="heldOut">Held-out surface</option>
+                      <option value="outline">Outline edge</option>
                     </select>
                   </label>
                   <button type="button" onClick={() => setOutward(studioViewOutward(view))}>
@@ -200,8 +208,8 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                     Clear strike side
                   </button>
                   {outward && <span>Strike-side viewing direction recorded.</span>}
-                  {(['fit', 'heldOut'] as const).map((kind) => {
-                    const name = kind === 'fit' ? 'Fit' : 'Held-out';
+                  {(['fit', 'heldOut', 'outline'] as const).map((kind) => {
+                    const name = SAMPLE_NAMES[kind];
                     return (
                       <div className="club-studio-controls" key={kind}>
                         <span>
@@ -331,13 +339,32 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                   <rect key={index} x={x - 2} y={y - 2} width={4} height={4} fill="#f0abfc" pointerEvents="none" />
                 );
               })}
+            {facePicking && samples.outline.length > 0 && (
+              <g pointerEvents="none" aria-label="Manually picked outline preview">
+                <polyline
+                  points={(samples.outline.length >= 4 ? [...samples.outline, samples.outline[0]] : samples.outline)
+                    .map((point) => preview.project(point).slice(0, 2).join(','))
+                    .join(' ')}
+                  fill="none"
+                  stroke="#38e8ef"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 2"
+                />
+                {samples.outline.map((point, index) => {
+                  const [x, y] = preview.project(point);
+                  return <rect key={index} x={x - 2} y={y - 2} width={4} height={4} fill="#38e8ef" />;
+                })}
+              </g>
+            )}
           </svg>
           <p className="club-studio-note">
             {preview.sampled
               ? 'Reduced preview. Point picking is off for this mesh.'
               : capture === 'annotation'
                 ? `Select the surface to place or replace ${label}. Dots are local labels, not tracking identities.`
-                : 'Select the striking surface: fit points are green; separate held-out points are purple.'}
+                : capture === 'outline'
+                  ? 'Pick the striking-face edge in order. The dashed cyan line is a proposed outline, not a measured boundary.'
+                  : 'Select the striking surface: fit points are green; separate held-out points are purple.'}
           </p>
           {!preview.sampled && (
             <section aria-label="Visual point review" className="club-studio-point-review">
@@ -404,6 +431,8 @@ export default function RealShotClubStudio({ loadMesh = loadLocalClubMesh }: Pro
                       outward={outward}
                       fit={samples.fit}
                       heldOut={samples.heldOut}
+                      perimeter={samples.outline}
+                      sourceSha256={mesh.sourceSha256}
                       scale={scale}
                     />
                   )
