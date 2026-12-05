@@ -13,7 +13,12 @@ type LiveState = {
   unconfirmed_ir_count?: number;
   error: string | null;
   metric_profile_error?: string | null;
+  run_id?: string;
+  player_id?: string | null;
+  armed_club_id?: string | null;
   armed_club_label?: string | null;
+  queued_club_id?: string | null;
+  queued_club_label?: string | null;
   latest_shot:
     | (LiveImpactCohortEvidence & {
         departure_bracket_indexes: [number, number];
@@ -65,6 +70,11 @@ export function FaceImpactAutomaticShots({
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
   const unconfirmed = live?.unconfirmed_ir_count ?? 0;
+  const selectedPlayer = profile && !profile.guest ? profile.playerId : null;
+  const samePlayer = live?.player_id === selectedPlayer;
+  const queuedSelection = live?.queued_club_id ?? live?.armed_club_id;
+  const canQueueClub =
+    running && !!live?.run_id && !!club && !!profile && samePlayer && queuedSelection !== profile.clubId;
   const {
     group,
     pending: cohortPending,
@@ -82,7 +92,18 @@ export function FaceImpactAutomaticShots({
   const plannedIllustration = club?.club.match(/\b(hybrid|\d+h)\b/i)
     ? club.club
     : (club?.live_metric_setup?.face_reference.family ?? club?.club);
-  const illustration = latest ? (latest.club_label ?? undefined) : plannedIllustration;
+  const armedSelectionDiffers =
+    running && live?.armed_club_id !== undefined && live.armed_club_id !== (profile?.clubId ?? null);
+  const illustration = latest
+    ? (latest.club_label ?? undefined)
+    : armedSelectionDiffers
+      ? (live?.armed_club_label ?? undefined)
+      : plannedIllustration;
+  const illustrationLabel = latest
+    ? `Last shot · ${latest.club_label ?? 'club not assigned'}`
+    : armedSelectionDiffers
+      ? `Active club · ${live?.armed_club_label ?? 'not assigned'}`
+      : (club?.club ?? 'Training club');
 
   useEffect(() => {
     let closed = false;
@@ -136,14 +157,34 @@ export function FaceImpactAutomaticShots({
     }
   }
 
+  async function queueClubForNextAddress() {
+    if (!live?.run_id || !club || !profile || !canQueueClub || busy) return;
+    ++generation.current;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await setupRequest('continuous-live-next-club', {
+        run_id: live.run_id,
+        player_id: selectedPlayer,
+        club_id: profile.clubId,
+        club_profile: club,
+      });
+      const body = await response.json();
+      ++generation.current;
+      setLive(body.live);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The club could not be selected for the next ball.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section aria-label="Automatic shot registration" className={desktop ? 'impact-live-training' : undefined}>
       {desktop && (
         <LiveImpactStage
           family={illustration}
-          clubLabel={
-            latest ? `Last shot · ${latest.club_label ?? 'club not assigned'}` : (club?.club ?? 'Training club')
-          }
+          clubLabel={illustrationLabel}
           handedness={artworkSide}
           latest={latest?.live_metric}
           view={view}
@@ -182,9 +223,15 @@ export function FaceImpactAutomaticShots({
           <p>
             {live.armed_club_label
               ? `Automatic registration is using ${live.armed_club_label}.`
-              : 'Automatic registration is active without a club.'}{' '}
-            Stop and re-enable automatic shots to apply a different club.
+              : 'Automatic registration is active without a club.'}
+            {live.queued_club_label && ` ${live.queued_club_label} is queued for the next fresh ball address.`}
+            {live.run_id && profile && !samePlayer && ' Stop automatic shots before changing player.'}
           </p>
+        )}
+        {canQueueClub && (
+          <button type="button" disabled={busy} onClick={() => void queueClubForNextAddress()}>
+            Use selected club for next ball
+          </button>
         )}
         {!desktop && (
           <p>Enable once to detect successive shots while the camera runs. Normal mode does not save raw frames.</p>

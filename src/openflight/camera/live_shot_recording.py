@@ -1,10 +1,11 @@
 """Opt-in live shot registration without retaining raw frames on disk."""
 
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import blake2b, sha256
 from queue import Empty, Full, Queue
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from uuid import uuid4
 
 from .live_contact_evidence_summary import summarize_contact_evidence
@@ -82,6 +83,17 @@ class _BallOnlyTracker(RealShotTracker):
         super()._cooldown(ball)
 
 
+@dataclass(frozen=True)
+class LiveClubChange:
+    """Reviewed club inputs for a later address, independent of in-flight observations."""
+
+    club_id: str
+    calibration_id: str | None
+    club_profile: dict
+    metric_profile: object | None
+    metric_profile_error: str | None
+
+
 class LiveShotRecording:
     """Drop optional analysis, not camera samples, when the observer falls behind."""
 
@@ -107,6 +119,11 @@ class LiveShotRecording:
         self._club_options = {"marker_threshold": observation["marker_threshold"],
                               "club_profile": observation.get("club_profile")}
         self._armed_club_label = (observation.get("club_profile") or {}).get("club")
+        self._armed_club_id = metadata["club_id"]
+        self._armed_calibration_id = metadata["calibration_id"]
+        self.run_id = uuid4().hex
+        self._club_change_lock = Lock()
+        self._club_change: tuple[int, LiveClubChange] | None = None
         self._metric_profile = observation.get("metric_profile")
         self._metric_profile_error = observation.get("metric_profile_error")
         self.stopped, self.finished = Event(), Event()
@@ -140,8 +157,47 @@ class LiveShotRecording:
             self.error = error
         self.stopped.set()
 
+    def queue_club_change(self, selection: LiveClubChange):
+        """Accept a new reviewed club only for frames offered after this selection."""
+        with self._club_change_lock:
+            if self.stopped.is_set():
+                raise ValueError("Automatic registration stopped before the club could be selected")
+            self._club_change = (self._offered, selection)
+
+    def _apply_club_change(self, index):
+        # The camera thread never takes this lock. The old selection remains
+        # active from address lock through the synchronous save on this worker.
+        if self._club_change is None or self._pending is not None or self._tracker.phase != "seeking":
+            return
+        with self._club_change_lock:
+            entry = self._club_change
+            if entry is None or index < entry[0]:
+                return
+            _, selection = entry
+            self._club_options["club_profile"] = selection.club_profile
+            self._armed_club_id = selection.club_id
+            self._armed_club_label = selection.club_profile["club"]
+            self._armed_calibration_id = selection.calibration_id
+            self._metric_profile = selection.metric_profile
+            self._metric_profile_error = selection.metric_profile_error
+            self._club_change = None
+        # A fresh address must accumulate its own frames under the new club.
+        self._tracker = _BallOnlyTracker(**self._ball_options)
+        self._history.clear()
+        self._digests.clear()
+
     def status(self):
-        """Expose current acquisition and the last committed result only."""
+        """Expose current acquisition, queued selection and the last committed result."""
+        with self._club_change_lock:
+            queued = self._club_change[1] if self._club_change and not self.stopped.is_set() else None
+            club_state = {
+                "run_id": self.run_id, "player_id": self.metadata["player_id"],
+                "armed_club_id": self._armed_club_id, "armed_club_label": self._armed_club_label,
+                "queued_club_id": queued.club_id if queued else None,
+                "queued_club_label": queued.club_profile["club"] if queued else None,
+                "metric_profile_ready": self._metric_profile is not None,
+                "metric_profile_error": self._metric_profile_error,
+            }
         phase = "collecting" if self._pending is not None else self._tracker.phase
         return {
             "state": ("error" if self.error else "stopped") if self.stopped.is_set()
@@ -149,9 +205,7 @@ class LiveShotRecording:
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
             "error": self.error, "latest_shot": self.latest_shot,
-            "armed_club_label": self._armed_club_label,
-            "metric_profile_ready": self._metric_profile is not None,
-            "metric_profile_error": self._metric_profile_error,
+            **club_state,
         }
 
     def _observe(self, index, frame):
@@ -167,6 +221,7 @@ class LiveShotRecording:
             self._history.clear()
             self._digests.clear()
         self._last_frame = index
+        self._apply_club_change(index)
         digest = blake2b(frame.image, digest_size=16).digest()
         duplicate = digest in self._digests
         self._digests.append(digest)
@@ -211,8 +266,8 @@ class LiveShotRecording:
         evidence = {
             "session_id": self.metadata["camera_session_id"],
             "shot_id": uuid4().hex,
-            "player_id": self.metadata["player_id"], "club_id": self.metadata["club_id"],
-            "calibration_id": self.metadata["calibration_id"], "algorithm_version": VERSION,
+            "player_id": self.metadata["player_id"], "club_id": self._armed_club_id,
+            "calibration_id": self._armed_calibration_id, "algorithm_version": VERSION,
             "created_utc": datetime.now(timezone.utc).isoformat(),
             "evidence_class": "unverified_image_sequence", "physically_validated": False,
             "departure_bracket_indexes": bracket, "sensor_exposure_timestamp": None,

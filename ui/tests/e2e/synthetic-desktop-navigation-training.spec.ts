@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('desktop navigation retains a real synthetic capture, active player and club, and saves each departure', async ({
+test('desktop navigation and club changes keep one synthetic capture and the correct club for each departure', async ({
   page,
   request,
 }) => {
@@ -24,7 +24,15 @@ test('desktop navigation retains a real synthetic capture, active player and clu
   );
   page.on('request', (req) => {
     const action = new URL(req.url()).pathname.split('/').at(-1) ?? '';
-    if (['continuous-live-start', 'continuous-live-stop', 'restore-selected', 'disconnect'].includes(action)) {
+    if (
+      [
+        'continuous-live-start',
+        'continuous-live-stop',
+        'continuous-live-next-club',
+        'restore-selected',
+        'disconnect',
+      ].includes(action)
+    ) {
       captureActions.push(action);
     }
   });
@@ -110,7 +118,34 @@ test('desktop navigation retains a real synthetic capture, active player and clu
     club_profile: { club: 'Desktop seven iron' },
   });
   try {
+    expect((await fixture('hold-address')).ok()).toBeTruthy();
+    await expect(live.getByRole('status')).toContainText('Ball locked');
     await expect(live.getByRole('status')).toContainText('0 saved');
+    await go('My clubs', 'Club library');
+    await page.getByRole('button', { name: 'New club profile' }).click();
+    await page.getByLabel('Club name').fill('Desktop wedge');
+    await page.getByLabel('Reference pixels', { exact: false }).fill('25 25\n56 28\n23 65\n64 74');
+    await page.getByRole('button', { name: 'Save and select club profile' }).click();
+    const nextProfile = await page.getByLabel('Profile for this recording').inputValue();
+    expect(nextProfile).toBeTruthy();
+    expect(nextProfile).not.toBe(chosenProfile);
+    await go('Live training');
+    const changed = page.waitForResponse('**/api/face-impact/camera-setup/continuous-live-next-club');
+    await live.getByRole('button', { name: 'Use selected club for next ball' }).click();
+    const change = await changed;
+    expect(change.ok(), await change.text()).toBeTruthy();
+    expect(await change.json()).toMatchObject({
+      live: { armed_club_id: chosenProfile, queued_club_id: nextProfile, confirmed_count: 0 },
+    });
+    await expect(
+      live.getByText('Desktop wedge is queued for the next fresh ball address.', { exact: false })
+    ).toBeVisible();
+    await expect(live.getByText('Active club · Desktop seven iron', { exact: true })).toBeVisible();
+    if (process.env.OPENFLIGHT_NEXT_CLUB_SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.screenshot({ path: process.env.OPENFLIGHT_NEXT_CLUB_SCREENSHOT, type: 'jpeg' });
+      await page.setViewportSize({ width: 1024, height: 600 });
+    }
     const before = await camera();
     expect(before.state).toBe('running');
     expect(before.identity.opened).toBe('synthetic-training-camera');
@@ -143,12 +178,12 @@ test('desktop navigation retains a real synthetic capture, active player and clu
     expect(after.identity).toEqual(before.identity);
     expect(after.native_mode).toEqual(before.native_mode);
     expect(after.frames_received).toBeGreaterThan(before.frames_received);
-    expect(captureActions).toEqual(['continuous-live-start']);
+    expect(captureActions).toEqual(['continuous-live-start', 'continuous-live-next-club']);
 
     await go('Players');
     await expect(page.getByLabel('Player or guest').locator('option:checked')).toHaveText('Desktop test golfer');
     await go('My clubs', 'Club library');
-    await expect(page.getByLabel('Profile for this recording')).toHaveValue(chosenProfile);
+    await expect(page.getByLabel('Profile for this recording')).toHaveValue(nextProfile);
     await go('History & replay', 'Shot history');
     const history = page.getByLabel('Automatic shot history', { exact: true });
     const summary = history.locator(':scope > summary');
@@ -158,6 +193,8 @@ test('desktop navigation retains a real synthetic capture, active player and clu
     await history.getByRole('button', { name: 'Refresh shot history' }).click();
     const saved = history.getByLabel('Saved automatic registration');
     await expect(saved.locator('option')).toHaveCount(2);
+    await expect(saved.locator('option').filter({ hasText: 'Desktop seven iron' })).toHaveCount(1);
+    await expect(saved.locator('option').filter({ hasText: 'Desktop wedge' })).toHaveCount(1);
     const rows = await saved
       .locator('option')
       .evaluateAll((choices: HTMLOptionElement[]) =>
@@ -165,16 +202,23 @@ test('desktop navigation retains a real synthetic capture, active player and clu
       );
     expect(rows[0][0]).toBe(rows[1][0]);
     expect(rows[0][1]).not.toBe(rows[1][1]);
+    const departures: Record<string, number> = {};
     for (const row of rows) {
       await saved.selectOption(JSON.stringify(row));
       await expect(history.getByText(/Player: Desktop test golfer · Session:/)).toBeVisible();
-      await expect(history.getByText(/Departure bracket:/)).toBeVisible();
+      const bracket = history.getByText(/Departure bracket:/);
+      await expect(bracket).toBeVisible();
+      const [, first, second] = (await bracket.innerText()).match(/(\d+)–(\d+)/)!;
+      expect(Number(second)).toEqual(Number(first) + 1);
+      const label = (await saved.locator('option:checked').innerText()).includes('Desktop wedge') ? 'next' : 'old';
+      departures[label] = Number(second);
     }
+    expect(departures.next - departures.old).toBe(27);
     await go('Live training');
     await expect(live.getByRole('status')).toContainText('2 saved · 0 skipped by processing');
-    await expect(live.getByText('Selected training club: Desktop seven iron')).toBeVisible();
-    await expect(live.getByText('Automatic registration is using Desktop seven iron.')).toBeVisible();
-    await expect(live.getByLabel('Latest Face Impact')).toContainText('Last shot · Desktop seven iron');
+    await expect(live.getByText('Selected training club: Desktop wedge')).toBeVisible();
+    await expect(live.getByText('Automatic registration is using Desktop wedge.')).toBeVisible();
+    await expect(live.getByLabel('Latest Face Impact')).toContainText('Last shot · Desktop wedge');
     if (process.env.OPENFLIGHT_DESKTOP_LIVE_SCREENSHOT) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.screenshot({ path: process.env.OPENFLIGHT_DESKTOP_LIVE_SCREENSHOT, type: 'jpeg' });
