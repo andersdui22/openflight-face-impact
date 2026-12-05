@@ -36,6 +36,9 @@ type LiveState = {
   detection_settings?: LiveDetectionSettings;
   input_diagnostics?: LiveInputDiagnostics;
   retain_original_clips?: boolean;
+  retain_candidate_diagnostics?: boolean;
+  candidate_diagnostic_count?: number;
+  candidate_diagnostic_error?: string | null;
   state: string;
   confirmed_count: number;
   supported_impact_count?: number;
@@ -86,6 +89,8 @@ export function FaceImpactAutomaticShots({
   manualActive,
   captureWindow,
   retentionLimit,
+  diagnosticLimit,
+  onDiagnosticStarted,
   onRetentionStarted,
   onChangeRetention,
   onOpenRecordings,
@@ -107,6 +112,8 @@ export function FaceImpactAutomaticShots({
   manualActive: boolean;
   captureWindow?: LiveCaptureWindow;
   retentionLimit?: number;
+  diagnosticLimit?: number;
+  onDiagnosticStarted?: () => void;
   onRetentionStarted?: () => void;
   onChangeRetention?: (limit?: number) => void;
   onOpenRecordings?: () => void;
@@ -237,6 +244,7 @@ export function FaceImpactAutomaticShots({
               marker_threshold: markerThreshold,
               capture_window: captureWindow,
               retention_limit_mib: retentionLimit,
+              diagnostic_limit_mib: diagnosticLimit,
               player_id: chosenProfile?.guest === false ? chosenProfile.playerId : undefined,
               player_label:
                 chosenProfile?.guest === false && chosenClub?.live_metric_setup ? chosenProfile.playerName : undefined,
@@ -250,6 +258,7 @@ export function FaceImpactAutomaticShots({
       ++generation.current;
       setLive(body.live);
       if (start && retentionLimit !== undefined && body.live?.retain_original_clips) onRetentionStarted?.();
+      if (start && diagnosticLimit !== undefined && body.live?.retain_candidate_diagnostics) onDiagnosticStarted?.();
       resolved?.adopt();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Automatic camera capture unavailable');
@@ -511,6 +520,10 @@ export function FaceImpactAutomaticShots({
           </>
         )}
         {running && live?.retain_original_clips && <p>Original clip retention is on for this run.</p>}
+        {live?.retain_candidate_diagnostics && (
+          <p>Candidate diagnostic clips: {live.candidate_diagnostic_count ?? 0}</p>
+        )}
+        {live?.candidate_diagnostic_error && <p role="alert">{live.candidate_diagnostic_error}</p>}
         {running && live?.detection_settings && (
           <p aria-label="Active live detection settings">
             Live detector: ball {live.detection_settings.threshold}, minimum area {live.detection_settings.minimum_area}
