@@ -11,10 +11,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { resolveTargetUrl } from './resolveTargetUrl.js';
 import {
-  finishOwnedBackendBeforeQuit, loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
+  backendReadyTimeoutMs, finishOwnedBackendBeforeQuit, loopbackBackendPortResponds, probeBackendHealth, recoverFailedStartup, resolveBackendExecutable,
   startBackend, stopBackend, waitForBackendReady,
 } from './backendProcess.js';
-import { classifyBackendOutput, recordBackendStartup } from './backendStartupLog.js';
+import { classifyBackendOutput, classifyBackendStages, recordBackendStartup } from './backendStartupLog.js';
 
 const targetUrl = resolveTargetUrl(process.env, process.argv);
 const portableIndex = new URL('../dist/index.html', import.meta.url);
@@ -33,6 +33,7 @@ let smokeResult = null;
 let backendRestartTimer = null;
 let backendRestartsRemaining = 3;
 let backendRecoveryEnabled = true;
+let startup = { phase: 'starting', elapsedMs: 0, timeoutMs: backendReadyTimeoutMs, stage: null };
 
 let waitingForInitialBackendWindow = null;
 const startupLogPath = () => join(app.getPath('userData'), 'diagnostics', 'backend-startup.jsonl');
@@ -57,6 +58,7 @@ function logStartup(event, details = {}) {
 
 function scheduleBackendRecovery() {
   if (quitting || !backendRecoveryEnabled || backendRestartTimer || backendRestartsRemaining === 0) return;
+  startup = { ...startup, phase: 'retrying' };
   logStartup('retry-scheduled', { retriesRemaining: backendRestartsRemaining });
   backendRestartTimer = setTimeout(async () => {
     backendRestartTimer = null;
@@ -64,14 +66,18 @@ function scheduleBackendRecovery() {
     backendRestartsRemaining -= 1;
     await launchOptInBackend(true);
     if (!backendReady) await retryIfStartupFailed();
-    else if (waitingForInitialBackendWindow && !waitingForInitialBackendWindow.isDestroyed()) {
-      // Only a renderer that has never been connected needs a page reload.
-      // An already connected renderer uses its existing socket reconnect path.
-      const window = waitingForInitialBackendWindow;
-      waitingForInitialBackendWindow = null;
-      await window.loadFile(fileURLToPath(portableIndex)).catch(() => {});
-    }
+    else await reloadInitialBackendWindow();
   }, 1500);
+}
+
+async function reloadInitialBackendWindow() {
+  const window = waitingForInitialBackendWindow;
+  waitingForInitialBackendWindow = null;
+  if (window && !window.isDestroyed()) {
+    // The local preload takes a new ready snapshot. Already connected renderers
+    // are not reloaded after a backend reconnect.
+    await window.loadFile(fileURLToPath(portableIndex)).catch(() => {});
+  }
 }
 
 async function retryIfStartupFailed() {
@@ -82,7 +88,10 @@ async function retryIfStartupFailed() {
       canRecover: () => !quitting && backendRecoveryEnabled,
     });
     if (result !== 'not-requested') logStartup('retry-cleanup', { outcome: result });
-    if (backendRestartsRemaining === 0) logStartup('retry-budget-exhausted');
+    if (backendRestartsRemaining === 0 || result === 'timeout' || result === 'not-requested') {
+      startup = { ...startup, phase: 'unavailable' };
+      logStartup('retry-budget-exhausted');
+    }
   } catch {
     logStartup('retry-cleanup-failed');
   }
@@ -90,6 +99,7 @@ async function retryIfStartupFailed() {
 
 async function launchOptInBackend(recovering = false) {
   backendReady = false;
+  startup = { phase: 'starting', elapsedMs: 0, timeoutMs: backendReadyTimeoutMs, stage: null };
   backendStartupError = null;
   backendChild = null;
   try {
@@ -107,6 +117,7 @@ async function launchOptInBackend(recovering = false) {
     });
     let outputTail = '';
     const outputCategories = new Set();
+    const outputStages = new Set();
     backendChild = startBackend(executable, {
       cameraToken,
       onError: (error) => {
@@ -114,9 +125,17 @@ async function launchOptInBackend(recovering = false) {
         logStartup('spawn-error', { code: /^[A-Z0-9_]+$/.test(error.code ?? '') ? error.code : null });
       },
       onOutput: (chunk) => {
+        if (backendChild !== child) return;
         // Keep only short-lived text in memory and persist recognized categories,
         // never device identities, absolute paths, environment or raw stdout.
         outputTail = (outputTail + chunk.slice(-2048)).slice(-2048);
+        for (const stage of classifyBackendStages(outputTail)) {
+          if (!outputStages.has(stage)) {
+            outputStages.add(stage);
+            startup = { ...startup, stage };
+            logStartup('backend-initialization-stage', { stage });
+          }
+        }
         for (const category of classifyBackendOutput(outputTail)) {
           if (!outputCategories.has(category)) {
             outputCategories.add(category);
@@ -135,21 +154,38 @@ async function launchOptInBackend(recovering = false) {
         // Failed attempts are handled after their readiness probe settles.
         if (wasReady) scheduleBackendRecovery();
       });
-      const started = Date.now();
+      const started = performance.now();
+      let previousProgressAt = -5000;
       backendReady = await waitForBackendReady({
-        probe: () => probeBackendHealth({ instance: child.openFlightInstance }),
+        probe: ({ timeoutMs }) => probeBackendHealth({ instance: child.openFlightInstance, timeoutMs }),
+        onProgress: ({ elapsedMs, timeoutMs, attempt }) => {
+          startup = { ...startup, elapsedMs, timeoutMs };
+          if (elapsedMs - previousProgressAt >= 5000) {
+            previousProgressAt = elapsedMs;
+            logStartup('waiting-for-own-backend', { elapsedMs, timeoutMs, attempt, stage: startup.stage });
+          }
+        },
         isRunning: () => !!child.pid && child.exitCode === null &&
           child.signalCode === null && !backendStartupError && !quitting,
       });
-      const elapsedMs = Date.now() - started;
-      if (backendReady) logStartup('owned-backend-ready', { elapsedMs, cameraValidated: false });
+      const elapsedMs = Math.round(performance.now() - started);
+      if (backendReady) {
+        startup = { ...startup, phase: 'ready', elapsedMs };
+        logStartup('owned-backend-ready', { elapsedMs, cameraValidated: false });
+      }
       else {
         const loopbackAcceptsConnection = await loopbackBackendPortResponds();
-        logStartup('owned-backend-not-ready', { elapsedMs, loopbackAcceptsConnection });
+        startup = { ...startup, phase: 'unavailable', elapsedMs };
+        logStartup('owned-backend-not-ready', {
+          elapsedMs, timeoutMs: backendReadyTimeoutMs, stage: startup.stage, loopbackAcceptsConnection,
+          reason: backendStartupError ? 'spawn-error' : (child.exitCode !== null || child.signalCode !== null)
+            ? 'child-exited' : quitting ? 'desktop-quitting' : 'owned-health-deadline',
+        });
       }
     }
   } catch (error) {
     backendStartupError = error;
+    startup = { ...startup, phase: 'unavailable' };
     logStartup('backend-launch-error');
   }
 }
@@ -706,6 +742,7 @@ function createWindow() {
     };
     ipcMain.on('openflight:quit', quitFromRenderer);
     ipcMain.on('openflight:backend-ready', availability);
+    ipcMain.handle('openflight:backend-startup', (event) => isLocalRenderer(event) ? startup : null);
     ipcMain.handle('openflight:export-startup-diagnostics', async (event) => {
       if (!isLocalRenderer(event)) return 'unavailable';
       try {
@@ -725,9 +762,10 @@ function createWindow() {
       ipcMain.removeListener('openflight:quit', quitFromRenderer);
       ipcMain.removeListener('openflight:backend-ready', availability);
       ipcMain.removeHandler('openflight:export-startup-diagnostics');
+      ipcMain.removeHandler('openflight:backend-startup');
     });
-    if (!backendReady && backendChild) waitingForInitialBackendWindow = win;
-    win.loadFile(fileURLToPath(portableIndex));
+    if (!backendReady) waitingForInitialBackendWindow = win;
+    void win.loadFile(fileURLToPath(portableIndex)).catch(() => {});
   } else {
     win.loadURL(targetUrl);
   }
@@ -738,11 +776,13 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  await launchOptInBackend();
-  if (backendStartupError || (backendChild && !backendReady)) {
-    console.error("Backend unavailable; UI opens without it");
-  }
-  if (!quitting) createWindow();
+  const launch = launchOptInBackend();
+  const packagedSmoke = process.env.OPENFLIGHT_GATE11_SMOKE === '1';
+  if (!quitting && !packagedSmoke) createWindow();
+  await launch;
+  if (quitting) return;
+  if (packagedSmoke) createWindow();
+  else if (backendReady) await reloadInitialBackendWindow();
   if (!backendReady) await retryIfStartupFailed();
 });
 

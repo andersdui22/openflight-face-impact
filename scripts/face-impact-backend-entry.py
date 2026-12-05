@@ -1,9 +1,13 @@
 """PyInstaller entry point for the development-only Windows mock backend."""
 
 import json
+import os
 import sys
 
-from openflight.server import main
+
+def _stage(name):
+    if os.environ.get("OPENFLIGHT_DESKTOP_INSTANCE"):
+        print(f"OPENFLIGHT_STARTUP_STAGE:{name}", file=sys.stderr, flush=True)
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--offline-recording"]:
@@ -20,4 +24,9 @@ if __name__ == "__main__":
 
         print(json.dumps([validated_mode(mode).settings() for mode in json.load(sys.stdin)]))
     else:
+        _stage("entry-reached")
+        _stage("server-import-start")
+        from openflight.server import main
+
+        _stage("server-import-complete")
         main()

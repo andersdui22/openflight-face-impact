@@ -8,6 +8,15 @@ const childCategories = [
   ['startup-traceback', /traceback \(most recent call last\)/i],
 ];
 
+const startupStages = [
+  'entry-reached', 'server-import-start', 'server-import-complete',
+  'arguments-parsed', 'runtime-prepared', 'loopback-listen-start',
+];
+
+export function classifyBackendStages(text) {
+  return startupStages.filter((stage) => text.includes('OPENFLIGHT_STARTUP_STAGE:' + stage));
+}
+
 export function classifyBackendOutput(text) {
   return childCategories.filter(([, pattern]) => pattern.test(text)).map(([category]) => category);
 }
