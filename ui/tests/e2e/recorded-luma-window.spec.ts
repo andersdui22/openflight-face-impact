@@ -14,6 +14,19 @@ test('reviews original saved luma independently of native payload and host caden
   await reply('continuous-status', { recording: null });
   await reply('continuous-live-status', { live: null });
   await reply('continuous-list', { recordings: [saved, second] });
+  await reply('continuous-analyze', {
+    indexed: 5,
+    unique_payloads: 5,
+    repeated_payloads: 0,
+    frames: [],
+    real_shot_tracking: {
+      evidence_class: 'unverified_image_sequence',
+      physically_validated: false,
+      sensor_exposure_known: false,
+      shots: [],
+      luma_frame_counts: { reviewed: 5, unique: 3, repeated: 2, distinct_payloads_with_repeated_luma: 2 },
+    },
+  });
   await page.route('**/api/face-impact/camera-setup/continuous-open', (route) =>
     route.fulfill({
       json: {
@@ -87,4 +100,12 @@ test('reviews original saved luma independently of native payload and host caden
   await expect(review.getByRole('alert')).toContainText('did not match the saved frames');
   await open(second);
   await expect(review.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Analyze Recording', exact: true }).click();
+  await expect(page.getByText('5 indexed · 5 unique · 0 repeated payloads')).toBeVisible();
+  const tracking = page.getByRole('region', { name: 'Image-plane shot tracking' });
+  await expect(tracking).toContainText('3 distinct luminance images of 5 reviewed');
+  await expect(tracking).toContainText('2 identical images did not provide new evidence');
+  await expect(tracking).toContainText('2 had different payload bytes despite repeated luminance');
+  if (process.env.OPENFLIGHT_REPLAY_LUMA_DEDUP_SCREENSHOT)
+    await tracking.screenshot({ path: process.env.OPENFLIGHT_REPLAY_LUMA_DEDUP_SCREENSHOT, type: 'jpeg' });
 });

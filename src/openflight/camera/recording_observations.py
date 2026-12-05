@@ -4,6 +4,7 @@ import csv
 import io
 import json
 from dataclasses import asdict
+from hashlib import sha256
 from statistics import median
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -11,7 +12,10 @@ import cv2 as cv
 import numpy as np
 
 from .continuous_recording import read_payload
-from .experimental_face_markers import extract_offline_marker_components, extract_unlabelled_bright_markers
+from .experimental_face_markers import (
+    extract_offline_marker_components,
+    extract_unlabelled_bright_markers,
+)
 from .offline_marker_tracking import MarkerTracker
 from .windows_media_foundation import analysis_raster, validated_mode
 
@@ -127,6 +131,8 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
     marker_tracker = marker_tracker or MarkerTracker()
     marker_threshold = threshold if marker_threshold is None else marker_threshold
     real_shots = None
+    luma_origins = {}
+    identical_luma_new_payloads = 0
     if include_real_shot_tracking:
         from .real_shot_tracking import RealShotTracker
 
@@ -157,7 +163,14 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
         repeated = duplicate_of is not None or (sequence_delta is not None and sequence_delta <= 0)
         image = decode_recorded_luma(payload, manifest["mode"])
         if real_shots is not None:
-            real_shots.observe_image(image, entry["index"], duplicate=duplicate_of is not None)
+            # Ball and marker evidence lives in decoded luminance, not chroma bytes.
+            # Keep the older packet diagnostics/tracker path separate and unchanged.
+            luma_hash = sha256(np.ascontiguousarray(image)).digest()
+            index = entry["index"]
+            luma_origin = luma_origins.setdefault(luma_hash, index)
+            luma_repeat = luma_origin != index
+            identical_luma_new_payloads += luma_repeat and duplicate_of is None
+            real_shots.observe_image(image, index, duplicate=luma_repeat)
         ball = ball_observation(image, threshold, minimum_area)
         if ball:
             marker_image = image.copy()
@@ -230,7 +243,14 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
             delta is not None and delta > 1 for delta in (item["delivery_sequence_delta"] for item in observations)
         ),
         "departure_candidate_index": departure, "departure_observed_index": confirmed,
-        **({} if real_shots is None else {"real_shot_tracking": real_shots.report()}),
+        **({} if real_shots is None else {"real_shot_tracking": {
+            **real_shots.report(),
+            "luma_frame_counts": {
+                "reviewed": count, "unique": len(luma_origins),
+                "repeated": count - len(luma_origins),
+                "distinct_payloads_with_repeated_luma": identical_luma_new_payloads,
+            },
+        }}),
         "marker_exact_count_rate": sum(item["marker_candidate_count"] == marker_count
                                        for item in observations) / count if count else None,
         "frames": observations,

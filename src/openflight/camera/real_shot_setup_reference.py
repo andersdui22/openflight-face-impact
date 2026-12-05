@@ -1,6 +1,7 @@
 """Generate an uncalibrated club marker reference from steady setup frames."""
 
 import json
+from hashlib import sha256
 from itertools import combinations
 
 import cv2 as cv
@@ -99,8 +100,6 @@ def detect_setup_reference(images, threshold):
 
 def live_setup_reference(frames, data):
     """Use only the newest short window, measuring distinct delivered images."""
-    from hashlib import sha256
-
     from .real_shot_profile_recognition import recognize_profile
 
     threshold = data.get("marker_threshold", 100)
@@ -139,18 +138,22 @@ def setup_reference_from_recording(stream, manifest, data):
     if not _is_int(threshold) or not 1 <= threshold <= 254:
         raise ValueError("Marker threshold must be between 1 and 254")
     candidates = [i for i in range(index - 6, index + 7) if i in frames]
-    chosen = []
-    seen = set()
+    chosen, images = [], []
+    seen_payloads, seen_luma = set(), set()
     for i in sorted(candidates, key=lambda current: (abs(current - index), current)):
         entry = frames[i]
-        if entry["sha256"] not in seen:
-            seen.add(entry["sha256"])
-            chosen.append(entry)
+        if entry["sha256"] in seen_payloads:
+            continue
+        seen_payloads.add(entry["sha256"])
+        image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
+        luma = sha256(np.ascontiguousarray(image)).digest()
+        if luma in seen_luma:
+            continue
+        seen_luma.add(luma)
+        chosen.append(entry)
+        images.append(image)
         if len(chosen) == 3:
             break
-    images = [
-        decode_recorded_luma(read_payload(stream, entry), manifest["mode"]) for entry in chosen
-    ]
     result = {
         **detect_setup_reference(images, threshold),
         "frame_indexes": [entry["index"] for entry in chosen],
