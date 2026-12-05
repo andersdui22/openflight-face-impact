@@ -128,3 +128,64 @@ test('saves and shows a conditional live wood result and includes it in archive 
     await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_METRIC_SCREENSHOT });
   }
 });
+
+test('desktop replay reloads the exact club calibration and rejects a later edit', async ({ page, request }) => {
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const fixture = (action: string) =>
+    request.post(`${backend}/api/test/usb-training/${action}`, {
+      headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+    });
+  const result = await fixture('connect-metric');
+  expect(result.ok()).toBeTruthy();
+  const { club, setup } = await result.json();
+  const key = 'openflight.face-impact.player-club-profiles.v2';
+  await page.addInitScript(
+    ({ key, club, setup }) => {
+      Object.defineProperty(window, 'openFlightDesktop', {
+        value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+      });
+      if (!localStorage.getItem(key)) {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            players: [{ id: 'default', name: 'Synthetic player' }],
+            profiles: [{ ...club, id: 'fixture-wood', playerId: 'default', live_metric_setup: setup }],
+          })
+        );
+      }
+    },
+    { key, club, setup }
+  );
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' },
+    })
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const live = page.getByLabel('Automatic shot registration', { exact: true });
+  await live.getByLabel('Quick club selection').selectOption('fixture-wood');
+  await live.getByRole('button', { name: 'Keep original clips' }).click();
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  await expect(live.getByRole('status')).toContainText('Ball locked');
+  expect((await fixture('play')).ok()).toBeTruthy();
+  await expect(live.getByRole('status')).toContainText('1 saved', { timeout: 15_000 });
+  await expect(live.getByLabel('Supported impact estimates')).toHaveText('1 impact estimates');
+  await live.getByRole('button', { name: 'Stop automatic shots' }).click();
+  await live.getByRole('button', { name: 'Replay latest original clip' }).click();
+  const notice = page.getByLabel('Original Replay calibration');
+  await expect(notice).toContainText('Original saved calibration loaded');
+  await expect(notice).toContainText('does not validate physical accuracy');
+  if (process.env.OPENFLIGHT_REPLAY_CALIBRATION_SCREENSHOT) {
+    await notice.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_REPLAY_CALIBRATION_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+
+  await page.evaluate((storage) => {
+    const bag = JSON.parse(localStorage.getItem(storage)!);
+    bag.profiles[0].live_metric_setup.ball_radius_mm += 0.01;
+    localStorage.setItem(storage, JSON.stringify(bag));
+  }, key);
+  await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  await expect(notice).toContainText('The saved calibration no longer matches this recording. No substitute was used.');
+});

@@ -103,3 +103,20 @@ def prepare_live_metric_profile(manifest, club, setup):
         revision=revision,
         reference_fit_rms_px=pose.rms_px,
     )
+
+
+
+def check_replay_calibration(manifest, club_id, club):
+    """Match the exact calibration used by a locally retained automatic clip."""
+    event = manifest.get("automatic_shot") or {}
+    expected = event.get("replay_calibration_revision") or event.get("calibration_id")
+    if manifest.get("capture_purpose") != "automatic_shot_window" or not expected:
+        raise ValueError("This recording does not identify an original reviewed calibration")
+    if not club_id or club_id != event.get("club_id"):
+        raise ValueError("This recording belongs to a different club profile")
+    if not isinstance(club, dict):
+        raise ValueError("The original club profile is not available")
+    prepared = prepare_live_metric_profile(manifest, club, club.get("live_metric_setup"))
+    if prepared.revision != expected:
+        raise ValueError("The saved calibration has changed since this recording")
+    return {"revision": prepared.revision, "physically_validated": False}
