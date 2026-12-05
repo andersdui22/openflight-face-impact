@@ -63,9 +63,13 @@ def test_full_archive_beyond_page_preserves_moments_histogram_and_filters(tmp_pa
     assert group["rms_spread_mm"] == pytest.approx((5 * var) ** .5)
     assert group["axis_population_std_mm"] == pytest.approx([var ** .5, 2 * var ** .5])
     assert group["mean_radial_distance_mm"] == pytest.approx((603 / 203) * 5 ** .5)
+    assert group["counts_within_face_origin_mm"] == {"5": 3, "10": 203, "15": 203}
     assert group["spread_ellipse"] is None
     assert sum(map(sum, group["heatmap"]["counts_low_to_high_y"])) == 203
     assert {sub["session_id"]: sub["count"] for sub in group["sessions"]} == {"first": 200, "second": 3}
+    assert {sub["session_id"]: sub["counts_within_face_origin_mm"] for sub in group["sessions"]} == {
+        "first": {"5": 0, "10": 200, "15": 200}, "second": {"5": 3, "10": 3, "15": 3},
+    }
     assert metric_archive_analytics(archive, {"session_id": "second"})["counts"]["records"] == 3
     assert metric_archive_analytics(archive, {"date_from": "2999-01-01"})["counts"]["records"] == 0
     assert json.dumps(report, allow_nan=False)
@@ -185,3 +189,23 @@ def test_nondegenerate_dispersion_is_not_a_confidence_region(tmp_path):
     assert group["axis_population_std_mm"] == [3., 1.]
     assert group["mean_radial_distance_mm"] == pytest.approx(10 ** .5)
     assert group["physically_validated"] is False
+
+
+def test_face_origin_bands_use_exact_projected_distance_and_distinct_evidence(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    points = [(3., 4.), (6., 8.), (9., 12.), (15.01, 0.)]
+    for index, point in enumerate(points):
+        _save(archive, _row(index, point=point), _pair(index))
+    _save(archive, _row("repeated", point=points[0]), _pair(0))
+    _save(archive, _row("other-geometry", geometryRevision="b" * 64))
+    _save(archive, _row("withheld", status="insufficient_contact_evidence", impact=None))
+
+    report = metric_archive_analytics(archive)
+    groups = {group["geometryRevision"]: group for group in report["estimate_groups"]}
+    assert groups["a" * 64]["count"] == 4
+    assert groups["a" * 64]["counts_within_face_origin_mm"] == {"5": 1, "10": 2, "15": 3}
+    assert groups["a" * 64]["sessions"][0]["counts_within_face_origin_mm"] == {"5": 1, "10": 2, "15": 3}
+    assert groups["b" * 64]["counts_within_face_origin_mm"] == {"5": 1, "10": 1, "15": 1}
+    assert report["counts"]["repeat_evidence"] == 1
+    assert report["counts"]["withheld"] == 1
+    assert report["physical_statistics"] is None
