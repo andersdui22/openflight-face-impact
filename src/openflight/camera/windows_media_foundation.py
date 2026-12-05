@@ -25,7 +25,10 @@ _ENUM_CONTROLS = {
 }
 _FORMATS = {1: "YUY2", 2: "NV12", 3: "MJPG"}
 # Owner's requested training preset, not driver defaults or supported ranges.
-ELP_IR_PICTURE_SETTINGS = {"contrast": 15, "brightness": 0, "gamma": 100, "sharpness": 7}
+ELP_IR_PICTURE_SETTINGS = {
+    "contrast": 15, "brightness": 0, "gamma": 100, "sharpness": 7,
+    "backlight_compensation": 64, "hue": 0, "saturation": 0, "white_balance": 4600,
+}
 
 
 class Mode(c.Structure):

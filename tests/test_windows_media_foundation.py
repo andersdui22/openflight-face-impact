@@ -254,16 +254,27 @@ def test_elp_ir_picture_profile_reports_partial_capability_without_blocking_capt
         "contrast": range_row,
         "brightness": {**range_row, "minimum": 10},
         "gamma": range_row,
+        "backlight_compensation": {**range_row, "minimum": 0, "maximum": 96, "step": 16},
+        "hue": {**range_row, "minimum": -10, "maximum": 10, "supports_manual": False},
+        "saturation": range_row,
+        "white_balance": {**range_row, "minimum": 2800, "maximum": 6500, "step": 100},
     }
 
     def apply(data):
         assert data == {"changes": {
             "contrast": {"mode": "manual", "value": 15},
             "gamma": {"mode": "manual", "value": 100},
+            "backlight_compensation": {"mode": "manual", "value": 64},
+            "saturation": {"mode": "manual", "value": 0},
+            "white_balance": {"mode": "manual", "value": 4600},
         }}
         return {
-            "controls": {"contrast": {**range_row, "reported": 15}, "gamma": {**range_row, "reported": 105}},
-            "results": {name: {"accepted_by_driver": True} for name in data["changes"]},
+            "controls": {
+                name: {**range_row, "reported": value}
+                for name, value in (("contrast", 15), ("gamma", 105), ("backlight_compensation", 64),
+                                    ("saturation", 20), ("white_balance", 4600))
+            },
+            "results": {name: {"accepted_by_driver": name != "saturation"} for name in data["changes"]},
         }
 
     camera.change_controls = apply
@@ -273,6 +284,10 @@ def test_elp_ir_picture_profile_reports_partial_capability_without_blocking_capt
         "brightness": {"requested": 0, "reported": 20, "state": "unsupported"},
         "gamma": {"requested": 100, "reported": 105, "state": "different"},
         "sharpness": {"requested": 7, "reported": None, "state": "not_exposed"},
+        "backlight_compensation": {"requested": 64, "reported": 64, "state": "confirmed"},
+        "hue": {"requested": 0, "reported": 20, "state": "unsupported"},
+        "saturation": {"requested": 0, "reported": 20, "state": "rejected"},
+        "white_balance": {"requested": 4600, "reported": 4600, "state": "confirmed"},
     }
 
     def failed(_data):
