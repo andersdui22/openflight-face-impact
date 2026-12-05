@@ -672,3 +672,13 @@ after restart, explicit restore, and synthetic tests. Normal history and
 metric statistics keep excluding these registrations. No new store, hard
 deletion, camera/capture changes, benchmark changes, physical tests, release
 or merge.
+
+## Autonomous full software: jump to existing Face Impact tools
+
+The owner authorizes dashboard navigation to the existing camera setup,
+live training and replay, Club Studio, automatic shot history, and metric
+review. Open the corresponding disclosure and transfer keyboard focus
+without leaving the dashboard, recreating components, resetting live state,
+or changing camera acquisition or measurement rules. Scope is the existing
+dashboard UI, synthetic browser coverage and documentation only. No legacy
+view rewrites, duplicate views, benchmark changes, physical tests or merge.

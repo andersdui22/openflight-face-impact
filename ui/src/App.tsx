@@ -65,6 +65,9 @@ function FaceImpactDashboard({
   shotCount: number;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const cameraToolsRef = useRef<HTMLDivElement>(null);
+  const trainingToolsRef = useRef<HTMLDivElement>(null);
+  const studioToolsRef = useRef<HTMLDivElement>(null);
   const contentDragScroll = useDragScroll(contentRef);
   const syntheticMotion = useSyntheticMotionStore((state) => state.payload);
   const [previewState, setPreviewState] = useState<PreviewState>('on');
@@ -74,6 +77,16 @@ function FaceImpactDashboard({
   const demoAverage = (axis: 'x' | 'y') =>
     demoShots.length ? (demoShots.reduce((sum, shot) => sum + shot[axis], 0) / demoShots.length).toFixed(1) : '—';
   const latestDemoShot = demoShots[demoShots.length - 1];
+  function goToTools(wrapper: HTMLDivElement | null, nestedName?: string) {
+    const panel = wrapper?.firstElementChild;
+    if (!(panel instanceof HTMLDetailsElement)) return;
+    panel.open = true;
+    const nested = nestedName ? panel.querySelector(`details[aria-label="${nestedName}"]`) : null;
+    if (nested instanceof HTMLDetailsElement) nested.open = true;
+    const summary = (nested ?? panel).querySelector<HTMLElement>(':scope > summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: 'start', inline: 'nearest' });
+  }
   const panels = [
     { title: 'Side Impact', subtitle: 'Clubface contact', content: 'face' },
     { title: 'Front Impact', subtitle: 'Heel / toe · high / low', content: 'target' },
@@ -132,6 +145,26 @@ function FaceImpactDashboard({
             FACE IMPACT · CAMERA STATUS IN PREVIEW · IMPACT DATA NOT MEASURED
           </span>
         </header>
+        <nav className="impact-workspace__shortcuts impact-controls__fields" aria-label="Face Impact tools">
+          <button type="button" onClick={() => goToTools(cameraToolsRef.current)}>
+            Configure Face Impact camera
+          </button>
+          <button type="button" onClick={() => goToTools(trainingToolsRef.current)}>
+            Live training, replay and calibration
+          </button>
+          <button type="button" onClick={() => goToTools(studioToolsRef.current)}>
+            3D Club Studio
+          </button>
+          <button type="button" onClick={() => goToTools(trainingToolsRef.current, 'Automatic shot history')}>
+            Saved automatic shots
+          </button>
+          <button
+            type="button"
+            onClick={() => goToTools(trainingToolsRef.current, 'Calibrated contact evidence and metric history')}
+          >
+            Face Impact review and analytics
+          </button>
+        </nav>
         <div className="impact-workspace__tiles">
           {panels.map((panel) => (
             <section key={panel.title} className="impact-workspace__tile" aria-label={panel.title}>
@@ -222,20 +255,26 @@ function FaceImpactDashboard({
           shots={demoShots}
           setShots={setDemoShots}
         />
-        <FaceImpactCameraSetup diagnostics={cameraDiagnostics} previewState={previewState} />
-        <FaceImpactContinuousRecording
-          liveCamera={
-            cameraDiagnostics?.identity?.status === 'handle_match' &&
-            cameraDiagnostics.identity.opened &&
-            cameraDiagnostics.native_mode
-              ? {
-                  identity: cameraDiagnostics.identity.opened,
-                  mode: cameraDiagnostics.native_mode,
-                }
-              : undefined
-          }
-        />
-        <RealShotClubStudio />
+        <div ref={cameraToolsRef}>
+          <FaceImpactCameraSetup diagnostics={cameraDiagnostics} previewState={previewState} />
+        </div>
+        <div ref={trainingToolsRef}>
+          <FaceImpactContinuousRecording
+            liveCamera={
+              cameraDiagnostics?.identity?.status === 'handle_match' &&
+              cameraDiagnostics.identity.opened &&
+              cameraDiagnostics.native_mode
+                ? {
+                    identity: cameraDiagnostics.identity.opened,
+                    mode: cameraDiagnostics.native_mode,
+                  }
+                : undefined
+            }
+          />
+        </div>
+        <div ref={studioToolsRef}>
+          <RealShotClubStudio />
+        </div>
         <OfflineImpactReview />
         <FaceImpactControls />
         <details className="impact-controls" aria-label="Advanced synthetic motion diagnostics">
