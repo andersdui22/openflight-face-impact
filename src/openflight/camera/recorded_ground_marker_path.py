@@ -20,6 +20,7 @@ class GroundPathGeometry:
     metric_setup: dict
     reference: GroundReference
     sole_xyz_face_mm: np.ndarray
+    expected_calibration_revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,9 @@ def _review_pose(profile, origin, annotated):
 def review_recorded_ground_marker_path(stream, manifest, bracket, *, geometry, annotations):
     """Fit camera-from-face poses against exact frames before using the existing ground model."""
     profile = prepare_live_metric_profile(manifest, geometry.club_profile, geometry.metric_setup)
+    expected = geometry.expected_calibration_revision
+    if expected is not None and profile.revision != expected:
+        raise ValueError("The club calibration changed after the ground inputs were reviewed")
     if not isinstance(bracket, (list, tuple)) or len(bracket) != 2:
         raise ValueError("Supply the inclusive original frame window")
     origins = read_ground_original_window(stream, manifest, *bracket)
