@@ -1,10 +1,20 @@
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RealShotLiveMetricSetup, type LiveMetricSetup } from './RealShotLiveMetricSetup';
 import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './RealShotMarkerGeometryReview';
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
+import {
+  currentScanCandidate,
+  defaultPlayer,
+  guestId,
+  observeClubBag,
+  readClubBag,
+  writeClubBag,
+  type NamedClub as Entry,
+  type NamedClubBag as Bag,
+} from '../utils/realShotNamedClubStore';
 
 export type ClubMarkerProfile = {
   club: string;
@@ -15,38 +25,12 @@ export type ClubMarkerProfile = {
   mode: Record<string, unknown> & { width: number; height: number };
 };
 
-type Entry = ClubMarkerProfile & { id: string; playerId: string; marker_geometry_review?: MarkerGeometrySidecar };
-type Player = { id: string; name: string };
-type Bag = { players: Player[]; profiles: Entry[] };
 type Session = { playerId: string; profiles: Entry[] };
 type Point = ClubMarkerProfile['reference_px'][number];
-
-const oldKey = 'openflight.face-impact.club-marker-profiles.v1';
-const key = 'openflight.face-impact.player-club-profiles.v2';
 const sessionKey = 'openflight.face-impact.active-player.v2';
-const defaultPlayer = { id: 'default', name: 'Default player' };
-const guestId = 'guest';
-
-function storedBag(): Bag {
-  try {
-    const saved: Bag | null = JSON.parse(localStorage.getItem(key) ?? 'null');
-    if (saved && Array.isArray(saved.players) && saved.players.length && Array.isArray(saved.profiles)) return saved;
-    const legacy: unknown = JSON.parse(localStorage.getItem(oldKey) ?? '[]');
-    return {
-      players: [defaultPlayer],
-      profiles: Array.isArray(legacy)
-        ? legacy
-            .filter((entry) => entry?.mode && Array.isArray(entry.reference_px))
-            .map((entry, index) => ({ ...entry, id: `legacy-${index}`, playerId: defaultPlayer.id }))
-        : [],
-    };
-  } catch {
-    return { players: [defaultPlayer], profiles: [] };
-  }
-}
 
 function checkedBackupAdditions(next: ProfileBag, expected: ProfileBag): Bag {
-  const current = storedBag();
+  const current = readClubBag();
   if (
     JSON.stringify(current) !== JSON.stringify(expected) ||
     JSON.stringify(next.players.slice(0, current.players.length)) !== JSON.stringify(current.players) ||
@@ -58,14 +42,14 @@ function checkedBackupAdditions(next: ProfileBag, expected: ProfileBag): Bag {
 }
 
 export function OfflineRealShotProfileBackup({ disabled }: { disabled: boolean }) {
-  const [bag, setBag] = useState(storedBag);
+  const [bag, setBag] = useState(readClubBag);
   return (
     <RealShotProfileBackupPanel
       bag={bag}
-      readCurrentBag={storedBag}
+      readCurrentBag={readClubBag}
       addProfiles={(next, expected) => {
         const updated = checkedBackupAdditions(next, expected);
-        localStorage.setItem(key, JSON.stringify(updated));
+        writeClubBag(updated);
         setBag(updated);
       }}
       disabled={disabled}
@@ -141,7 +125,7 @@ export function RealShotClubProfiles({
   sessionOpticsJson?: string | null;
   disabled?: boolean;
 }) {
-  const [bag, setBag] = useState(storedBag);
+  const [bag, setBag] = useState(readClubBag);
   const [session, setSession] = useState(storedSession);
   const [selected, setSelected] = useState('');
   const [club, setClub] = useState('');
@@ -152,6 +136,7 @@ export function RealShotClubProfiles({
   const [calibration, setCalibration] = useState<string>();
   const [busy, setBusy] = useState(false);
   const draftRevision = useRef(0);
+  useEffect(() => observeClubBag(() => setBag(readClubBag())), []);
 
   const playerId =
     session.playerId === guestId || bag.players.some((player) => player.id === session.playerId)
@@ -168,6 +153,7 @@ export function RealShotClubProfiles({
   const desktop = page !== undefined;
   const clubsHidden = desktop && page !== 'clubs';
   const reviewProfile = current ? replayProfile(current) : null;
+  const scanCandidate = current ? currentScanCandidate(current) : undefined;
   const selectionRevision = draftRevision.current;
   const reviewDraftChanged =
     !!current &&
@@ -176,7 +162,7 @@ export function RealShotClubProfiles({
       calibration !== current.calibration_json);
 
   function persistBag(next: Bag) {
-    localStorage.setItem(key, JSON.stringify(next));
+    writeClubBag(next);
     setBag(next);
   }
 
@@ -241,7 +227,7 @@ export function RealShotClubProfiles({
   }
 
   function persistReview(snapshot: Entry, sidecar: MarkerGeometrySidecar | undefined) {
-    const latest = storedBag();
+    const latest = readClubBag();
     const previous = latest.profiles.find((item) => item.id === snapshot.id && item.playerId === snapshot.playerId);
     if (!previous || JSON.stringify(previous) !== JSON.stringify(snapshot)) {
       throw new Error('This saved club profile changed. Select it again before attaching marker geometry.');
@@ -249,7 +235,9 @@ export function RealShotClubProfiles({
     persistBag({
       ...latest,
       profiles: latest.profiles.map((item) =>
-        item === previous ? { ...item, marker_geometry_review: sidecar } : item
+        item === previous
+          ? { ...item, marker_geometry_review: sidecar, studio_registration_candidate: undefined }
+          : item
       ),
     });
   }
@@ -271,6 +259,7 @@ export function RealShotClubProfiles({
         mode,
         calibration_json: calibration,
         marker_geometry_review: current?.marker_geometry_review,
+        studio_registration_candidate: reviewDraftChanged ? undefined : current?.studio_registration_candidate,
         live_metric_setup: reviewDraftChanged ? undefined : current?.live_metric_setup,
       };
       persistProfiles(
@@ -492,6 +481,7 @@ export function RealShotClubProfiles({
         {current ? 'Save changes to this club' : 'Save and select club profile'}
       </button>
       <FaceImpactDesktopArea page={page} area="clubs">
+        {scanCandidate && <p>Saved 3D scan review: candidate only. Not used for live measurements.</p>}
         {!guest && current && reviewProfile && (
           <RealShotMarkerGeometryReview
             key={`${current.playerId}/${current.id}`}
@@ -510,14 +500,14 @@ export function RealShotClubProfiles({
             profile={reviewProfile}
             disabled={locked || reviewDraftChanged}
             onSave={(setup) => {
-              const latest = storedBag();
+              const latest = readClubBag();
               const previous = latest.profiles.find(
                 (item) => item.id === current.id && item.playerId === current.playerId
               );
               if (!previous || JSON.stringify(previous) !== JSON.stringify(current)) {
                 throw new Error('This club profile changed before the live setup could be saved.');
               }
-              const next = { ...previous, live_metric_setup: setup };
+              const next = { ...previous, live_metric_setup: setup, studio_registration_candidate: undefined };
               persistBag({ ...latest, profiles: latest.profiles.map((item) => (item === previous ? next : item)) });
               if (draftRevision.current === selectionRevision) select(next);
             }}
@@ -535,7 +525,7 @@ export function RealShotClubProfiles({
       <FaceImpactDesktopArea page={page} area="players">
         <RealShotProfileBackupPanel
           bag={bag}
-          readCurrentBag={storedBag}
+          readCurrentBag={readClubBag}
           addProfiles={(next, expected) => persistBag(checkedBackupAdditions(next, expected))}
           disabled={locked}
         />

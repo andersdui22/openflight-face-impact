@@ -14,6 +14,31 @@ const landmarks = [
 
 test('checks current mesh picks against separately measured fit and reserved landmarks', async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 900 });
+  const profileKey = 'openflight.face-impact.player-club-profiles.v2';
+  await page.addInitScript((key) => {
+    if (localStorage.getItem(key)) return;
+    const profile = {
+      id: 'synthetic-driver',
+      playerId: 'synthetic-player',
+      club: 'Synthetic driver',
+      camera_identity: 'fixture-only',
+      mode: { width: 640, height: 480 },
+      reference_px: [
+        [1, 1],
+        [6, 2],
+        [2, 6],
+        [8, 8],
+      ],
+      calibration_json: 'untouched optics fixture',
+    };
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        players: [{ id: profile.playerId, name: 'Test golfer' }],
+        profiles: [profile, { ...profile, id: 'synthetic-iron', club: 'Synthetic iron' }],
+      })
+    );
+  }, profileKey);
   await page.goto('/');
   const close = page.getByRole('button', { name: 'Close Select club' });
   if (await close.isVisible()) await close.click();
@@ -77,18 +102,26 @@ test('checks current mesh picks against separately measured fit and reserved lan
   await expect(submit).toBeDisabled();
   await confirmation.check();
   await submit.click();
-  await expect(review.getByRole('status')).toContainText('Conditional registration:');
-  await review.getByRole('status').scrollIntoViewIfNeeded();
+  await expect(review.locator('form').getByRole('status')).toContainText('Conditional registration:');
+  await review.locator('form').getByRole('status').scrollIntoViewIfNeeded();
+  const attachment = review.getByRole('region', { name: 'Save reviewed scan to club' });
+  const save = attachment.getByRole('button', { name: 'Save as scan review candidate' });
+  await expect(save).toBeDisabled();
+  await attachment.getByLabel('Named club for this review').selectOption('synthetic-driver');
+  await save.click();
+  await expect(attachment.getByRole('status')).toContainText('Candidate saved to this club.');
+  await attachment.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('studio-registration.jpg'), type: 'jpeg', quality: 76 });
   const measured = review.getByLabel('Landmark 5 measured Z (mm)');
   await measured.fill('88');
   await expect(submit).toBeDisabled();
-  await expect(review.getByRole('status')).not.toContainText('Conditional registration:');
+  await expect(attachment).toHaveCount(0);
+  await expect(review.locator('form').getByRole('status')).not.toContainText('Conditional registration:');
   await confirmation.check();
   await submit.click();
-  await expect(review.getByRole('status')).toContainText('Held-out geometry disagrees');
+  await expect(review.locator('form').getByRole('status')).toContainText('Held-out geometry disagrees');
   await scaleLimit.fill('4');
-  await expect(review.getByRole('status')).toHaveCount(0);
+  await expect(review.locator('form').getByRole('status')).toHaveCount(0);
   await expect(review).toContainText('Complete the separate model scale review');
   await file.setInputFiles({
     name: 'registration2.obj',
@@ -96,4 +129,20 @@ test('checks current mesh picks against separately measured fit and reserved lan
     buffer: Buffer.concat([source, Buffer.from('# replacement\n')]),
   });
   await expect(studio.getByRole('button', { name: 'Clear Landmark 1' })).toHaveCount(0);
+
+  await page.reload();
+  const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), profileKey);
+  expect(saved.profiles[0]).toMatchObject({
+    id: 'synthetic-driver',
+    calibration_json: 'untouched optics fixture',
+    studio_registration_candidate: {
+      review: {
+        mesh_sha256: createHash('sha256').update(source).digest('hex'),
+        physically_validated: false,
+        metric_impact_ready: false,
+      },
+    },
+  });
+  expect(saved.profiles[0].live_metric_setup).toBeUndefined();
+  expect(saved.profiles[1].studio_registration_candidate).toBeUndefined();
 });
