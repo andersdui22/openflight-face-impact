@@ -444,6 +444,7 @@
 }
 
 .live-stage__toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -470,9 +471,6 @@
 .live-stage__identity > span:not(:first-child) {
   white-space: nowrap;
 }
-.live-stage__export {
-  position: relative;
-}
 .live-stage__export summary {
   cursor: pointer;
   padding: 0.24rem 0.55rem;
@@ -484,7 +482,7 @@
 }
 .live-stage__export-menu {
   z-index: 4;
-  inset-inline-end: 0;
+  inset-inline-end: 0.7rem;
   top: calc(100% + 0.28rem);
   position: absolute;
   display: grid;

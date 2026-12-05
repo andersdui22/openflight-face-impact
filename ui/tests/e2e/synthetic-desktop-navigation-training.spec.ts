@@ -398,6 +398,20 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(live.getByRole('button', { name: 'Stop automatic shots' })).toBeEnabled();
     const data = live.getByLabel('Export latest shot');
     await data.getByText('Export data', { exact: true }).click();
+    await data.getByLabel('Include retained originals').check();
+    if (process.env.OPENFLIGHT_SESSION_EXPORT_SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await toolbar.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: process.env.OPENFLIGHT_SESSION_EXPORT_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    const [downloadedBundle, bundleRequest] = await Promise.all([
+      page.waitForEvent('download'),
+      page.waitForRequest('**/api/face-impact/camera-setup/continuous-live-session-export'),
+      data.getByRole('button', { name: 'Download current session evidence ZIP' }).click(),
+    ]);
+    expect(bundleRequest.postDataJSON()).toMatchObject({ include_originals: true });
+    expect(downloadedBundle.suggestedFilename()).toMatch(/^openflight-session-[a-f0-9]{32}\.zip$/);
+    expect((await readFile(await downloadedBundle.path())).subarray(0, 4).toString('hex')).toBe('504b0304');
     const metadataDownload = page.waitForEvent('download');
     await data.getByRole('button', { name: 'Download latest shot metadata' }).click();
     const downloadedMetadata = await metadataDownload;

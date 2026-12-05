@@ -1,7 +1,7 @@
 """Bind a live club's ordered image reference to supplied measured geometry."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 
 import numpy as np
@@ -27,6 +27,8 @@ class LiveMetricProfile:
     marker_xyz_mm: tuple
     reference_xy_px: tuple
     ball_radius_mm: float
+    ball_radius_source: str
+    marker_binding_source: str
     revision: str
     reference_fit_rms_px: float
 
@@ -84,8 +86,8 @@ def prepare_live_metric_profile(manifest, club, setup):
         min_margin_px=0.1,
     )
     ball_radius = _positive(setup, "ball_radius_mm")
-    _text(setup, "ball_radius_source")
-    _text(setup, "marker_binding_source")
+    ball_radius_source = _text(setup, "ball_radius_source")
+    marker_binding_source = _text(setup, "marker_binding_source")
     face = ClubFaceModel(
         **{**model, "family": ClubFamily(model["family"]), "surface": FaceSurface(model["surface"])}
     )
@@ -100,6 +102,8 @@ def prepare_live_metric_profile(manifest, club, setup):
         marker_xyz_mm=tuple(tuple(row) for row in landmarks),
         reference_xy_px=tuple(tuple(row) for row in reference),
         ball_radius_mm=ball_radius,
+        ball_radius_source=ball_radius_source,
+        marker_binding_source=marker_binding_source,
         revision=revision,
         reference_fit_rms_px=pose.rms_px,
     )
