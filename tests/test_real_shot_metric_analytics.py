@@ -102,6 +102,50 @@ def test_separates_methods_source_and_geometry_and_excludes_invalid_and_repeat_r
     assert all(group["rms_spread_mm"] is None for group in groups)
 
 
+def test_counts_withheld_live_registrations_without_admitting_them_to_the_heatmap(tmp_path):
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    _save(archive, _row(1, session="mixed"))
+    before = metric_archive_analytics(archive, {"player_id": "player", "session_id": "mixed"})
+
+    def save_live(shot, *, status="withheld", player="player"):
+        evidence = {"shot_id": shot, "session_id": "mixed", "player_id": player, "club_id": "club",
+                    "measurement_status": status, "physically_validated": False}
+        archive.save(evidence, {"source": "synthetic_camera_setup_fixture"}, kind="real_live")
+
+    save_live("no-contact")
+    save_live("incomplete", status="calibrated_input_estimate")
+    save_live("wrong-player", player="visitor")
+    save_live("excluded")
+    assert archive.exclude_false_live_registration("mixed", "excluded")
+    result = metric_archive_analytics(archive, {"player_id": "player", "session_id": "mixed"})
+    assert result["counts"] == {"records": 3, "withheld": 1, "ineligible": 1,
+                                "repeat_evidence": 0, "eligible_estimates": 1}
+    assert result["estimate_groups"] == before["estimate_groups"]
+    assert result["physical_statistics"] is None
+
+
+def test_reuses_outline_validation_only_for_identical_geometry(tmp_path, monkeypatch):
+    from openflight.camera import real_shot_metric_analytics as analytics
+
+    archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
+    for ordinal in range(10):
+        _save(archive, _row(ordinal))
+    for ordinal in range(10, 20):
+        _save(archive, _row(ordinal, outline_xy_mm=[[-40, -25], [0, 0], [40, 25], [-40, 25]]))
+    calls = []
+    validate = analytics._outline_vertices  # pylint: disable=protected-access
+
+    def counted(vertices):
+        calls.append(vertices)
+        return validate(vertices)
+
+    monkeypatch.setattr(analytics, "_outline_vertices", counted)
+    result = metric_archive_analytics(archive)
+    assert len(calls) == 2  # Accepted face and separately rejected geometry, despite their same revision ID.
+    assert result["counts"]["eligible_estimates"] == result["counts"]["ineligible"] == 10
+    assert len(result["estimate_groups"]) == 1
+
+
 def test_archived_solver_result_uses_current_production_dto(tmp_path):
     archive = OfflineSessionArchive(tmp_path / "shots.sqlite3")
     manifest = {"id": "test", "camera_session_id": "session", "source": "synthetic_camera_setup_fixture",

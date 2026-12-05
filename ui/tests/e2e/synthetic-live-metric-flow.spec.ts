@@ -93,7 +93,7 @@ test('saves and shows a conditional live wood result and includes it in archive 
   await openDetails(page.getByText('Review calibrated contact evidence and metric history', { exact: true }));
   await openDetails(page.getByText('Impact heatmap and session comparison · full archive', { exact: true }));
   await page.getByRole('button', { name: 'Load full archive analytics' }).click();
-  await expect(page.getByText(/1 matching archive reviews across all pages: 1 eligible estimate/)).toBeVisible();
+  await expect(page.getByText(/1 matching archive records across all pages: 1 eligible estimate/)).toBeVisible();
   await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
   await expect(page.getByRole('img', { name: 'Full archive heatmap for selected estimate group' })).toBeVisible();
   if (process.env.OPENFLIGHT_LIVE_METRIC_SCREENSHOT) {

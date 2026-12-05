@@ -141,7 +141,7 @@ for (const viewport of KIOSK_VIEWPORTS) {
         date_to: '',
       },
     });
-    await expect(page.getByText(/207 matching archive reviews across all pages/)).toBeVisible();
+    await expect(page.getByText(/207 matching archive records across all pages/)).toBeVisible();
     await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
     if (viewport.width === 1024) {
       const exports = page.getByRole('group', { name: 'Export conditional statistics' });
@@ -221,7 +221,34 @@ for (const viewport of KIOSK_VIEWPORTS) {
     }
     await page.getByRole('combobox', { name: /Review club/ }).selectOption('fixture-iron');
     await page.getByRole('button', { name: 'Apply review filters' }).tap();
-    await expect(page.getByText(/207 matching archive reviews across all pages/)).toHaveCount(0);
+    await expect(page.getByText(/207 matching archive records across all pages/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Download statistics JSON' })).toHaveCount(0);
   });
 }
+
+test('desktop statistics distinguishes matching archive records from eligible estimates', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route('**/continuous-metric-history', (route) =>
+    route.fulfill({ json: { shots: [], has_older: false, options: { player_id: [], club_id: [], session_id: [] } } })
+  );
+  await page.route('**/continuous-metric-analytics', (route) => route.fulfill({ json: summary }));
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'Statistics', exact: true })
+    .click();
+  await page.getByText('Impact heatmap and session comparison · full archive', { exact: true }).click();
+  await page.getByRole('button', { name: 'Load full archive analytics' }).click();
+  const counts = page.getByText(/207 matching archive records across all pages/);
+  await expect(counts).toContainText('203 eligible estimate(s), 1 withheld, 2 ineligible, 1 repeat evidence.');
+  await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
+  if (process.env.OPENFLIGHT_ARCHIVE_COUNTS_SCREENSHOT) {
+    await counts.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_COUNTS_SCREENSHOT, type: 'jpeg' });
+  }
+});

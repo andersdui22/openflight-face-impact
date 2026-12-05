@@ -2,9 +2,11 @@
 
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import chain, islice
 from math import atan2, degrees, hypot, isfinite, sqrt
 from re import fullmatch
+from struct import pack
 
 import numpy as np
 
@@ -137,6 +139,12 @@ class _Group:
     session_bins: dict = field(default_factory=dict)
     frames: set = field(default_factory=set)
     histogram: np.ndarray = field(default_factory=lambda: np.zeros((_ROWS, _COLS), dtype=np.int64))
+    low: np.ndarray = field(init=False)
+    span: np.ndarray = field(init=False)
+
+    def __post_init__(self):
+        self.low = self.outline.min(axis=0)
+        self.span = self.outline.max(axis=0) - self.low
 
     def add(self, session, frame_pair, point):
         """Record one distinct estimate for this geometry and expose session subsets."""
@@ -148,8 +156,7 @@ class _Group:
         if self.points is not None and len(self.points) < _MAX_PLOTTED_ESTIMATES:
             self.points.append([x, y])
         self.sessions.setdefault(session, _Moments()).add(x, y)
-        low, high = self.outline.min(axis=0), self.outline.max(axis=0)
-        u, v = (point - low) / (high - low)
+        u, v = (point - self.low) / self.span
         row = min(_ROWS - 1, int(v * _ROWS))
         col = min(_COLS - 1, int(u * _COLS))
         self.histogram[row, col] += 1
@@ -161,7 +168,6 @@ class _Group:
 
     def report(self):
         """Return the public summary representation."""
-        low, high = self.outline.min(axis=0), self.outline.max(axis=0)
         outline = self.outline.tolist()
         return {
             "group_id": _digest([self.identity, outline]),
@@ -188,8 +194,8 @@ class _Group:
                 "limit": _MAX_PLOTTED_ESTIMATES,
                 "truncated": self.moments.count > _MAX_PLOTTED_ESTIMATES,
             },
-            "heatmap": {"columns": _COLS, "rows": _ROWS, "origin_xy_mm": low.tolist(),
-                        "cell_size_xy_mm": ((high - low) / [_COLS, _ROWS]).tolist(),
+            "heatmap": {"columns": _COLS, "rows": _ROWS, "origin_xy_mm": self.low.tolist(),
+                        "cell_size_xy_mm": (self.span / [_COLS, _ROWS]).tolist(),
                         "counts_low_to_high_y": self.histogram.tolist()},
         }
 
@@ -201,7 +207,15 @@ def _adjacent_bracket(bracket):
                 for index in bracket) and bracket[1] == bracket[0] + 1)
 
 
-def _eligible_estimate(row):
+def _validate_outline(raw_vertices):
+    outline = _outline_vertices(np.frombuffer(raw_vertices, dtype="<f8").reshape(-1, 2))
+    if outline is None:
+        return None
+    outline.setflags(write=False)
+    return outline, tuple(map(tuple, outline))
+
+
+def _eligible_estimate(row, validate_outline):
     evidence = row["evidence"]
     identity = _identity(row)
     pair, point = _frame_pair(row), _position(evidence.get("impact"))
@@ -216,20 +230,28 @@ def _eligible_estimate(row):
             or not all(isinstance(vertex, list) and len(vertex) == 2 and all(map(_number, vertex))
                        for vertex in vertices)):
         return None
-    polygon = _outline_vertices(vertices)
-    if polygon is None or not _strictly_inside(polygon, np.array(point)):
+    # Use exact binary vertices, including signed zero and order, rather than a
+    # stored revision ID. The cache lives only for this archive read.
+    checked = validate_outline(pack(f"<{2 * len(vertices)}d", *(value for vertex in vertices for value in vertex)))
+    if checked is None or not _strictly_inside(checked[0], np.array(point)):
         return None
-    return identity, pair, point, polygon
+    return identity, pair, point, checked
 
 
-def _live_estimate_rows(archive, filters):
+def _live_archive_rows(archive, filters):
     for row in archive.iter_shots("real_live", filters=filters):
         source = row["evidence"]
+        if source.get("measurement_status") == "withheld":
+            # A confirmed departure can have no defensible impact estimate.
+            # Include it in the denominator, never in the plotted cohort.
+            yield {"evidence": {"status": "insufficient_contact_evidence"}}
+            continue
         metric = source.get("live_metric")
         if (not isinstance(metric, dict) or metric.get("hypothesis_method") != _LIVE_METHOD
                 or source.get("measurement_status") != "calibrated_input_estimate"
                 or source.get("physically_validated") is not False
                 or metric.get("sensor_contact_time_known") is not False):
+            yield {"evidence": {}}
             continue
         provenance = row["provenance"]
         yield {
@@ -254,10 +276,11 @@ def _live_estimate_rows(archive, filters):
 def metric_archive_analytics(archive, filters=None):
     """Use every filtered archive row, without admitting anything to physical statistics."""
     groups = {}
+    validate_outline = lru_cache(maxsize=64)(_validate_outline)
     counts = {"records": 0, "withheld": 0, "ineligible": 0,
               "repeat_evidence": 0, "eligible_estimates": 0}
     rows = chain(archive.iter_shots(METRIC_REVIEW_KIND, filters=filters),
-                 _live_estimate_rows(archive, filters))
+                 _live_archive_rows(archive, filters))
     for row in rows:
         counts["records"] += 1
         evidence = row["evidence"]
@@ -268,12 +291,12 @@ def metric_archive_analytics(archive, filters=None):
                 or evidence.get("physically_validated") is not False):
             counts["ineligible"] += 1
             continue
-        candidate = _eligible_estimate(row)
+        candidate = _eligible_estimate(row, validate_outline)
         if candidate is None:
             counts["ineligible"] += 1
             continue
-        identity, pair, point, polygon = candidate
-        key = (identity, tuple(map(tuple, polygon)))
+        identity, pair, point, (polygon, polygon_key) = candidate
+        key = (identity, polygon_key)
         if key not in groups:
             profile = evidence["profile"]
             # Each compatibility group has exactly one method, so it only occurs
