@@ -77,6 +77,35 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     await optics.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
   }
   await open(same);
+  const scale = page.getByText('Scale a planar dot reference with a measured board', { exact: true });
+  const activeOptics = page.getByLabel('Real-shot calibration candidate');
+  await activeOptics.getByText('Prepare camera and clubface calibration', { exact: true }).click();
+  await scale.click();
+  await expect(
+    activeOptics.getByText('Reuses compatible optics fitted earlier in this session', { exact: false })
+  ).toBeVisible();
+  await activeOptics.getByLabel('Board frame index').fill('0');
+  await activeOptics.getByLabel('I physically placed the dots', { exact: false }).check();
+  await page.route('**/api/face-impact/camera-setup/continuous-setup-reference', (route) => {
+    const payload = route.request().postDataJSON();
+    expect(JSON.parse(payload.scale_calibration_json).recording_id).toBe(first);
+    expect(payload.id).toBe(same);
+    return route.fulfill({
+      json: {
+        planar_scale: {
+          marker_xy_mm: [
+            [1, 2],
+            [4, 2],
+            [1, 6],
+            [4, 6],
+          ],
+          validation_rms_mm: 0.1,
+        },
+      },
+    });
+  });
+  await activeOptics.getByRole('button', { name: 'Estimate planar marker scale' }).click();
+  await expect(activeOptics.getByRole('status')).toContainText('Not a calibrated face center');
   const multi = page.getByLabel('Multi-view marker calibration');
   await multi.getByText('Review multi-view marker geometry').click();
   await multi.getByRole('button', { name: 'Use optics fitted in this session' }).click();

@@ -572,6 +572,26 @@ async function runDashboardSmoke(win) {
                   (await response.blob()).size < 1000) {
                 throw new Error('Packaged 38-frame diagnostic ZIP unavailable');
               }
+              const cameraStatus = async () =>
+                (await (await fetch('http://127.0.0.1:8080/api/camera/usb/status')).json()).capture_diagnostics;
+              for (let poll = 0; poll < 40 && (await cameraStatus())?.buffer.history_frames < 20; poll++) {
+                await new Promise(resolve => setTimeout(resolve, 50));
+              }
+              const clubPreview = await call('live-club-preview', {
+                identity: 'fixture:camera-setup-v1', mode: null, marker_threshold: 100,
+              });
+              const preview = await clubPreview.json();
+              if (!clubPreview.ok || preview.width !== 320 || preview.height !== 200 ||
+                  preview.count !== 0 || !preview.jpeg_base64) {
+                throw new Error('Packaged Club Library source snapshot unavailable');
+              }
+              const diagnostics = await call('record', {
+                pre_frames: 20, post_frames: 20, include_trigger_frame: true,
+              });
+              if (!diagnostics.ok || diagnostics.headers.get('X-OpenFlight-Exported-Frames') !== '41' ||
+                  (await diagnostics.blob()).size < 1000) {
+                throw new Error('Packaged 20 + trigger + 20 diagnostic ZIP unavailable');
+              }
               const recordingResponse = await call('continuous-start', { seconds: 1, countdown: 0 });
               if (!recordingResponse.ok) {
                 const failure = await recordingResponse.json().catch(() => null);

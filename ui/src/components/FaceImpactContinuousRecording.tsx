@@ -219,6 +219,7 @@ export function FaceImpactContinuousRecording({
   const savedDetection = validLiveDetection(recordedSettings) ? recordedSettings : null;
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [analyzedReference, setAnalyzedReference] = useState<unknown>(null);
+  const [useLiveClubCapture, setUseLiveClubCapture] = useState(false);
   const [replayCalibrationNotice, setReplayCalibrationNotice] = useState('');
   const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
   const [metricProfile, setMetricProfile] = useState<MetricProfile | null>(null);
@@ -320,7 +321,7 @@ export function FaceImpactContinuousRecording({
       ? replayProfileObservation(analysis?.real_shot_tracking, index, profileReplayCount)
       : null;
   const profileDots = profileObservation?.dots;
-  const profileFromRecording = !!recording && !!recording.identity?.opened && !(page === 'clubs' && liveCamera);
+  const profileFromRecording = !!recording && !!recording.identity?.opened && !(useLiveClubCapture && liveCamera);
   const profileCamera =
     profileFromRecording && recording?.identity?.opened
       ? { identity: recording.identity.opened, mode: recording.mode }
@@ -393,6 +394,7 @@ export function FaceImpactContinuousRecording({
         setMetricProfile(null);
         setRecording(value);
         setReplayCalibrationNotice('');
+        setUseLiveClubCapture(false);
         setAnalysis(null);
         setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
         if (
@@ -559,6 +561,7 @@ export function FaceImpactContinuousRecording({
     setMetricProfile(null);
     setRecording(value);
     setReplayCalibrationNotice('');
+    setUseLiveClubCapture(false);
     setAnalysis(null);
     const replay = value.automatic_shot;
     const revision = replay?.replay_calibration_revision ?? replay?.calibration_id;
@@ -847,6 +850,18 @@ export function FaceImpactContinuousRecording({
         </p>
       )}
       {!desktop && !profileCamera && <OfflineRealShotProfileBackup disabled={busy || active} />}
+      {page === 'clubs' && recording?.identity?.opened && liveCamera && (
+        <div className="impact-controls__fields">
+          <button
+            type="button"
+            disabled={busy || active}
+            onClick={() => setUseLiveClubCapture((usingLive) => !usingLive)}
+          >
+            {profileFromRecording ? 'Set up club using live camera' : 'Set up club using saved recording'}
+          </button>
+          <p>Club setup source: {profileFromRecording ? 'Saved recording' : 'Live camera'}.</p>
+        </div>
+      )}
       {(desktop || profileCamera) && (
         <RealShotClubProfiles
           quickClubTarget={quickClubTarget}
@@ -860,13 +875,15 @@ export function FaceImpactContinuousRecording({
             setSelectedLiveProfile({ club, identity });
           }}
           onQuickClubRecognize={liveCamera && !liveShotsRunning ? recognizeLiveClub : undefined}
-          liveMarkerThreshold={liveCamera ? (liveDetection?.marker_threshold ?? markerThreshold) : undefined}
+          liveMarkerThreshold={
+            !profileFromRecording && liveCamera ? (liveDetection?.marker_threshold ?? markerThreshold) : undefined
+          }
           sessionMarkerGeometry={profileGeometry}
           sessionOpticsJson={profileOpticsJson}
           key={
             'club-profile-' +
-            (recording?.id ??
-              `club-live-${profileCamera?.identity ?? 'offline'}-${JSON.stringify(profileCamera?.mode)}`)
+            (profileFromRecording ? recording?.id : null) +
+            `-${profileCamera?.identity ?? 'offline'}-${JSON.stringify(profileCamera?.mode)}`
           }
           page={page}
           cameraIdentity={profileCamera?.identity}
@@ -912,7 +929,7 @@ export function FaceImpactContinuousRecording({
               : undefined
           }
           onChange={(profile, identity) => {
-            const editingLive = page === 'clubs' && !!liveCamera;
+            const editingLive = page === 'clubs' && !profileFromRecording && !!liveCamera;
             const canUseForReplay =
               !editingLive ||
               !recording ||
@@ -1058,6 +1075,8 @@ export function FaceImpactContinuousRecording({
             frameIndex={index}
             markerThreshold={markerThreshold}
             onCandidate={setLastOptics}
+            sessionOptics={matchingOptics}
+            onOpenClubLibrary={desktop && onOpenSetup ? () => onOpenSetup('clubs') : undefined}
           />
         )}
         {recording && !originalImport && (

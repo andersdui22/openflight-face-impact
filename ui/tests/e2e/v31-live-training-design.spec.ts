@@ -6,6 +6,7 @@ const sizes = [
   [1280, 720],
   [1920, 1080],
   [2560, 1440],
+  [3840, 2160],
 ] as const;
 const mode = { width: 640, height: 480, pixel_format: 'NV12', numerator: 210, denominator: 1, format: 2 };
 const revision = 'a'.repeat(64);
