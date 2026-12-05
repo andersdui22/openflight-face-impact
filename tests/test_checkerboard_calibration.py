@@ -13,8 +13,7 @@ MATRIX = np.array([[530.0, 0.0, 315.0], [0.0, 525.0, 198.0], [0.0, 0.0, 1.0]])
 DISTORTION = np.array([-0.24, 0.08, 0.002, -0.003, 0.0])
 
 
-@pytest.fixture(scope="module")
-def render_board():
+def checkerboard_renderer():
     """Render by back-projecting each distorted pixel onto a board plane."""
     x, y = np.meshgrid(np.arange(SIZE[0]), np.arange(SIZE[1]))
     pixels = np.stack((x, y), axis=-1).astype(np.float64)
@@ -37,7 +36,11 @@ def render_board():
 
 
 @pytest.fixture(scope="module")
-def board_views(render_board):
+def render_board():
+    return checkerboard_renderer()
+
+
+def checkerboard_views(render):
     poses = [
         ((-0.35, 0.29, 0.04), (-226, -96, 520)),
         ((0.30, -0.33, 0.12), (25, -115, 465)),
@@ -53,7 +56,12 @@ def board_views(render_board):
         ((0.21, 0.43, -0.21), (-170, -97, 420)),
         ((0.44, -0.19, 0.07), (-162, -43, 475)),
     ]
-    return [render_board(*pose) for pose in poses]
+    return [render(*pose) for pose in poses]
+
+
+@pytest.fixture(scope="module")
+def board_views(render_board):
+    return checkerboard_views(render_board)
 
 
 def test_fits_images_and_validates_frozen_optics_on_separate_views(board_views):
