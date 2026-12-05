@@ -99,6 +99,16 @@ test('saves and shows a conditional live wood result and includes it in archive 
   expect((await fixture('play')).ok()).toBeTruthy();
   await expect(live.getByRole('status')).toContainText('1 saved', { timeout: 15_000 });
   await expect(live.getByLabel('Conditional live Face Impact')).toBeVisible();
+  const status = await request.post(`${backend}/api/face-impact/camera-setup/continuous-live-status`, {
+    headers: {
+      'X-OpenFlight-Camera-Setup': '1',
+      'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization',
+    },
+    data: {},
+  });
+  expect(await status.json()).toMatchObject({
+    live: { confirmed_count: 1, supported_impact_count: 1, latest_shot: { physically_validated: false } },
+  });
   await live.getByRole('button', { name: 'Stop automatic shots' }).click();
   await expect(live.getByRole('status')).toContainText('Automatic capture stopped');
 

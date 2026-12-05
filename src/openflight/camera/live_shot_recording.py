@@ -251,7 +251,7 @@ class LiveShotRecording:
         self._metric_profile = observation.get("metric_profile")
         self._metric_profile_error = observation.get("metric_profile_error")
         self.stopped, self.finished = Event(), Event()
-        self.confirmed_count = self.dropped_frames = self._offered = 0
+        self.confirmed_count = self.supported_impact_count = self.dropped_frames = self._offered = 0
         self.unconfirmed_ir_count = 0
         self.unconfirmed_motion_count = 0
         self._last_frame = -1
@@ -326,12 +326,15 @@ class LiveShotRecording:
                 "queued_club_label": queued.label if queued else None,
                 "metric_profile_ready": self._metric_profile is not None,
                 "metric_profile_error": self._metric_profile_error,
+                "confirmed_count": self.confirmed_count,
+                "supported_impact_count": self.supported_impact_count,
+                "latest_shot": self.latest_shot,
             }
         phase = "collecting" if self._pending is not None else self._tracker.phase
         return {
             "state": ("error" if self.error else "stopped") if self.stopped.is_set()
             else "analyzing" if self._saving and phase == "seeking" else phase,
-            "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
+            "dropped_frames": self.dropped_frames,
             "capture_window": {"pre_frames": self.pre, "post_frames": self.post},
             "detection_settings": self._detection_settings.copy(),
             "retain_original_clips": self._retain_window is not None,
@@ -349,7 +352,7 @@ class LiveShotRecording:
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
             "unconfirmed_motion_count": self.unconfirmed_motion_count,
             "identical_luma_run": self._identical_luma_run,
-            "error": self.error, "latest_shot": self.latest_shot,
+            "error": self.error,
             **club_state,
         }
 
@@ -519,9 +522,12 @@ class LiveShotRecording:
             add_withheld_optical_review(evidence["contact_evidence"], observations, report, shot)
         if self._retain_window is not None:
             self._retain_original_clip(observations, evidence, provenance)
-        self.latest_shot = {**self._save_result(evidence, provenance),
-                            "recording_source": provenance["source"]}
-        self.confirmed_count += 1
+        saved = self._save_result(evidence, provenance)
+        with self._club_change_lock:
+            self.latest_shot = {**saved, "recording_source": provenance["source"]}
+            self.confirmed_count += 1
+            if saved.get("measurement_status") == "calibrated_input_estimate":
+                self.supported_impact_count += 1
 
     def _retain_original_clip(self, observations, evidence, provenance):
         event = {
