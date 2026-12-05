@@ -132,6 +132,12 @@ test('Windows desktop waits for readiness then requests the unique ELP once and 
             native_mode: mode,
             identity: { opened: identity, selected: identity, status: 'handle_match', backend: 'media_foundation' },
             driver_controls: { exposure: { reported: -6 }, gain: { reported: 100 } },
+            startup_preset_controls: {
+              contrast: { requested: 15, reported: 15, state: 'confirmed' },
+              brightness: { requested: 0, reported: null, state: 'not_exposed' },
+              gamma: { requested: 100, reported: 105, state: 'different' },
+              sharpness: { requested: 7, reported: 7, state: 'confirmed' },
+            },
           }
         : { state: 'disabled', enabled: false },
     })
@@ -171,6 +177,17 @@ test('Windows desktop waits for readiness then requests the unique ELP once and 
   if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
     await page.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
   }
+  const secondary = page.getByRole('navigation', { name: 'Face Impact section' });
+  await secondary.getByRole('button', { name: 'Image quality & profiles' }).click();
+  const readback = page.getByRole('group', { name: 'IR profile startup readback' });
+  await readback.getByText('IR profile: requested and reported at startup', { exact: true }).click();
+  await expect(readback.getByText('Requested 0 · reported unknown · not exposed')).toBeVisible();
+  await expect(readback.getByText('Requested 100 · reported 105 · different')).toBeVisible();
+  if (process.env.OPENFLIGHT_CAMERA_PRESET_SCREENSHOT) {
+    await readback.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_CAMERA_PRESET_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await secondary.getByRole('button', { name: 'Camera setup' }).click();
   await page.evaluate(() => sessionStorage.setItem('test-backend-generation', '3'));
   await expect.poll(() => restored.length).toBe(1);
   expect(restored).toEqual([expect.objectContaining({ identity, mode, exposure: -6, gain: 100 })]);

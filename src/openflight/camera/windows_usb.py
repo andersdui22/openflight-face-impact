@@ -149,6 +149,10 @@ class WindowsUsbCamera:
         return self._reported_controls
 
     @property
+    def startup_preset_controls(self):
+        return getattr(self._camera, "startup_preset_controls", None)
+
+    @property
     def driver_ranges(self):
         return self._driver_ranges
 

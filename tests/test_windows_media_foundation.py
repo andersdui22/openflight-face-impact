@@ -240,3 +240,49 @@ def test_proposed_manual_profile_fails_when_range_is_unavailable_or_off_step(mon
     monkeypatch.setattr(camera, "control_range", {15: exposure}.get)
     with pytest.raises(ValueError, match="Profile gain"):
         camera.validate_manual_profile(-9, 100)
+
+
+def test_elp_ir_picture_profile_reports_partial_capability_without_blocking_capture():
+    from openflight.camera.windows_media_foundation import MediaFoundationCamera, Mode, is_elp_ir_training_mode
+
+    camera = MediaFoundationCamera.__new__(MediaFoundationCamera)
+    range_row = {
+        "minimum": 0, "maximum": 200, "step": 1, "supports_manual": True,
+        "reported": 20, "reported_mode": "manual",
+    }
+    camera.control_inventory = lambda: {
+        "contrast": range_row,
+        "brightness": {**range_row, "minimum": 10},
+        "gamma": range_row,
+    }
+
+    def apply(data):
+        assert data == {"changes": {
+            "contrast": {"mode": "manual", "value": 15},
+            "gamma": {"mode": "manual", "value": 100},
+        }}
+        return {
+            "controls": {"contrast": {**range_row, "reported": 15}, "gamma": {**range_row, "reported": 105}},
+            "results": {name: {"accepted_by_driver": True} for name in data["changes"]},
+        }
+
+    camera.change_controls = apply
+    camera.apply_elp_ir_picture_settings()
+    assert camera.startup_preset_controls == {
+        "contrast": {"requested": 15, "reported": 15, "state": "confirmed"},
+        "brightness": {"requested": 0, "reported": 20, "state": "unsupported"},
+        "gamma": {"requested": 100, "reported": 105, "state": "different"},
+        "sharpness": {"requested": 7, "reported": None, "state": "not_exposed"},
+    }
+
+    def failed(_data):
+        raise OSError("optional control could not be written")
+
+    camera.change_controls = failed
+    camera.apply_elp_ir_picture_settings()
+    assert camera.startup_preset_controls["contrast"]["state"] == "request_failed"
+    link = r"\\?\usb#vid_32e4&pid_9281&mi_00#exact-device"
+    assert is_elp_ir_training_mode(link, Mode(640, 480, 210, 1, 2))
+    assert not is_elp_ir_training_mode(link, Mode(640, 480, 120, 1, 2))
+    assert not is_elp_ir_training_mode(link, Mode(640, 480, 210, 1, 3))
+    assert not is_elp_ir_training_mode("other", Mode(640, 480, 210, 1, 2))

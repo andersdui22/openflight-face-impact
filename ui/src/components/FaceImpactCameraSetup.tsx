@@ -156,6 +156,7 @@ export interface CameraDiagnostics {
     { requested: number | null; accepted_by_driver: boolean | null; reported: number | null }
   >;
   driver_ranges?: Record<string, ControlRange | null> | null;
+  startup_preset_controls?: Record<string, { requested: number; reported: number | null; state: string }> | null;
   live_control_restore?: {
     state: 'restored' | 'partial' | 'unavailable' | 'different-mode';
     confirmed: string[];
@@ -882,6 +883,22 @@ export function FaceImpactCameraSetup({
                   ? `Not confirmed: ${diagnostics.live_control_restore.unconfirmed.map((name) => name.replace(/_/g, ' ')).join(', ')}. Read driver controls before training.`
                   : ''}
             </p>
+          )}
+          {diagnostics?.startup_preset_controls && (
+            <details aria-label="IR profile startup readback">
+              <summary>IR profile: requested and reported at startup</summary>
+              <dl>
+                {Object.entries(diagnostics.startup_preset_controls).map(([name, row]) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>
+                      Requested {row.requested} · reported {row.reported ?? 'unknown'} · {row.state.replace(/_/g, ' ')}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p>These are startup values. To change or read current values, use Live camera controls below.</p>
+            </details>
           )}
           <FaceImpactNativeControls
             key={diagnostics?.identity?.opened ?? identity}

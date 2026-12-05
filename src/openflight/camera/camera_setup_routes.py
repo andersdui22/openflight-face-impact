@@ -283,7 +283,7 @@ def _camera_action(action, server):
     from .calibration_revision_status import revision_bound_calibration_status
     from .windows_usb import WindowsUsbCamera
     from .windows_media_foundation import (
-        MediaFoundationCamera, announced_modes, preferred_elp_capture, scan_devices, validated_mode,
+        MediaFoundationCamera, announced_modes, is_elp_ir_training_mode, preferred_elp_capture, scan_devices, validated_mode,
     )
 
     data = request.get_json(silent=True)
@@ -450,6 +450,11 @@ def _camera_action(action, server):
                     try:
                         if data.get("apply_proposed_profile") is True:
                             camera.validate_manual_profile(data.get("exposure"), data.get("gain"))
+                            if (exposure_mode == "manual" and data.get("exposure") == -6 and data.get("gain") == 100
+                                    and is_elp_ir_training_mode(link, mode)
+                                    and isinstance(camera.opened_identity, str)
+                                    and camera.opened_identity.casefold() == link.casefold()):
+                                camera.apply_elp_ir_picture_settings()
                         return camera
                     except Exception:
                         camera.release()
