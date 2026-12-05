@@ -109,10 +109,16 @@ def _fit_profile(reference, candidates, previous, strong=None):
     return None, "rejected"
 
 
+def contact_marker_window(bracket):
+    """Bounds shared by extraction and the contact-local marker readers."""
+    return bracket[0] - 2, bracket[1] + 5
+
+
 def match_profile_window(frames, bracket, profile):
     """Find a bounded contact window; acquire from even a partial unique match."""
     reference = profile["reference_px"]
-    nearby = [f for f in frames if bracket[0] - 2 <= f["index"] <= bracket[1] + 5]
+    first, last = contact_marker_window(bracket)
+    nearby = [f for f in frames if first <= f["index"] <= last]
     independent = {
         f["index"]: _fit_profile(
             reference, f["marker_candidates_px"], None, f.get("marker_strong_candidates_px")

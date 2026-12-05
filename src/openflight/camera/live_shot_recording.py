@@ -13,6 +13,7 @@ from uuid import uuid4
 from .live_contact_evidence_summary import add_withheld_optical_review, summarize_contact_evidence
 from .live_run_diagnostics import LiveRunDiagnostics
 from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
+from .real_shot_marker_profile import contact_marker_window
 from .real_shot_tracking import VERSION, RealShotTracker, _distance, _shot_ball
 
 _WINDOW_BYTES = 48 * 1024**2
@@ -442,8 +443,17 @@ class LiveShotRecording:
         tracker = RealShotTracker(**self._ball_options, marker_threshold=self._club_options["marker_threshold"],
                                   club_profile=selection.club_profile)
         observations = []
+        first_marker, last_marker = contact_marker_window(bracket)
+        if selection.club_profile is None:
+            last_marker = max(last_marker, confirmed)
         for index, frame, duplicate, localization in prepared:
-            tracker.observe_image(frame.image, index, duplicate=duplicate, localized_ball=localization)
+            # The legacy contact payload can retain an earlier image-plane
+            # tracker reference; named profiles only use the local bounds.
+            markers_needed = index <= last_marker and (selection.club_profile is None or index >= first_marker)
+            tracker.observe_image(
+                frame.image, index, duplicate=duplicate, localized_ball=localization,
+                detect_clubhead=markers_needed,
+            )
             observations.append((index, frame, duplicate))
         report = tracker.report()
         shot = next((shot for shot in report["shots"]
