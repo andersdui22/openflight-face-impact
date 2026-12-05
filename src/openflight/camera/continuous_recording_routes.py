@@ -291,6 +291,11 @@ def recording_action(action, camera, data, *, physical_authorized):
         return {"error": "Native recording access requires the portable desktop app"}, 403
     if action == "continuous-open":
         return manifest
+    if action == "continuous-luma-window":
+        from .recorded_luma_window import review_recorded_luma_window
+
+        with (path / "frames.bin").open("rb") as stream:
+            return review_recorded_luma_window(stream, manifest, data)
     if action == "continuous-setup-reference":
         from .real_shot_setup_reference import setup_reference_from_recording
 

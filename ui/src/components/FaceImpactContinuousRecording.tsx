@@ -10,6 +10,7 @@ import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
 import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
 import { RealShotGroundBoardReview } from './RealShotGroundBoardReview';
 import { RealShotGroundReplayReview } from './RealShotGroundReplayReview';
+import { RecordedLumaWindowReview } from './RecordedLumaWindowReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
@@ -623,7 +624,15 @@ export function FaceImpactContinuousRecording({
       />
       {recording && (
         <FaceImpactDesktopArea page={page} area="replay">
-          <RealShotGroundReplayReview key={recording.id} recordingId={recording.id} />
+          <>
+            <RecordedLumaWindowReview
+              key={'luma-' + recording.id}
+              recordingId={recording.id}
+              frameIndex={index}
+              frameCount={recording.frames.length}
+            />
+            <RealShotGroundReplayReview key={recording.id} recordingId={recording.id} />
+          </>
         </FaceImpactDesktopArea>
       )}
       {recording && (
