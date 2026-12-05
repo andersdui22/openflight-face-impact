@@ -749,3 +749,14 @@ retain the existing backend validation and send saved optics unchanged.
 A switch invalidates draft observations and estimates. Do not import sole
 marker or face geometry into the solver, alter tracking or capture, save
 measurements, change benchmarks, close a physical gate, merge or release.
+
+## Autonomous full software: exercise the complete guided calibration review
+
+The owner authorizes integration testing of the existing workflow from
+separate synthetic checkerboard and shot recordings through actual Flask
+optics fitting, a saved club profile, original-image clicks and the existing
+planar contact solver. Base: draft #98 at
+`53027f15bd7ed7ee6835cc801c147968af07499c`. Scope: synthetic fixture,
+existing USB browser lane, software-only assertions and evidence. The
+generated recordings and known contact geometry are test-only. No product
+algorithm, tracking, benchmark, release or physical validation change.

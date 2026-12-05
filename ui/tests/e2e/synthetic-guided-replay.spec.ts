@@ -1,0 +1,170 @@
+import { expect, test, type Locator } from '@playwright/test';
+
+type Point = [number, number];
+type GeneratedReplay = {
+  board_id: string;
+  shot_id: string;
+  mode: { width: number; height: number };
+  board: [number, number, number];
+  frames: { markers: Point[]; rim: Point[] }[];
+  face: { marker_xy_mm: Point[]; face_outline_xy_mm: Point[] };
+  ball_radius_mm: number;
+  contact_xy_mm: Point;
+};
+
+async function openDetails(summary: Locator) {
+  if (!(await summary.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
+}
+
+test('fits actual optics and reviews contact through Flask after reopening a saved club', async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 800, height: 480 });
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const seeded = await request.post(`${backend}/api/test/synthetic-guided-replay`, {
+    headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+  });
+  expect(seeded.ok()).toBeTruthy();
+  const fixture = (await seeded.json()) as GeneratedReplay;
+  await page.route(/\/api\/face-impact\/camera-setup\//, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-guided-authorization' },
+    })
+  );
+
+  const enterReplay = async () => {
+    const close = page.getByRole('button', { name: 'Close Select club' });
+    if (await close.isVisible()) await close.click();
+    const dashboard = page.getByRole('button', { name: 'Open Face Impact dashboard' });
+    if (await dashboard.isVisible()) await dashboard.click();
+    await openDetails(page.getByText('Continuous Recording and Frame Replay', { exact: true }));
+    await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  };
+  const open = async (id: string) => {
+    await page.getByLabel('Saved recording').selectOption(id);
+    const response = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
+    await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+    expect((await response).ok()).toBeTruthy();
+  };
+
+  await page.goto('/');
+  await enterReplay();
+  await open(fixture.board_id);
+  const optics = page.getByLabel('Real-shot calibration candidate');
+  await openDetails(optics.getByText('Prepare camera and clubface calibration', { exact: true }));
+  for (const [label, value] of ['Inner corner columns', 'Inner corner rows', 'Measured square (mm)'].map(
+    (label, i) => [label, fixture.board[i]] as const
+  )) {
+    await optics.getByLabel(label).fill(String(value));
+  }
+  await optics.getByLabel('Fit frame indexes').fill('0,1,2,3,4,5,6,7,8,9');
+  await optics.getByLabel('Held-out frame indexes').fill('10,11,12');
+  const fitResponse = page.waitForResponse('**/api/face-impact/camera-setup/continuous-calibrate');
+  await optics.getByRole('button', { name: 'Fit calibration candidate' }).click();
+  const fit = await fitResponse;
+  expect(fit.ok(), await fit.text()).toBeTruthy();
+  const fitted = await fit.json();
+  expect(fitted.recording_id).toBe(fixture.board_id);
+  expect(fitted.physically_validated).toBe(false);
+  expect(fitted.fit_images.map((row: { index: number }) => row.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  expect(fitted.validation_images.map((row: { index: number }) => row.index)).toEqual([10, 11, 12]);
+  expect(Math.max(...fitted.optics.held_out_rms_px)).toBeLessThan(0.6);
+
+  const profile = page.getByLabel('Club marker profiles');
+  const profilePanel = profile.getByText('Club marker profiles · four or five dots', { exact: true });
+  await openDetails(profilePanel);
+  await profile.getByLabel('Club name').fill('Synthetic calibrated iron');
+  await profile.getByLabel('Reference pixels').fill(fixture.frames[0].markers.map((p) => p.join(' ')).join('\n'));
+  await profile.getByRole('button', { name: 'Use session optics in this club draft' }).click();
+  await profile.getByRole('button', { name: 'Save and select club profile' }).click();
+  await expect(profile.getByLabel('Profile for this recording').locator('option:checked')).toContainText(
+    'Synthetic calibrated iron'
+  );
+
+  await page.reload();
+  await enterReplay();
+  await open(fixture.shot_id);
+  await openDetails(profilePanel);
+  await profile.getByLabel('Profile for this recording').selectOption({ label: 'Synthetic calibrated iron · 4 dots' });
+  const review = page.getByLabel('Guided planar contact review');
+  await openDetails(review.getByText('Build a planar contact review from original frames', { exact: true }));
+  await expect(review).toContainText('Saved optics from Synthetic calibrated iron');
+  await review.getByLabel('Last stationary ball frame').fill('0');
+  await review.getByRole('button', { name: 'Load original contact frames' }).click();
+
+  const fields = {
+    'Calibration ID': 'generated-checkerboard',
+    'Face model ID': 'generated-plane',
+    'Independent face measurement source': 'Independent virtual face geometry',
+    'Measured marker centers': fixture.face.marker_xy_mm.map((point) => point.join(',')).join('; '),
+    'Measured face outline': fixture.face.face_outline_xy_mm.map((point) => point.join(',')).join('; '),
+    'Marker identity evidence': 'Synthetic renderer dot identity',
+    'Ball radius in mm': String(fixture.ball_radius_mm),
+    'Independent ball radius source': 'Virtual sphere radius',
+    'Contact fractions (nominal first, then alternatives from 0 to 1)': '0.5, 0.3, 0.7',
+    'Independent basis': 'Generated phase hypotheses',
+    'Tangency tolerance in mm': '1',
+    'Maximum spread in mm': '2',
+  };
+  for (const [label, value] of Object.entries(fields)) await review.getByLabel(label).fill(value);
+
+  for (const [index, { markers, rim }] of fixture.frames.entries()) {
+    const preview = review.getByRole('img', { name: `Annotate original frame ${index}` });
+    await preview.scrollIntoViewIfNeeded();
+    const raster = (await preview.boundingBox())!;
+    for (const [x, y] of [...markers, ...rim]) {
+      await preview.click({
+        position: { x: (x * raster.width) / fixture.mode.width, y: (y * raster.height) / fixture.mode.height },
+      });
+    }
+  }
+  await review.getByRole('checkbox').check();
+  const impactResponse = page.waitForResponse('**/api/face-impact/camera-setup/continuous-impact-draft-review');
+  await review.getByRole('button', { name: 'Review annotated contact without saving' }).click();
+  const impact = await impactResponse;
+  expect(impact.ok(), await impact.text()).toBeTruthy();
+  const result = await impact.json();
+  const submitted = impact.request().postDataJSON();
+  expect(JSON.parse(submitted.optics_candidate_json)).toEqual(fitted);
+  expect(result.frame_sha256).toEqual(submitted.annotations.map((row: { frame_sha256: string }) => row.frame_sha256));
+  expect(result).toMatchObject({
+    recording_id: fixture.shot_id,
+    departure_bracket_indexes: [0, 1],
+    status: 'calibrated_input_estimate',
+    archived: false,
+    physically_validated: false,
+    sensor_contact_time_known: false,
+  });
+  expect(Math.abs(result.impact.x_mm - fixture.contact_xy_mm[0])).toBeLessThan(1);
+  expect(Math.abs(result.impact.y_mm - fixture.contact_xy_mm[1])).toBeLessThan(1);
+  expect(result.impact.x_bounds_mm[0]).toBeLessThan(result.impact.x_bounds_mm[1]);
+  await expect(review.getByRole('status')).toContainText('not saved or physically validated');
+  await expect(review.getByRole('img', { name: 'Estimated clubface impact and uncertainty bounds' })).toBeVisible();
+  if (process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT) {
+    await review.getByRole('status').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT, type: 'jpeg' });
+  }
+
+  const stale = await request.post(`${backend}/api/face-impact/camera-setup/continuous-impact-draft-review`, {
+    headers: {
+      'X-OpenFlight-Physical-Camera': 'synthetic-guided-authorization',
+      'X-OpenFlight-Camera-Setup': '1',
+    },
+    data: {
+      ...submitted,
+      annotations: [{ ...submitted.annotations[0], frame_sha256: '0'.repeat(64) }, submitted.annotations[1]],
+    },
+  });
+  expect(stale.status()).toBe(422);
+  expect((await stale.json()).error).toContain('frame hashes');
+  await openDetails(page.getByText('Review calibrated contact evidence and metric history', { exact: true }));
+  await expect(page.getByText('No saved metric estimates on this page.')).toBeVisible();
+  const history = await request.post(`${backend}/api/face-impact/camera-setup/continuous-metric-history`, {
+    headers: {
+      'X-OpenFlight-Physical-Camera': 'synthetic-guided-authorization',
+      'X-OpenFlight-Camera-Setup': '1',
+    },
+    data: {},
+  });
+  expect(history.ok()).toBeTruthy();
+  expect((await history.json()).shots).toEqual([]);
+});

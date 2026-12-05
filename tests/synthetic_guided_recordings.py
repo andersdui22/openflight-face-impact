@@ -1,0 +1,94 @@
+"""Create generated NV12 inputs for the real guided replay browser test."""
+
+import json
+from hashlib import sha256
+
+import cv2 as cv
+import numpy as np
+from test_checkerboard_calibration import (
+    BOARD,
+    DISTORTION,
+    MATRIX,
+    SIZE,
+    checkerboard_renderer,
+    checkerboard_views,
+)
+from test_real_shot_contact_evidence_draft import _draft
+
+# pylint: disable=no-member,protected-access
+
+BOARD_ID = "1" * 32
+SHOT_ID = "2" * 32
+CAMERA = "synthetic-guided-replay"
+MODE = {
+    "width": SIZE[0], "height": SIZE[1], "pixel_format": "NV12",
+    "numerator": 210, "denominator": 1, "format": 2,
+}
+
+
+def _write_recording(root, recording_id, images):
+    path = root / recording_id
+    path.mkdir(parents=True)
+    metadata = {
+        "id": recording_id,
+        "schema": "openflight-continuous-v1",
+        "source": "native_camera_diagnostic",
+        "mode": MODE,
+        "identity": {
+            "status": "handle_match", "backend": "media_foundation",
+            "opened": CAMERA, "selected": CAMERA,
+        },
+    }
+    (path / "recording.json").write_text(json.dumps(metadata), encoding="utf-8")
+    offset = 0
+    uv = bytes([128]) * (SIZE[0] * SIZE[1] // 2)
+    with (path / "frames.bin").open("wb") as payloads, (path / "frames.jsonl").open(
+        "w", encoding="utf-8",
+    ) as index:
+        for i, image in enumerate(images):
+            raw = image.tobytes() + uv
+            payloads.write(raw)
+            entry = {
+                "index": i, "offset": offset, "size": len(raw),
+                "sha256": sha256(raw).hexdigest(),
+                "host_timestamp_ns": (i + 1) * 4_761_905, "driver_sample": None,
+            }
+            index.write(json.dumps(entry) + "\n")
+            offset += len(raw)
+    (path / "result.json").write_text(
+        json.dumps({"state": "complete", "written": len(images)}), encoding="utf-8",
+    )
+
+
+def _reproject(points, original_matrix):
+    normalized = cv.undistortPoints(
+        np.asarray(points).reshape(-1, 1, 2), original_matrix, None,
+    ).reshape(-1, 2)
+    rays = np.column_stack((normalized, np.ones(len(normalized))))
+    projected = cv.projectPoints(rays, np.zeros(3), np.zeros(3), MATRIX, DISTORTION)[0]
+    return projected.reshape(-1, 2).tolist()
+
+
+def make_guided_recordings(archive):
+    """Seed exact independent optics and contact inputs; return the synthetic click oracle."""
+    root = archive.with_suffix(".recordings")
+    _write_recording(root, BOARD_ID, checkerboard_views(checkerboard_renderer()))
+    _, _, evidence = _draft()
+    original_matrix = np.asarray(json.loads(evidence["optics_candidate_json"])["optics"]["camera_matrix"])
+    shot_images, points = [], []
+    for row in evidence["annotations"]:
+        markers = _reproject(list(row["marker_xy_px_by_id"].values()), original_matrix)
+        rim = _reproject(row["rim_xy_px"], original_matrix)
+        image = np.full(SIZE[::-1], 40, np.uint8)
+        cv.fillConvexPoly(image, np.rint(rim).astype(np.int32), 130)
+        for point in markers:
+            cv.circle(image, tuple(np.rint(point).astype(int)), 2, 248, -1)
+        shot_images.append(image)
+        points.append({"markers": markers, "rim": rim})
+    _write_recording(root, SHOT_ID, shot_images)
+    return {
+        "board_id": BOARD_ID, "shot_id": SHOT_ID, "mode": MODE,
+        "board": [BOARD.columns, BOARD.rows, BOARD.square_size_mm],
+        "frames": points, "face": evidence["face_reference"],
+        "ball_radius_mm": evidence["ball_radius_mm"], "contact_xy_mm": [9, 6],
+    }

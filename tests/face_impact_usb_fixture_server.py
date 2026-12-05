@@ -122,6 +122,22 @@ def install_fixture(directory):
     lifecycle = Lock()
     training = None
 
+    @server.app.post("/api/test/synthetic-guided-replay")
+    def guided_replay_fixture():
+        if server.request.remote_addr != "127.0.0.1" or server.request.headers.get(
+            "X-OpenFlight-Smoke"
+        ) != "usb-fixture":
+            return {"error": "fixture control unavailable"}, 404
+
+        from synthetic_guided_recordings import make_guided_recordings
+
+        with lifecycle:
+            os.environ["OPENFLIGHT_PHYSICAL_CAMERA_TOKEN"] = "synthetic-guided-authorization"
+            setup_routes._managed = server.windows_usb_runtime  # pylint: disable=protected-access
+            archive = directory / f"guided-{uuid4().hex}.sqlite3"
+            server.app.config["OFFLINE_IMPACT_ARCHIVE_PATH"] = archive
+            return make_guided_recordings(archive)
+
     @server.app.post("/api/test/usb-training/<action>")
     def training_fixture(action):
         nonlocal training
