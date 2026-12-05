@@ -529,7 +529,7 @@ async function runDashboardSmoke(win) {
       if (!result.recording_import) throw new Error('Imported recording was lost after backend restart');
     }
     if (expectsBackend && !expectsSavedSession && !usbFixture) {
-      await win.webContents.executeJavaScript(`
+      result.original_zip_import = await win.webContents.executeJavaScript(`
         (async () => {
           const endpoint = 'http://127.0.0.1:8080/api/face-impact/camera-setup/';
           const call = (action, body) => fetch(endpoint + action, {
@@ -602,12 +602,43 @@ async function runDashboardSmoke(win) {
               if (!analysisResponse.ok) throw new Error('Packaged recording analysis unavailable');
               const report = await analysisResponse.json();
               if (report.validation_status !== 'uncalibrated_diagnostic' ||
-                  report.indexed < 2 || report.departure_candidate_index !== null) {
+                  report.indexed < 3 || report.departure_candidate_index !== null) {
                 throw new Error('Unexpected packaged offline observation report');
+              }
+              const original = await call('continuous-open', { id });
+              if (!original.ok) throw new Error('Packaged original recording is unavailable');
+              const originalManifest = await original.json();
+              const exportResponse = await call('continuous-export', { id, first: 1, last: 2 });
+              if (!exportResponse.ok) throw new Error('Packaged original interval export failed');
+              const ticket = await exportResponse.json();
+              const prefix = '/api/face-impact/camera-setup/continuous-download/';
+              if (typeof ticket.download !== 'string' || !ticket.download.startsWith(prefix) ||
+                  !/^[a-zA-Z0-9_-]+$/.test(ticket.download.slice(prefix.length))) {
+                throw new Error('Packaged recording export did not return a local ticket');
+              }
+              const archive = await fetch('http://127.0.0.1:8080' + ticket.download);
+              if (!archive.ok) throw new Error('Packaged original ZIP download failed');
+              const reimport = await fetch(endpoint + 'continuous-original-import', {
+                method: 'POST', headers: { 'Content-Type': 'application/zip', 'X-OpenFlight-Camera-Setup': '1' },
+                body: await archive.blob(),
+              });
+              if (!reimport.ok) {
+                const failure = await reimport.json().catch(() => null);
+                throw new Error('Packaged original ZIP import failed: ' + (failure?.error ?? reimport.status));
+              }
+              const copied = await reimport.json();
+              const openedCopy = await call('continuous-open', { id: copied.recording_id });
+              if (!openedCopy.ok) throw new Error('Packaged copied original could not be opened');
+              const copy = await openedCopy.json();
+              if (copied.recording_id === id || copy.source !== 'imported_original_replay' ||
+                  copy.physically_validated !== false || copy.frames.length !== 2 ||
+                  !copy.frames.every((row, i) => row.original_export_frame_index === i + 1 &&
+                    row.sha256 === originalManifest.frames[i + 1].sha256)) {
+                throw new Error('Packaged original ZIP round trip did not preserve the source frame hashes');
               }
               const stopped = await call('stop', {});
               if (!stopped.ok) throw new Error('Packaged fixture did not stop');
-              return;
+              return true;
             }
             await new Promise(resolve => setTimeout(resolve, 100));
           }
