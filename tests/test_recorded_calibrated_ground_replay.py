@@ -138,3 +138,28 @@ def test_good_standalone_inputs_do_not_override_incompatible_replay_sources(revi
         review_calibrated_ground_replay(
             stream, manifest, (0, 3), inputs=data, annotations=annotations
         )
+
+
+def test_replay_can_use_independently_reviewed_sole_without_a_scan(reviewed):
+    from openflight.camera.measured_club_sole_review import (
+        MeasuredSolePoint,
+        MeasuredSoleProtocol,
+        review_measured_club_sole,
+    )
+
+    stream, manifest, inputs, annotations = reviewed
+    measured = tuple(
+        MeasuredSolePoint(str(i), coordinates) for i, coordinates in enumerate(inputs.sole.vertices_face_mm)
+    )
+    repeat = (*measured[:2], replace(measured[2], xyz_face_mm=(3.02, 0, 3)))
+    sole = review_measured_club_sole(
+        measured, repeat,
+        protocol=MeasuredSoleProtocol(inputs.marker_measurement_frame_id, "one", "two", .05, True),
+    )
+    result = review_calibrated_ground_replay(
+        stream, manifest, (0, 3), inputs=replace(inputs, sole=sole), annotations=annotations
+    )
+    assert result.sole_mesh_sha256 is None
+    assert result.sole_measurement_evidence_ids == ("one", "two")
+    assert result.result.analysis.first_contact.ball_relative_mm == pytest.approx(-10, abs=1.5)
+    assert result.result.analysis.low_point.ball_relative_mm == pytest.approx(5, abs=1.5)
