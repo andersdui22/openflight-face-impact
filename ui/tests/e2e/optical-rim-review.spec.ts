@@ -207,6 +207,11 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   const loadContact = contact.getByRole('button', { name: 'Load original contact frames' });
   const suggestions = contact.getByLabel('Replay departure suggestions');
   await expect(suggestions.getByRole('button')).toHaveCount(1);
+  if (process.env.OPENFLIGHT_CONTACT_PAIR_SCREENSHOT) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await contact.locator(':scope > summary').evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_CONTACT_PAIR_SCREENSHOT, type: 'jpeg' });
+  }
   await suggestions.getByRole('button', { name: 'Inspect shot 1 · frames 0–1' }).click();
   await expect(contact.getByLabel('Last stationary ball frame')).toHaveValue('0');
   await expect(contact.getByLabel('I verified the transition', { exact: false })).not.toBeChecked();
