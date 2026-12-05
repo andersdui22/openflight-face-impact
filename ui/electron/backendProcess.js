@@ -95,17 +95,20 @@ export function routeDesktopWindowClose({ isQuitting, quit, defer = setImmediate
 // once its owned backend and local camera handle have already been released.
 export function armDesktopExitFallback(outcome, { onDeadline, schedule = setTimeout }) {
   if (!['graceful', 'forced', 'already-exited'].includes(outcome)) return;
-  schedule(onDeadline, 5000).unref();
+  // Keep the timeout referenced until the explicit Windows exit takes over.
+  schedule(onDeadline, 5000);
 }
 
 // Electron ignores app.quit() reentered before its previous before-quit
 // decision is unwound. A dead child has nothing to wait for; let the first
 // quit proceed. If the owner was alive, resume on a later native loop turn.
 export function finishOwnedBackendBeforeQuit(child, event, {
-  finalize, resume, stop = stopBackend, defer = setImmediate,
+  finalize, resume, stop = stopBackend, defer = setImmediate, deferDeadChild = false,
 }) {
   if (hasExited(child)) {
+    if (deferDeadChild) event.preventDefault();
     finalize('already-exited');
+    if (deferDeadChild) defer(() => resume('already-exited'));
     return null;
   }
   event.preventDefault();

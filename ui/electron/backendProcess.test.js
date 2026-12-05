@@ -91,6 +91,24 @@ test('a live owned backend prevents quit only until cleanup and a fresh loop tur
   assert.deepEqual(events, ['prevent', 'graceful', 'resume']);
 });
 
+test('Windows can defer a terminal exit even when its owned backend is already gone', () => {
+  const child = { pid: 12345, exitCode: 0, signalCode: null };
+  const events = [];
+  let deferred;
+  assert.equal(finishOwnedBackendBeforeQuit(child, {
+    preventDefault: () => events.push('prevent'),
+  }, {
+    deferDeadChild: true,
+    finalize: (result) => events.push(result),
+    resume: (result) => events.push(`resumed:${result}`),
+    defer: (callback) => { deferred = callback; },
+    stop: () => assert.fail('an exited process must not be stopped again'),
+  }), null);
+  assert.deepEqual(events, ['prevent', 'already-exited']);
+  deferred();
+  assert.deepEqual(events, ['prevent', 'already-exited', 'resumed:already-exited']);
+});
+
 test('readiness retries until backend is reachable', async () => {
   let calls = 0;
   const ready = await waitForBackendReady({
@@ -258,19 +276,19 @@ test('native window close starts one deferred app quit and does not intercept it
   assert.equal(calls.length, 4);
 });
 
-test('desktop exit fallback is armed only after known backend completion and does not keep a healthy exit alive', () => {
+test('desktop exit fallback is referenced only after known backend completion', () => {
   const calls = [];
   let fire;
   const schedule = (callback, timeoutMs) => {
     calls.push(timeoutMs);
     fire = callback;
-    return { unref: () => calls.push('unref') };
+    return { unref: () => assert.fail('do not leave the fallback unreferenced during native teardown') };
   };
   const onDeadline = () => calls.push('exit');
   armDesktopExitFallback('timeout', { onDeadline, schedule });
   assert.deepEqual(calls, []);
   armDesktopExitFallback('graceful', { onDeadline, schedule });
-  assert.deepEqual(calls, [5000, 'unref']);
+  assert.deepEqual(calls, [5000]);
   fire();
-  assert.deepEqual(calls, [5000, 'unref', 'exit']);
+  assert.deepEqual(calls, [5000, 'exit']);
 });

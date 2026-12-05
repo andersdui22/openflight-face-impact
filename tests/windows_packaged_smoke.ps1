@@ -32,6 +32,7 @@ $closeModes = if ($WithBackend -and !$UsbFixtureExecutable) { @('internal', 'win
 for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
   $env:OPENFLIGHT_GATE11_SCREENSHOT = Join-Path $EvidenceDirectory "dashboard-$launch.png"
   $env:OPENFLIGHT_GATE11_RESULT = Join-Path $EvidenceDirectory "result-$launch.json"
+  $env:OPENFLIGHT_GATE11_STARTUP_LOG = Join-Path $EvidenceDirectory "startup-$launch.jsonl"
   $closeMode = $closeModes[$launch - 1]
   $env:OPENFLIGHT_GATE11_CLOSE_MODE = $closeMode
   $env:OPENFLIGHT_GATE11_EXPECT_SAVED_SESSION = if ($launch -gt 1) { '1' } else { '0' }
@@ -79,6 +80,10 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
     if ($exerciseExitFallback -and !$result.desktop_exit_fallback) {
       throw 'Expected bounded desktop exit after confirmed backend release'
     }
+    $expectedExitMode = if ($exerciseExitFallback) { 'fallback' } else { 'explicit' }
+    if ($WithBackend -and $result.desktop_exit_mode -ne $expectedExitMode) {
+      throw "Expected a verified terminal exit after owned backend release; got $($result.desktop_exit_mode)"
+    }
     if ($WithBackend) {
       $expectedShutdown = if ($closeMode -eq 'backend-loss') { 'already-exited' } else { 'graceful' }
       if ($result.backend_shutdown -ne $expectedShutdown) {
@@ -89,7 +94,12 @@ for ($launch = 1; $launch -le $closeModes.Count; $launch++) {
     Wait-BackendPortReleased
     Write-Host "Packaged Electron launch ${launch}: six menu groups and thirteen desktop pages, mock backend ready=$($result.backend_ready), $($result.camera), restored session=$($result.restored_session), exported session=$($result.exported_session), reconnected=$($result.reconnected), original PLY colors checked=$($result.colored_ply_checked), close=$closeMode, desktop exit fallback=$($result.desktop_exit_fallback), backend shutdown=$($result.backend_shutdown), port 8080 released."
   } finally {
-    if (!$process.HasExited) { taskkill.exe /PID $process.Id /T /F }
+    if (!$process.HasExited) {
+      if (Test-Path -LiteralPath $env:OPENFLIGHT_GATE11_STARTUP_LOG) {
+        Get-Content -LiteralPath $env:OPENFLIGHT_GATE11_STARTUP_LOG -Tail 40
+      }
+      taskkill.exe /PID $process.Id /T /F
+    }
     $process.Dispose()
   }
 }
