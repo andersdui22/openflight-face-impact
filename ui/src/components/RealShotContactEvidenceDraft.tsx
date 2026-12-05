@@ -204,7 +204,7 @@ export function RealShotContactEvidenceDraft({
   const [useSavedGeometry, setUseSavedGeometry] = useState(true);
   const [showHints, setShowHints] = useState(true);
   const savedSetup = useSavedGeometry ? savedGeometry?.setup : undefined;
-  const curved = family === 'driver' || family === 'wood';
+  const curved = family === 'driver' || family === 'wood' || family === 'hybrid-curved';
   const [estimate, setEstimate] = useState<MetricShot | null>(null);
   const [error, setError] = useState('');
   const [sensitivity, setSensitivity] = useState<PixelSensitivity | null>(null);
@@ -273,7 +273,7 @@ export function RealShotContactEvidenceDraft({
       calibration_id: value('calibration'),
       face_reference: {
         surface: curved ? 'curved' : 'planar',
-        family,
+        family: family.startsWith('hybrid-') ? 'hybrid' : family,
         model_id: value('model'),
         evidence_source: value('faceSource'),
         face_outline_xy_mm: measuredPoints(value('outline')),
@@ -443,7 +443,9 @@ export function RealShotContactEvidenceDraft({
                       <option value="iron">Iron · planar</option>
                       <option value="wedge">Wedge · planar</option>
                       <option value="driver">Driver · curved</option>
-                      <option value="wood">Wood · curved</option>
+                      <option value="wood">Fairway wood · curved</option>
+                      <option value="hybrid-planar">Hybrid · measured planar face</option>
+                      <option value="hybrid-curved">Hybrid · measured curved face</option>
                     </select>
                   </label>
                   {curved && (

@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { ClubMarkerProfile } from './RealShotClubProfiles';
 
-type Family = 'iron' | 'wedge' | 'driver' | 'wood';
+type Family = 'iron' | 'wedge' | 'driver' | 'wood' | 'hybrid';
+type FaceChoice = Exclude<Family, 'hybrid'> | 'hybrid-planar' | 'hybrid-curved';
 type Face = {
   surface: 'planar' | 'curved';
   family: Family;
@@ -66,13 +67,20 @@ export function RealShotLiveMetricSetup({
 }) {
   const prior = profile.live_metric_setup;
   const geometry = prior?.face_reference ?? candidateGeometry(profile.calibration_json);
-  const [family, setFamily] = useState<Family>(geometry.family ?? (geometry.surface === 'curved' ? 'driver' : 'iron'));
+  const [faceChoice, setFaceChoice] = useState<FaceChoice>(
+    geometry.family === 'hybrid'
+      ? geometry.surface === 'curved'
+        ? 'hybrid-curved'
+        : 'hybrid-planar'
+      : (geometry.family ?? (geometry.surface === 'curved' ? 'driver' : 'iron'))
+  );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [referenceOrder, setReferenceOrder] = useState(prior?.reference_marker_ids.join(', ') ?? '');
   const [referenceConfirmed, setReferenceConfirmed] = useState(false);
-  const curved = family === 'driver' || family === 'wood';
+  const family: Family = faceChoice === 'hybrid-planar' || faceChoice === 'hybrid-curved' ? 'hybrid' : faceChoice;
+  const curved = faceChoice === 'driver' || faceChoice === 'wood' || faceChoice === 'hybrid-curved';
   const markerIds = ['A', 'B', 'C', 'D', 'E'].slice(0, profile.reference_px.length);
   const assigned = referenceOrder.trim().split(/[\s,]+/);
   const validOrder = assigned.length === markerIds.length && markerIds.every((id) => assigned.includes(id));
@@ -143,11 +151,13 @@ export function RealShotLiveMetricSetup({
             <legend>Measured geometry, with origin at face centre</legend>
             <label>
               Live face type{' '}
-              <select value={family} onChange={(event) => setFamily(event.target.value as Family)}>
+              <select value={faceChoice} onChange={(event) => setFaceChoice(event.target.value as FaceChoice)}>
                 <option value="iron">Iron · planar</option>
                 <option value="wedge">Wedge · planar</option>
                 <option value="driver">Driver · curved</option>
-                <option value="wood">Wood · curved</option>
+                <option value="wood">Fairway wood · curved</option>
+                <option value="hybrid-planar">Hybrid · measured planar face</option>
+                <option value="hybrid-curved">Hybrid · measured curved face</option>
               </select>
             </label>
             <p>Use +X toward the toe, +Y toward the crown and, for curved faces, +Z outward from the centre tangent.</p>

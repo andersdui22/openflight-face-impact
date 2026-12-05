@@ -327,7 +327,7 @@ def _curved_draft(family, *, hide_fifth=False):
     return raw, manifest, data
 
 
-@pytest.mark.parametrize("family,hide_fifth", [("driver", False), ("wood", True)])
+@pytest.mark.parametrize("family,hide_fifth", [("driver", False), ("wood", True), ("hybrid", False)])
 def test_guided_curved_draft_uses_measured_xyz_and_radii(family, hide_fifth):
     frames, manifest, data = _curved_draft(family, hide_fifth=hide_fifth)
     result = review_recorded_contact_draft(frames, manifest, data)

@@ -101,3 +101,14 @@ def test_retained_replay_uses_only_original_calibration_revision(old_clip):
         })
     with pytest.raises(ValueError, match="does not identify"):
         check_replay_calibration({**clip, "automatic_shot": {}}, "original-club", candidate)
+
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_hybrid_retains_the_independently_specified_surface(curved):
+    manifest, club, setup = _setup(curved)
+    with_hybrid = {**setup, "face_reference": {**setup["face_reference"], "family": "hybrid"}}
+    profile = prepare_live_metric_profile(manifest, club, with_hybrid)
+    assert profile.face.family.value == "hybrid"
+    assert profile.face.surface.value == ("curved" if curved else "planar")
+    assert (profile.face.bulge_radius_mm is not None) is curved
