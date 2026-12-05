@@ -1,5 +1,7 @@
-import { useState } from 'react';
-import { reviewLocalStudioSole, type StudioSoleResult } from '../services/clubStudioMesh';
+import { useEffect, useState } from 'react';
+import { reviewLocalStudioSole, type StudioSoleResult, type BoundStudioSole } from '../services/clubStudioMesh';
+import { groundSoleClubBinding } from '../utils/groundSoleClubBinding';
+import { currentScanCandidate, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 
 export function ClubStudioSoleReview({
   file,
@@ -10,6 +12,7 @@ export function ClubStudioSoleReview({
   selectable,
   onPick,
   onClear,
+  onUse,
 }: {
   file: File;
   meshSha: string;
@@ -19,11 +22,22 @@ export function ClubStudioSoleReview({
   selectable: boolean;
   onPick: () => void;
   onClear: () => void;
+  onUse?: (source: BoundStudioSole) => void;
 }) {
   const key = selected.join(',');
   const [confirmed, setConfirmed] = useState('');
   const [outcome, setOutcome] = useState<{ key: string; result?: StudioSoleResult; error?: string }>();
   const [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState('');
+  const [used, setUsed] = useState('');
+  const [clubBag, setClubBag] = useState(readClubBag);
+  useEffect(() => observeClubBag(() => setClubBag(readClubBag())), []);
+  const compatible = clubBag.profiles.filter(
+    (club) =>
+      club.calibration_json &&
+      club.live_metric_setup &&
+      currentScanCandidate(club, meshSha)?.reviewedInput === JSON.stringify(registration)
+  );
   const review = outcome?.key === key ? outcome : undefined;
 
   async function submit() {
@@ -101,6 +115,57 @@ export function ClubStudioSoleReview({
             {busy ? 'Reviewing the original mesh…' : 'Review selected sole without saving'}
           </button>
           {review?.error && <p role="alert">{review.error}</p>}
+          {review?.result && onUse && (
+            <div className="club-studio-controls">
+              <label>
+                Named club for Ground replay{' '}
+                <select
+                  value={target}
+                  onChange={(event) => {
+                    setTarget(event.currentTarget.value);
+                    setUsed('');
+                  }}
+                >
+                  <option value="">Select a saved club</option>
+                  {compatible.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.club}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={!target || !compatible.some((entry) => entry.id === target)}
+                onClick={() => {
+                  const club = readClubBag().profiles.find((entry) => entry.id === target);
+                  if (
+                    !club ||
+                    !club.calibration_json ||
+                    !club.live_metric_setup ||
+                    !review.result ||
+                    currentScanCandidate(club, meshSha)?.reviewedInput !== JSON.stringify(registration)
+                  )
+                    return;
+                  onUse({
+                    file,
+                    result: review.result,
+                    evidence: {
+                      registration,
+                      measurement_frame_id: frame,
+                      triangle_indexes: selected,
+                      sole_patch_confirmed: true,
+                    },
+                    clubKey: groundSoleClubBinding(club.playerId, club.id, club),
+                  });
+                  setUsed(club.club);
+                }}
+              >
+                Use reviewed scan sole for Ground replay
+              </button>
+              {used && <p>Original scan selected for {used} for this app session.</p>}
+            </div>
+          )}
           {review?.result && (
             <p role="status">
               {review.result.vertex_count} original vertices checked in the measured face frame. No ground result was

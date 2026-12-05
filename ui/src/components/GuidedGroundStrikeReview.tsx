@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { BoundStudioSole } from '../services/clubStudioMesh';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { ClubMarkerProfile } from './RealShotClubProfiles';
 import type { ContactRecording } from './RealShotContactEvidenceDraft';
@@ -25,7 +26,11 @@ type StrikeInputs = {
   physically_validated: false;
   sensor_timing_verified: false;
 };
-export type GuidedGroundInputs = { board: ReviewedGroundBoard; address: GroundAddressInput; sole: GroundSoleInput };
+export type GuidedGroundInputs = {
+  board: ReviewedGroundBoard;
+  address: GroundAddressInput;
+  sole: GroundSoleInput | BoundStudioSole;
+};
 export type GuidedGroundClub = ClubMarkerProfile & {
   live_metric_setup: NonNullable<ClubMarkerProfile['live_metric_setup']>;
 };
@@ -114,7 +119,7 @@ export function GuidedGroundStrikeReview({
   club: GuidedGroundClub;
   inputs: GuidedGroundInputs;
   disabled: boolean;
-  onReview: (evidence: object) => Promise<void>;
+  onReview: (evidence: object, sourceMesh?: BoundStudioSole) => Promise<void>;
   onInvalidate: () => void;
 }) {
   const start = Math.max(0, Math.min(currentIndex, recording.frames.length - 2));
@@ -196,26 +201,32 @@ export function GuidedGroundStrikeReview({
 
   function review() {
     if (!strike || !allReviewed || !confirmed || disabled || loading) return;
-    void onReview({
-      id: recording.id,
-      board: inputs.board.source,
-      address: inputs.address,
-      sole: inputs.sole,
-      strike_window: [strike.origins[0].frame_index, strike.origins.at(-1)!.frame_index],
-      club_profile: club,
-      metric_setup: club.live_metric_setup,
-      marker_measurement_frame_id: inputs.sole.protocol.measurement_frame_id,
-      expected_club_calibration_revision: strike.calibration_revision,
-      fixed_camera_and_club_geometry_confirmed: true,
-      annotations: strike.origins.map((receipt) => ({
-        origin: receipt,
-        markers: Object.entries(marks[receipt.frame_index] ?? {}).map(([identity, xy_px]) => ({
-          identity,
-          xy_px,
-          evidence: 'observed',
+    const scan = 'file' in inputs.sole ? inputs.sole : undefined;
+    const sole = scan?.evidence ?? inputs.sole;
+    void onReview(
+      {
+        id: recording.id,
+        board: inputs.board.source,
+        address: inputs.address,
+        sole,
+        strike_window: [strike.origins[0].frame_index, strike.origins.at(-1)!.frame_index],
+        club_profile: club,
+        metric_setup: club.live_metric_setup,
+        marker_measurement_frame_id:
+          'protocol' in sole ? sole.protocol.measurement_frame_id : scan?.evidence.measurement_frame_id,
+        expected_club_calibration_revision: strike.calibration_revision,
+        fixed_camera_and_club_geometry_confirmed: true,
+        annotations: strike.origins.map((receipt) => ({
+          origin: receipt,
+          markers: Object.entries(marks[receipt.frame_index] ?? {}).map(([identity, xy_px]) => ({
+            identity,
+            xy_px,
+            evidence: 'observed',
+          })),
         })),
-      })),
-    });
+      },
+      scan
+    );
   }
 
   const inactive = loading || disabled;

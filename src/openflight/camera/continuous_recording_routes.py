@@ -232,7 +232,7 @@ def _history_transfer(action, data, *, physical_authorized):
                                expected=data.get("preview_sha256"))
 
 
-def _ground_recordings_review(root, action, data, *, physical_authorized):
+def _ground_recordings_review(root, action, data, *, physical_authorized, sole_mesh_source=None):
     from .recorded_ground_workflow import (
         ground_address_source_ids,
         ground_replay_source_ids,
@@ -261,13 +261,15 @@ def _ground_recordings_review(root, action, data, *, physical_authorized):
             if address_only:
                 result = review_ground_stationary_address(data, **inputs)
             else:
-                result = review_ground_recordings(data, **inputs, strike_source=opened[2])
+                result = review_ground_recordings(
+                    data, **inputs, strike_source=opened[2], sole_mesh_source=sole_mesh_source,
+                )
             return result, 200, {"Cache-Control": "no-store"}
     finally:
         _analysis_lock.release()
 
 
-def recording_action(action, camera, data, *, physical_authorized):
+def recording_action(action, camera, data, *, physical_authorized, sole_mesh_source=None):
     global _job  # pylint: disable=global-statement
     root = _root()
     if action in ("history-transfer-preview", "history-transfer-restore",
@@ -317,8 +319,11 @@ def recording_action(action, camera, data, *, physical_authorized):
                 archive, data.get("offset", 0), data.get("filters"), excluded=data.get("excluded", False),
             )
         return recent_metric_reviews(archive, data.get("offset", 0), data.get("filters"))
-    if action in ("continuous-ground-replay-review", "continuous-ground-address-review"):
-        return _ground_recordings_review(root, action, data, physical_authorized=physical_authorized)
+    if action in ("continuous-ground-replay-review", "continuous-ground-address-review",
+                  "continuous-ground-mesh-replay-review"):
+        return _ground_recordings_review(
+            root, action, data, physical_authorized=physical_authorized, sole_mesh_source=sole_mesh_source,
+        )
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] == "native_camera_diagnostic" and not physical_authorized:

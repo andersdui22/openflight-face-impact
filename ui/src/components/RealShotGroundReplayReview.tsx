@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { reviewLocalGroundMesh, type BoundStudioSole } from '../services/clubStudioMesh';
 import { GroundClearancePlot } from './GroundClearancePlot';
 import { GuidedGroundStrikeReview, type GuidedGroundInputs, type GuidedGroundClub } from './GuidedGroundStrikeReview';
 import type { ContactRecording } from './RealShotContactEvidenceDraft';
@@ -18,6 +19,7 @@ type Observation = {
 type GroundReplay = {
   schema: typeof SCHEMA;
   recording_id: string;
+  sole_mesh_sha256?: string | null;
   physically_validated: false;
   archived: false;
   result: {
@@ -147,10 +149,12 @@ export function RealShotGroundReplayReview({
   recordingId,
   guided,
   readiness,
+  onRemoveStudioSole,
 }: {
   recordingId: string;
   guided?: { recording: ContactRecording; currentIndex: number; inputs: GuidedGroundInputs; club: GuidedGroundClub };
   readiness?: boolean[];
+  onRemoveStudioSole?: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<GroundReplay | null>(null);
@@ -164,7 +168,7 @@ export function RealShotGroundReplayReview({
     setError('');
   }
 
-  async function review(guidedEvidence?: object) {
+  async function review(guidedEvidence?: object, sourceMesh?: BoundStudioSole) {
     if ((!file && !guidedEvidence) || busy) return;
     setBusy(true);
     setResult(null);
@@ -176,9 +180,11 @@ export function RealShotGroundReplayReview({
       if (!evidence || typeof evidence !== 'object' || !('id' in evidence) || evidence.id !== recordingId) {
         throw new Error('The evidence must name the open strike recording.');
       }
-      const response = await setupRequest('continuous-ground-replay-review', evidence);
-      const data: unknown = await response.json();
-      if (!validReview(data, recordingId)) throw new Error('The response was not a matching non-saving model review.');
+      const data: unknown = sourceMesh
+        ? await reviewLocalGroundMesh(sourceMesh.file, evidence)
+        : await (await setupRequest('continuous-ground-replay-review', evidence)).json();
+      if (!validReview(data, recordingId) || (sourceMesh && data.sole_mesh_sha256 !== sourceMesh.result.mesh_sha256))
+        throw new Error('The response was not a matching non-saving model review.');
       setResult(data);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Ground replay review failed.');
@@ -209,6 +215,14 @@ export function RealShotGroundReplayReview({
             )}
           </ul>
         </>
+      )}
+      {onRemoveStudioSole && (
+        <div>
+          <p>Original registered scan selected for this club’s sole.</p>
+          <button type="button" disabled={busy} onClick={onRemoveStudioSole}>
+            Remove selected scan sole
+          </button>
+        </div>
       )}
       {guided && (
         <GuidedGroundStrikeReview

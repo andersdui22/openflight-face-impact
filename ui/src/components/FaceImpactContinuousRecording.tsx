@@ -1,4 +1,7 @@
 import { savedContactOptics } from '../utils/savedContactOptics';
+import type { BoundStudioSole } from '../services/clubStudioMesh';
+import { groundSoleClubBinding } from '../utils/groundSoleClubBinding';
+import { currentScanCandidate, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { replayContactBrackets } from '../utils/replayContactBrackets';
 import { getServerOrigin } from '../utils/serverOrigin';
@@ -116,10 +119,14 @@ export function FaceImpactContinuousRecording({
   liveCamera,
   page,
   artworkSide,
+  studioSole,
+  onRemoveStudioSole,
 }: {
   liveCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
   page?: FaceImpactPage;
   artworkSide?: 'left' | 'right';
+  studioSole?: BoundStudioSole;
+  onRemoveStudioSole?: () => void;
 }) {
   const [legacyExpanded, setExpanded] = useState(false);
   const [quickClubTarget, setQuickClubTarget] = useState<HTMLDivElement | null>(null);
@@ -172,9 +179,24 @@ export function FaceImpactContinuousRecording({
   }>({ club: null, identity: null });
   const soleClubKey =
     clubProfile && metricProfile
-      ? JSON.stringify([metricProfile.playerId, metricProfile.clubId, clubProfile])
+      ? groundSoleClubBinding(metricProfile.playerId, metricProfile.clubId, clubProfile)
       : undefined;
-  const boundGroundSole = reviewedGroundSole?.clubKey === soleClubKey ? reviewedGroundSole?.input : undefined;
+  const [soleClubBag, setSoleClubBag] = useState(readClubBag);
+  useEffect(() => observeClubBag(() => setSoleClubBag(readClubBag())), []);
+  const savedSoleClub = soleClubBag.profiles.find(
+    (item) => item.id === metricProfile?.clubId && item.playerId === metricProfile?.playerId
+  );
+  const boundStudioSole =
+    studioSole &&
+    savedSoleClub &&
+    studioSole.clubKey === soleClubKey &&
+    groundSoleClubBinding(savedSoleClub.playerId, savedSoleClub.id, savedSoleClub) === studioSole.clubKey &&
+    currentScanCandidate(savedSoleClub, studioSole.result.mesh_sha256)?.reviewedInput ===
+      JSON.stringify(studioSole.evidence.registration)
+      ? studioSole
+      : undefined;
+  const boundGroundSole =
+    boundStudioSole ?? (reviewedGroundSole?.clubKey === soleClubKey ? reviewedGroundSole?.input : undefined);
   const boundGroundClub =
     clubProfile?.live_metric_setup &&
     reviewedGroundBoard?.optics === clubProfile.calibration_json &&
@@ -775,6 +797,7 @@ export function FaceImpactContinuousRecording({
                 boundGroundSole,
               ])}
               recordingId={recording.id}
+              onRemoveStudioSole={boundStudioSole ? onRemoveStudioSole : undefined}
               readiness={[!!reviewedGroundBoard, !!reviewedGroundAddress, !!boundGroundSole, !!boundGroundClub]}
               guided={
                 reviewedGroundBoard && reviewedGroundAddress && boundGroundSole && boundGroundClub

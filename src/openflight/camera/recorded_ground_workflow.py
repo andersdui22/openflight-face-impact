@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 
+from .club_mesh_sole_review import review_original_studio_sole
 from .ground_replay_evidence import GroundFrameOrigin
 from .measured_club_sole_review import (
     MeasuredSolePoint,
@@ -184,7 +185,7 @@ def prepare_ground_strike_inputs(stream, manifest, data):
     }
 
 
-def review_ground_recordings(data, *, board_source, address_source, strike_source):
+def review_ground_recordings(data, *, board_source, address_source, strike_source, sole_mesh_source=None):
     """Rebuild the ground reference from original bytes; do not save session results."""
     strike_stream, strike_manifest = strike_source
     if strike_manifest["id"] != ground_replay_source_ids(data)[2]:
@@ -193,8 +194,10 @@ def review_ground_recordings(data, *, board_source, address_source, strike_sourc
     if not isinstance(club, dict) or not isinstance(data["metric_setup"], dict):
         raise ValueError("Use the reviewed club and measured setup")
     ball = _review_board_and_address(data, club.get("calibration_json"), board_source, address_source)
+    sole = (review_original_studio_sole(*sole_mesh_source, data["sole"])
+            if sole_mesh_source else parse_recorded_measured_sole(data["sole"]))
     inputs = CalibratedGroundReplayInputs(
-        ball, parse_recorded_measured_sole(data["sole"]), club, data["metric_setup"],
+        ball, sole, club, data["metric_setup"],
         data["marker_measurement_frame_id"], data["expected_club_calibration_revision"],
         data["fixed_camera_and_club_geometry_confirmed"],
     )
