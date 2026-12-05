@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 type Mode = Record<string, unknown> & { width: number; height: number };
@@ -31,11 +31,199 @@ function numbers(raw: FormDataEntryValue | null, length: number) {
   return values;
 }
 
+type Point = [number, number];
+type Roi = [number, number, number, number];
+type Preview = { index: number; sha256: string; uri: string };
+
+function originalPixel(event: PointerEvent<SVGSVGElement>, width: number, height: number): Point {
+  const box = event.currentTarget.getBoundingClientRect();
+  return [
+    Math.max(0, Math.min(width, Math.round(((event.clientX - box.left) * width) / box.width))),
+    Math.max(0, Math.min(height, Math.round(((event.clientY - box.top) * height) / box.height))),
+  ];
+}
+
+function between(a: Point, b: Point): Roi {
+  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+}
+
+function RimFrame({
+  preview,
+  width,
+  height,
+  coordinates,
+  reviewed,
+  disabled,
+  onBox,
+}: {
+  preview: Preview;
+  width: number;
+  height: number;
+  coordinates: string;
+  reviewed?: Endpoint;
+  disabled: boolean;
+  onBox: (box: string) => void;
+}) {
+  const start = useRef<{ pointer: number; pixel: Point } | null>(null);
+  const [draft, setDraft] = useState<Roi | null>(null);
+  const [selectionError, setSelectionError] = useState('');
+  const values = coordinates
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(Number);
+  const selected =
+    values.length === 4 &&
+    values.every(Number.isInteger) &&
+    values[0] >= 0 &&
+    values[1] >= 0 &&
+    values[2] <= width &&
+    values[3] <= height &&
+    values[2] > values[0] &&
+    values[3] > values[1]
+      ? values
+      : null;
+  const rectangle = draft ?? selected;
+  function cancel() {
+    start.current = null;
+    setDraft(null);
+  }
+  return (
+    <figure style={{ margin: 0, flex: '0 1 20rem', maxWidth: '100%' }}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        width="320"
+        style={{ display: 'block', maxWidth: '100%', touchAction: 'none', cursor: disabled ? 'auto' : 'crosshair' }}
+        role="img"
+        aria-label={`Original frame ${preview.index} with diagnostic rim overlay`}
+        onPointerDown={(event) => {
+          if (disabled || start.current || event.button !== 0) return;
+          event.stopPropagation();
+          const pixel = originalPixel(event, width, height);
+          event.currentTarget.setPointerCapture(event.pointerId);
+          start.current = { pointer: event.pointerId, pixel };
+          setSelectionError('');
+          setDraft(between(pixel, pixel));
+        }}
+        onPointerMove={(event) => {
+          if (start.current?.pointer === event.pointerId) {
+            event.stopPropagation();
+            setDraft(between(start.current.pixel, originalPixel(event, width, height)));
+          }
+        }}
+        onPointerUp={(event) => {
+          if (start.current?.pointer !== event.pointerId) return;
+          event.stopPropagation();
+          const box = between(start.current.pixel, originalPixel(event, width, height));
+          cancel();
+          if (box[2] - box[0] < 9 || box[3] - box[1] < 9) {
+            setSelectionError('Draw a box at least 9 pixels wide and high.');
+            return;
+          }
+          onBox(box.join(', '));
+        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
+      >
+        <image href={preview.uri} width={width} height={height} />
+        {rectangle && (
+          <rect
+            x={rectangle[0]}
+            y={rectangle[1]}
+            width={rectangle[2] - rectangle[0]}
+            height={rectangle[3] - rectangle[1]}
+            fill="none"
+            stroke="#54acf8"
+          />
+        )}
+        {!draft &&
+          reviewed?.samples_xy_px.map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r="1.5" fill="#e6cf42" />)}
+      </svg>
+      <figcaption>
+        Frame {preview.index} · SHA-256 {preview.sha256.slice(0, 12)}
+        {' · '}
+        {reviewed
+          ? (reviewed.reason ?? `${reviewed.samples_xy_px.length} candidate raster samples`)
+          : 'Drag to set the blue box'}
+      </figcaption>
+      {selectionError && <p role="status">{selectionError}</p>}
+    </figure>
+  );
+}
+
+function pngData(blob: Blob): Promise<string> {
+  if (blob.type !== 'image/png') throw new Error('The original replay frame is not a PNG.');
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('The original replay frame could not be read.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function RealShotOpticalRimReview({ recording }: { recording: { id: string; mode: Mode; frames: Frame[] } }) {
+  const [first, setFirst] = useState('');
+  const [boxes, setBoxes] = useState<[string, string]>(['', '']);
+  const [previews, setPreviews] = useState<Preview[]>([]);
   const [result, setResult] = useState<Review | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const { width, height } = recording.mode;
+
+  function chosenFrames() {
+    const [left] = numbers(first, 1);
+    const entries = recording.frames.slice(left, left + 2);
+    if (!Number.isInteger(left) || left < 0 || entries.length !== 2) {
+      throw new Error('Choose a first frame which has a next saved frame.');
+    }
+    return entries.map(({ index, sha256 }) => {
+      if (!sha256) throw new Error('The original frame checksums are not available.');
+      return { index, sha256 };
+    });
+  }
+
+  async function loadOriginals() {
+    setBusy(true);
+    setResult(null);
+    setError('');
+    try {
+      const raw = await Promise.all(
+        chosenFrames().map(async (entry) => ({
+          ...entry,
+          uri: await pngData(
+            await (
+              await setupRequest('continuous-frame', {
+                id: recording.id,
+                index: entry.index,
+                view: 'raw',
+              })
+            ).blob()
+          ),
+        }))
+      );
+      setPreviews(raw);
+    } catch (failure) {
+      setPreviews([]);
+      setError(failure instanceof Error ? failure.message : 'Original saved frames unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editBox(position: number, value: string) {
+    setBoxes((previous) => (position ? [previous[0], value] : [value, previous[1]]));
+    if (result && !previews.length) {
+      setPreviews(
+        result.endpoints.map((row) => ({
+          index: row.index,
+          sha256: row.sha256,
+          uri: `data:image/png;base64,${row.original_png_base64}`,
+        }))
+      );
+    }
+    setResult(null);
+    setError('');
+  }
 
   async function inspect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,12 +232,7 @@ export function RealShotOpticalRimReview({ recording }: { recording: { id: strin
     setError('');
     setBusy(true);
     try {
-      const [left] = numbers(fields.get('first'), 1);
-      const entries = recording.frames.slice(left, left + 2);
-      if (!Number.isInteger(left) || left < 0 || entries.length !== 2) {
-        throw new Error('Choose a first frame which has a next saved frame.');
-      }
-      if (entries.some((entry) => !entry.sha256)) throw new Error('The original frame checksums are not available.');
+      const entries = chosenFrames();
       const reply: Review = await (
         await setupRequest('continuous-rim-review', {
           id: recording.id,
@@ -82,20 +265,40 @@ export function RealShotOpticalRimReview({ recording }: { recording: { id: strin
     <details aria-label="Diagnostic optical rim review">
       <summary>Inspect optical rim candidates</summary>
       <p>
-        Review a saved adjacent pair. Set each box using the original replay image and a radius interval from an
-        independent setup reference, not a thresholded highlight. These are raster candidates only, not verified ball
-        edges, contact times or physical Face Impact.
+        Load the original saved pair and drag a box over each image, or enter the exact box coordinates below. Use a
+        radius interval from an independent setup reference, not a thresholded highlight. These are raster candidates
+        only, not verified ball edges, contact times or physical Face Impact.
       </p>
       <form onSubmit={(event) => void inspect(event)} onChange={() => setResult(null)}>
         <fieldset className="impact-controls__fields" disabled={busy || recording.frames.length < 2}>
           <label>
-            First saved frame <input name="first" type="number" min="0" max={recording.frames.length - 2} required />
+            First saved frame
+            <input
+              name="first"
+              type="number"
+              min="0"
+              max={recording.frames.length - 2}
+              required
+              value={first}
+              onChange={(event) => {
+                setFirst(event.target.value);
+                setBoxes(['', '']);
+                setPreviews([]);
+                setResult(null);
+                setError('');
+              }}
+            />
+          </label>
+          <button type="button" disabled={!first} onClick={() => void loadOriginals()}>
+            Load original pair
+          </button>
+          <label>
+            First frame box X0, Y0, X1, Y1{' '}
+            <input name="left" required value={boxes[0]} onChange={(event) => editBox(0, event.target.value)} />
           </label>
           <label>
-            First frame box X0, Y0, X1, Y1 <input name="left" required />
-          </label>
-          <label>
-            Next frame box X0, Y0, X1, Y1 <input name="right" required />
+            Next frame box X0, Y0, X1, Y1{' '}
+            <input name="right" required value={boxes[1]} onChange={(event) => editBox(1, event.target.value)} />
           </label>
           <label>
             Three ascending luma levels <input name="levels" required />
@@ -111,40 +314,33 @@ export function RealShotOpticalRimReview({ recording }: { recording: { id: strin
       </form>
       {error && <p role="alert">{error}</p>}
       {result && (
-        <>
-          <p role="status">
-            {result.status === 'pair_candidates_only'
-              ? 'Two review-only candidates. Optical ball identity is not confirmed.'
-              : 'Pair withheld. Inspect the reason for each saved frame.'}
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
-            {result.endpoints.map((row) => {
-              const [x0, y0, x1, y1] = row.roi_xyxy;
-              return (
-                <figure key={row.index} style={{ margin: 0, flex: '0 1 20rem', maxWidth: '100%' }}>
-                  <svg
-                    viewBox={`0 0 ${width} ${height}`}
-                    width="320"
-                    style={{ maxWidth: '100%' }}
-                    role="img"
-                    aria-label={`Original frame ${row.index} with diagnostic rim overlay`}
-                  >
-                    <image href={`data:image/png;base64,${row.original_png_base64}`} width={width} height={height} />
-                    <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="none" stroke="#54acf8" />
-                    {row.samples_xy_px.map(([x, y]) => (
-                      <circle key={`${x},${y}`} cx={x} cy={y} r="1.5" fill="#e6cf42" />
-                    ))}
-                  </svg>
-                  <figcaption>
-                    Frame {row.index} · SHA-256 {row.sha256.slice(0, 12)} ·{' '}
-                    {row.reason ?? `${row.samples_xy_px.length} candidate raster samples`}
-                  </figcaption>
-                </figure>
-              );
-            })}
-          </div>
-        </>
+        <p role="status">
+          {result.status === 'pair_candidates_only'
+            ? 'Two review-only candidates. Optical ball identity is not confirmed.'
+            : 'Pair withheld. Inspect the reason for each saved frame.'}
+        </p>
       )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
+        {(result
+          ? result.endpoints.map((row) => ({
+              index: row.index,
+              sha256: row.sha256,
+              uri: `data:image/png;base64,${row.original_png_base64}`,
+            }))
+          : previews
+        ).map((preview, position) => (
+          <RimFrame
+            key={preview.index}
+            preview={preview}
+            width={width}
+            height={height}
+            coordinates={boxes[position]}
+            disabled={busy}
+            reviewed={result?.endpoints[position]}
+            onBox={(value) => editBox(position, value)}
+          />
+        ))}
+      </div>
     </details>
   );
 }

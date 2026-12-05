@@ -693,3 +693,13 @@ without changing a local outcome or storing media or calibrated coordinates.
 Imported metadata uses a separate evidence kind inside the same archive and
 never participates in normal history, restore actions, or physical metrics.
 No capture, benchmark, physical gate, merge or release changes.
+
+## Autonomous full software: select diagnostic ball areas on original frames
+
+The owner authorizes graphical and keyboard-editable region selection for
+the existing saved-pair optical review. Reuse the unaltered replay image,
+native pixel coordinates, declared mode and frame digests; invalidate the
+selection on changing frames. Keep explicitly supplied independent radius
+and clipping information. This is only UI preparation of existing review
+inputs. No tracking, observation qualification, physical metrics,
+camera, recording, benchmark, release or merge changes.
