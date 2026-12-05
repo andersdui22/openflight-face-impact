@@ -38,16 +38,16 @@ test('desktop navigation retains a real synthetic capture, active player and clu
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
   await expect(nav).toBeVisible();
-  const go = async (label: string) => {
+  const go = async (label: string, title = label) => {
     await nav.getByRole('button', { name: label, exact: true }).click();
-    await expect(page.getByRole('heading', { name: label, exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible();
   };
 
   await go('Players');
   await page.getByLabel('New player name').fill('Desktop test golfer');
   await page.getByRole('button', { name: 'Add player' }).click();
   await expect(page.getByLabel('Player or guest').locator('option:checked')).toHaveText('Desktop test golfer');
-  await go('Club library');
+  await go('My clubs', 'Club library');
   await page.getByLabel('Club name').fill('Desktop seven iron');
   await page.getByRole('button', { name: 'Detect four or five dots' }).click();
   await expect(page.getByLabel('Reference pixels', { exact: false })).toHaveValue('110 75\n150 75\n106 105\n154 105');
@@ -64,7 +64,10 @@ test('desktop navigation retains a real synthetic capture, active player and clu
     const before = await camera();
     expect(before.state).toBe('running');
     expect(before.identity.opened).toBe('synthetic-training-camera');
-    await go('Replay & recordings');
+    await go('History & replay', 'Shot history');
+    const sectionNav = page.getByRole('navigation', { name: 'Face Impact section' });
+    await sectionNav.locator('[data-impact-page="replay"]').click();
+    await expect(page.getByRole('heading', { name: 'Replay & recordings', level: 1 })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Enable automatic shots' })).toHaveCount(0);
     expect((await fixture('play')).ok()).toBeTruthy();
 
@@ -94,9 +97,9 @@ test('desktop navigation retains a real synthetic capture, active player and clu
 
     await go('Players');
     await expect(page.getByLabel('Player or guest').locator('option:checked')).toHaveText('Desktop test golfer');
-    await go('Club library');
+    await go('My clubs', 'Club library');
     await expect(page.getByLabel('Profile for this recording')).toHaveValue(chosenProfile);
-    await go('Shot history');
+    await go('History & replay', 'Shot history');
     const history = page.getByLabel('Automatic shot history', { exact: true });
     const summary = history.locator(':scope > summary');
     if ((await summary.isVisible()) && !(await history.evaluate((node) => (node as HTMLDetailsElement).open))) {

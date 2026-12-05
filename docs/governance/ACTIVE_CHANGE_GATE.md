@@ -805,3 +805,17 @@ must not call stop/reconnect, change the selected club/player, or clear a
 session. Keep existing controls reachable and preserve the non-desktop
 kiosk path. No backend, algorithm, benchmark, physical-test, release or
 merge change.
+
+## Master Development Programme V3.0: focused practice workspace
+
+The owner supersedes overlapping earlier product requirements. Base:
+draft #102, `5bca85164710897626224f05600de0b426710a34`. Begin with
+six desktop groups, a light Live measurement surface, and separation of
+club illustration from calibrated geometry. Existing camera, live,
+recording, profile and archive owners stay mounted. Launcher-specific
+metrics leave the desktop presentation only; keep kiosk functionality,
+data, and access to required diagnostics, profiles, and replay.
+Use original assets; no copying third-party appearance assets, altered
+numbers, capture, benchmark or physical-test changes. Follow-on
+orthogonal heatmap and synthetic ground/low-point work remains subject
+to separate recorded evidence and stacked draft scopes. No merge or release.

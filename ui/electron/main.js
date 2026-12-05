@@ -180,28 +180,48 @@ async function runDashboardSmoke(win) {
           'Desktop workspace did not open by default');
         const nav = await waitFor(() => dashboard.querySelector('[aria-label="Face Impact navigation"]'),
           'Desktop navigation not rendered');
-        const pages = ['live', 'history', 'stats', 'replay', 'camera', 'vision', 'calibration',
-          'players', 'clubs', 'studio', 'settings', 'diagnostics'];
-        const pageButton = (page) => nav.querySelector('button[data-impact-page="' + page + '"]');
+        const pageGroups = {
+          live: 'live', history: 'records', stats: 'stats', replay: 'records', camera: 'settings',
+          vision: 'settings', calibration: 'settings', players: 'players', clubs: 'clubs',
+          studio: 'clubs', settings: 'settings', diagnostics: 'settings',
+        };
+        const defaultPages = {
+          live: 'live', stats: 'stats', records: 'history', clubs: 'clubs', players: 'players', settings: 'settings',
+        };
+        const pages = Object.keys(pageGroups);
+        const groups = Object.keys(defaultPages);
+        const groupButton = (group) => nav.querySelector('button[data-impact-group="' + group + '"]');
+        const sectionNav = () => dashboard.querySelector('[aria-label="Face Impact section"]');
+        const pageButton = (page) => sectionNav()?.querySelector('button[data-impact-page="' + page + '"]');
         const visible = (element) => element?.getClientRects().length > 0;
+        const accessible = (button) => visible(button) && button.innerText.trim() && !button.disabled;
         const pageHeading = () => [...dashboard.querySelectorAll('h1')].find(visible);
         const navigate = async (page, previousTitle) => {
-          const button = pageButton(page);
-          if (!visible(button) || !button.innerText.trim() || button.disabled) {
-            throw new Error('Missing accessible desktop navigation button: ' + page);
+          const group = pageGroups[page];
+          const primary = groupButton(group);
+          if (!accessible(primary)) throw new Error('Missing accessible primary navigation button: ' + group);
+          if (primary.getAttribute('aria-current') !== 'page' || defaultPages[group] === page) primary.click();
+          if (defaultPages[group] !== page) {
+            const secondary = await waitFor(() => {
+              const button = pageButton(page);
+              return accessible(button) && button;
+            }, 'Missing accessible secondary navigation button: ' + page);
+            secondary.click();
           }
-          button.click();
           return waitFor(() => {
             const heading = pageHeading();
             if (nav.querySelectorAll('button[aria-current="page"]').length !== 1 ||
-                button.getAttribute('aria-current') !== 'page' || !heading) return false;
+                primary.getAttribute('aria-current') !== 'page' ||
+                dashboard.dataset.activePage !== page || !heading) return false;
+            if (sectionNav() && (sectionNav().querySelectorAll('button[aria-current="page"]').length !== 1 ||
+                pageButton(page)?.getAttribute('aria-current') !== 'page')) return false;
             const title = heading.textContent.trim();
             return title && title !== previousTitle && title;
           }, 'Navigation did not expose a distinct desktop page heading: ' + page);
         };
-        if (pageButton('live')?.getAttribute('aria-current') !== 'page' ||
-            nav.querySelectorAll('button[data-impact-page]').length !== pages.length) {
-          throw new Error('Desktop must start in Live training with exactly twelve pages');
+        if (groupButton('live')?.getAttribute('aria-current') !== 'page' || dashboard.dataset.activePage !== 'live' ||
+            nav.querySelectorAll('button[data-impact-group]').length !== groups.length) {
+          throw new Error('Desktop must start in Live training with exactly six primary menu groups');
         }
         await waitFor(pageHeading, 'Live training heading unavailable');
         const titles = [pageHeading().textContent.trim()];
@@ -334,7 +354,7 @@ async function runDashboardSmoke(win) {
           await navigate('live');
         }
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return { ok: true, pages: pages.length, backend_ready: expectsBackend, usb_fixture: usbFixture,
+        return { ok: true, groups: groups.length, pages: pages.length, backend_ready: expectsBackend, usb_fixture: usbFixture,
           camera: cameraStatus, restored_session: expectsSavedSession };
       })(${JSON.stringify(expectsBackend)}, ${JSON.stringify(expectsSavedSession)}, ${JSON.stringify(expectsRejectedShot)}, ${JSON.stringify(usbFixture)})
     `);
@@ -371,8 +391,22 @@ async function runDashboardSmoke(win) {
           if (!inventory.ok || !Array.isArray((await inventory.json()).devices)) {
             throw new Error('Packaged Windows PnP inventory unavailable');
           }
-          document.querySelector('[aria-label="Face Impact navigation"] button[data-impact-page="camera"]').click();
-          const setup = document.querySelector('[aria-label="Face Impact camera setup"]');
+          document.querySelector('[aria-label="Face Impact navigation"] button[data-impact-group="settings"]').click();
+          const cameraButton = () => document.querySelector('[aria-label="Face Impact section"] button[data-impact-page="camera"]');
+          for (let attempt = 0; attempt < 100 && !cameraButton(); attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          if (!cameraButton()) throw new Error('Camera submenu unavailable');
+          cameraButton().click();
+          const cameraSetup = () => {
+            const panel = document.querySelector('[aria-label="Face Impact camera setup"]');
+            return panel?.getClientRects().length > 0 && panel;
+          };
+          for (let attempt = 0; attempt < 100 && !cameraSetup(); attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          const setup = cameraSetup();
+          if (!setup) throw new Error('Camera submenu did not expose camera setup');
           const summary = setup.querySelector(':scope > summary');
           if (summary?.parentElement instanceof HTMLDetailsElement && !summary.parentElement.open) summary.click();
           const start = [...setup.querySelectorAll('button')].find(button => button.textContent.trim() === 'Start or reconnect fixture');
@@ -446,7 +480,7 @@ async function runDashboardSmoke(win) {
     } else {
       await win.webContents.executeJavaScript(`
         (async () => {
-          document.querySelector('[aria-label="Face Impact navigation"] button[data-impact-page="settings"]').click();
+          document.querySelector('[aria-label="Face Impact navigation"] button[data-impact-group="settings"]').click();
           for (let attempt = 0; attempt < 100; attempt++) {
             const exit = document.querySelector('.panel-footer__power');
             if (exit?.getClientRects().length) {

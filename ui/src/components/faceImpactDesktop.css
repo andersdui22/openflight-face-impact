@@ -1,11 +1,16 @@
 .impact-desktop {
-  --desktop-rail: clamp(9.2rem, 19vw, 13rem);
+  --desktop-rail: clamp(8.7rem, 17vw, 12.5rem);
+  --desktop-dark: #142331;
+  --desktop-light: #f0f4f6;
+  --desktop-ink: #152b3c;
+  --desktop-line: #cbd9e1;
+  --desktop-green: #006a59;
   display: grid;
   grid-template-columns: var(--desktop-rail) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
-  background: var(--color-bg);
-  color: var(--color-text);
+  background: var(--desktop-light);
+  color: var(--desktop-ink);
 }
 
 .impact-desktop [hidden] {
@@ -20,8 +25,9 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-height: 0;
-  background: var(--color-surface);
-  border-inline-end: 1px solid var(--color-border);
+  background: var(--desktop-dark);
+  color: #e9f2f7;
+  border-inline-end: 1px solid #2d4760;
   padding: clamp(0.35rem, 1vw, 0.75rem);
   gap: 0.45rem;
 }
@@ -41,7 +47,7 @@
   font-size: 0.59rem;
 }
 
-.impact-desktop nav {
+.impact-desktop__sidebar nav {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -51,12 +57,12 @@
   overscroll-behavior: contain;
 }
 
-.impact-desktop nav,
-.impact-desktop nav button {
+.impact-desktop__sidebar nav,
+.impact-desktop__sidebar nav button {
   touch-action: pan-y;
 }
 
-.impact-desktop nav button,
+.impact-desktop__sidebar nav button,
 .impact-desktop .impact-desktop__exit {
   flex: none;
   min-height: max(44px, 2.15rem);
@@ -72,15 +78,15 @@
   cursor: pointer;
 }
 
-.impact-desktop nav button:hover,
+.impact-desktop__sidebar nav button:hover,
 .impact-desktop .impact-desktop__exit:hover {
-  background: var(--color-bg);
+  background: #243d50;
 }
 
-.impact-desktop nav button[aria-current='page'] {
-  background: var(--color-bg);
-  color: var(--color-accent);
-  border-color: var(--color-accent);
+.impact-desktop__sidebar nav button[aria-current='page'] {
+  background: #294c57;
+  color: #d3fff2;
+  border-color: #78cdb3;
   font-weight: 720;
 }
 
@@ -119,7 +125,7 @@
 .impact-desktop__heading p,
 .impact-desktop__status {
   margin: 0.2rem 0 0;
-  color: var(--color-text-muted, var(--color-text));
+  color: #385467;
   font-size: 0.72rem;
 }
 
@@ -147,7 +153,6 @@
 }
 
 .impact-desktop__content .impact-controls,
-.impact-desktop__legacy,
 .impact-live-training {
   padding: 0.65rem;
   background: var(--color-surface);
@@ -190,10 +195,6 @@
 .impact-desktop__demo-map {
   display: block;
   width: min(100%, 17rem);
-}
-
-.impact-desktop__legacy > .panel {
-  min-height: 12rem;
 }
 
 @media (max-width: 880px) {
@@ -249,4 +250,154 @@
   background: var(--color-accent);
   color: var(--color-bg);
   font-weight: 720;
+}
+
+.impact-desktop__sidebar nav button {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.impact-desktop__sidebar nav button svg {
+  flex: 0 0 0.9rem;
+}
+
+.impact-desktop__sidebar .impact-desktop__exit {
+  color: #e9f2f7;
+  border-color: #416076;
+}
+
+.impact-desktop__heading,
+.impact-desktop__section-nav {
+  border-color: var(--desktop-line);
+}
+
+.impact-desktop__section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.4rem 1rem;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+}
+
+.impact-desktop__section-nav button,
+.impact-desktop__preferences {
+  min-height: 44px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.4rem;
+  padding: 0.25rem 0.6rem;
+  color: var(--desktop-ink);
+  background: #fff;
+  font: inherit;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.impact-desktop__section-nav button[aria-current='page'] {
+  background: #d9f0e9;
+  border-color: var(--desktop-green);
+  color: #084c42;
+  font-weight: 720;
+}
+
+.impact-desktop__workspace {
+  --color-bg: #f0f4f6;
+  --color-surface: #fff;
+  --color-text: #152b3c;
+  --color-text-muted: #385467;
+  --color-border: #cbd9e1;
+  --color-accent: #006a59;
+}
+
+.impact-desktop__content .impact-camera-view {
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.5rem;
+  padding: 0.4rem;
+  color: var(--desktop-ink);
+  background: #fff;
+}
+
+.impact-live-training__art {
+  position: relative;
+  padding: 0.3rem 0.3rem 0;
+  background: radial-gradient(ellipse at 50% 62%, #fff 20%, #edf1f4 82%);
+  border-radius: 0.5rem;
+}
+
+.impact-live-training__face .impact-live-training__art img {
+  display: block;
+  width: min(100%, 21rem);
+  max-height: clamp(7rem, 31vh, 13rem);
+  object-fit: contain;
+  height: auto;
+  margin: 0 auto;
+}
+
+.impact-live-training__art small {
+  color: #385467;
+  font-size: 0.59rem;
+}
+
+.impact-live-training__offsets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.3rem;
+  margin: 0.55rem 0;
+}
+
+.impact-live-training__offsets > div {
+  padding: 0.35rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.35rem;
+  background: #fff;
+}
+
+.impact-live-training__offsets dt {
+  color: #385467;
+  font-size: 0.65rem;
+}
+
+.impact-live-training__offsets dd {
+  margin: 0.1rem 0 0;
+  font-size: clamp(0.9rem, 2.8vw, 1.45rem);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.impact-desktop__content .impact-controls,
+.impact-live-training {
+  color: var(--color-text);
+}
+
+.impact-desktop__content .impact-controls__disclaimer {
+  color: var(--color-text-muted);
+}
+
+.impact-desktop__content .impact-controls__fields {
+  font-size: 0.75rem;
+}
+
+.impact-desktop__content .impact-controls__fields :is(input:not([type='checkbox'], [type='radio']), select, button),
+.impact-desktop__content .impact-controls__tabs button {
+  color: var(--desktop-ink);
+  background: #e7eef1;
+  border-color: #9fb6c3;
+  font-size: 0.7rem;
+}
+
+.impact-desktop__content .impact-controls__tabs button[aria-pressed='true'] {
+  background: #d9f0e9;
+  border-color: var(--desktop-green);
+  color: #084c42;
+}
+
+.impact-live-training > button:not(:first-of-type) {
+  color: var(--desktop-ink);
+  background: #e7eef1;
+}
+
+.impact-live-training > button:disabled {
+  color: #526371;
+  background: #e7eef1;
 }
