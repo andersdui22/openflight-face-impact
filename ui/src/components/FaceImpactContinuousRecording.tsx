@@ -4,8 +4,8 @@ import { groundSoleClubBinding } from '../utils/groundSoleClubBinding';
 import { currentScanCandidate, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { replayContactBrackets } from '../utils/replayContactBrackets';
-import { getServerOrigin } from '../utils/serverOrigin';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { downloadRecordingZip } from '../utils/faceImpactRecordingDownload';
 import {
   OfflineRealShotProfileBackup,
   RealShotClubProfiles,
@@ -485,11 +485,8 @@ export function FaceImpactContinuousRecording({
   }
 
   async function download(first: number, end: number) {
-    const result = await (await setupRequest('continuous-export', { id, first, last: end })).json();
-    const anchor = document.createElement('a');
-    anchor.href = `${getServerOrigin()}${result.download}`;
-    anchor.download = '';
-    anchor.click();
+    if (!id) throw new Error('Select a recording before downloading.');
+    await downloadRecordingZip(id, { first, last: end });
   }
 
   return (

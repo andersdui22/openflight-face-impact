@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('desktop navigation and club changes keep one synthetic capture and the correct club for each departure', async ({
   page,
@@ -334,6 +335,27 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(live.getByRole('status')).toContainText('Ball locked');
     expect((await log('play')).ok()).toBeTruthy();
     await expect(live.getByRole('status')).toContainText('2 saved', { timeout: 15_000 });
+    const data = live.getByLabel('Export latest shot');
+    await data.getByText('Export data', { exact: true }).click();
+    const metadataDownload = page.waitForEvent('download');
+    await data.getByRole('button', { name: 'Download latest shot metadata' }).click();
+    const downloadedMetadata = await metadataDownload;
+    expect(downloadedMetadata.suggestedFilename()).toMatch(/^openflight-shot-[a-f0-9]{32}\.json$/);
+    expect(JSON.parse(await readFile(await downloadedMetadata.path(), 'utf8'))).toMatchObject({
+      schema: 'openflight-latest-shot-export-v1',
+      native_media_included: false,
+      evidence: { measurement_status: 'withheld', physically_validated: false, x_mm: null, y_mm: null },
+    });
+    const zipDownload = page.waitForEvent('download');
+    await data.getByRole('button', { name: 'Download original clip ZIP' }).click();
+    const downloadedZip = await zipDownload;
+    expect(downloadedZip.suggestedFilename()).toMatch(/^face-impact-[a-f0-9]{32}-0-40\.zip$/);
+    expect((await readFile(await downloadedZip.path())).subarray(0, 4).toString('hex')).toBe('504b0304');
+    await expect(page.getByRole('heading', { name: 'Live training', level: 1 })).toBeVisible();
+    if (process.env.OPENFLIGHT_LATEST_EXPORT_SCREENSHOT) {
+      await data.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_LATEST_EXPORT_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
     const opening = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
     await live.getByRole('button', { name: 'Replay latest original clip' }).click();
     const response = await opening;

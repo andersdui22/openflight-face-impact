@@ -4,6 +4,7 @@ import { useLiveImpactCohort, type LiveImpactCohortEvidence } from '../hooks/use
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { downloadRecordingZip, downloadShotMetadata } from '../utils/faceImpactRecordingDownload';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import type { ClubMarkerProfile, LiveClubCandidate } from './RealShotClubProfiles';
 
@@ -43,6 +44,7 @@ type LiveState = {
   queued_club_label?: string | null;
   latest_shot:
     | (LiveImpactCohortEvidence & {
+        shot_id?: string;
         departure_bracket_indexes: [number, number];
         failure_reason: string | null;
         club_label?: string | null;
@@ -104,6 +106,8 @@ export function FaceImpactAutomaticShots({
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<LivePlotView>('latest');
   const [clubNotice, setClubNotice] = useState('');
+  const [exportingClip, setExportingClip] = useState(false);
+  const [exportError, setExportError] = useState('');
   const generation = useRef(0);
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
@@ -206,6 +210,18 @@ export function FaceImpactAutomaticShots({
       setError(failure instanceof Error ? failure.message : 'Automatic camera capture unavailable');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function exportClip(recordingId: string) {
+    setExportingClip(true);
+    setExportError('');
+    try {
+      await downloadRecordingZip(recordingId);
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : 'Original clip download failed');
+    } finally {
+      setExportingClip(false);
     }
   }
 
@@ -389,6 +405,22 @@ export function FaceImpactAutomaticShots({
               <button type="button" onClick={() => onOpenReplay(replayId)}>
                 Replay latest original clip
               </button>
+            )}
+            {desktop && latest && (
+              <details aria-label="Export latest shot">
+                <summary>Export data</summary>
+                <button type="button" onClick={() => downloadShotMetadata(latest)}>
+                  Download latest shot metadata
+                </button>
+                {replayId ? (
+                  <button type="button" disabled={exportingClip} onClick={() => void exportClip(replayId)}>
+                    Download original clip ZIP
+                  </button>
+                ) : (
+                  <p>No original clip was kept. Use Recording &amp; trigger to keep clips during a future run.</p>
+                )}
+                {exportError && <p role="alert">{exportError}</p>}
+              </details>
             )}
             {latest?.replay_retention_error && (
               <p role="alert">Original clip not saved: {latest.replay_retention_error}.</p>
