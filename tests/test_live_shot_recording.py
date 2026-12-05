@@ -32,7 +32,7 @@ def _frame(index, image, *, content_index=None):
     )
 
 
-def _live(save=None, *, club_profile=None, window=(7, 3), retain=None):
+def _live(save=None, *, club_profile=None, window=(7, 3), retain=None, diagnostics=None):
     return LiveShotRecording({
         "mode": {"width": 160, "height": 120, "pixel_format": "NV12"},
         "requested_fps": 30, "camera_session_id": "session", "player_id": "player",
@@ -42,7 +42,7 @@ def _live(save=None, *, club_profile=None, window=(7, 3), retain=None):
         "threshold": 140, "minimum_area": 80, "marker_threshold": 200, "club_profile": club_profile,
     },
        capture_window=dict(zip(("pre_frames", "post_frames"), window, strict=True)) if window else None,
-       retain_window=retain,
+       retain_window=retain, retain_diagnostic=diagnostics,
        save_result=save or (lambda evidence, _provenance: evidence))
 
 
@@ -840,3 +840,45 @@ def test_delayed_confirmation_retains_last_distinct_stationary_original():
     finally:
         live.stop()
         assert live.finished.wait(2)
+
+
+@pytest.mark.parametrize(("appearance", "retain_enabled", "expected"), (
+    ("shot", False, None),
+    ("shot", True, "accepted"),
+    ("shoe", True, "rejected"),
+))
+def test_opt_in_candidate_clips_preserve_real_flow_without_changing_training(appearance, retain_enabled, expected):
+    import cv2 as cv
+
+    saved, clips = [], []
+    live = _live(lambda evidence, _provenance: saved.append(evidence) or evidence,
+                 diagnostics=(lambda _metadata, rows, event: clips.append((rows, event))) if retain_enabled else None,
+                 window=(15, 12))
+    images = list(synthetic_two_shot_sequence()["frames"][:26])
+    if appearance == "shoe":
+        images = []
+        for index in range(35):
+            scene = np.full((120, 160), 32, np.uint8)
+            x = 67 if index < 9 else min(136, 67 + (index - 8) * 6)
+            if index >= 9:
+                cv.ellipse(scene, (x - 22, 68), (35, 22), 30, 0, 360, 104, -1)  # pylint: disable=no-member
+            cv.circle(scene, (x, 60), 10, 235, -1)  # pylint: disable=no-member
+            images.append(scene)
+    try:
+        for index, image in enumerate(images):
+            live._observe(index, _frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count + live.unconfirmed_motion_count == 1)
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    assert len(saved) == (appearance == "shot")
+    assert len(clips) == (expected is not None)
+    if expected is not None:
+        [(rows, event)] = clips
+        assert event["decision"] == expected
+        assert event["live_shot_id"] == (saved[0]["shot_id"] if saved else None)
+        assert not event["physically_validated"] and not event["sensor_exposure_timing_verified"]
+        assert event["analysis_wall_ns_before_diagnostic_write"] > 0
+        assert [row["frame_index"] for row in event["tracking_trace"]["frames"]] == [row[0] for row in rows]
+        assert any(row["ball_observation_px"] for row in event["tracking_trace"]["frames"])
+        assert event["reason"] == ("unconfirmed_ball_occlusion" if appearance == "shoe" else "departure_confirmed")
