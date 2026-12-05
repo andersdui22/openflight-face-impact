@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from hashlib import blake2b, sha256
+from math import hypot
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 from uuid import uuid4
@@ -48,6 +49,38 @@ def _faint_gapped_candidate(report, shot, bracket):
         row["index"]: row["ball_source"] for row in report["frames"] if row["index"] in bracket
     }
     return all(tracks.get(index) == "dim_ir" for index in bracket)
+
+
+def _continued_gapped_ball_motion(report, shot, bracket):
+    """Require a coherent outgoing ball instead of treating a missing observation as movement."""
+    before, after = bracket
+    if after == before + 1:
+        return True
+    if shot is None:
+        return False
+    indices = (before, after, after + 1, after + 2)
+    observed = {
+        row["index"]: row["ball"] for row in report["frames"]
+        if row["index"] in indices and not row["duplicate"] and row["ball"] is not None
+        and row["ball_source"] in ("configured", "dim_ir")
+    }
+    if any(index not in observed for index in indices):
+        return False
+    reference = shot["ball_lock_radius_px"]
+    start, *outgoing = [observed[index] for index in indices]
+    if reference <= 0 or any(not 0.6 <= row["radius"] / reference <= 1.65 for row in outgoing):
+        return False
+    dx, dy = outgoing[0]["x"] - start["x"], outgoing[0]["y"] - start["y"]
+    separation = hypot(dx, dy)
+    if separation < max(4., 0.8 * reference):
+        return False
+    dx, dy = dx / separation, dy / separation
+    for left, right in zip(outgoing, outgoing[1:]):
+        vx, vy = right["x"] - left["x"], right["y"] - left["y"]
+        forward = vx * dx + vy * dy
+        if forward < max(2., 0.35 * reference, 0.65 * hypot(vx, vy)):
+            return False
+    return True
 
 
 class _BallOnlyTracker(RealShotTracker):
@@ -134,6 +167,7 @@ class LiveShotRecording:
         self.stopped, self.finished = Event(), Event()
         self.confirmed_count = self.dropped_frames = self._offered = 0
         self.unconfirmed_ir_count = 0
+        self.unconfirmed_motion_count = 0
         self._last_frame = -1
         self._history = deque(maxlen=self.pre)
         self._digests = deque(maxlen=self.pre)
@@ -213,6 +247,7 @@ class LiveShotRecording:
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
             "analysis_backlog_rejections": self.analysis_backlog_rejections,
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
+            "unconfirmed_motion_count": self.unconfirmed_motion_count,
             "identical_luma_run": self._identical_luma_run,
             "error": self.error, "latest_shot": self.latest_shot,
             **club_state,
@@ -278,6 +313,9 @@ class LiveShotRecording:
                      if shot["departure_bracket_indexes"] == bracket), None)
         if _faint_gapped_candidate(report, shot, bracket):
             self.unconfirmed_ir_count += 1
+            return
+        if not _continued_gapped_ball_motion(report, shot, bracket):
+            self.unconfirmed_motion_count += 1
             return
         pose = shot["contact_pose_2d"] if shot else None
         estimate = pose["estimate"] if pose else None

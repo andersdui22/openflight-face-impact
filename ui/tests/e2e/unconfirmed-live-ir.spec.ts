@@ -29,6 +29,7 @@ test('shows faint unsaved events without inflating the desktop training shot cou
           unconfirmed_ir_count: 2,
           dropped_frames: 0,
           analysis_backlog_rejections: 1,
+          unconfirmed_motion_count: 4,
           latest_shot: null,
         },
       },
@@ -41,6 +42,7 @@ test('shows faint unsaved events without inflating the desktop training shot cou
   await expect(page.getByText('Camera connected', { exact: true })).toBeVisible();
   await expect(note).toContainText('0 saved · 0 skipped by processing');
   await expect(note).toContainText('1 shot not saved because analysis was busy');
+  await expect(note).toContainText('4 unconfirmed departures not saved');
   await expect(live.getByTestId('live-latest-spot')).toHaveCount(0);
   await expect(live.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);
   if (process.env.OPENFLIGHT_FAINT_EVENT_SCREENSHOT) {

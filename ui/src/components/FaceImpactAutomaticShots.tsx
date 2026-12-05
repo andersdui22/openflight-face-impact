@@ -12,6 +12,7 @@ type LiveState = {
   dropped_frames: number;
   analysis_backlog_rejections?: number;
   unconfirmed_ir_count?: number;
+  unconfirmed_motion_count?: number;
   identical_luma_run?: number;
   error: string | null;
   metric_profile_error?: string | null;
@@ -75,6 +76,7 @@ export function FaceImpactAutomaticShots({
   const running = Boolean(live && !['stopped', 'error'].includes(live.state));
   const latest = live?.latest_shot;
   const unconfirmed = live?.unconfirmed_ir_count ?? 0;
+  const missingMotion = live?.unconfirmed_motion_count ?? 0;
   const analysisRejected = live?.analysis_backlog_rejections ?? 0;
   const repeatedImages =
     (live?.identical_luma_run ?? 0) >= 16 && (live?.state === 'seeking' || live?.state === 'cooldown');
@@ -309,6 +311,9 @@ export function FaceImpactAutomaticShots({
               : ''}
             {Number.isInteger(unconfirmed) && unconfirmed > 0
               ? ` · ${unconfirmed} faint ${unconfirmed === 1 ? 'event' : 'events'} not saved`
+              : ''}
+            {missingMotion > 0
+              ? ` · ${missingMotion} unconfirmed ${missingMotion === 1 ? 'departure' : 'departures'} not saved`
               : ''}
           </p>
         )}
