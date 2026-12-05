@@ -681,6 +681,7 @@ export function FaceImpactContinuousRecording({
             club={liveClub}
             profile={desktop || liveClub ? liveIdentity : null}
             manualActive={active}
+            visible={!desktop || page === 'live'}
             captureWindow={captureWindow}
             retentionLimit={retentionLimit}
             diagnosticLimit={diagnosticLimit}

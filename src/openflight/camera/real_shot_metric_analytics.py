@@ -134,6 +134,7 @@ class _Group:
     outline: np.ndarray
     labels: dict
     points: list[list[float]] | None
+    review_targets: list[dict] = field(default_factory=list)
     moments: _Moments = field(default_factory=_Moments)
     sessions: dict = field(default_factory=dict)
     session_bins: dict = field(default_factory=dict)
@@ -146,7 +147,7 @@ class _Group:
         self.low = self.outline.min(axis=0)
         self.span = self.outline.max(axis=0) - self.low
 
-    def add(self, session, frame_pair, point):
+    def add(self, session, frame_pair, point, review_target):
         """Record one distinct estimate for this geometry and expose session subsets."""
         if frame_pair in self.frames:
             return False
@@ -155,6 +156,8 @@ class _Group:
         self.moments.add(x, y)
         if self.points is not None and len(self.points) < _MAX_PLOTTED_ESTIMATES:
             self.points.append([x, y])
+            if review_target is not None:
+                self.review_targets.append(review_target)
         self.sessions.setdefault(session, _Moments()).add(x, y)
         u, v = (point - self.low) / self.span
         row = min(_ROWS - 1, int(v * _ROWS))
@@ -191,6 +194,7 @@ class _Group:
             "outline_xy_mm": outline,
             "plotted_estimates": {
                 "points_xy_mm_newest_saved_first": self.points,
+                **({"review_targets": self.review_targets} if self.review_targets else {}),
                 "limit": _MAX_PLOTTED_ESTIMATES,
                 "truncated": self.moments.count > _MAX_PLOTTED_ESTIMATES,
             },
@@ -267,6 +271,8 @@ def _live_estimate_row(row):
             ),
         },
         "provenance": {"frame_sha256": provenance.get("original_luma_sha256")},
+        "review_target": {"session_id": source.get("session_id"), "shot_id": source.get("shot_id"),
+                          "replay_recording_id": source.get("replay_recording_id")},
     }
 
 
@@ -323,7 +329,7 @@ def metric_archive_analytics(archive, filters=None):
             groups[key] = _Group(identity, polygon, {
                 "player_name": profile.get("playerName"), "club_name": profile.get("clubName"),
             }, points)
-        added = groups[key].add(evidence["session_id"], pair, point)
+        added = groups[key].add(evidence["session_id"], pair, point, row.get("review_target"))
         counts["eligible_estimates" if added else "repeat_evidence"] += 1
 
     return {

@@ -97,6 +97,7 @@ export function FaceImpactAutomaticShots({
   club,
   profile,
   manualActive,
+  visible = true,
   captureWindow,
   retentionLimit,
   diagnosticLimit,
@@ -121,6 +122,7 @@ export function FaceImpactAutomaticShots({
   club: ClubMarkerProfile | null;
   profile: MetricProfile | null;
   manualActive: boolean;
+  visible?: boolean;
   captureWindow?: LiveCaptureWindow;
   retentionLimit?: number;
   diagnosticLimit?: number;
@@ -143,6 +145,7 @@ export function FaceImpactAutomaticShots({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<LivePlotView>('latest');
+  const [selectedStrike, setSelectedStrike] = useState('');
   const [clubNotice, setClubNotice] = useState('');
   const [exportingClip, setExportingClip] = useState(false);
   const [exportError, setExportError] = useState('');
@@ -185,16 +188,20 @@ export function FaceImpactAutomaticShots({
     group,
     pending: cohortPending,
     error: cohortError,
-  } = useLiveImpactCohort(view === 'points' ? 'shots' : view, impactShot);
+  } = useLiveImpactCohort(visible ? (view === 'points' ? 'shots' : view) : 'latest', impactShot);
   const cohort =
     group && group.plotted_estimates
       ? {
           count: group.count,
           points: group.plotted_estimates.points_xy_mm_newest_saved_first,
           truncated: group.plotted_estimates.truncated,
+          review: group.plotted_estimates.review_targets,
           heatmap: group.heatmap,
         }
       : undefined;
+  const strikeIndex = cohort?.review?.findIndex((item) => item.shot_id === selectedStrike) ?? -1;
+  const reviewedStrike = strikeIndex >= 0 ? cohort?.review?.[strikeIndex] : undefined;
+
   async function exportEvidence(session: string) {
     setExportingClip(true);
     setExportError('');
@@ -489,6 +496,38 @@ export function FaceImpactAutomaticShots({
           shotCount={live?.confirmed_count ?? 0}
           supportedImpactCount={live?.supported_impact_count ?? (live?.confirmed_count ? undefined : 0)}
           cohort={cohort}
+          selectedStrikeIndex={strikeIndex}
+          strikeControl={
+            view === 'points' && cohort?.review?.length ? (
+              <div className="live-stage__club-picker">
+                <label>
+                  Strike in this session{' '}
+                  <select
+                    aria-label="Strike in this session"
+                    value={reviewedStrike?.shot_id ?? ''}
+                    onChange={(event) => setSelectedStrike(event.target.value)}
+                  >
+                    <option value="">Select a strike</option>
+                    {cohort.review.map((item, index) => (
+                      <option key={item.shot_id} value={item.shot_id}>
+                        {index === 0 ? 'Newest' : `#${index + 1}`} · {item.shot_id.slice(0, 8)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={!onOpenReplay || !reviewedStrike?.replay_recording_id}
+                  onClick={() => {
+                    if (reviewedStrike?.replay_recording_id) onOpenReplay?.(reviewedStrike.replay_recording_id);
+                  }}
+                >
+                  Replay selected strike
+                </button>
+                {reviewedStrike && !reviewedStrike.replay_recording_id && <span>No original clip was kept.</span>}
+              </div>
+            ) : undefined
+          }
           cohortStatus={
             cohortPending
               ? 'Loading compatible saved strikes…'

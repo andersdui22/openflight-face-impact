@@ -202,7 +202,16 @@ for (const [width, height] of sizes) {
               sessions: [{ session_id: 'visual-session', count: 5 }],
               count: 5,
               outline_xy_mm: [...outline].reverse(),
-              plotted_estimates: { points_xy_mm_newest_saved_first: points, limit: 256, truncated: false },
+              plotted_estimates: {
+                points_xy_mm_newest_saved_first: points,
+                limit: 256,
+                truncated: false,
+                review_targets: points.map((_, index) => ({
+                  session_id: 'visual-session',
+                  shot_id: `face${index.toString(16).padStart(28, '0')}`,
+                  replay_recording_id: index === 1 ? olderRecording.id : null,
+                })),
+              },
               heatmap: {
                 origin_xy_mm: [-40, -22],
                 cell_size_xy_mm: [10, 44 / 6],
@@ -270,12 +279,29 @@ for (const [width, height] of sizes) {
     expect(aggregateRequests).toBe(0);
     await stage.getByRole('button', { name: 'Heatmap', exact: true }).click();
     await expect(stage.getByTestId('live-density')).toBeVisible();
+    await expect(stage.getByText('Fixed scale', { exact: false })).toBeVisible();
     await page.screenshot({ path: info.outputPath('04-heatmap.png') });
     await stage.getByRole('button', { name: 'All strikes', exact: true }).click();
     await expect(stage.getByTestId('live-strike-cloud').locator('circle')).toHaveCount(points.length);
     await expect(sensitivity).toHaveCount(0);
     expect(aggregateRequests).toBe(1);
     await page.screenshot({ path: info.outputPath('05-all-strikes.png') });
+    if (width === 1280) {
+      const pick = stage.getByLabel('Strike in this session');
+      await pick.selectOption(`face${'0'.repeat(28)}`);
+      await expect(stage.getByRole('button', { name: 'Replay selected strike' })).toBeDisabled();
+      await expect(stage.getByText('No original clip was kept.', { exact: true })).toBeVisible();
+      await pick.selectOption(`face${'0'.repeat(27)}1`);
+      await expect(stage.locator('[data-selected-strike="true"]')).toHaveCount(1);
+      const opening = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
+      if (process.env.OPENFLIGHT_ALL_STRIKES_SCREENSHOT) {
+        await page.screenshot({ path: process.env.OPENFLIGHT_ALL_STRIKES_SCREENSHOT, type: 'jpeg', quality: 72 });
+      }
+      await stage.getByRole('button', { name: 'Replay selected strike' }).click();
+      expect((await (await opening).json()).id).toBe(olderRecording.id);
+      await expect(page.getByLabel('Saved recording')).toHaveValue(olderRecording.id);
+      await nav.getByRole('button', { name: 'Live training', exact: true }).click();
+    }
     if (width === 1920) {
       await page.getByRole('button', { name: 'Full screen', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible();

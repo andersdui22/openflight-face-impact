@@ -28,11 +28,11 @@ const VIEW_WIDTH = 751;
 const MIRROR = 2 * 63 + VIEW_WIDTH;
 const palette = [
   [0, 0, 0, 0, 0],
-  [0.09, 17, 146, 86, 62],
-  [0.3, 32, 195, 91, 174],
-  [0.54, 236, 218, 41, 204],
-  [0.74, 243, 132, 26, 219],
-  [1, 214, 39, 38, 229],
+  [0.01, 17, 146, 86, 62],
+  [0.05, 32, 195, 91, 174],
+  [0.15, 236, 218, 41, 204],
+  [0.25, 243, 132, 26, 219],
+  [0.35, 214, 39, 38, 229],
 ];
 
 function heatRaster(counts: number[][]) {
@@ -48,7 +48,7 @@ function heatRaster(counts: number[][]) {
   const populated = counts.flatMap((row, y) => row.flatMap((n, x) => (n > 0 ? [{ x, y, n }] : [])));
   if (!populated.length) return '';
   const density = new Float32Array(canvas.width * canvas.height);
-  let peak = 0;
+  const total = populated.reduce((sum, { n }) => sum + n, 0);
   for (let i = 0; i < density.length; i++) {
     const x = ((i % canvas.width) / (canvas.width - 1)) * cols - 0.5;
     const y = (1 - Math.floor(i / canvas.width) / (canvas.height - 1)) * rows - 0.5;
@@ -56,11 +56,11 @@ function heatRaster(counts: number[][]) {
       (weight, point) => weight + point.n * Math.exp(-((point.x - x) ** 2 + (point.y - y) ** 2) / 1.18),
       0
     );
-    peak = Math.max(peak, density[i]);
   }
-  if (!(peak > 0)) return '';
+  // Use share of the filtered session, not that session's peak. A new
+  // session with a single tight cluster must not rescale another session.
   density.forEach((value, i) => {
-    const z = value / peak;
+    const z = Math.min(0.35, value / total);
     const high = palette.findIndex(([stop]) => stop >= z);
     if (high < 1) return;
     const t = (z - palette[high - 1][0]) / (palette[high][0] - palette[high - 1][0]);
@@ -124,6 +124,8 @@ export function LiveImpactStage({
   cohortStatus,
   controls,
   playerControl,
+  strikeControl,
+  selectedStrikeIndex = -1,
   shotCount,
   supportedImpactCount,
 }: {
@@ -140,6 +142,8 @@ export function LiveImpactStage({
   cohortStatus?: string;
   controls?: ReactNode;
   playerControl?: ReactNode;
+  strikeControl?: ReactNode;
+  selectedStrikeIndex?: number;
   shotCount: number;
   supportedImpactCount?: number;
 }) {
@@ -279,7 +283,16 @@ export function LiveImpactStage({
             <g clipPath={`url(#${clip})`} data-testid="live-strike-cloud">
               {cohort?.points.map((point, index) => {
                 const [x, y] = project(point);
-                return <circle className="live-stage__point" key={index} cx={x} cy={y} r="4.3" />;
+                return (
+                  <circle
+                    className="live-stage__point"
+                    key={index}
+                    cx={x}
+                    cy={y}
+                    data-selected-strike={index === selectedStrikeIndex ? 'true' : undefined}
+                    r={index === selectedStrikeIndex ? 7 : 4.3}
+                  />
+                );
               })}
             </g>
           )}
@@ -297,6 +310,7 @@ export function LiveImpactStage({
           )}
         </svg>
         <figcaption ref={caption} className="live-stage__caption">
+          {strikeControl}
           {valid
             ? 'Calibrated-input estimate in face-plane coordinates. Not physically validated.'
             : hasSavedShot
@@ -313,7 +327,7 @@ export function LiveImpactStage({
             </span>
           )}
           {view === 'heatmap' && raster && (
-            <span className="live-stage__legend">Lower to higher strike concentration</span>
+            <span className="live-stage__legend">Fixed scale · lower to higher share of the session</span>
           )}
           {view !== 'latest' && !cohort && cohortStatus && <span>{cohortStatus}</span>}
           {view === 'points' && cohort?.truncated && (
