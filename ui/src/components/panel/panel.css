@@ -1757,6 +1757,17 @@
 .impact-workspace__topbar button:hover {
   background: #455875;
 }
+.impact-workspace__shortcuts {
+  flex: 0 0 auto;
+  padding: 0.35rem 0.5rem;
+  gap: 0.35rem;
+  background: #24354d;
+  border-bottom: 1px solid #506685;
+}
+.impact-workspace__shortcuts button {
+  font-size: 0.65rem;
+  touch-action: none;
+}
 .impact-workspace__connection {
   font-size: 10px;
   color: #92d3df;
