@@ -128,10 +128,28 @@ class LiveClubChange:
     metric_profile_error: str | None
 
 
+def _capture_window(request, capacity):
+    if request is None:
+        if capacity < 11:
+            raise ValueError("This camera mode is too large for a bounded automatic shot recording")
+        post = min(20, max(3, (capacity - 1) // 2), capacity - 8)
+        return min(20, capacity - post - 1), post
+    if not isinstance(request, dict) or set(request) != {"pre_frames", "post_frames"}:
+        raise ValueError("The live recording window requires pre_frames and post_frames")
+    pre, post = request["pre_frames"], request["post_frames"]
+    valid_pre = isinstance(pre, int) and not isinstance(pre, bool) and 7 <= pre <= 120
+    valid_post = isinstance(post, int) and not isinstance(post, bool) and 3 <= post <= 120
+    if not valid_pre or not valid_post:
+        raise ValueError("Set 7–120 frames before and 3–120 after confirmation")
+    if pre + 1 + post > capacity:
+        raise ValueError("The requested live window exceeds this camera mode's memory budget")
+    return pre, post
+
+
 class LiveShotRecording:
     """Keep acquisition observation independent of full shot analysis and saving."""
 
-    def __init__(self, metadata, size, *, observation, save_result):
+    def __init__(self, metadata, size, *, observation, save_result, capture_window=None):
         limits = {
             "threshold": (0, 254), "minimum_area": (25, 100_000), "marker_threshold": (0, 254),
         }
@@ -142,10 +160,10 @@ class LiveShotRecording:
         fps = metadata["requested_fps"]
         footprint = size + metadata["mode"]["width"] * metadata["mode"]["height"]
         capacity = _WINDOW_BYTES // footprint
-        self.post = max(3, min(capacity // 3, round(fps * 0.10)))
-        self.pre = min(capacity - self.post, max(7, round(fps * 0.25)))
-        if self.pre < 7:
-            raise ValueError("This camera mode is too large for a bounded automatic shot recording")
+        self.pre, self.post = _capture_window(capture_window, capacity)
+        # Capture length must not change the duplicate-suppression observation horizon.
+        prior_tail = max(3, min(capacity // 3, round(fps * 0.10)))
+        digest_window = min(capacity - prior_tail, max(7, round(fps * 0.25)))
         self.metadata, self._save_result = metadata, save_result
         self.queue = Queue(maxsize=max(2, min(64, _QUEUE_BYTES // footprint)))
         # Bound retained media to one executing and one waiting shot window.
@@ -169,8 +187,8 @@ class LiveShotRecording:
         self.unconfirmed_ir_count = 0
         self.unconfirmed_motion_count = 0
         self._last_frame = -1
-        self._history = deque(maxlen=self.pre)
-        self._digests = deque(maxlen=self.pre)
+        self._history = deque(maxlen=self.pre + 1)
+        self._digests = deque(maxlen=digest_window)
         self._identical_luma_run = 0
         self._pending = None
         self._saving = False
@@ -207,9 +225,9 @@ class LiveShotRecording:
             self._club_change = (self._offered, replace(selection, club_profile=deepcopy(selection.club_profile)))
 
     def _apply_club_change(self, index):
-        # The camera thread never takes this lock. The old selection remains
-        # active from address lock until its finished window is handed off.
-        if self._club_change is None or self._pending is not None or self._tracker.phase != "seeking":
+        # The camera thread never takes this lock. A pending tail already
+        # owns its prior address selection, independently of rearming.
+        if self._club_change is None or self._tracker.phase != "seeking":
             return
         with self._club_change_lock:
             entry = self._club_change
@@ -245,6 +263,7 @@ class LiveShotRecording:
             "state": ("error" if self.error else "stopped") if self.stopped.is_set()
             else "analyzing" if self._saving and phase == "seeking" else phase,
             "confirmed_count": self.confirmed_count, "dropped_frames": self.dropped_frames,
+            "capture_window": {"pre_frames": self.pre, "post_frames": self.post},
             "analysis_backlog_rejections": self.analysis_backlog_rejections,
             "unconfirmed_ir_count": self.unconfirmed_ir_count,
             "unconfirmed_motion_count": self.unconfirmed_motion_count,
@@ -283,27 +302,26 @@ class LiveShotRecording:
         first = self._history[0][0]
         before, after = bracket
         if first <= before < after:
-            self._pending = (list(self._history), bracket, index)
+            selection = LiveClubChange(
+                self._armed_club_id, self._armed_calibration_id, self._club_options["club_profile"],
+                self._metric_profile, self._metric_profile_error,
+            )
+            self._pending = (list(self._history), bracket, index, selection)
 
     def _collect_tail(self, index):
         if self._pending is None:
             return
-        observations, bracket, confirmed = self._pending
+        observations, bracket, confirmed, selection = self._pending
         observations.append(self._history[-1])
         if index == confirmed + self.post:
             self._pending = None
             try:
-                self._analysis_jobs.put_nowait((
-                    observations, bracket, LiveClubChange(
-                        self._armed_club_id, self._armed_calibration_id, self._club_options["club_profile"],
-                        self._metric_profile, self._metric_profile_error,
-                    ),
-                ))
+                self._analysis_jobs.put_nowait((observations, bracket, selection, confirmed))
             except Full:
                 # Do not stop or rewind the camera observer to wait for analysis.
                 self.analysis_backlog_rejections += 1
 
-    def _commit(self, observations, bracket, selection):
+    def _commit(self, observations, bracket, selection, confirmed):
         tracker = RealShotTracker(**self._ball_options, marker_threshold=self._club_options["marker_threshold"],
                                   club_profile=selection.club_profile)
         for index, frame, duplicate in observations:
@@ -347,6 +365,13 @@ class LiveShotRecording:
             ),
             "mode": self.metadata["mode"], "native_media_retained": False,
             "analyzed_frame_count": len(observations),
+            "analysis_window": {
+                "configured_pre_frames": self.pre, "configured_post_frames": self.post,
+                "first_frame_index": observations[0][0], "confirmation_frame_index": confirmed,
+                "last_frame_index": observations[-1][0],
+                "actual_pre_frames": confirmed - observations[0][0],
+                "actual_post_frames": observations[-1][0] - confirmed,
+            },
         }
         if selection.metric_profile_error:
             evidence.update(

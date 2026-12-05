@@ -5,6 +5,7 @@ import { useSyntheticMotionStore } from '../stores/useSyntheticMotionStore';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactCameraPreview, type PreviewState } from './FaceImpactCameraPreview';
 import { FaceImpactCameraSetup, type CameraDiagnostics } from './FaceImpactCameraSetup';
+import type { LiveCaptureWindow } from './FaceImpactAutomaticShots';
 import { FaceImpactContinuousRecording } from './FaceImpactContinuousRecording';
 import { FaceImpactSessionDemo, type DemoShot } from './FaceImpactSessionDemo';
 import { FaceImpactShotCapture } from './FaceImpactShotCapture';
@@ -107,6 +108,7 @@ export function FaceImpactDesktop({
   const content = useRef<HTMLDivElement>(null);
   const navigationDrag = useDragScroll(navigation);
   const contentDrag = useDragScroll(content);
+  const [captureWindow, setCaptureWindow] = useState<LiveCaptureWindow>();
   const [diagnostics, setDiagnostics] = useState<CameraDiagnostics | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>('on');
   const [demo, setDemo] = useState(false);
@@ -239,6 +241,7 @@ export function FaceImpactDesktop({
                 liveCamera={liveCamera}
                 page={page}
                 artworkSide={artSide}
+                captureWindow={captureWindow}
                 studioSole={studioSole}
                 onRemoveStudioSole={() => setStudioSole(undefined)}
               />
@@ -319,6 +322,39 @@ export function FaceImpactDesktop({
             </section>
           </FaceImpactDesktopArea>
           <FaceImpactDesktopArea page={page} area="diagnostics">
+            <details>
+              <summary>Advanced automatic recording window</summary>
+              <p>
+                By default, analyze up to 20 camera frames before shot confirmation, the confirmation frame, and the
+                next 20 frames. Large camera modes may use a shorter default. Changes take effect the next time
+                automatic shots start. Normal training does not save raw frames.
+              </p>
+              <form
+                className="impact-controls__fields"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const data = new FormData(event.currentTarget);
+                  setCaptureWindow({ pre_frames: Number(data.get('pre')), post_frames: Number(data.get('post')) });
+                }}
+                onReset={() => setCaptureWindow(undefined)}
+              >
+                <label>
+                  Frames before confirmation
+                  <input type="number" name="pre" min={7} max={120} step={1} defaultValue={20} required />
+                </label>
+                <label>
+                  Frames after confirmation
+                  <input type="number" name="post" min={3} max={120} step={1} defaultValue={20} required />
+                </label>
+                <button type="submit">Use this window</button>
+                <button type="reset">Use default window</button>
+                <output>
+                  {captureWindow
+                    ? `Next start: ${captureWindow.pre_frames} before and ${captureWindow.post_frames} after confirmation.`
+                    : 'Next start: use the default window.'}
+                </output>
+              </form>
+            </details>
             <DesktopStartupDiagnostics />
             <details className="impact-controls" open>
               <summary>Synthetic impact demo</summary>

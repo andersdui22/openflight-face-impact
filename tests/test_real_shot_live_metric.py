@@ -146,6 +146,7 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
             "calibration_id": None,
         },
         640 * 480 * 3 // 2,
+        capture_window={"pre_frames": 7, "post_frames": 3},
         observation={
             "threshold": 205 if dim else 100,
             "minimum_area": 160,
