@@ -11,6 +11,14 @@ type Sequence = {
   dark_frame_count?: number;
   near_ceiling_frame_count?: number;
   unique_round_contour_frames?: number;
+  stationary_round_candidate_size?: {
+    observations: number;
+    median_radius_px: number;
+    min_radius_px: number;
+    max_radius_px: number;
+    live_rim_minimum_radius_px: number;
+    relative_to_minimum: 'below' | 'mixed' | 'at_or_above';
+  } | null;
   marker_candidate_counts?: (number | null)[];
   marker_local_contrast_median?: number | null;
   face_outline_candidate_frames?: number;
@@ -94,6 +102,7 @@ export function CameraPreviewQualityReview({
 
   const data = review?.data;
   const signal = data?.sequence;
+  const sizeCheck = signal?.stationary_round_candidate_size;
   const stale = !!review && review.basis !== basis(value);
   return (
     <details
@@ -149,6 +158,31 @@ export function CameraPreviewQualityReview({
               Dark: {signal.dark_frame_count ?? '—'}, near ceiling: {signal.near_ceiling_frame_count ?? '—'}, single
               round candidate: {signal.unique_round_contour_frames ?? '—'}, face-outline candidate:{' '}
               {signal.face_outline_candidate_frames ?? '—'}.
+            </dd>
+            <dt>Stationary round candidate size</dt>
+            <dd>
+              {!sizeCheck ? (
+                'Not enough consistent evidence'
+              ) : (
+                <>
+                  Radius {metric(sizeCheck.median_radius_px, 'px')} across {sizeCheck.observations} distinct images
+                  (range {metric(sizeCheck.min_radius_px, 'px')} to {metric(sizeCheck.max_radius_px, 'px')}). Optical
+                  ball-depth estimation needs at least {sizeCheck.live_rim_minimum_radius_px} px radius in the tracking
+                  image.
+                  {sizeCheck.relative_to_minimum === 'below' && (
+                    <p>
+                      If this is the ball, it appears too small for optical depth estimation. Compare a tighter native
+                      camera framing before calibrating; enlarging the displayed preview does not help.
+                    </p>
+                  )}
+                  {sizeCheck.relative_to_minimum === 'mixed' && (
+                    <p>Size is near the minimum. This preview does not establish usable optical depth.</p>
+                  )}
+                  {sizeCheck.relative_to_minimum === 'at_or_above' && (
+                    <p>Size alone does not confirm ball identity, depth, or calibration.</p>
+                  )}
+                </>
+              )}
             </dd>
             <dt>Reflective marker candidates</dt>
             <dd>

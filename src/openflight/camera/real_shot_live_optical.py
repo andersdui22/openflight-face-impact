@@ -4,6 +4,8 @@ import numpy as np
 
 from .optical_rim_candidate import propose_optical_rim_candidate
 
+MIN_OPTICAL_RIM_RADIUS_PX = 10
+
 
 def live_optical_rim(image, tracked_ball, stationary_radius_px):
     """Return original rim candidates; a tracker center is not itself rim evidence.
@@ -21,7 +23,7 @@ def live_optical_rim(image, tracked_ball, stationary_radius_px):
     if any(type(value) not in (int, float) or not np.isfinite(value) for value in values):
         raise ValueError("No finite observed ball position and independent stationary size")
     radius = stationary_radius_px
-    if not 10 <= radius <= min(raster.shape) / 4:
+    if not MIN_OPTICAL_RIM_RADIUS_PX <= radius <= min(raster.shape) / 4:
         raise ValueError("The stationary ball is too small or large for optical rim review")
     half = int(np.ceil(1.65 * radius)) + 2
     cx, cy = round(x), round(y)

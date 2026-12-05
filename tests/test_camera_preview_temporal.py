@@ -10,9 +10,11 @@ from openflight.camera.camera_preview_views import PreviewView
 # pylint: disable=no-member
 
 
-def _scene(seed, blur_sigma=0, marker=216):
+def _scene(seed, blur_sigma=0, marker=216, ball_radius=22, ball_x=56, second_ball=False):
     image = np.full((160, 240), 35, dtype=np.uint8)
-    cv.circle(image, (56, 76), 22, 185, -1)
+    cv.circle(image, (ball_x, 76), ball_radius, 185, -1)
+    if second_ball:
+        cv.circle(image, (106, 104), ball_radius, 185, -1)
     if blur_sigma:
         image = cv.GaussianBlur(image, (0, 0), blur_sigma)
     cv.rectangle(image, (129, 42), (211, 121), 153, -1)
@@ -101,3 +103,24 @@ def test_distinguishes_repeated_uniform_luma_from_repeated_structured_luma():
     for images in ([uniform], [uniform, structured, uniform]):
         report = assess_preview_sequence(images, options)
         assert report["sequence"]["repeated_luma_kind"] is None
+
+
+
+@pytest.mark.parametrize("radius, expected", [(7, "below"), (22, "at_or_above")])
+def test_reports_consistent_circle_size_without_claiming_ball_identity(radius, expected):
+    scene = [_scene(seed, ball_radius=radius) for seed in range(5)]
+    report = assess_preview_sequence(scene, PreviewView(ball_edge=40))["sequence"]
+    result = report["stationary_round_candidate_size"]
+    assert result["observations"] == 5
+    assert result["median_radius_px"] == pytest.approx(radius, abs=1)
+    assert result["relative_to_minimum"] == expected
+    assert result["live_rim_minimum_radius_px"] == 10
+
+
+def test_round_size_withheld_for_repeats_moving_contour_and_ambiguous_round_objects():
+    still = _scene(1, ball_radius=7)
+    moving = [_scene(seed, ball_radius=7, ball_x=25 + seed * 12) for seed in range(5)]
+    mixed = [_scene(seed, ball_radius=7, second_ball=seed == 2) for seed in range(5)]
+    for frames in ([still] * 5, moving, mixed):
+        report = assess_preview_sequence(frames, PreviewView(ball_edge=40))["sequence"]
+        assert report["stationary_round_candidate_size"] is None

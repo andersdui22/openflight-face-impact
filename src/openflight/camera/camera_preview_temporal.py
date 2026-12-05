@@ -7,6 +7,7 @@ import numpy as np
 
 from .camera_preview_quality import _marker_preview_suggestion, assess_camera_preview
 from .camera_preview_views import _edges, _face_outlines, _marker_components, _round_contours
+from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
 
 # OpenCV members are supplied by the native extension.
 # pylint: disable=no-member
@@ -98,7 +99,12 @@ def _frame_summary(image, options):
         markers = _marker_components(image, options.marker_level)
     except ValueError:
         markers = None
+    circle = None
+    if len(circles) == 1:
+        center, diameters, _ = circles[0]
+        circle = (*center, sum(diameters) / 4)
     return {
+        "circle": circle,
         "dark": np.mean(image < 16) >= .75,
         "near_ceiling": np.mean(image >= 250) >= .05,
         "unique_round_contour": len(circles) == 1,
@@ -142,6 +148,28 @@ def _ball_preview_hint(images, options, measures):
     return {"ball_edge": lowered}
 
 
+def _round_candidate_size(measures):
+    candidates = [row["circle"] for row in measures if row["circle"] is not None]
+    if (len(candidates) < max(MIN_DISTINCT_FRAMES, len(measures) - 1)
+            or any(row["round_count"] > 1 for row in measures)):
+        return None
+    stacked = np.asarray(candidates)
+    median = np.median(stacked, axis=0)
+    if np.any(np.linalg.norm(stacked - median, axis=1) > max(2, median[2] * .10)):
+        return None
+    lo, hi = float(stacked[:, 2].min()), float(stacked[:, 2].max())
+    enough = ("below" if hi < MIN_OPTICAL_RIM_RADIUS_PX else
+              "at_or_above" if lo >= MIN_OPTICAL_RIM_RADIUS_PX else "mixed")
+    return {
+        "observations": len(candidates),
+        "median_radius_px": round(float(median[2]), 2),
+        "min_radius_px": round(lo, 2),
+        "max_radius_px": round(hi, 2),
+        "live_rim_minimum_radius_px": MIN_OPTICAL_RIM_RADIUS_PX,
+        "relative_to_minimum": enough,
+    }
+
+
 def _sequence_report(distinct, sampled, options):
     eligible = len(distinct) >= MIN_DISTINCT_FRAMES
     measures = [_frame_summary(image, options) for image in distinct] if eligible else []
@@ -159,6 +187,7 @@ def _sequence_report(distinct, sampled, options):
         "dark_frame_count": count_frames("dark"),
         "near_ceiling_frame_count": count_frames("near_ceiling"),
         "unique_round_contour_frames": count_frames("unique_round_contour"),
+        "stationary_round_candidate_size": _round_candidate_size(measures),
         "marker_candidate_counts": [row["marker_count"] for row in measures],
         "marker_local_contrast_median": marker_contrast,
         "face_outline_candidate_frames": count_frames("face_outline"),
