@@ -71,7 +71,25 @@ type Recording = {
   state: string;
   mode: ClubMarkerProfile['mode'];
   identity?: { opened?: string };
+  automatic_shot?: { replay_departure_bracket_indexes?: [number, number] };
 };
+
+function savedDeparture(recording: Recording | null) {
+  const hint = recording?.automatic_shot?.replay_departure_bracket_indexes;
+  if (!Array.isArray(hint) || hint.length !== 2 || !recording) return undefined;
+  const [before, after] = hint;
+  if (
+    !Number.isInteger(before) ||
+    !Number.isInteger(after) ||
+    before < 0 ||
+    before >= after ||
+    recording.frames[before]?.index !== before ||
+    recording.frames[after]?.index !== after
+  )
+    return undefined;
+  return [before, after] as const;
+}
+
 type Observation = {
   index: number;
   ball: { x: number; y: number; radius: number; shape_score: number } | null;
@@ -219,6 +237,7 @@ export function FaceImpactContinuousRecording({
   }, [autoAnalyze, threshold, minimumArea, markerCount, markerThreshold, clubProfile]);
   const active = ['countdown', 'recording', 'finalizing'].includes(status?.state ?? '');
   const id = recording?.id;
+  const savedBracket = savedDeparture(recording);
   const frame = recording?.frames[index];
   const nextFrame = recording?.frames[index + 1];
   const step = replayPlaybackStep(frame, nextFrame, pacing);
@@ -474,7 +493,7 @@ export function FaceImpactContinuousRecording({
     setSelected(recordingId);
     setRecordings((entries) => [recordingId, ...entries.filter((entry) => entry !== recordingId)]);
     setPlaying(false);
-    setIndex(0);
+    setIndex(savedDeparture(value)?.[0] ?? 0);
     setImage(null);
     setLast(Math.max(0, value.frames.length - 1));
     setClubProfile(null);
@@ -483,6 +502,15 @@ export function FaceImpactContinuousRecording({
     setAnalysis(null);
     return true;
   }
+
+  const openHistoryReplay = onOpenSavedReplay
+    ? (recordingId: string) => {
+        onOpenSavedReplay();
+        void run(async () => {
+          await openSavedRecording(recordingId);
+        });
+      }
+    : undefined;
 
   async function download(first: number, end: number) {
     if (!id) throw new Error('Select a recording before downloading.');
@@ -508,16 +536,7 @@ export function FaceImpactContinuousRecording({
             captureWindow={captureWindow}
             retentionLimit={retentionLimit}
             onRetentionStarted={onRetentionStarted}
-            onOpenReplay={
-              onOpenSavedReplay
-                ? (recordingId) => {
-                    onOpenSavedReplay();
-                    void run(async () => {
-                      await openSavedRecording(recordingId);
-                    });
-                  }
-                : undefined
-            }
+            onOpenReplay={openHistoryReplay}
             onInputDiagnostics={onInputDiagnostics}
             desktop={desktop}
             artworkSide={artworkSide}
@@ -802,7 +821,7 @@ export function FaceImpactContinuousRecording({
       </FaceImpactDesktopArea>
       {desktop && (
         <FaceImpactDesktopArea page={page} area="history">
-          <RealShotOutcomeHistory desktop visible={page === 'history'} />
+          <RealShotOutcomeHistory desktop visible={page === 'history'} onOpenReplay={openHistoryReplay} />
         </FaceImpactDesktopArea>
       )}
       <RealShotMetricReview
@@ -988,6 +1007,12 @@ export function FaceImpactContinuousRecording({
       )}
       {recording && frame && (
         <FaceImpactDesktopArea page={page} area="replay">
+          {savedBracket && (
+            <p aria-label="Saved departure bracket">
+              Saved ball departure: clip frames {savedBracket[0]} → {savedBracket[1]}. This is not a measured contact
+              time.
+            </p>
+          )}
           <div className="impact-controls__fields">
             <button
               disabled={index === 0}
