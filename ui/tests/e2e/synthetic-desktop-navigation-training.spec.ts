@@ -377,6 +377,22 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(page.getByRole('heading', { name: 'Replay & recordings', level: 1 })).toBeVisible();
     await expect(page.getByLabel('Saved recording')).toHaveValue(manifest.id);
     await expect(page.getByRole('button', { name: 'Export complete ZIP' })).toBeVisible();
+    await page.reload();
+    await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
+    const history = page.getByLabel('Automatic shot history', { exact: true });
+    const reopen = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
+    const historyReplay = history.getByRole('button', { name: 'Replay original clip for selected shot' });
+    await expect(historyReplay).toBeVisible();
+    if (process.env.OPENFLIGHT_ARCHIVE_REPLAY_SCREENSHOT) {
+      await historyReplay.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_ARCHIVE_REPLAY_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    await historyReplay.click();
+    expect((await (await reopen).json()).id).toBe(manifest.id);
+    await expect(page.getByLabel('Saved recording')).toHaveValue(manifest.id);
+    const [before, after] = manifest.automatic_shot.replay_departure_bracket_indexes;
+    await expect(page.getByLabel('Saved departure bracket')).toContainText(`clip frames ${before} → ${after}`);
+    await expect(page.getByText(`Frame ${before} · driver`, { exact: false })).toBeVisible();
   } finally {
     await nav.getByRole('button', { name: 'Live training', exact: true }).click();
     if (await live.getByRole('button', { name: 'Stop automatic shots' }).count()) {
@@ -425,6 +441,18 @@ test('can name and train an uncalibrated club without borrowing measurement geom
   }
 
   expect((await log('connect')).ok()).toBeTruthy();
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${backend}/api/camera/usb/status`);
+      return (await response.json()).identity?.status === 'handle_match';
+    })
+    .toBe(true);
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${backend}/api/camera/usb/status`);
+      return (await response.json()).delivered_size;
+    })
+    .toEqual([320, 200]);
   const started = page.waitForRequest('**/api/face-impact/camera-setup/continuous-live-start');
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
   try {
@@ -451,6 +479,11 @@ test('can name and train an uncalibrated club without borrowing measurement geom
       await live.getByRole('button', { name: 'Stop automatic shots' }).click();
     }
   }
+
+  await nav.getByRole('button', { name: 'History & replay', exact: true }).click();
+  const history = page.getByLabel('Automatic shot history', { exact: true });
+  const selectedShot = history.getByLabel('Saved automatic registration');
+  await expect(selectedShot.locator('option').filter({ hasText: 'Practice 7-iron' })).toHaveCount(2);
 
   expect((await log('connect')).ok()).toBeTruthy();
   await nav.getByRole('button', { name: 'My clubs', exact: true }).click();

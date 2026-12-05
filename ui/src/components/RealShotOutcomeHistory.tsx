@@ -1,6 +1,7 @@
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { readClubBag } from '../utils/realShotNamedClubStore';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { RealShotHistoryTransfer } from './RealShotHistoryTransfer';
 
@@ -14,21 +15,19 @@ export type ShotHistoryFilters = {
 export type ShotHistoryOptions = Record<'player_id' | 'club_id' | 'session_id', string[]>;
 const blank: ShotHistoryFilters = { player_id: '', club_id: '', session_id: '', date_from: '', date_to: '' };
 const noOptions: ShotHistoryOptions = { player_id: [], club_id: [], session_id: [] };
-const lookup = 'openflight.face-impact.player-club-profiles.v2';
-
 function historyLabel(field: keyof ShotHistoryOptions, value: string) {
-  try {
-    const bag = JSON.parse(localStorage.getItem(lookup) ?? '{}');
-    if (field === 'player_id') {
-      if (value === 'default') return 'Default player';
-      if (value === 'guest') return 'Guest';
-      return bag.players?.find((profile: { id: string }) => profile.id === value)?.name ?? value;
-    }
-    if (field === 'club_id') {
-      return bag.profiles?.find((profile: { id: string }) => profile.id === value)?.club ?? value;
-    }
-  } catch {
-    // Older outcomes have identities even when a profile is no longer present.
+  const bag = readClubBag();
+  if (field === 'player_id') {
+    if (value === 'default') return 'Default player';
+    if (value === 'guest') return 'Guest';
+    return bag.players.find((profile) => profile.id === value)?.name ?? value;
+  }
+  if (field === 'club_id') {
+    return (
+      bag.profiles.find((profile) => profile.id === value)?.club ??
+      (Array.isArray(bag.uncalibrated) ? bag.uncalibrated.find((profile) => profile?.id === value)?.club : undefined) ??
+      value
+    );
   }
   return value;
 }
@@ -99,6 +98,9 @@ type Outcome = {
   source?: string;
   player_id?: string;
   club_id?: string;
+  club_label?: string;
+  replay_recording_id?: string;
+  replay_retention_error?: string;
   calibration_id?: string;
   algorithm_version: string;
   measurement_status: string;
@@ -116,7 +118,8 @@ function outcomeKey(row: Outcome) {
 export function RealShotOutcomeHistory({
   desktop = false,
   visible = true,
-}: { desktop?: boolean; visible?: boolean } = {}) {
+  onOpenReplay,
+}: { desktop?: boolean; visible?: boolean; onOpenReplay?: (recordingId: string) => void } = {}) {
   const [page, setPage] = useState<Page>();
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState(blank);
@@ -127,6 +130,7 @@ export function RealShotOutcomeHistory({
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
   const selected = page?.shots.find((row) => outcomeKey(row) === selection) ?? page?.shots.at(-1);
+  const replayId = selected?.replay_recording_id;
 
   async function load(start: number, next: ShotHistoryFilters, excluded = showExcluded) {
     const token = ++sequence.current;
@@ -228,7 +232,8 @@ export function RealShotOutcomeHistory({
               {page.shots.map((row) => (
                 <option key={outcomeKey(row)} value={outcomeKey(row)}>
                   {new Date(row.created_utc ?? row.savedAt).toLocaleString()} ·{' '}
-                  {row.club_id ? historyLabel('club_id', row.club_id) : 'Club unassigned'} · {row.shot_id.slice(0, 8)}
+                  {row.club_id ? row.club_label || historyLabel('club_id', row.club_id) : 'Club unassigned'} ·{' '}
+                  {row.shot_id.slice(0, 8)}
                 </option>
               ))}
             </select>
@@ -253,6 +258,12 @@ export function RealShotOutcomeHistory({
             evidence={selected.contact_evidence}
             bracket={selected.departure_bracket_indexes}
           />
+          {replayId && onOpenReplay && (
+            <button type="button" disabled={busy} onClick={() => onOpenReplay(replayId)}>
+              Replay original clip for selected shot
+            </button>
+          )}
+          {selected.replay_retention_error && <p>Original clip not saved: {selected.replay_retention_error}.</p>}
           {showExcluded && selected.excluded_at_utc && (
             <p>Excluded: {new Date(selected.excluded_at_utc).toLocaleString()}</p>
           )}
