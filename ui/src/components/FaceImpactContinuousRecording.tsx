@@ -9,6 +9,7 @@ import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
 import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
 import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
 import { RealShotGroundBoardReview } from './RealShotGroundBoardReview';
+import { RealShotGroundReplayReview } from './RealShotGroundReplayReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactAutomaticShots } from './FaceImpactAutomaticShots';
@@ -620,6 +621,11 @@ export function FaceImpactContinuousRecording({
         recordingId={recording?.id}
         profile={metricProfile}
       />
+      {recording && (
+        <FaceImpactDesktopArea page={page} area="replay">
+          <RealShotGroundReplayReview key={recording.id} recordingId={recording.id} />
+        </FaceImpactDesktopArea>
+      )}
       {recording && (
         <p hidden={replayHidden}>
           {recording.state} · {recording.frames.length} indexed frames
