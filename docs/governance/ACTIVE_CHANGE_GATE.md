@@ -662,3 +662,13 @@ separately supplied ball regions and an independent expected radius range.
 Scope: raster overlays, reasons for withholding and synthetic regression
 coverage. No change to live acquisition, ball-departure or tracking decisions,
 recordings, metric eligibility, benchmark data, physical gates or release.
+
+## Autonomous full software: review and restore excluded automatic outcomes
+
+The owner authorizes a separate excluded-only page in automatic shot
+history using the canonical local archive and existing reversible false
+registration marker. Scope includes filter, pagination, durable review
+after restart, explicit restore, and synthetic tests. Normal history and
+metric statistics keep excluding these registrations. No new store, hard
+deletion, camera/capture changes, benchmark changes, physical tests, release
+or merge.

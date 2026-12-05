@@ -146,3 +146,34 @@ def test_live_outcome_filters_and_exact_false_registration_scope(local_review):
     assert call("continuous-exclude-outcome", {"session_id": "a", "shot_id": "shot-1",
                                                "restore": True}).json == {"updated": True}
     assert len(archive.recent_shots("real_live")) == 3
+
+
+def test_explicit_excluded_history_is_paged_filterable_and_restorable(local_review):
+    archive_path, _, call, _ = local_review
+    archive = OfflineSessionArchive(archive_path)
+    for index in range(202):
+        shot_id = f"excluded-{index}"
+        archive.save({"session_id": "session", "shot_id": shot_id, "player_id": "alice",
+                      "club_id": "iron", "measurement_status": "withheld"}, {}, kind="real_live")
+        assert archive.exclude_false_live_registration("session", shot_id)
+    archive.save({"session_id": "session", "shot_id": "included",
+                  "player_id": "bob", "club_id": "driver"}, {}, kind="real_live")
+    excluded = {"excluded": True, "filters": {"player_id": "alice", "club_id": "iron"}}
+
+    assert call("continuous-outcome-history", excluded, desktop=False).status_code == 403
+    assert call("continuous-outcome-history", {"excluded": "true"}).status_code == 422
+    assert call("continuous-outcome-history").json["options"]["player_id"] == ["bob"]
+    report = call("continuous-outcome-history", excluded).json
+    assert report["has_older"] and len(report["shots"]) == 200
+    assert report["options"]["player_id"] == ["alice"]
+    old = call("continuous-outcome-history", {**excluded, "offset": 200}).json
+    assert not old["has_older"]
+    assert [item["shot_id"] for item in old["shots"]] == ["excluded-0", "excluded-1"]
+    assert all(item["excluded_at_utc"].endswith("+00:00") for item in old["shots"])
+    assert call("continuous-outcome-history", {**excluded, "filters": {"player_id": "bob"}}).json["shots"] == []
+    assert call("continuous-exclude-outcome", {"session_id": "session", "shot_id": "excluded-0",
+                                               "restore": True}).json == {"updated": True}
+    reopened = OfflineSessionArchive(archive_path)
+    assert {row["evidence"]["shot_id"] for row in reopened.iter_shots("real_live")} == {"excluded-0", "included"}
+    assert len(reopened.recent_shots("real_live", limit=500, excluded=True)) == 201
+    assert call("continuous-metric-history").json["shots"] == []

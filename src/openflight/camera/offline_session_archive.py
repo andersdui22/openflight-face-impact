@@ -11,7 +11,14 @@ _KIND = "COALESCE(json_extract(document, '$.measurement_kind'), 'synthetic')"
 _PLAYER = "COALESCE(json_extract(document, '$.evidence.player_id'), json_extract(document, '$.evidence.profile.playerId'))"
 _CLUB = "COALESCE(json_extract(document, '$.evidence.club_id'), json_extract(document, '$.evidence.profile.clubId'))"
 _FIELDS = {"player_id": _PLAYER, "club_id": _CLUB, "session_id": "session_id"}
-_VISIBLE = "json_extract(document, '$.excluded_false_registration') IS NULL"
+_EXCLUDED_AT = "json_extract(document, '$.excluded_false_registration')"
+_VISIBLE = f"{_EXCLUDED_AT} IS NULL"
+
+
+def _outcome_visibility(kind, excluded):
+    if not isinstance(excluded, bool) or (excluded and kind != "real_live"):
+        raise ValueError("Excluded history is only available for automatic shot outcomes")
+    return f"{_EXCLUDED_AT} IS NOT NULL" if excluded else _VISIBLE
 
 
 def _selection(filters):
@@ -88,7 +95,9 @@ class OfflineSessionArchive:
                 raise ValueError("Session and shot already identify a different evidence kind")
             return saved["evidence"]
 
-    def recent_shots(self, kind: str, *, limit: int = 200, offset: int = 0, filters=None) -> list[dict]:
+    def recent_shots(
+        self, kind: str, *, limit: int = 200, offset: int = 0, filters=None, excluded=False,
+    ) -> list[dict]:
         """Read a bounded history page, applying optional filters before pagination."""
         valid_limit = isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 500
         valid_offset = (isinstance(offset, int) and not isinstance(offset, bool)
@@ -96,7 +105,7 @@ class OfflineSessionArchive:
         if kind not in _KINDS or not valid_limit or not valid_offset:
             raise ValueError("Invalid Face Impact history query")
         clauses, values = _selection({} if filters is None else filters)
-        where = " AND ".join([f"{_KIND} = ?", _VISIBLE, *clauses])
+        where = " AND ".join([f"{_KIND} = ?", _outcome_visibility(kind, excluded), *clauses])
         with self._connection() as connection:
             rows = connection.execute(f"""
                 SELECT document FROM offline_shots WHERE {where}
@@ -128,15 +137,16 @@ class OfflineSessionArchive:
             for row in rows:
                 yield json.loads(row[3])
 
-    def outcome_filter_options(self, kind: str) -> dict:
+    def outcome_filter_options(self, kind: str, *, excluded=False) -> dict:
         """List distinct saved outcome identities for local filter controls."""
         if kind not in ("real_live", "real_metric_review"):
             raise ValueError("Invalid Face Impact outcome kind")
+        visibility = _outcome_visibility(kind, excluded)
         with self._connection() as connection:
             return {
                 name: [row[0] for row in connection.execute(f"""
                     SELECT {expression} AS identity FROM offline_shots
-                    WHERE {_KIND} = ? AND {_VISIBLE} AND {expression} IS NOT NULL
+                    WHERE {_KIND} = ? AND {visibility} AND {expression} IS NOT NULL
                     GROUP BY identity ORDER BY MAX(saved_at) DESC, identity LIMIT 250
                 """, (kind,))]
                 for name, expression in _FIELDS.items()

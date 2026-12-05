@@ -69,12 +69,14 @@ def recent_metric_reviews(archive: OfflineSessionArchive, offset, filters=None):
             "options": archive.outcome_filter_options(METRIC_REVIEW_KIND)}
 
 
-def recent_live_outcomes(archive: OfflineSessionArchive, offset, filters=None):
+def recent_live_outcomes(archive: OfflineSessionArchive, offset, filters=None, *, excluded=False):
     """Read confirmed automatic outcomes as metadata, retaining source and abstention labels."""
-    rows = archive.recent_shots("real_live", limit=201, offset=offset, filters=filters)
+    rows = archive.recent_shots("real_live", limit=201, offset=offset, filters=filters, excluded=excluded)
     return {
         "has_older": len(rows) > 200,
         "shots": [{**row["evidence"], "savedAt": row["saved_at_utc"],
-                   "source": row["provenance"].get("source")} for row in rows[-200:]],
-        "options": archive.outcome_filter_options("real_live"),
+                   "source": row["provenance"].get("source"),
+                   **({"excluded_at_utc": row["excluded_false_registration"]} if excluded else {})}
+                  for row in rows[-200:]],
+        "options": archive.outcome_filter_options("real_live", excluded=excluded),
     }

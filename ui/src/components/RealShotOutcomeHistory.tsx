@@ -92,6 +92,7 @@ type Outcome = {
   session_id: string;
   savedAt: string;
   created_utc?: string;
+  excluded_at_utc?: string;
   source?: string;
   player_id?: string;
   club_id?: string;
@@ -112,16 +113,23 @@ export function RealShotOutcomeHistory() {
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState(blank);
   const [selection, setSelection] = useState('');
-  const [excluded, setExcluded] = useState<Outcome>();
+  const [showExcluded, setShowExcluded] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
   const selected = page?.shots.find((row) => outcomeKey(row) === selection) ?? page?.shots.at(-1);
 
-  async function load(start: number, next: ShotHistoryFilters) {
+  async function load(start: number, next: ShotHistoryFilters, excluded = showExcluded) {
     const token = ++sequence.current;
     try {
-      const result = await (await setupRequest('continuous-outcome-history', { offset: start, filters: next })).json();
+      const result = await (
+        await setupRequest('continuous-outcome-history', {
+          offset: start,
+          filters: next,
+          ...(excluded ? { excluded: true } : {}),
+        })
+      ).json();
       if (sequence.current !== token) return;
       setPage(result);
       setOffset(start);
@@ -133,6 +141,16 @@ export function RealShotOutcomeHistory() {
     }
   }
 
+  function switchView(next: boolean) {
+    setShowExcluded(next);
+    setPage(undefined);
+    setSelection('');
+    setOffset(0);
+    setFilters(blank);
+    setNotice('');
+    void load(0, blank, next);
+  }
+
   async function exclude(row: Outcome, restore: boolean) {
     if (
       !restore &&
@@ -140,6 +158,7 @@ export function RealShotOutcomeHistory() {
     )
       return;
     setBusy(true);
+    setNotice('');
     try {
       const result = await (
         await setupRequest('continuous-exclude-outcome', {
@@ -149,7 +168,11 @@ export function RealShotOutcomeHistory() {
         })
       ).json();
       if (!result.updated) throw new Error('The saved live registration was not found.');
-      setExcluded(restore ? undefined : row);
+      setNotice(
+        restore
+          ? 'Restored the selected registration to normal history.'
+          : 'Excluded the selected registration. It can be restored later.'
+      );
       await load(0, filters);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Shot history could not be updated.');
@@ -170,14 +193,24 @@ export function RealShotOutcomeHistory() {
         Reopen saved outcomes without camera frames. A confirmed registration is not a verified physical impact
         measurement.
       </p>
-      <ShotHistoryFilter prefix="Shot" options={page?.options ?? noOptions} onApply={(next) => void load(0, next)} />
+      <div className="impact-controls__fields" aria-label="Automatic shot history views">
+        <button type="button" aria-pressed={!showExcluded} disabled={busy} onClick={() => switchView(false)}>
+          Included registrations
+        </button>
+        <button type="button" aria-pressed={showExcluded} disabled={busy} onClick={() => switchView(true)}>
+          Excluded registrations
+        </button>
+      </div>
+      {showExcluded && <p>Excluded registrations are not counted in normal history or Face Impact statistics.</p>}
+      <ShotHistoryFilter
+        key={String(showExcluded)}
+        prefix="Shot"
+        options={page?.options ?? noOptions}
+        onApply={(next) => void load(0, next)}
+      />
       <button onClick={() => void load(offset, filters)}>Refresh shot history</button>
       {error && <p role="alert">{error}</p>}
-      {excluded && (
-        <button disabled={busy} onClick={() => void exclude(excluded, true)}>
-          Undo false registration exclusion
-        </button>
-      )}
+      {notice && <p role="status">{notice}</p>}
       {selected && page ? (
         <>
           <label>
@@ -205,12 +238,19 @@ export function RealShotOutcomeHistory() {
           {selected.departure_bracket_indexes && (
             <p>Departure bracket: {selected.departure_bracket_indexes.join('–')} (frame indices, not sensor time).</p>
           )}
-          <button disabled={busy} onClick={() => void exclude(selected, false)}>
-            Mark selected registration as false
+          {showExcluded && selected.excluded_at_utc && (
+            <p>Excluded: {new Date(selected.excluded_at_utc).toLocaleString()}</p>
+          )}
+          <button disabled={busy} onClick={() => void exclude(selected, showExcluded)}>
+            {showExcluded ? 'Restore selected registration' : 'Mark selected registration as false'}
           </button>
         </>
       ) : (
-        <p>No saved automatic outcomes match this view.</p>
+        <p>
+          {showExcluded
+            ? 'No excluded automatic outcomes match this view.'
+            : 'No saved automatic outcomes match this view.'}
+        </p>
       )}
       {(offset > 0 || page?.has_older) && (
         <p>
