@@ -260,7 +260,9 @@ def _camera_action(action, server):
     from .calibration_revision import calibration_revision
     from .calibration_revision_status import revision_bound_calibration_status
     from .windows_usb import WindowsUsbCamera
-    from .windows_media_foundation import MediaFoundationCamera, announced_modes, scan_devices, validated_mode
+    from .windows_media_foundation import (
+        MediaFoundationCamera, announced_modes, preferred_elp_capture, scan_devices, validated_mode,
+    )
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -301,6 +303,23 @@ def _camera_action(action, server):
         if server.shutdown_cleanup_started or server.camera_capture_runtime is not None:
             return {"error": "Camera setup unavailable during shutdown or another camera owner"}, 409
         current = server.windows_usb_runtime
+        preferred = None
+        if action == "restore-preferred-elp":
+            if not physical_camera_authorized():
+                return {"error": "Automatic camera setup requires the portable desktop app"}, 403
+            if current is not None:
+                return {"state": "already-owned"}
+            if sys.platform != "win32":
+                return {"state": "not-found"}
+            preferred = preferred_elp_capture(scan_devices(), announced_modes)
+            if preferred["state"] != "preferred":
+                return preferred
+            action = "restore-selected"
+            data = {
+                "identity": preferred["device"]["identity"], "mode": preferred["mode"],
+                "activate_physical": True, "exposure_mode": "manual", "apply_proposed_profile": True,
+                "exposure": -6, "gain": 100,
+            }
         if action == "profile":
             profile = CameraCalibrationProfile.from_json(data.get("profile", ""))
             size = current.delivered_size if current is not None else None
@@ -412,7 +431,7 @@ def _camera_action(action, server):
             server.windows_usb_runtime = _managed
             if auto_reconnect:
                 _managed.start_reconnecting()
-                return {"source": identity, "auto_reconnect": True}
+                return {**(preferred or {}), "source": identity, "auto_reconnect": True}
             _managed.start()
             return {"source": identity}
         if action == "stop":

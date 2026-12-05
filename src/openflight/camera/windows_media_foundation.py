@@ -114,6 +114,39 @@ def validated_mode(data):
     return mode
 
 
+def preferred_elp_capture(devices, modes_for):
+    """Resolve one preferred device and its exact announced mode without opening capture."""
+    devices = [
+        row for row in devices
+        if isinstance(row.get("identity"), str) and _is_elp_ov9281(row["identity"])
+    ]
+    if not devices:
+        return {"state": "not-found"}
+    if len(devices) != 1:
+        return {"state": "ambiguous-device"}
+    camera = devices[0]
+    matches = {}
+    for row in modes_for(camera["identity"]):
+        if (row["width"], row["height"], row["pixel_format"]) != (640, 480, "NV12"):
+            continue
+        mode = validated_mode(row).settings()
+        if mode["pixel_format"] == "NV12" and abs(mode["numerator"] / mode["denominator"] - 210) < .05:
+            matches[tuple(mode.values())] = mode
+    if not matches:
+        return {"state": "no-preferred-mode"}
+    if len(matches) != 1:
+        return {"state": "ambiguous-mode"}
+    return {"state": "preferred", "device": camera, "mode": next(iter(matches.values()))}
+
+
+def _is_elp_ov9281(identity):
+    fields = identity.casefold().split("#")
+    if len(fields) < 3 or fields[0] != "\\\\?\\usb":
+        return False
+    hardware = fields[1].split("&")
+    return "vid_32e4" in hardware and "pid_9281" in hardware
+
+
 class MediaFoundationCamera:
     """Read native samples on the existing camera reader thread."""
 

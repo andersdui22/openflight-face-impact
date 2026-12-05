@@ -27,6 +27,7 @@ const cameraToken = randomUUID();
 let backendChild = null;
 let backendStartupError = null;
 let backendReady = false;
+let backendGeneration = 0;
 let quitting = false;
 let backendStopped = false;
 let smokeResult = null;
@@ -170,6 +171,7 @@ async function launchOptInBackend(recovering = false) {
       });
       const elapsedMs = Math.round(performance.now() - started);
       if (backendReady) {
+        backendGeneration += 1;
         startup = { ...startup, phase: 'ready', elapsedMs };
         logStartup('owned-backend-ready', { elapsedMs, cameraValidated: false });
       }
@@ -768,7 +770,8 @@ function createWindow() {
     };
     ipcMain.on('openflight:quit', quitFromRenderer);
     ipcMain.on('openflight:backend-ready', availability);
-    ipcMain.handle('openflight:backend-startup', (event) => isLocalRenderer(event) ? startup : null);
+    ipcMain.handle('openflight:backend-startup', (event) =>
+      isLocalRenderer(event) ? { ...startup, backendGeneration } : null);
     ipcMain.handle('openflight:export-startup-diagnostics', async (event) => {
       if (!isLocalRenderer(event)) return 'unavailable';
       try {
