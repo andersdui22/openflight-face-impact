@@ -8,6 +8,7 @@ from .measured_club_sole_review import (
     MeasuredSoleProtocol,
     review_measured_club_sole,
 )
+from .real_shot_live_metric_profile import prepare_live_metric_profile
 from .recorded_calibrated_ground_replay import (
     CalibratedGroundReplayInputs,
     review_calibrated_ground_replay,
@@ -18,6 +19,7 @@ from .recorded_ground_address_ball import (
 )
 from .recorded_ground_board_plane import review_recorded_ground_board_plane
 from .recorded_ground_marker_path import BoundGroundMarker, GroundMarkerFrame
+from .recorded_ground_window import read_ground_original_window
 
 GROUND_REPLAY_SCHEMA = "openflight-ground-replay-review-v1"
 
@@ -157,6 +159,29 @@ def review_ground_stationary_address(data, *, board_source, address_source):
         "physically_validated": False,
     }
 
+
+
+def prepare_ground_strike_inputs(stream, manifest, data):
+    """Provide original frame receipts and the exact saved calibration to mark against."""
+    body = _object(
+        data, {"id", "strike_window", "club_profile", "metric_setup"},
+        "Select an original strike window and the calibrated club",
+    )
+    bracket = body["strike_window"]
+    if body["id"] != manifest["id"] or not isinstance(bracket, list) or len(bracket) != 2:
+        raise ValueError("Select the inclusive window in the open strike recording")
+    profile = prepare_live_metric_profile(manifest, body["club_profile"], body["metric_setup"])
+    origins = read_ground_original_window(stream, manifest, *bracket)
+    return {
+        "schema": "openflight-ground-strike-inputs-v1",
+        "recording_id": manifest["id"],
+        "calibration_revision": profile.revision,
+        "marker_ids": profile.marker_ids,
+        "origins": [asdict(origin) for origin in origins],
+        "archived": False,
+        "physically_validated": False,
+        "sensor_timing_verified": False,
+    }
 
 
 def review_ground_recordings(data, *, board_source, address_source, strike_source):

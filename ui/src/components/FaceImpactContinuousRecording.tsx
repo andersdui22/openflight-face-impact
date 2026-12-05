@@ -14,8 +14,8 @@ import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
 import { RealShotOpticalRimReview } from './RealShotOpticalRimReview';
 import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
 import { RealShotGroundBoardReview, type ReviewedGroundBoard } from './RealShotGroundBoardReview';
-import { RealShotGroundAddressReview } from './RealShotGroundAddressReview';
-import { RealShotGroundSoleReview } from './RealShotGroundSoleReview';
+import { RealShotGroundAddressReview, type GroundAddressInput } from './RealShotGroundAddressReview';
+import { RealShotGroundSoleReview, type GroundSoleInput } from './RealShotGroundSoleReview';
 import { RealShotGroundReplayReview } from './RealShotGroundReplayReview';
 import { RecordedLumaWindowReview } from './RecordedLumaWindowReview';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -140,6 +140,8 @@ export function FaceImpactContinuousRecording({
   } | null>(null);
   const [lastOptics, setLastOptics] = useState<OpticsCandidate | null>(null);
   const [reviewedGroundBoard, setReviewedGroundBoard] = useState<ReviewedGroundBoard>();
+  const [reviewedGroundAddress, setReviewedGroundAddress] = useState<GroundAddressInput>();
+  const [reviewedGroundSole, setReviewedGroundSole] = useState<{ clubKey: string; input: GroundSoleInput }>();
   const [image, setImage] = useState<{ index: number; url: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [previousReplayHidden, setPreviousReplayHidden] = useState(replayHidden);
@@ -163,6 +165,18 @@ export function FaceImpactContinuousRecording({
     club: ClubMarkerProfile | null;
     identity: MetricProfile | null;
   }>({ club: null, identity: null });
+  const soleClubKey =
+    clubProfile && metricProfile
+      ? JSON.stringify([metricProfile.playerId, metricProfile.clubId, clubProfile])
+      : undefined;
+  const boundGroundSole = reviewedGroundSole?.clubKey === soleClubKey ? reviewedGroundSole?.input : undefined;
+  const boundGroundClub =
+    clubProfile?.live_metric_setup &&
+    reviewedGroundBoard?.optics === clubProfile.calibration_json &&
+    (!reviewedGroundAddress ||
+      reviewedGroundAddress.measured_ball_radius_mm === clubProfile.live_metric_setup.ball_radius_mm)
+      ? { ...clubProfile, live_metric_setup: clubProfile.live_metric_setup }
+      : undefined;
   const [analyzedClub, setAnalyzedClub] = useState<ClubMarkerProfile | null>(null);
   const [markerCount, setMarkerCount] = useState(4);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
@@ -652,17 +666,29 @@ export function FaceImpactContinuousRecording({
             frameIndex={index}
             frameSha={recording.frames[index]?.sha256}
             optics={guidedOptics}
-            onUse={setReviewedGroundBoard}
+            onUse={(value) => {
+              setReviewedGroundBoard(value);
+              setReviewedGroundAddress(undefined);
+            }}
           />
         )}
-        {clubProfile && metricProfile && <RealShotGroundSoleReview key={metricProfile.clubId} />}
+        {soleClubKey && (
+          <RealShotGroundSoleReview
+            key={soleClubKey}
+            onUse={(input) => setReviewedGroundSole({ clubKey: soleClubKey, input })}
+          />
+        )}
         {recording && reviewedGroundBoard && (
           <RealShotGroundAddressReview
             key={JSON.stringify([recording.id, index, reviewedGroundBoard.source, reviewedGroundBoard.optics])}
             board={reviewedGroundBoard}
             recording={recording}
             frameIndex={index}
-            onClearBoard={() => setReviewedGroundBoard(undefined)}
+            onClearBoard={() => {
+              setReviewedGroundBoard(undefined);
+              setReviewedGroundAddress(undefined);
+            }}
+            onUse={setReviewedGroundAddress}
           />
         )}
         {recording && (
@@ -716,7 +742,27 @@ export function FaceImpactContinuousRecording({
               frameIndex={index}
               frameCount={recording.frames.length}
             />
-            <RealShotGroundReplayReview key={recording.id} recordingId={recording.id} />
+            <RealShotGroundReplayReview
+              key={JSON.stringify([
+                recording.id,
+                soleClubKey,
+                reviewedGroundBoard,
+                reviewedGroundAddress,
+                boundGroundSole,
+              ])}
+              recordingId={recording.id}
+              readiness={[!!reviewedGroundBoard, !!reviewedGroundAddress, !!boundGroundSole, !!boundGroundClub]}
+              guided={
+                reviewedGroundBoard && reviewedGroundAddress && boundGroundSole && boundGroundClub
+                  ? {
+                      recording,
+                      currentIndex: index,
+                      club: boundGroundClub,
+                      inputs: { board: reviewedGroundBoard, address: reviewedGroundAddress, sole: boundGroundSole },
+                    }
+                  : undefined
+              }
+            />
           </>
         </FaceImpactDesktopArea>
       )}

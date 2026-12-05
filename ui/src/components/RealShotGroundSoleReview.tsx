@@ -12,9 +12,10 @@ const initial: MeasuredSoleSetup = {
   tolerance: '',
   completeContactRegion: false,
 };
-type SoleReview = { count: number; maximum: number; rms: number };
+export type GroundSoleInput = ReturnType<typeof measuredSoleDraft>;
+type SoleReview = { count: number; maximum: number; rms: number; input: GroundSoleInput };
 
-export function RealShotGroundSoleReview() {
+export function RealShotGroundSoleReview({ onUse }: { onUse?: (sole: GroundSoleInput) => void }) {
   const [rows, setRows] = useState<MeasuredSoleRow[]>(() => Array.from({ length: 3 }, blankRow));
   const [setup, setSetup] = useState(initial);
   const [review, setReview] = useState<SoleReview>();
@@ -49,7 +50,7 @@ export function RealShotGroundSoleReview() {
         ![result.repeat_max_mm, result.repeat_rms_mm].every((n) => Number.isFinite(n) && n >= 0)
       )
         throw new Error('Review did not match the two named sets of measured points.');
-      setReview({ count: rows.length, maximum: result.repeat_max_mm, rms: result.repeat_rms_mm });
+      setReview({ count: rows.length, maximum: result.repeat_max_mm, rms: result.repeat_rms_mm, input: draft });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Sole measurement review failed.');
     } finally {
@@ -183,11 +184,18 @@ export function RealShotGroundSoleReview() {
       </div>
       {error && <p role="alert">{error}</p>}
       {review && (
-        <p role="status">
-          {review.count} named points reviewed · repeat RMS {review.rms.toFixed(2)} mm, maximum{' '}
-          {review.maximum.toFixed(2)} mm. Repeat agreement only; not a physical validation or ground result. Nothing was
-          saved.
-        </p>
+        <div>
+          <p role="status">
+            {review.count} named points reviewed · repeat RMS {review.rms.toFixed(2)} mm, maximum{' '}
+            {review.maximum.toFixed(2)} mm. Repeat agreement only; not a physical validation or ground result. Nothing
+            was saved.
+          </p>
+          {onUse && (
+            <button type="button" onClick={() => onUse(review.input)}>
+              Use reviewed sole for Ground replay
+            </button>
+          )}
+        </div>
       )}
     </details>
   );
