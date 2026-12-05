@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { RealShotBoardAnnotation, type AnnotationSplit } from './RealShotBoardAnnotation';
+import type { OpticsCandidate } from './RealShotCalibration';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 type Candidate = {
@@ -17,10 +18,12 @@ const fileLimit = 64 * 1024;
 export function RealShotMultiviewCalibration({
   recordingId,
   frameIndex,
+  sessionOptics,
   disabled,
 }: {
   recordingId: string;
   frameIndex: number;
+  sessionOptics?: OpticsCandidate | null;
   disabled: boolean;
 }) {
   const [optics, setOptics] = useState<File | null>(null);
@@ -129,6 +132,20 @@ export function RealShotMultiviewCalibration({
           The board was rigidly fixed to the club throughout all views
         </label>
       </div>
+      {sessionOptics && (
+        <button
+          type="button"
+          disabled={disabled || busy}
+          onClick={() => {
+            setCandidate(null);
+            setOptics(new File([JSON.stringify(sessionOptics)], 'session-optics.json', { type: 'application/json' }));
+            setOpticsRevision((rev) => rev + 1);
+            setCollected({ fit_views: [], validation_views: [] });
+          }}
+        >
+          Use optics fitted in this session
+        </button>
+      )}
       <RealShotBoardAnnotation
         key={opticsRevision}
         recordingId={recordingId}

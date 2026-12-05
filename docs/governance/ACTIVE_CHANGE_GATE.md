@@ -530,3 +530,11 @@ local preview review and camera preset UI, the bounded read-only ring
 snapshot and focused software tests. Review remains diagnostic; no
 automatic driver or production threshold write, camera-mode change,
 physical gate closure, benchmark tuning, new media retention or merge.
+
+## Autonomous full software: Automatic Calibration Engine milestone
+
+The owner's consolidated instruction authorizes bounded checkerboard
+selection, existing candidate fit and held-out checks, in-session reuse
+on the same camera/mode, the guided replay UI and synthetic tests.
+No invented scale, permanent face/impact acceptance, physical testing,
+benchmark change or merge.

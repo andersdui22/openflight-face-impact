@@ -1,0 +1,89 @@
+import { expect, test } from '@playwright/test';
+import { gotoApp } from './helpers';
+
+test('fits optics with automatic frame selection and reuses it with a matching recording only', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 480 });
+  const first = 'a'.repeat(32);
+  const same = 'b'.repeat(32);
+  const other = 'c'.repeat(32);
+  const identity = 'fixture-camera';
+  const mode = { width: 640, height: 480, format: 2, numerator: 210, denominator: 1, pixel_format: 'NV12' };
+  const frame = { index: 0, host_timestamp_ns: 10, driver_sample: null };
+  await page.route('**/api/face-impact/camera-setup/continuous-status', (route) =>
+    route.fulfill({ json: { recording: null } })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
+    route.fulfill({ json: { recordings: [first, same, other] } })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) => {
+    const { id } = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        id,
+        frames: [frame],
+        state: 'complete',
+        identity: { opened: identity },
+        mode: id === other ? { ...mode, numerator: 120 } : mode,
+      },
+    });
+  });
+  const candidate = {
+    candidate_sha256: 'synthetic',
+    recording_id: first,
+    camera_identity: identity,
+    mode,
+    geometry: null,
+    optics: { fit_rms_px: 0.1, held_out_rms_px: [0.2, 0.3, 0.4] },
+    view_selection: {
+      fit_frame_indexes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      validation_frame_indexes: [10, 11, 12],
+      sampled_frame_count: 21,
+    },
+  };
+  await page.route('**/api/face-impact/camera-setup/continuous-calibrate', (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      id: first,
+      columns: 8,
+      rows: 6,
+      square_size_mm: 20,
+      auto_select_views: true,
+    });
+    return route.fulfill({ json: candidate });
+  });
+  await gotoApp(page);
+  const close = page.getByRole('button', { name: 'Close Select club' });
+  if (await close.isVisible()) await close.click();
+  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  const summary = page.getByText('Continuous Recording and Frame Replay', { exact: true });
+  if (!(await summary.evaluate((element) => (element.parentElement as HTMLDetailsElement).open))) await summary.click();
+  await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  const select = page.getByLabel('Saved recording');
+  async function open(id: string) {
+    await select.selectOption(id);
+    const req = page.waitForResponse('**/api/face-impact/camera-setup/continuous-open');
+    await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+    await req;
+  }
+  await open(first);
+  const optics = page.getByLabel('Real-shot calibration candidate');
+  await optics.getByText('Prepare camera and clubface calibration', { exact: true }).click();
+  await optics.getByLabel('Inner corner columns').fill('8');
+  await optics.getByLabel('Inner corner rows').fill('6');
+  await optics.getByLabel('Measured square').fill('20');
+  await optics.getByRole('button', { name: 'Find suitable frames and fit optics' }).click();
+  await expect(optics.getByText(/Sampled 21 views/)).toContainText('Held-out frames: 10, 11, 12');
+  await expect(optics.getByRole('status')).toContainText('physical impact are not validated');
+  if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
+    await optics.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
+  }
+  await open(same);
+  const multi = page.getByLabel('Multi-view marker calibration');
+  await multi.getByText('Review multi-view marker geometry').click();
+  await multi.getByRole('button', { name: 'Use optics fitted in this session' }).click();
+  await multi.getByText('Annotate saved calibration frames', { exact: true }).click();
+  await expect(multi.getByRole('button', { name: 'Detect board on replay frame 0' })).toBeEnabled();
+  await open(other);
+  await expect(
+    multi.getByRole('button', { name: 'Use optics fitted in this session', includeHidden: true })
+  ).toHaveCount(0);
+});
