@@ -737,3 +737,15 @@ and evidence. Verify player and club setup, recognition from visible dots,
 two shots after one activation, rearming and reopening history without
 saved media or unsupported metric values. No product, benchmark, device,
 physical acceptance, merge or release change.
+
+## Autonomous full software: reuse a saved club's optics for guided replay
+
+The owner authorizes continuing guided planar replay from the existing
+named club profile after restart. Base: draft #97 at
+`132cb6e136b71a9c974b2598b5667c420a9d2498`. Scope: recording/profile UI,
+compatible optics selection, replay review state, and synthetic regression
+evidence. Accept only the separate recording's camera and exact native mode;
+retain the existing backend validation and send saved optics unchanged.
+A switch invalidates draft observations and estimates. Do not import sole
+marker or face geometry into the solver, alter tracking or capture, save
+measurements, change benchmarks, close a physical gate, merge or release.
