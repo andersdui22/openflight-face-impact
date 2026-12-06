@@ -70,3 +70,27 @@ def test_refined_centres_improve_calibrated_pose_on_held_out_geometry():
         delta = _project(holdout, pose.rotation, pose.translation_mm) - _project(holdout)
         rms.append(float(np.sqrt(np.mean(np.sum(delta ** 2, axis=1)))))
     assert rms[1] < 0.03 < rms[0]
+
+
+def test_clipped_wings_support_center_without_using_flattened_core():
+    center = (22.31, 19.67)
+    seed = (22, 20)
+    pixel = np.clip(np.rint(_spot(center, peak=360)), 0, 255).astype(np.uint8)
+    assert refine_observed_marker(pixel, seed) is None
+    assert refine_observed_marker(pixel, seed, allow_censored_core=True) == pytest.approx(center, abs=0.03)
+
+
+@pytest.mark.parametrize("case", ["missing_side", "blur", "wide_plateau", "competing"])
+def test_clipped_wings_require_independent_balanced_support(case):
+    seed = (22, 20)
+    a = _spot((22.31, 19.67), peak=360)
+    if case == "missing_side":
+        a[:, :22] = 17
+    elif case == "blur":
+        a = _spot(seed, sigma=(2.0, 0.85), peak=360)
+    elif case == "wide_plateau":
+        a[17:24, 19:26] = 255
+    else:
+        a += _spot((24, 21), sigma=(0.80, 1.0), peak=270) - 17
+    pixel = np.clip(np.rint(a), 0, 255).astype(np.uint8)
+    assert refine_observed_marker(pixel, seed, allow_censored_core=True) is None

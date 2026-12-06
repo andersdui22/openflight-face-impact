@@ -42,3 +42,10 @@ calibrated pose solver and separate held-out points. This verifies a
 software advantage on a compact synthetic lobe only. To evaluate clipped
 lobes next, keep censoring explicit and require independent two-sided
 edge evidence; do not treat saturation as ground truth or force a fit.
+
+The separate censored-core variant fits only unsaturated wings. Two
+interleaved groups must independently fit and predict one another, the
+wings must cover all quadrants, and bright and dark omitted pixels must
+agree with the shape. It can recover a synthetic spot with a saturated
+core but refuses asymmetric occlusion, elongated spots and unsupported
+plateaus. The comparison runs both variants; production still uses neither.

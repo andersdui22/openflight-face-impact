@@ -31,11 +31,13 @@ def _review_rows(archive, manifest, indices, settings):
             x, y = map(round, seed)
             patch = image[max(0, y-3):y+4, max(0, x-3):x+4]
             candidate = refine_observed_marker(image, seed)
+            censored = refine_observed_marker(image, seed, allow_censored_core=True)
             yield {
                 "frame_index": index,
                 "detected_center_px": seed,
                 "fitted_candidate_px": candidate,
-                "local_pixels_at_or_above_250": int(np.count_nonzero(patch >= 250)),
+                "censored_core_candidate_px": censored,
+                "local_7x7_pixels_at_or_above_250": int(np.count_nonzero(patch >= 250)),
                 "physically_validated": False,
             }
 
