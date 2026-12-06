@@ -231,13 +231,18 @@ export function FaceImpactAutomaticShots({
     }
   }
 
-  const plannedIllustration = club?.club.match(/\b(hybrid|\d+h)\b/i)
-    ? club.club
-    : (club?.live_metric_setup?.face_reference.family ?? club?.club ?? profile?.clubName);
+  const catalogIllustration = profile?.catalogType?.replace('_', ' ');
+  const plannedIllustration =
+    catalogIllustration ??
+    (club?.club.match(/\b(hybrid|\d+h)\b/i)
+      ? club.club
+      : (club?.live_metric_setup?.face_reference.family ?? club?.club ?? profile?.clubName));
   const armedSelectionDiffers =
     running && live?.armed_club_id !== undefined && live.armed_club_id !== (profile?.clubId ?? null);
   const illustration = displayedShot
-    ? (displayedShot.club_label ?? undefined)
+    ? displayedShot.club_id === profile?.clubId
+      ? (catalogIllustration ?? displayedShot.club_label ?? undefined)
+      : (displayedShot.club_label ?? undefined)
     : armedSelectionDiffers && !profile
       ? (live?.armed_club_label ?? undefined)
       : plannedIllustration;

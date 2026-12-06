@@ -15,7 +15,7 @@ test('Live player picker uses that player’s clubs and cannot change the active
         ],
         profiles: [],
         uncalibrated: [
-          { id: 'driver', playerId: 'alice', club: 'Alice Driver' },
+          { id: 'driver', playerId: 'alice', club: 'Alice M3', club_details: { club_type: 'driver' } },
           { id: 'iron', playerId: 'bob', club: 'Bob 8 iron' },
         ],
       })
@@ -52,13 +52,16 @@ test('Live player picker uses that player’s clubs and cannot change the active
   const club = live.getByLabel('Quick club selection');
   await player.selectOption('alice');
   await club.selectOption('driver');
-  await player.selectOption('bob');
-  await expect(club).toHaveValue('');
-  await expect(club).not.toContainText('Alice Driver');
-  await club.selectOption('iron');
+  const face = live.getByRole('img', { name: 'Clubface impact display' });
+  await expect(face).toHaveAttribute('data-club-art-family', 'driver');
   if (process.env.OPENFLIGHT_LIVE_PLAYER_SCREENSHOT) {
     await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_PLAYER_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
+  await player.selectOption('bob');
+  await expect(club).toHaveValue('');
+  await expect(club).not.toContainText('Alice M3');
+  await club.selectOption('iron');
+  await expect(face).toHaveAttribute('data-club-art-family', 'iron');
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
   const readiness = live.getByLabel('Live registration and calibration status');
   await expect(readiness).toContainText('Ball stable · ready for a shot');

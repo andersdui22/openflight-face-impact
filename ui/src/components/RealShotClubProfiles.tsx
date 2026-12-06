@@ -214,6 +214,7 @@ export function RealShotClubProfiles({
           : (bag.players.find((player) => player.id === entry.playerId)?.name ?? defaultPlayer.name),
       clubId: entry.id,
       clubName: entry.club,
+      ...(entry.club_details?.club_type && { catalogType: entry.club_details.club_type }),
       guest: entry.playerId === guestId,
     };
   }
