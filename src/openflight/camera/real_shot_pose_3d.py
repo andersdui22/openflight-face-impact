@@ -18,7 +18,7 @@ from .ball_silhouette_range import BallSilhouettePosition, estimate_ball_positio
 from .calibrated_rays import calibrated_pixel_rays
 from .checkerboard_calibration import CheckerboardCalibration
 from .rigid_frame import RigidFrameTransform
-from .synthetic_face_landmark_pose import estimate_synthetic_face_pose
+from .synthetic_face_landmark_pose import AmbiguousLandmarkPose, estimate_synthetic_face_pose
 
 # pylint: disable=no-member
 
@@ -161,10 +161,12 @@ def _nonplanar(calibration, xyz, pixels, rays, limits):
     best_rms, best_pose = unique[0]
     runner_up = unique[1][0] if len(unique) > 1 else None
     if runner_up is not None and runner_up - best_rms < limits["min_margin_px"]:
-        raise ValueError("ambiguous nonplanar face pose")
+        raise AmbiguousLandmarkPose("ambiguous nonplanar face pose", best_rms)
     leverage = _orientation_leverage(calibration, best_pose, xyz)
     if not np.isfinite(leverage) or leverage < limits["min_margin_px"]:
-        raise ValueError("ambiguous nonplanar orientation: weak local image leverage")
+        raise AmbiguousLandmarkPose(
+            "ambiguous nonplanar orientation: weak local image leverage", best_rms,
+        )
     return LandmarkPose3D(best_pose, best_rms, runner_up, "nonplanar_ap3p_lm")
 
 

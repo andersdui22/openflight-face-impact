@@ -203,3 +203,48 @@ def test_reference_suggestion_abstains_for_symmetric_pattern():
     )[0].reshape(-1, 2).tolist()
     with pytest.raises(ValueError, match="unique|ambiguous"):
         suggest_live_reference_binding(manifest, club, setup)
+
+
+def test_uncompetitive_planar_pose_ambiguity_does_not_hide_unique_marker_order():
+    from openflight.camera.real_shot_live_metric_profile import suggest_live_reference_binding
+
+    manifest, club, setup = _handed_setup(False, "left")
+    # A 180-degree permutation admits ambiguous poses.
+    # The best of those poses is still more than 1 px worse than the true order.
+    setup["face_reference"]["marker_xy_mm"] = [
+        [-34.41213852, -18.62306721], [30.59696590, -17.41873713], [29.73991480, 16.46561894],
+        [-34.00294407, 17.83212006], [-2.76768672, 0.85619630],
+    ]
+    club["reference_px"] = [
+        [295.12997711, 261.40217702], [348.29309505, 259.55762286], [347.25793332, 231.56532265],
+        [296.58369188, 232.22364172], [320.83997501, 245.12630961],
+    ]
+    setup.update(marker_ids_in_face_order=list("abcde"), reference_marker_ids=[], reference_confirmed=False)
+    anchors = [{"reference_index": 4, "marker_id": "e"}]
+    result = suggest_live_reference_binding(manifest, club, setup, reference_anchors=anchors)
+    assert result["reference_marker_ids"] == list("abcde")
+    assert result["reference_fit_rms_px"] < .26
+    assert result["physically_validated"] is False
+
+
+@pytest.mark.parametrize("ambiguous_rms", (.09, .12, .44))
+def test_best_or_close_ambiguous_pose_still_vetoes_marker_suggestion(monkeypatch, ambiguous_rms):
+    from types import SimpleNamespace
+
+    from openflight.camera import real_shot_live_metric_profile as profile
+    from openflight.camera.synthetic_face_landmark_pose import AmbiguousLandmarkPose
+
+    manifest, club, setup = _handed_setup(True, "right")
+    alternatives = iter((SimpleNamespace(rms_px=.10), ambiguous_rms))
+
+    def solve(*_):
+        result = next(alternatives, None)
+        if result is None:
+            raise ValueError("no pose within the reprojection limit")
+        if isinstance(result, float):
+            raise AmbiguousLandmarkPose("ambiguous nonplanar face pose", result)
+        return result
+
+    monkeypatch.setattr(profile, "_reference_pose", solve)
+    with pytest.raises(ValueError, match="Marker identities are ambiguous"):
+        profile.suggest_live_reference_binding(manifest, club, setup)

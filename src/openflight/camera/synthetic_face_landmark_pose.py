@@ -12,6 +12,14 @@ from .checkerboard_calibration import CheckerboardCalibration
 from .synthetic_mesh_pose import SyntheticPoseCandidate
 
 
+class AmbiguousLandmarkPose(ValueError):
+    """Refused pose with the best computed reprojection score for this binding."""
+
+    def __init__(self, message: str, best_rms_px: float):
+        super().__init__(message)
+        self.best_rms_px = best_rms_px
+
+
 @dataclass(frozen=True)
 class FaceLandmarkPose:
     """Face-local to camera pose, with a pixel-domain fit diagnostic."""
@@ -130,5 +138,5 @@ def estimate_synthetic_face_pose(  # pylint: disable=too-many-arguments
     best_rms, best_pose = candidates[0]
     runner_up = candidates[1][0] if len(candidates) > 1 else None
     if runner_up is not None and runner_up - best_rms < min_margin_px:
-        raise ValueError("ambiguous planar face pose")
+        raise AmbiguousLandmarkPose("ambiguous planar face pose", best_rms)
     return FaceLandmarkPose(best_pose, best_rms, runner_up)
