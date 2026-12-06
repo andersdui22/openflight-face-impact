@@ -5,7 +5,7 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function verifiedShape(value: unknown): value is OpticsCandidate {
+export function verifiedShape(value: unknown): value is OpticsCandidate {
   if (!value || typeof value !== 'object') return false;
   const row = value as OpticsCandidate & {
     schema?: unknown;
