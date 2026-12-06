@@ -141,7 +141,15 @@ test('compares two saved frames without promoting a rim candidate to physical ev
                 ? 'partial_candidate_requires_optical_review'
                 : 'candidate_requires_optical_review'
               : 'withheld',
-          ...(index === 0 && usePartial ? { occlusion_xyxy: partial.occlusion_xyxy } : {}),
+          ...(index === 0 && usePartial
+            ? {
+                occlusion_xyxy: partial.occlusion_xyxy,
+                partial_subpixel_comparison: {
+                  status: 'interpolated_visible_edges_only',
+                  edges: [{ interpolated_xy_px: [105, 37.75] }, { interpolated_xy_px: [86.8, 57] }],
+                },
+              }
+            : {}),
           reason: index === 0 ? null : 'contour touches or crosses image border margin',
           samples_xy_px:
             index === 0
@@ -198,6 +206,14 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await review.getByRole('button', { name: 'Inspect saved pair' }).click();
   await expect(review.getByText(/2 visible partial rim samples/)).toBeVisible();
   await expect(original.locator('rect[stroke-dasharray]')).toHaveCount(1);
+  const interpolated = original.getByLabel('Interpolated comparison, not observed pixels');
+  await expect(interpolated.locator('circle')).toHaveCount(2);
+  await expect(interpolated.locator('circle').first()).toHaveAttribute('cy', '37.75');
+  await expect(review.getByText(/Cyan rings: interpolated visible edges only/)).toBeVisible();
+  if (process.env.OPENFLIGHT_PARTIAL_SUBPIXEL_SCREENSHOT) {
+    await original.scrollIntoViewIfNeeded();
+    await original.screenshot({ path: process.env.OPENFLIGHT_PARTIAL_SUBPIXEL_SCREENSHOT, type: 'jpeg' });
+  }
   await review.getByRole('button', { name: 'Show diagnostic hints in contact review' }).click();
   const profiles = page.getByLabel('Club marker profiles');
   await profiles.getByText('Club marker profiles · four or five dots', { exact: true }).click();
@@ -217,6 +233,7 @@ test('compares two saved frames without promoting a rim candidate to physical ev
   await expect(contact.getByLabel('I verified the transition', { exact: false })).not.toBeChecked();
   const hints = contact.getByLabel('Diagnostic rim hints, not annotations');
   await expect(hints.locator('circle')).toHaveCount(2);
+  await expect(hints.locator('circle').first()).toHaveAttribute('cy', '38');
   await expect(contact.getByText('0 markers · 0 rim points', { exact: false })).toHaveCount(2);
   await expect(contact.getByRole('button', { name: 'Review annotated contact without saving' })).toBeDisabled();
   const toggle = contact.getByLabel('Show diagnostic rim hints in green', { exact: false });
