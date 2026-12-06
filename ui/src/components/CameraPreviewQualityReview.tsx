@@ -24,6 +24,8 @@ type Sequence = {
     | { status: 'tested'; tested: number; supported: number; failure_reasons: { frames: number; message: string }[] }
     | null;
   marker_candidate_counts?: (number | null)[];
+  near_ceiling_marker_candidate_counts?: (number | null)[];
+  marker_candidate_luma_ceiling?: number;
   marker_local_contrast_median?: number | null;
   face_outline_candidate_frames?: number;
   temporal_noise_proxy?: { median_pair_p90_abs_delta_luma: number; eligible_pairs: number } | null;
@@ -108,6 +110,9 @@ export function CameraPreviewQualityReview({
   const signal = data?.sequence;
   const sizeCheck = signal?.stationary_round_candidate_size;
   const rimCheck = signal?.optical_rim_precheck;
+  const markerCeiling = signal?.marker_candidate_luma_ceiling;
+  const nearCeilingCounts = signal?.near_ceiling_marker_candidate_counts;
+  const nearCeilingAssessable = typeof markerCeiling === 'number' && nearCeilingCounts?.some((count) => count !== null);
   const stale = !!review && review.basis !== basis(value);
   return (
     <details
@@ -223,6 +228,14 @@ export function CameraPreviewQualityReview({
               {signal.marker_candidate_counts?.map((count) => count ?? 'unavailable').join(', ') ||
                 'Not enough evidence'}
               ; median local contrast: {metric(signal.marker_local_contrast_median, 'luma levels')}.
+              {nearCeilingAssessable && (
+                <p>
+                  Near-ceiling candidates per distinct image:{' '}
+                  {nearCeilingCounts?.map((count) => count ?? 'unavailable').join(', ')}. Candidate peak raw luma ≥{' '}
+                  {markerCeiling}. This is a review threshold, not the camera driver's clipping limit. These are not
+                  confirmed markers.
+                </p>
+              )}
             </dd>
             <dt>Noise and edge spread proxies, not exposure measurements</dt>
             <dd>

@@ -154,3 +154,28 @@ def test_precheck_withholds_when_small_ambiguous_moving_or_repeated():
         result = assess_preview_sequence(images, options)["sequence"]["optical_rim_precheck"]
         assert result == {"status": status, "tested": 0}
     assert assess_preview_sequence([small[0]] * 5, options)["sequence"]["optical_rim_precheck"] is None
+
+
+def test_reports_near_ceiling_dots_even_without_whole_frame_saturation():
+    frames = [_scene(i, marker=255 if i in (0, 2) else 215) for i in range(4)]
+    raw = [image.tobytes() for image in frames]
+    result = assess_preview_sequence(frames, PreviewView(ball_edge=36))
+    sequence = result["sequence"]
+    assert sequence["near_ceiling_frame_count"] == 0
+    assert sequence["marker_candidate_luma_ceiling"] == 250
+    assert sequence["marker_candidate_counts"] == [4] * 4
+    assert sequence["near_ceiling_marker_candidate_counts"] == [4, 0, 4, 0]
+    assert sequence["optical_rim_precheck"]["supported"] == 4
+    assert [image.tobytes() for image in frames] == raw
+
+
+def test_marker_ceiling_review_distinguishes_unavailable_candidate_extraction(monkeypatch):
+    from openflight.camera import camera_preview_temporal as temporal
+
+    def crowded(_image, _level):
+        raise ValueError("Too many candidate components")
+
+    monkeypatch.setattr(temporal, "_marker_components", crowded)
+    report = assess_preview_sequence([_scene(i) for i in range(3)], PreviewView())["sequence"]
+    assert report["marker_candidate_counts"] == [None] * 3
+    assert report["near_ceiling_marker_candidate_counts"] == [None] * 3
