@@ -61,6 +61,7 @@ Copy-Item (Join-Path $ui 'electron/resolveTargetUrl.js') (Join-Path $appDir 'ele
 Copy-Item (Join-Path $ui 'electron/backendProcess.js') (Join-Path $appDir 'electron/backendProcess.js')
 Copy-Item (Join-Path $ui 'electron/backendStartupLog.js') (Join-Path $appDir 'electron/backendStartupLog.js')
 Copy-Item (Join-Path $ui 'electron/windowsExitGuard.js') (Join-Path $appDir 'electron/windowsExitGuard.js')
+Copy-Item (Join-Path $ui 'electron/packagedFixtureStart.js') (Join-Path $appDir 'electron/packagedFixtureStart.js')
 Copy-Item (Join-Path $ui 'electron/desktopPreload.cjs') (Join-Path $appDir 'electron/desktopPreload.cjs')
 Copy-Item (Join-Path $ui 'dist') (Join-Path $appDir 'dist') -Recurse
 @'
@@ -100,4 +101,5 @@ if (!(Test-Path (Join-Path $appDir 'dist/index.html'))) { throw 'Bundled UI miss
 if (!(Test-Path (Join-Path $appDir 'electron/backendProcess.js'))) { throw 'Bundled backend process module missing' }
 if (!(Test-Path (Join-Path $appDir 'electron/backendStartupLog.js'))) { throw 'Bundled startup log module missing' }
 if (!(Test-Path (Join-Path $appDir 'electron/windowsExitGuard.js'))) { throw 'Bundled Windows shutdown guard missing' }
+if (!(Test-Path (Join-Path $appDir 'electron/packagedFixtureStart.js'))) { throw 'Bundled camera fixture smoke helper missing' }
 Write-Host "Portable EXE staged: $output"

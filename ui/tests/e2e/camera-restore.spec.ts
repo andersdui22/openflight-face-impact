@@ -222,3 +222,56 @@ test('ambiguous preferred cameras leave manual scanning available', async ({ pag
   await expect(setup.getByText(/More than one preferred camera or mode matched/)).toBeVisible();
   await expect(setup.getByRole('button', { name: 'Scan Windows cameras' })).toBeEnabled();
 });
+
+test('packaged fixture start survives a pending preferred-camera check', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, preferredCameraStartup: true, quit() {} },
+    });
+  });
+  let finishDiscovery!: () => void;
+  const discovery = new Promise<void>((resolve) => { finishDiscovery = resolve; });
+  await page.route('**/api/face-impact/camera-setup/restore-preferred-elp', async (route) => {
+    await discovery;
+    await route.fulfill({ json: { state: 'not-found' } });
+  });
+  const starts: unknown[] = [];
+  await page.route('**/api/face-impact/camera-setup/start', async (route) => {
+    starts.push(route.request().postDataJSON());
+    await route.fulfill({ json: { started: true } });
+  });
+  await page.route('**/api/camera/usb/status', (route) => route.fulfill({
+    json: starts.length ? {
+      enabled: true,
+      state: 'running',
+      delivered_size: [320, 200],
+      identity: { opened: 'fixture:camera-setup-v1', backend: 'fixture', status: 'fixture_match' },
+      capture_diagnostics: { buffer: { history_frames: 20 }, timing: {}, preview: {} },
+    } : { enabled: false, state: 'disabled' },
+  }));
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Face Impact navigation' }).getByRole('button', { name: 'Settings' }).click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Camera setup' })
+    .click();
+  const setup = page.getByLabel('Face Impact camera setup');
+  const start = setup.getByRole('button', { name: 'Start or reconnect fixture' });
+  await expect(start).toBeDisabled();
+  // Native .click() on the disabled button is ignored, as in the old smoke.
+  await start.evaluate((button: HTMLButtonElement) => button.click());
+  expect(starts).toHaveLength(0);
+
+  const { startPackagedCameraFixture } = await import('../../electron/packagedFixtureStart.js');
+  const smoke = page.evaluate(new Function('return (' + startPackagedCameraFixture.toString() + ')({'+
+    'findSetup: () => document.querySelector(\'[aria-label="Face Impact camera setup"]\'),'+
+    'readStatus: async () => (await fetch("/api/camera/usb/status")).json(),'+
+    'pause: () => new Promise(resolve => setTimeout(resolve, 100))'+
+    '})') as () => unknown);
+  finishDiscovery();
+  await expect(smoke).resolves.toMatchObject({
+    delivered_size: [320, 200],
+    identity: { opened: 'fixture:camera-setup-v1', status: 'fixture_match' },
+  });
+  expect(starts).toEqual([expect.objectContaining({ identity: 'fixture:camera-setup-v1', activate_physical: false })]);
+});
