@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 17598)
-Total output lines: 1674
-
 import { savedContactOptics } from '../utils/savedContactOptics';
 import type { BoundStudioSole } from '../services/clubStudioMesh';
 import { groundSoleClubBinding } from '../utils/groundSoleClubBinding';
@@ -769,7 +766,173 @@ export function FaceImpactContinuousRecording({
               })
             }
           >
-            Import original…1598 tokens truncated…   : undefined
+            Import original recording ZIP
+          </button>
+          <p>Imports NV12, YUY2 or grayscale for local Replay. The ZIP and existing recordings stay unchanged.</p>
+          {importNotice && <p role="status">{importNotice}</p>}
+        </section>
+      )}
+      <div className="impact-controls__fields" hidden={replayHidden}>
+        <label>
+          Duration (seconds)
+          <input
+            type="number"
+            min="1"
+            max="15"
+            list="recording-durations"
+            value={seconds}
+            onChange={(event) => setSeconds(Number(event.target.value))}
+          />
+          <datalist id="recording-durations">
+            {[1, 3, 5, 10, 15].map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </label>
+        <label>
+          Countdown
+          <select value={countdown} onChange={(event) => setCountdown(Number(event.target.value))}>
+            {[0, 3, 5, 10].map((value) => (
+              <option key={value} value={value}>
+                {value} s
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={busy || active}
+          onClick={() =>
+            void run(async () => {
+              setStatus(await (await setupRequest('continuous-start', { seconds, countdown })).json());
+            })
+          }
+        >
+          Start Recording
+        </button>
+        <button
+          disabled={busy || !active}
+          onClick={() =>
+            void run(async () => {
+              setStatus((await (await setupRequest('continuous-stop')).json()).recording);
+            })
+          }
+        >
+          Stop Recording
+        </button>
+      </div>
+      {status && (
+        <p role="status" hidden={replayHidden}>
+          {status.state === 'recording' ? 'REC' : status.state} · {status.elapsed_seconds.toFixed(1)} s
+          {status.state === 'countdown' && ` · starts in ${Math.ceil(status.countdown_remaining)} s`}
+          {' · '}
+          {status.received} received / {status.written} written · queue {status.queue_depth}/{status.queue_capacity}
+          {' · '}
+          {status.rejected} rejected · {status.unwritten ?? 'unknown'} unwritten
+          {' · '}
+          {status.observed_fps?.toFixed(1) ?? 'unknown'} observed FPS
+          {' · '}
+          {Math.round(status.estimated_bytes / 1e6)} MB estimated
+          {' · '}
+          {Math.round(status.free_bytes_at_start / 1e6)} MB free at start
+          {status.error && ` · ${status.error}`}
+        </p>
+      )}
+      <div className="impact-controls__fields" hidden={replayHidden}>
+        <button
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              setRecordings((await (await setupRequest('continuous-list')).json()).recordings);
+            })
+          }
+        >
+          Refresh recordings
+        </button>
+        <label>
+          Saved recording
+          <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+            <option value="">Select recording</option>
+            {recordings.map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={busy || !selected}
+          onClick={() =>
+            void run(async () => {
+              await openSavedRecording(selected);
+            })
+          }
+        >
+          Open recording
+        </button>
+      </div>
+      {replayCalibrationNotice && (
+        <p hidden={replayHidden} role="status" aria-label="Original Replay calibration">
+          {replayCalibrationNotice}
+        </p>
+      )}
+      {!desktop && !profileCamera && <OfflineRealShotProfileBackup disabled={busy || active} />}
+      {page === 'clubs' && recording?.identity?.opened && liveCamera && (
+        <div className="impact-controls__fields">
+          <button
+            type="button"
+            disabled={busy || active}
+            onClick={() => setUseLiveClubCapture((usingLive) => !usingLive)}
+          >
+            {profileFromRecording ? 'Set up club using live camera' : 'Set up club using saved recording'}
+          </button>
+          <p>Club setup source: {profileFromRecording ? 'Saved recording' : 'Live camera'}.</p>
+        </div>
+      )}
+      {(desktop || profileCamera) && (
+        <RealShotClubProfiles
+          quickClubTarget={quickClubTarget}
+          quickPlayerTarget={quickPlayerTarget}
+          quickClubCamera={liveCamera}
+          quickClubId={liveIdentity?.clubId}
+          onQuickClubCandidates={(snapshot) => {
+            liveCandidates.current = snapshot;
+          }}
+          onQuickClubChange={(club, identity) => {
+            liveSelectionRevision.current += 1;
+            setSelectedLiveProfile({ club, identity });
+          }}
+          onQuickClubRecognize={liveCamera && !liveShotsRunning ? recognizeLiveClub : undefined}
+          liveMarkerThreshold={
+            !profileFromRecording && liveCamera ? (liveDetection?.marker_threshold ?? markerThreshold) : undefined
+          }
+          sessionMarkerGeometry={profileGeometry}
+          sessionOpticsJson={profileOpticsJson}
+          key={
+            'club-profile-' +
+            (profileFromRecording ? recording?.id : null) +
+            `-${profileCamera?.identity ?? 'offline'}-${JSON.stringify(profileCamera?.mode)}`
+          }
+          page={page}
+          cameraIdentity={profileCamera?.identity}
+          mode={profileCamera?.mode}
+          onOpenCalibration={onOpenSetup ? () => onOpenSetup('calibration') : undefined}
+          livePreviewPaused={liveShotsRunning}
+          disabled={busy || active}
+          onDetectReference={
+            profileCamera
+              ? async () => {
+                  setPlaying(false);
+                  const response = await setupRequest(
+                    profileFromRecording ? 'continuous-setup-reference' : 'live-setup-reference',
+                    {
+                      id: recording?.id,
+                      index,
+                      marker_threshold: profileFromRecording
+                        ? markerThreshold
+                        : (liveDetection?.marker_threshold ?? markerThreshold),
+                    }
+                  );
+                  return (await response.json()).reference_px;
+                }
+              : undefined
           }
           onRecognizeProfile={
             profileCamera

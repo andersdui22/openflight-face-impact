@@ -479,17 +479,6 @@ export function FaceImpactAutomaticShots({
                   Keep original clips
                 </button>
               )}
-              {onChangeDiagnosticLimit && (
-                <button
-                  type="button"
-                  disabled={running || busy}
-                  aria-pressed={running ? !!live?.retain_candidate_diagnostics : diagnosticLimit !== undefined}
-                  title="Keep original frames and tracking decisions for accepted and rejected candidates in the next run."
-                  onClick={() => onChangeDiagnosticLimit(diagnosticLimit === undefined ? 256 : undefined)}
-                >
-                  Keep candidate originals
-                </button>
-              )}
               {desktop && (
                 <details
                   className="live-stage__export"
@@ -497,6 +486,17 @@ export function FaceImpactAutomaticShots({
                 >
                   <summary>Export data</summary>
                   <div className="live-stage__export-menu">
+                    {onChangeDiagnosticLimit && (
+                      <button
+                        type="button"
+                        disabled={running || busy}
+                        aria-pressed={running ? !!live?.retain_candidate_diagnostics : diagnosticLimit !== undefined}
+                        title="Keep original frames and tracking decisions for accepted and rejected candidates in the next run."
+                        onClick={() => onChangeDiagnosticLimit(diagnosticLimit === undefined ? 256 : undefined)}
+                      >
+                        Keep candidate originals
+                      </button>
+                    )}
                     {!runId && !latest && <p>No data from this run yet. Start shots or open Shot history.</p>}
                     {runId && (
                       <>
