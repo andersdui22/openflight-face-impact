@@ -18,6 +18,10 @@ on:
       - src/openflight/camera/real_shot_tracking.py
       - src/openflight/camera/real_shot_live_metric.py
       - src/openflight/camera/real_shot_recorded_correspondence.py
+      - src/openflight/camera/static_camera_recording_review.py
+      - src/openflight/camera/static_two_camera_ball_review.py
+      - ui/src/components/StaticBallDepthCheck.tsx
+      - ui/src/components/StaticCameraPairReview.tsx
       - ui/src/components/RealShotBoardAnnotation.tsx
       - src/openflight/camera/recorded_ground_workflow.py
       - src/openflight/camera/mat_supported_ball_review.py

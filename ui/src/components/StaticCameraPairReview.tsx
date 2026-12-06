@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { OpticsCandidate } from './RealShotCalibration';
+import { StaticBallDepthCheck, type StaticBallPacket, type StaticBallResult } from './StaticBallDepthCheck';
 import './StaticCameraPairReview.css';
 
 type Selection = { recording_id: string; index: number; frame_sha256: string; orientation_choice: number };
@@ -234,20 +235,41 @@ export function StaticCameraPairReview({
     setError('');
   }
 
+  function requestReview(ballPacket?: StaticBallPacket) {
+    if (!allowReview || !primaryOptics || !secondaryOptics) throw new Error('Review the static board geometry first.');
+    return setupRequest('static-camera-pair-review', {
+      id: groups.fit_pairs[0].primary.recording_id,
+      secondary_id: groups.fit_pairs[0].secondary.recording_id,
+      primary_optics_candidate_json: JSON.stringify(primaryOptics),
+      secondary_optics_candidate_json: JSON.stringify(secondaryOptics),
+      measured_pitch_confirmed: pitch,
+      ...groups,
+      ...(ballPacket ? { stationary_ball_check: ballPacket } : {}),
+    });
+  }
+
+  async function reviewBall(packet: StaticBallPacket): Promise<StaticBallResult> {
+    const response = await requestReview(packet);
+    const result = (await response.json())?.stationary_ball_check;
+    if (
+      !result ||
+      !Number.isFinite(result.max_center_delta_mm) ||
+      !Number.isFinite(result.parallax_deg) ||
+      result.exposure_sync_verified !== false ||
+      result.eligible_for_live_impact !== false ||
+      result.physically_validated !== false
+    )
+      throw new Error('No compatible stationary ball cross-check was returned.');
+    return result;
+  }
+
   async function review() {
     if (!allowReview || !primaryOptics || !secondaryOptics) return;
     setBusy(true);
     setError('');
     setResult(undefined);
     try {
-      const response = await setupRequest('static-camera-pair-review', {
-        id: groups.fit_pairs[0].primary.recording_id,
-        secondary_id: groups.fit_pairs[0].secondary.recording_id,
-        primary_optics_candidate_json: JSON.stringify(primaryOptics),
-        secondary_optics_candidate_json: JSON.stringify(secondaryOptics),
-        measured_pitch_confirmed: pitch,
-        ...groups,
-      });
+      const response = await requestReview();
       setResult((await response.json()) as Fit);
     } catch (failure) {
       setError(errorText(failure));
@@ -406,6 +428,7 @@ export function StaticCameraPairReview({
           precision has been verified.
         </p>
       )}
+      {result && <StaticBallDepthCheck recordings={recordings} disabled={disabled || busy} run={reviewBall} />}
     </details>
   );
 }
