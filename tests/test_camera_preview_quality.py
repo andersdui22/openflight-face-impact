@@ -65,6 +65,8 @@ def test_quality_route_requires_existing_token_and_active_frame(monkeypatch):
 
 
 def test_sequence_preview_reports_distinct_luma_without_changing_buffer_or_legacy_route(monkeypatch):
+    from hashlib import sha256
+
     from openflight import server
     from openflight.camera.triggered_buffer import CameraFrame, TriggeredFrameBuffer
 
@@ -78,6 +80,8 @@ def test_sequence_preview_reports_distinct_luma_without_changing_buffer_or_legac
     camera = SimpleNamespace(
         is_running=True, delivery_stale=False, reported_native_mode={"numerator": 210, "denominator": 1},
         ring=ring, delivered_fps=199, native_diagnostics={},
+        identity_diagnostics={"opened": "test-private-camera", "backend": "media_foundation",
+                              "status": "handle_match"},
     )
     monkeypatch.setattr(server, "windows_usb_runtime", camera)
     monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "quality-test")
@@ -89,6 +93,15 @@ def test_sequence_preview_reports_distinct_luma_without_changing_buffer_or_legac
     assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
     assert response.json["source"] == "recent_raw_preview_frames"
     assert response.json["sequence"]["unique_frames"] == 3
+    assert response.json["sequence"]["distinct_luma_sha256"] == [
+        sha256(image.tobytes()).hexdigest() for image in images[1:]
+    ]
+    first_scope = response.json["sequence"]["comparison_scope"]
+    assert len(first_scope) == 64 and "test-private-camera" not in response.text
+    camera.reported_native_mode = {"numerator": 120, "denominator": 1}
+    assert client.get(request, headers=auth).json["sequence"]["comparison_scope"] != first_scope
+    camera.identity_diagnostics["status"] = "unverified"
+    assert "comparison_scope" not in client.get(request, headers=auth).json["sequence"]
     assert response.json["sequence"]["repeated_sampled_frames"] == 1
     assert response.json["sequence"]["host_window_ms"] == 3
     assert response.json["sequence"]["near_ceiling_frame_count"] == 0
