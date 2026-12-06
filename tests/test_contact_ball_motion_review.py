@@ -143,8 +143,8 @@ def _observe_contact(profile, translation, center):
         "marker_evidence": ["observed"] * len(seen), "observed": [True] * len(seen),
         "positions_px": seen.tolist(),
     }
-    endpoints, fit = _endpoint(profile, image, ball, ball["radius"], marker_rows)
-    assert fit["optical_rim_samples"] > 4
+    endpoints, fit, rim_samples = _endpoint(profile, image, ball, ball["radius"], marker_rows)
+    assert fit["optical_rim_samples"] == len(rim_samples) > 4
     return ContactHypothesis(*endpoints)
 
 

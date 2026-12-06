@@ -110,21 +110,36 @@ def propose_partial_optical_rim_candidate(  # pylint: disable=too-many-arguments
     raster, mask, center = _validated_inputs(
         image, known_occlusion_mask, (center_xy_px, radius_px), thresholds, clip_level
     )
-    half_width = max(4.0, 0.14 * radius_px)
-    outer = radius_px + half_width
-    if np.any(center - outer < 1) or np.any(center + outer > np.asarray(raster.shape[::-1]) - 2):
-        raise ValueError("proposal is clipped by the image boundary")
-    # Keep one raster-pixel margin from known occluder edges. No edge is
-    # manufactured by filling masked pixels or drawing an estimated circle.
+    # Keep one raster-pixel margin from known occluder edges.
     blocked = cv.dilate(mask.astype(np.uint8), np.ones((3, 3), dtype=np.uint8))
-    radii = np.arange(radius_px - half_width, outer + 0.25, 0.5)
-    samples = {}
-    open_rays = blocked_rays = support = 0
-    missing = []
+    rays = _search_rays(raster.shape, center, radius_px)
+    return _sample_partial_rim(
+        raster, center, radius_px, rays, blocked, thresholds=thresholds, clip_level=clip_level,
+    )
+
+
+def _search_rays(shape, center, radius):
+    half_width = max(4.0, 0.14 * radius)
+    outer = radius + half_width
+    if np.any(center - outer < 1) or np.any(center + outer > np.asarray(shape[::-1]) - 2):
+        raise ValueError("proposal is clipped by the image boundary")
+    radii = np.arange(radius - half_width, outer + 0.25, 0.5)
+    result = []
     for theta in np.arange(72) * (2 * np.pi / 72):
         coordinates = np.rint(center + radii[:, None] * (np.cos(theta), np.sin(theta))).astype(int)
         delta = np.diff(coordinates, axis=0)
-        points = coordinates[np.r_[True, np.any(delta != 0, axis=1)]]
+        result.append(coordinates[np.r_[True, np.any(delta != 0, axis=1)]])
+    return result
+
+
+def _sample_partial_rim(  # pylint: disable=too-many-arguments
+    raster, center, radius_px, rays, blocked, *, thresholds, clip_level,
+):
+    # No edge is manufactured by filling masked pixels or drawing an estimated circle.
+    samples = {}
+    open_rays = blocked_rays = support = 0
+    missing = []
+    for points in rays:
         xx, yy = points.T
         if np.any(blocked[yy, xx]):
             blocked_rays += 1
