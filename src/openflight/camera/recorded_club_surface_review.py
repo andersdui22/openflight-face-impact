@@ -1,11 +1,18 @@
 """Review a surface from separately observed physical points in original board views."""
 
 from math import isfinite
+from re import fullmatch
 
 import numpy as np
 
-from .board_face_datum_review import BoardFaceEvidence, _check_data, review_board_face_surface
+from .board_face_datum_review import (
+    BoardFaceEvidence,
+    _check_data,
+    review_board_face_datum,
+    review_board_face_surface,
+)
 from .club_mesh_face_geometry import MeasuredMeshSpan, MeshFaceAxes
+from .real_shot_marker_geometry_sidecar import marker_sidecar_matches_profile
 from .recorded_face_datum_landmarks import _review_observed_landmarks
 
 # Both private entry points are used within the same calibration workflow.
@@ -58,6 +65,73 @@ def _surface_evidence(data, recording_id, points, camera_centres):
     )
 
 
+def _matching_board_views(marker_evidence, surface_evidence):
+    keys = ("fit_images", "validation_images")
+    declared = {row["index"]: key for key in keys for row in marker_evidence[key]}
+    matched = {}
+    for key, minimum in zip(keys, (3, 2), strict=True):
+        marker_frames = {row["index"]: row for row in marker_evidence[key]}
+        common = []
+        for face_frame in surface_evidence[key]:
+            index = face_frame["index"]
+            if index not in declared:
+                continue
+            if declared[index] != key:
+                raise ValueError("Shared board frames must keep the same fitting or check role")
+            marker_frame = marker_frames[index]
+            order = marker_frame.get("ordered_board_pixels_sha256")
+            if not isinstance(order, str) or not fullmatch(r"[a-f0-9]{64}", order):
+                raise ValueError(
+                    "Review the saved marker views again to record their board orientation"
+                )
+            if (marker_frame["sha256"] != face_frame["sha256"]
+                    or order != face_frame["ordered_board_pixels_sha256"]):
+                raise ValueError(
+                    "The marker and surface reviews disagree on frame or checkerboard orientation"
+                )
+            common.append(index)
+        if len(common) < minimum:
+            raise ValueError(
+                "Use at least three matching fitting and two matching check board views"
+            )
+        matched[key] = common
+    return matched
+
+
+def _review_named_club_face(binding, raw, evidence):
+    if not isinstance(binding, dict) or set(binding) != {
+        "player_id", "club_id", "profile", "marker_review", "confirmed_same_assembly",
+    } or binding["confirmed_same_assembly"] is not True:
+        raise ValueError("Confirm the saved club is the same physical club and rigid assembly")
+    player, club = binding["player_id"], binding["club_id"]
+    profile, sidecar = binding["profile"], binding["marker_review"]
+    if player == "guest" or not marker_sidecar_matches_profile(
+        sidecar, profile, player_id=player, club_id=club,
+    ):
+        raise ValueError(
+            "The saved club marker review no longer matches its player, optics or reference"
+        )
+    if (sidecar.get("recording_id") != raw["recording_id"]
+            or sidecar["camera_identity"] != raw["camera_identity"]
+            or sidecar["mode"] != raw["mode"]
+            or sidecar["optics_file_sha256"] != raw["optics_candidate_file_sha256"]):
+        raise ValueError(
+            "Use the original club clip, native camera mode and exact optics from the marker review"
+        )
+    shared = _matching_board_views(sidecar, raw)
+    reviewed = review_board_face_datum(
+        sidecar, profile, evidence, player_id=player, club_id=club,
+    )
+    return {
+        "player_id": player, "club_id": club,
+        "shared_fit_indexes": shared["fit_images"],
+        "shared_check_indexes": shared["validation_images"],
+        "anatomical_marker_positions": reviewed["anatomical_marker_positions"],
+        "metric_impact_ready": False,
+        "physically_validated": False,
+    }
+
+
 def review_recorded_club_surface(stream, manifest, data):
     """Triangulate separately identified roles, then evaluate an unregistered surface."""
     requested = data.get("landmark_ids")
@@ -85,6 +159,11 @@ def review_recorded_club_surface(stream, manifest, data):
         if evidence.axes.face_handedness == "right":
             xy[:, 0] *= -1
         preview[key] = xy.tolist()
+    profile_review = {}
+    if "named_club_review" in data:
+        profile_review["named_club_face_review"] = _review_named_club_face(
+            data["named_club_review"], raw, evidence,
+        )
     return {
         "schema": "openflight-recorded-club-surface-review-v1",
         "recording_id": raw["recording_id"],
@@ -102,6 +181,7 @@ def review_recorded_club_surface(stream, manifest, data):
         "independent_surface_check_max_error_mm": surface.held_out_max_error_mm,
         "outline_review": outline,
         "review_preview": preview,
+        **profile_review,
         "bulge_radius_mm": surface.bulge_radius_mm,
         "roll_radius_mm": surface.roll_radius_mm,
         "physical_fit_point_ids": list(FIT_IDS),

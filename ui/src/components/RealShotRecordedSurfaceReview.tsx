@@ -5,6 +5,7 @@ import { RealShotBoardAnnotation, type AnnotationSplit, type FaceLandmarkChoice 
 import { readSurfaceDraft, surfaceDraftKey, surfaceDraftStorage, writeSurfaceDraft } from '../utils/surfaceReviewDraft';
 import type { FramePlan } from './RealShotBoardAnnotation';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { guestId, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 
 const sequence = (count: number, stem: string, label: string): FaceLandmarkChoice[] =>
   Array.from({ length: count }, (_, index) => ({ id: `${stem}-${index + 1}`, label: `${label} ${index + 1}` }));
@@ -51,6 +52,13 @@ type Result = {
   scale_check_error_mm: number;
   max_landmark_check_error_px: number;
   review_preview: SurfacePreview;
+  named_club_face_review?: {
+    player_id: string;
+    club_id: string;
+    anatomical_marker_positions: { marker_id: string; xyz_face_mm: number[] }[];
+    physically_validated: false;
+    metric_impact_ready: false;
+  };
 };
 
 export function RealShotRecordedSurfaceReview({
@@ -78,6 +86,29 @@ export function RealShotRecordedSurfaceReview({
   const [error, setError] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const pending = useRef<AbortController | null>(null);
+  const [bag, setBag] = useState(readClubBag);
+  const [clubKey, setClubKey] = useState('');
+  const [sameClub, setSameClub] = useState(false);
+  useEffect(
+    () =>
+      observeClubBag(() => {
+        setBag(readClubBag());
+        setSameClub(false);
+        setResult(null);
+        pending.current?.abort();
+        setWorking(false);
+      }),
+    []
+  );
+  const named = bag.profiles.filter(
+    (club) =>
+      bag.players.some((player) => player.id === club.playerId) &&
+      club.playerId !== guestId &&
+      !!club.calibration_json &&
+      !!club.marker_geometry_review
+  );
+  const selected = named.find((club) => JSON.stringify([club.playerId, club.id]) === clubKey);
+
   useEffect(() => () => pending.current?.abort(), []);
 
   const [draftKey, setDraftKey] = useState<string | null | undefined>();
@@ -140,6 +171,7 @@ export function RealShotRecordedSurfaceReview({
     !disabled &&
     !working &&
     available.length === roles.length &&
+    (!clubKey || (!!selected && sameClub)) &&
     !!configuration.surface &&
     !!configuration.hand &&
     configuration.confirmedFace &&
@@ -180,6 +212,22 @@ export function RealShotRecordedSurfaceReview({
         scale_check: { measured_mm: measured, confirmed_independent: true },
         landmark_ids: roles.map(({ id }) => id),
         annotations: picked,
+        ...(selected &&
+          sameClub && {
+            named_club_review: {
+              player_id: selected.playerId,
+              club_id: selected.id,
+              profile: {
+                club: selected.club,
+                camera_identity: selected.camera_identity,
+                mode: selected.mode,
+                calibration_json: selected.calibration_json,
+                reference_px: selected.reference_px,
+              },
+              marker_review: selected.marker_geometry_review,
+              confirmed_same_assembly: true,
+            },
+          }),
       };
       if (new Blob([JSON.stringify(payload)]).size > 120 * 1024)
         throw new Error('Review fewer recorded views at once.');
@@ -201,6 +249,18 @@ export function RealShotRecordedSurfaceReview({
         residuals.some((value) => !Number.isFinite(value) || value < 0)
       )
         throw new Error('The review did not return valid checks for this clip.');
+      const clubResult = candidate.named_club_face_review;
+      if (
+        !!clubResult !== !!selected ||
+        (clubResult &&
+          (clubResult.player_id !== selected?.playerId ||
+            clubResult.club_id !== selected?.id ||
+            clubResult.physically_validated !== false ||
+            clubResult.metric_impact_ready !== false ||
+            !Array.isArray(clubResult.anatomical_marker_positions) ||
+            clubResult.anatomical_marker_positions.length !== selected.reference_px.length))
+      )
+        throw new Error('The review did not match the selected saved club.');
       if (!controller.signal.aborted) setResult(candidate);
     } catch (failure) {
       if (!controller.signal.aborted)
@@ -312,6 +372,49 @@ export function RealShotRecordedSurfaceReview({
           I marked the same physical points across the views and was looking at the striking side
         </label>
       </fieldset>
+      {(named.length > 0 || clubKey) && (
+        <fieldset disabled={disabled || working}>
+          <legend>Optional comparison with saved marker geometry</legend>
+          <label>
+            Compare with saved club
+            <select
+              value={clubKey}
+              onChange={(event) => {
+                setClubKey(event.target.value);
+                setSameClub(false);
+                setResult(null);
+                setError('');
+              }}
+            >
+              <option value="">Review surface only</option>
+              {clubKey && !selected && (
+                <option value={clubKey} disabled>
+                  Saved marker review is no longer available
+                </option>
+              )}
+              {named.map((club) => (
+                <option key={JSON.stringify([club.playerId, club.id])} value={JSON.stringify([club.playerId, club.id])}>
+                  {club.club} · {bag.players.find((player) => player.id === club.playerId)?.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected && (
+            <label>
+              <input
+                type="checkbox"
+                checked={sameClub}
+                onChange={(event) => {
+                  setSameClub(event.target.checked);
+                  setResult(null);
+                  setError('');
+                }}
+              />
+              I confirm this is the same physical club and rigid board assembly as in the saved marker review
+            </label>
+          )}
+        </fieldset>
+      )}
       <button type="button" disabled={!ready} onClick={() => void review()}>
         {working ? 'Checking surface evidence…' : 'Review the measured surface'}
       </button>
@@ -320,6 +423,12 @@ export function RealShotRecordedSurfaceReview({
         <section aria-label="Measured surface review result">
           <p role="status">Review candidate only. No club profile changed and no impact measurement was produced.</p>
           <RecordedSurfaceSamplePreview data={result.review_preview} />
+          {result.named_club_face_review && selected && (
+            <p>
+              {selected.club}: compared {result.named_club_face_review.anatomical_marker_positions.length} saved markers
+              using matching original views and checkerboard orientation. Review only; no live settings changed.
+            </p>
+          )}
           <dl>
             <dt>Physical scale check error</dt>
             <dd>{result.scale_check_error_mm.toFixed(2)} mm</dd>

@@ -1,6 +1,7 @@
 """Exact original frame authority plus independent physical fit/scale review."""
 
 import json
+from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
 
@@ -22,7 +23,7 @@ cv = pytest.importorskip("cv2")
 SIZE, BOARD, CAMERA = scene.SIZE, scene.BOARD, scene.CAMERA
 
 
-def _evidence(curved):
+def _evidence(curved, native=False):
     origin = np.array([53.0, 49.0, -13.0])
     board_from_face, _ = cv.Rodrigues(np.array([np.pi - .18, -.09, .04]))
 
@@ -39,6 +40,8 @@ def _evidence(curved):
         points.update(zip(role, (point(x, y) for x, y in coords), strict=True))
     points.update(zip(SCALE_IDS, (np.array([10., 8., 0.]), np.array([45., 8., 0.])), strict=True))
     mode = {"width": SIZE[0], "height": SIZE[1], "pixel_format": "GRAY8"}
+    if native:
+        mode.update(pixel_format="NV12", format=2, numerator=210, denominator=1)
     manifest = {"id": "test-clip", "state": "complete", "source": "synthetic_camera_setup_fixture",
                 "identity": {"opened": "test-camera"}, "mode": mode, "frames": []}
     stream, annotations = BytesIO(), {"fit_views": [], "validation_views": []}
@@ -46,7 +49,7 @@ def _evidence(curved):
         lens = (np.array(rotation), np.array(translation, dtype=float), CAMERA.camera_matrix, CAMERA.distortion)
         pixels = cv.projectPoints(np.array(list(points.values())), *lens)[0].reshape(-1, 2)
         board = cv.projectPoints(BOARD.object_points(), *lens)[0].reshape(-1, 2)
-        payload = bytes([index]) * (SIZE[0] * SIZE[1])
+        payload = bytes([index]) * (SIZE[0] * SIZE[1] * (3 if native else 2) // 2)
         receipt = {"index": index, "sha256": sha256(payload).hexdigest(),
                    "offset": stream.tell(), "size": len(payload)}
         manifest["frames"].append(receipt)
@@ -170,3 +173,65 @@ def test_same_luminance_with_different_native_payload_does_not_make_independent_
         new.write(payload)
     with pytest.raises(ValueError, match="distinct luminance"):
         review_recorded_club_surface(new, manifest, packet)
+
+def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_board_evidence():
+    from openflight.camera.real_shot_marker_geometry_sidecar import build_review_only_marker_sidecar
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    stream, manifest, packet = _evidence(True, native=True)
+    marker_packet = deepcopy(packet)
+    association = list(FIT_IDS[:2] + FIT_IDS[-2:])
+    for split in marker_packet["annotations"].values():
+        for view in split:
+            points = view["marker_pixels_px"]
+            view["marker_pixels_px"] = {key: points[key] for key in association}
+    marker = fit_recording_multiview_markers(stream, manifest, marker_packet)
+    profile = {
+        "club": "Synthetic driver", "camera_identity": manifest["identity"]["opened"],
+        "mode": manifest["mode"], "calibration_json": packet["optics_candidate_json"],
+        "reference_px": list(marker_packet["annotations"]["fit_views"][0]["marker_pixels_px"].values()),
+    }
+    sidecar = build_review_only_marker_sidecar(
+        profile, player_id="named-player", club_id="test-driver", candidate_json=json.dumps(marker),
+        marker_ids_by_reference_index=association,
+    )
+    packet["named_club_review"] = {
+        "player_id": "named-player", "club_id": "test-driver", "profile": profile, "marker_review": sidecar,
+        "confirmed_same_assembly": True,
+    }
+    frozen = deepcopy(packet)
+    compared = review_recorded_club_surface(stream, manifest, packet)["named_club_face_review"]
+    assert compared["club_id"] == "test-driver"
+    assert compared["shared_fit_indexes"] == [0, 1, 2, 3]
+    assert compared["shared_check_indexes"] == [4, 5, 6]
+    assert [row["marker_id"] for row in compared["anatomical_marker_positions"]] == association
+    assert not compared["physically_validated"] and not compared["metric_impact_ready"]
+    assert packet == frozen
+
+    for key, changed in (("player_id", "guest"), ("club_id", "other"), ("player_id", "other")):
+        denied = deepcopy(frozen)
+        denied["named_club_review"][key] = changed
+        with pytest.raises(ValueError, match="no longer matches"):
+            review_recorded_club_surface(stream, manifest, denied)
+    changed_optics = deepcopy(frozen)
+    changed_optics["named_club_review"]["profile"]["calibration_json"] += " "
+    with pytest.raises(ValueError, match="no longer matches"):
+        review_recorded_club_surface(stream, manifest, changed_optics)
+    changed_mode = deepcopy(frozen)
+    changed_mode["named_club_review"]["profile"]["mode"]["numerator"] = 120
+    with pytest.raises(ValueError, match="no longer matches"):
+        review_recorded_club_surface(stream, manifest, changed_mode)
+    wrong_clip = deepcopy(frozen)
+    wrong_clip["named_club_review"]["marker_review"]["recording_id"] = "elsewhere"
+    with pytest.raises(ValueError, match="original club clip"):
+        review_recorded_club_surface(stream, manifest, wrong_clip)
+    missing = deepcopy(frozen)
+    del missing["named_club_review"]["marker_review"]["fit_images"][0]["ordered_board_pixels_sha256"]
+    with pytest.raises(ValueError, match="Review the saved marker views again"):
+        review_recorded_club_surface(stream, manifest, missing)
+    reversed_board = deepcopy(frozen)
+    for split in reversed_board["annotations"].values():
+        for row in split:
+            row["board_pixels_px"].reverse()
+    with pytest.raises(ValueError, match="checkerboard orientation"):
+        review_recorded_club_surface(stream, manifest, reversed_board)
