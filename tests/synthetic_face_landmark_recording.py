@@ -7,10 +7,9 @@ import cv2 as cv
 import numpy as np
 
 
-def make_face_landmark_recording(archive_path):
+def _make_recording(archive_path, recording_id, known):
     """Provide finalized synthetic rasters and independently reviewed pixel picks."""
     identity = "synthetic-face-landmark-review"
-    recording_id = "5" * 32
     path = archive_path.with_suffix(".recordings") / recording_id
     path.mkdir(parents=True)
     mode = {"width": 640, "height": 480, "pixel_format": "GRAY8"}
@@ -24,7 +23,6 @@ def make_face_landmark_recording(archive_path):
     matrix = np.array([[650., 0, 320.], [0, 640., 240.], [0, 0, 1.]])
     distortion = np.zeros(5)
     board = np.array([(column * 14., row * 14., 0.) for row in range(5) for column in range(6)])
-    known = {"toe": [72., 32., 9.], "top": [44., 51., 12.]}
     rows, metadata = [], []
     with (path / "frames.bin").open("wb") as stream:
         for index, (rotation, translation) in enumerate(poses):
@@ -58,3 +56,32 @@ def make_face_landmark_recording(archive_path):
                     "landmark_ids": list(known), "annotations": {"fit_views": rows[:3], "validation_views": rows[3:]}},
         "known_xyz_board_mm": known,
     }
+
+
+def make_face_landmark_recording(archive_path):
+    """Provide recorded landmark-only evidence without an assumed face datum."""
+    return _make_recording(archive_path, "5" * 32, {"toe": [72., 32., 9.], "top": [44., 51., 12.]})
+
+
+def make_club_surface_recording(archive_path):
+    """Provide distinct recorded curved-face landmarks and an independent physical scale."""
+    from openflight.camera.recorded_club_surface_review import CHECK_IDS, EDGE_IDS, FIT_IDS
+
+    def point(x, y):
+        sag = np.sqrt(250**2 - x*x) - 250 + np.sqrt(180**2 - y*y) - 180
+        return [53. + x, 49. - y, -13. - sag]
+
+    known = {"centre": point(0, 0), "toe": point(-28, 0), "top": point(0, 12)}
+    for names, coords in (
+        (FIT_IDS, [(x, y) for x in (-34, -12, 12, 34) for y in (-20, 20)]),
+        (CHECK_IDS, [(-19, -11), (19, 9), (-22, 16), (22, -16)]),
+        (EDGE_IDS, [(-40, -25), (40, -25), (40, 25), (-40, 25)]),
+    ):
+        known.update(zip(names, (point(x, y) for x, y in coords), strict=True))
+    known.update({"span-start": [10., 8., 0.], "span-end": [45., 8., 0.]})
+    output = _make_recording(archive_path, "6" * 32, known)
+    output["request"].update({
+        "surface": "curved", "face_handedness": "right", "strike_side_confirmed": True,
+        "scale_check": {"measured_mm": 35, "confirmed_independent": True},
+    })
+    return output

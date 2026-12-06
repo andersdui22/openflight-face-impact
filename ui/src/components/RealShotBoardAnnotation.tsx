@@ -63,6 +63,8 @@ export function RealShotBoardAnnotation({
   onChange,
   disabled,
   faceLandmarks,
+  annotationHeading,
+  advanceOnClick = false,
 }: {
   recordingId: string;
   frameIndex: number;
@@ -75,12 +77,15 @@ export function RealShotBoardAnnotation({
   onChange: (views: AnnotationSplit) => void;
   disabled: boolean;
   faceLandmarks?: readonly FaceLandmarkChoice[];
+  annotationHeading?: string;
+  advanceOnClick?: boolean;
 }) {
   const faceMode = !!faceLandmarks;
   const choices = faceLandmarks ?? ids.map((id) => ({ id, label: id }));
   const firstMarker = choices[0].id;
   const pointName = faceMode ? 'landmark' : 'marker';
-  const heading = faceMode ? 'Mark face landmarks in saved frames' : 'Annotate saved calibration frames';
+  const heading =
+    annotationHeading ?? (faceMode ? 'Mark face landmarks in saved frames' : 'Annotate saved calibration frames');
   const [preview, setPreview] = useState<{ detection: Detected; url: string } | null>(null);
   const [orientation, setOrientation] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -289,9 +294,11 @@ export function RealShotBoardAnnotation({
       <p>
         Use the replay timeline to select a frame, then load it here. Confirm the same physical board origin and
         positive axes in every view.{' '}
-        {faceMode
-          ? 'Click only a face landmark you can identify in the original image. Leave it unmarked if uncertain.'
-          : 'Click only dots you can see, and keep each letter assigned to the same physical dot.'}
+        {annotationHeading
+          ? 'Click the confirmed point for the selected role. Leave hidden or uncertain points unmarked.'
+          : faceMode
+            ? 'Click only a face landmark you can identify in the original image. Leave it unmarked if uncertain.'
+            : 'Click only dots you can see, and keep each letter assigned to the same physical dot.'}
       </p>
       <button
         type="button"
@@ -470,7 +477,15 @@ export function RealShotBoardAnnotation({
                 const [w, h] = preview.detection.image_size;
                 const x = ((event.clientX - bounds.left) * w) / bounds.width;
                 const y = ((event.clientY - bounds.top) * h) / bounds.height;
-                if (x >= 0 && y >= 0 && x < w && y < h) setPoints((old) => ({ ...old, [marker]: [x, y] }));
+                if (x >= 0 && y >= 0 && x < w && y < h) {
+                  setPoints((old) => ({ ...old, [marker]: [x, y] }));
+                  if (advanceOnClick) {
+                    const next = choices
+                      .slice(choices.findIndex(({ id }) => id === marker) + 1)
+                      .find(({ id }) => !(id in points));
+                    if (next) setMarker(next.id);
+                  }
+                }
               }}
             />
             <svg

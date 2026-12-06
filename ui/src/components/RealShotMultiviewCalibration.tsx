@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { RealShotBoardAnnotation, type AnnotationSplit } from './RealShotBoardAnnotation';
 import { RealShotFaceLandmarkReview } from './RealShotFaceLandmarkReview';
+import { RealShotRecordedSurfaceReview } from './RealShotRecordedSurfaceReview';
 import type { OpticsCandidate } from './RealShotCalibration';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
@@ -193,6 +194,14 @@ export function RealShotMultiviewCalibration({
       />
       <RealShotFaceLandmarkReview
         key={`face-${opticsRevision}-${rigid}`}
+        recordingId={recordingId}
+        frameIndex={frameIndex}
+        optics={optics}
+        rigid={rigid}
+        disabled={disabled || busy}
+      />
+      <RealShotRecordedSurfaceReview
+        key={`surface-${opticsRevision}-${rigid}`}
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}

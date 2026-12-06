@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('fits optics with automatic frame selection and reuses it with a matching recording only', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 800, height: 480 });
   const first = 'a'.repeat(32);
   const same = 'b'.repeat(32);
@@ -277,4 +278,70 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await face.getByRole('button', { name: 'Remove frame 4', exact: true }).click();
   await expect(result).toHaveCount(0);
   await expect(review).toBeDisabled();
+  await page.route('**/api/face-impact/camera-setup/multiview-face-surface', (route) => {
+    const payload = route.request().postDataJSON();
+    expect(payload.id).toBe(same);
+    expect(payload.strike_side_confirmed).toBe(true);
+    expect(payload.landmark_ids).toHaveLength(21);
+    expect(payload.landmark_ids.slice(3, 11)).toEqual(Array.from({ length: 8 }, (_, i) => `surface-${i + 1}`));
+    expect(payload.landmark_ids.slice(11, 15)).toEqual(Array.from({ length: 4 }, (_, i) => `check-${i + 1}`));
+    expect(payload.annotations.fit_views).toHaveLength(3);
+    expect(payload.annotations.validation_views).toHaveLength(2);
+    expect(payload.scale_check).toEqual({ measured_mm: 35, confirmed_independent: true });
+    return route.fulfill({
+      json: {
+        schema: 'openflight-recorded-club-surface-review-v1',
+        recording_id: same,
+        physically_validated: false,
+        metric_impact_ready: false,
+        scale_check_error_mm: 0.1,
+        surface_fit_rms_mm: 0.2,
+        independent_surface_check_max_error_mm: 0.3,
+        max_landmark_check_error_px: 0.4,
+      },
+    });
+  });
+  const surface = multi.getByLabel('Review measured club surface', { exact: true });
+  await surface.getByText('Review measured club surface', { exact: true }).click();
+  await surface.getByText('Mark physical surface points in saved frames', { exact: true }).click();
+  const surfaceReview = surface.getByRole('button', { name: 'Review the measured surface' });
+  await expect(surfaceReview).toBeDisabled();
+  await surface.getByRole('button', { name: 'Suggest three fitting and two independent check frames' }).click();
+  const surfaceFrames = surface.getByRole('group', { name: 'Guided calibration frames', exact: true });
+  for (const [index, use] of [
+    [0, 'Fit'],
+    [1, 'Fit'],
+    [2, 'Fit'],
+    [3, 'Check'],
+    [4, 'Check'],
+  ] as const) {
+    await surfaceFrames.getByRole('button', { name: `${use} frame ${index}`, exact: true }).click();
+    await surface.getByLabel('Board orientation').selectOption('0');
+    await surface.getByLabel('I confirm the physical board origin and both axes').check();
+    const photo = surface.getByRole('img', { name: 'Raw saved frame for face landmark annotation' });
+    for (let point = 0; point < 21; point++) {
+      await photo.click({ position: { x: 120 + point * 3, y: 120 + 8 * Math.floor(point / 4) } });
+    }
+    await surface.getByRole('button', { name: 'Add annotated frame' }).click();
+  }
+  await expect(surface.getByLabel('Physical surface evidence progress')).toContainText('Physical fitting points: 8/8');
+  await expect(surface.getByLabel('Physical surface evidence progress')).toContainText(
+    'Separate physical check points: 4/4'
+  );
+  await surface.getByRole('combobox', { name: 'Face surface', exact: true }).selectOption('curved');
+  await surface.getByRole('combobox', { name: 'Actual club hand', exact: true }).selectOption('right');
+  await surface.getByLabel('Independently measured span (mm)').fill('35');
+  await surface.getByLabel('I marked the same physical points', { exact: false }).check();
+  await expect(surfaceReview).toBeDisabled();
+  await surface.getByLabel('I measured that separate physical span').check();
+  await surfaceReview.click();
+  const surfaceResult = surface.getByLabel('Measured surface review result');
+  await expect(surfaceResult).toContainText('Review candidate only');
+  if (process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT) {
+    await surfaceResult.screenshot({ path: process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT, type: 'jpeg' });
+  }
+  await surface.getByLabel('Independently measured span (mm)').fill('34');
+  await expect(surfaceResult).toHaveCount(0);
+  await expect(surface.getByLabel('I measured that separate physical span')).not.toBeChecked();
+  await expect(surfaceReview).toBeDisabled();
 });

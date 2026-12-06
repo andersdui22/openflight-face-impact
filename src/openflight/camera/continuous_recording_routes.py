@@ -37,7 +37,7 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
             "continuous-ground-replay-review", "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-suggest-views",
-            "multiview-face-landmarks",
+            "multiview-face-landmarks", "multiview-face-surface",
             "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "static-camera-pair-review", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
@@ -483,7 +483,7 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if not physical_authorized:
             return {"error": "Native static camera review requires the portable desktop app"}, 403
         return _static_camera_recordings_review(root, data)
-    if action == "multiview-face-landmarks" and not physical_authorized:
+    if action in ("multiview-face-landmarks", "multiview-face-surface") and not physical_authorized:
         return {"error": "Face landmark review requires the portable desktop app"}, 403
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
@@ -549,14 +549,17 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
 
         with (path / "frames.bin").open("rb") as stream:
             return assist_recording_board_annotation(stream, manifest, data)
-    if action == "multiview-face-landmarks":
+    if action in ("multiview-face-landmarks", "multiview-face-surface"):
+        from .recorded_club_surface_review import review_recorded_club_surface
         from .recorded_face_datum_landmarks import review_recording_face_datum_landmarks
 
+        review = (review_recorded_club_surface if action == "multiview-face-surface"
+                  else review_recording_face_datum_landmarks)
         if not _analysis_lock.acquire(blocking=False):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
-                return review_recording_face_datum_landmarks(stream, manifest, data), 200, {
+                return review(stream, manifest, data), 200, {
                     "Cache-Control": "no-store",
                 }
         finally:
