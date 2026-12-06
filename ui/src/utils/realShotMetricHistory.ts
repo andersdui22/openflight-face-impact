@@ -1,6 +1,14 @@
+import type { ClubCatalogDetails } from './clubCatalogDetails';
 export type MetricPoint = [number, number];
 type Impact = { x_mm: number; y_mm: number; radial_mm: number; x_bounds_mm: MetricPoint; y_bounds_mm: MetricPoint };
-export type MetricProfile = { playerId: string; playerName: string; clubId: string; clubName: string; guest: boolean };
+export type MetricProfile = {
+  playerId: string;
+  playerName: string;
+  clubId: string;
+  clubName: string;
+  guest: boolean;
+  catalogType?: ClubCatalogDetails['club_type'];
+};
 export type MetricReview = {
   status: string;
   recording_id: string;
