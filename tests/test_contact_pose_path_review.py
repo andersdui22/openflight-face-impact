@@ -1,0 +1,119 @@
+"""Frame-order pose models with controlled synthetic contact geometry."""
+
+import cv2 as cv
+import numpy as np
+import pytest
+from test_contact_ball_motion_review import scene
+
+from openflight.camera.rigid_frame import RigidFrameTransform
+
+# pylint: disable=no-member
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_three_pose_path_reduces_to_original_chord_for_constant_step(curved):
+    from openflight.camera.contact_pose_path_review import review_contact_pose_path
+
+    profile, before, after = scene(curved, outgoing_x=0., approach=(1., 0., 4.))
+    left, right = before.camera_from_face, after.camera_from_face
+    prior = RigidFrameTransform(left.rotation, 2 * left.translation_mm - right.translation_mm)
+    review = review_contact_pose_path(profile, prior, before, after)
+    assert review.baseline is not None
+    assert review.three_pose is not None
+    assert review.three_pose.x_mm == pytest.approx(review.baseline.x_mm, abs=1e-8)
+    assert review.three_pose.y_mm == pytest.approx(review.baseline.y_mm, abs=1e-8)
+    assert review.physically_validated is review.sensor_contact_time_known is False
+
+
+def test_frame_order_curvature_can_move_contact_without_moving_observed_endpoints():
+    from openflight.camera.contact_pose_path_review import review_contact_pose_path
+
+    profile, before, after = scene(outgoing_x=0., approach=(0., 0., 4.))
+    left = before.camera_from_face
+    prior = RigidFrameTransform(left.rotation, left.translation_mm + [12., 0., -8.])
+    comparison = review_contact_pose_path(profile, prior, before, after)
+    assert comparison.baseline.x_mm == pytest.approx(0., abs=1e-6)
+    assert comparison.three_pose.x_mm == pytest.approx(1.5, abs=1e-6)
+    assert comparison.three_pose_reason is None
+    assert comparison.baseline is not comparison.three_pose
+
+
+def test_ambiguous_prior_orientation_withholds_only_the_three_pose_comparison():
+    from openflight.camera.contact_pose_path_review import review_contact_pose_path
+
+    profile, before, after = scene(outgoing_x=0.)
+    left = before.camera_from_face
+    near_halfturn = cv.Rodrigues(np.array([0., 0., np.pi - 0.0001]))[0]
+    prior = RigidFrameTransform(near_halfturn, left.translation_mm - [0., 0., 3.])
+    result = review_contact_pose_path(profile, prior, before, after)
+    assert result.baseline is not None
+    assert result.three_pose is None
+    assert "unique local orientation" in result.three_pose_reason
+
+
+def _native_path():
+    from types import SimpleNamespace
+
+    from test_real_shot_live_metric import _native_sample, _scene
+
+    profile, observations, report, shot = _scene(False, fast=True)
+    for index, frame, _ in observations:
+        frame.driver_sample = _native_sample(index + 300)
+    bound = shot["local_clubhead"]["frames"]
+    prior_pose = RigidFrameTransform(
+        cv.Rodrigues(np.array([3.06, -.15, .12]))[0],
+        np.array([-52., 4., 455.]),
+    )
+    optics = profile.calibration
+    dots = cv.projectPoints(
+        prior_pose.apply(np.array(profile.marker_xyz_mm, dtype=float)),
+        np.zeros(3), np.zeros(3), optics.camera_matrix, optics.distortion,
+    )[0].reshape(-1, 2)
+    raw = np.full((480, 640), 26, np.uint8)
+    for x, y in np.rint(dots).astype(int):
+        cv.circle(raw, (x, y), 2, 245, -1)
+    observations.insert(0, (7, SimpleNamespace(image=raw, driver_sample=_native_sample(307)), False))
+    bound.insert(0, {
+        "index": 7, "observed": [True] * len(dots), "marker_evidence": ["observed"] * len(dots),
+        "positions_px": dots.tolist(), "candidate_policy": "club_profile",
+    })
+    return profile, observations, report, shot
+
+
+def test_native_pose_comparison_holds_original_metric_path_separate():
+    from hashlib import sha256
+
+    from openflight.camera.contact_pose_path_review import review_native_contact_pose_path
+    from openflight.camera.real_shot_live_metric import estimate_live_metric
+
+    inputs = _native_path()
+    baseline = estimate_live_metric(*inputs, native_media_foundation=True)
+    result = review_native_contact_pose_path(*inputs)
+    assert result.frame_indexes == (7, 8, 9)
+    assert result.delivery_sequences == (307, 308, 309)
+    assert result.original_luma_sha256 == tuple(
+        sha256(frame.image.tobytes()).hexdigest() for _, frame, _ in inputs[1]
+    )
+    assert result.comparison.baseline.x_mm == baseline["impact"]["x_mm"]
+    assert result.comparison.baseline.y_mm == baseline["impact"]["y_mm"]
+    assert estimate_live_metric(*inputs, native_media_foundation=True) == baseline
+
+
+@pytest.mark.parametrize("problem", ("duplicate", "delivery_gap", "reacquired"))
+def test_native_third_pose_does_not_replace_missing_independent_evidence(problem):
+    from test_real_shot_live_metric import _native_sample
+
+    from openflight.camera.contact_pose_path_review import review_native_contact_pose_path
+    from openflight.camera.real_shot_marker_profile import GEOMETRIC_REACQUISITION
+
+    inputs = _native_path()
+    _, observations, _, shot = inputs
+    prior = observations[0][1]
+    if problem == "duplicate":
+        prior.image = observations[1][1].image.copy()
+    elif problem == "delivery_gap":
+        prior.driver_sample = _native_sample(306)
+    else:
+        shot["local_clubhead"]["frames"][0]["candidate_policy"] = GEOMETRIC_REACQUISITION
+    with pytest.raises(ValueError, match="independent|consecutive"):
+        review_native_contact_pose_path(*inputs)
