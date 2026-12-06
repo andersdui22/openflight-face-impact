@@ -97,6 +97,7 @@ export type StudioSoleResult = {
   schema: 'openflight-studio-sole-review-v1';
   mesh_sha256: string;
   measurement_frame_id: string;
+  face_handedness?: 'left' | 'right' | null;
   triangle_indexes: number[];
   vertex_count: number;
   registration_max_check_mm: number;

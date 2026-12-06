@@ -50,6 +50,7 @@ def club_studio_sole_review():
         "schema": "openflight-studio-sole-review-v1",
         "mesh_sha256": result.mesh_sha256,
         "measurement_frame_id": result.measurement_frame_id,
+        "face_handedness": result.face_handedness,
         "triangle_indexes": result.triangle_indexes,
         "vertex_count": len(result.vertices_face_mm),
         "registration_max_check_mm": result.registration_max_check_mm,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { reviewLocalStudioSole, type StudioSoleResult, type BoundStudioSole } from '../services/clubStudioMesh';
-import { groundSoleClubBinding } from '../utils/groundSoleClubBinding';
+import { groundSoleClubBinding, studioSoleMatchesClubAxes } from '../utils/groundSoleClubBinding';
 import { currentScanCandidate, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 
 export function ClubStudioSoleReview({
@@ -32,13 +32,18 @@ export function ClubStudioSoleReview({
   const [used, setUsed] = useState('');
   const [clubBag, setClubBag] = useState(readClubBag);
   useEffect(() => observeClubBag(() => setClubBag(readClubBag())), []);
-  const compatible = clubBag.profiles.filter(
+  const review = outcome?.key === key ? outcome : undefined;
+  const sameRegistration = clubBag.profiles.filter(
     (club) =>
       club.calibration_json &&
       club.live_metric_setup &&
       currentScanCandidate(club, meshSha)?.reviewedInput === JSON.stringify(registration)
   );
-  const review = outcome?.key === key ? outcome : undefined;
+  const compatible = sameRegistration.filter(
+    (club) =>
+      review?.result &&
+      studioSoleMatchesClubAxes(club.live_metric_setup?.face_handedness, review.result.face_handedness)
+  );
 
   async function submit() {
     if (!key || key !== confirmed || busy || !selectable) return;
@@ -57,6 +62,7 @@ export function ClubStudioSoleReview({
         result.archived !== false ||
         result.physically_validated !== false ||
         result.measurement_frame_id !== frame ||
+        ![undefined, null, 'left', 'right'].includes(result.face_handedness) ||
         result.triangle_indexes?.join(',') !== key
       )
         throw new Error('Review did not match the selected original sole triangles.');
@@ -144,6 +150,7 @@ export function ClubStudioSoleReview({
                     !club.calibration_json ||
                     !club.live_metric_setup ||
                     !review.result ||
+                    !studioSoleMatchesClubAxes(club.live_metric_setup.face_handedness, review.result.face_handedness) ||
                     currentScanCandidate(club, meshSha)?.reviewedInput !== JSON.stringify(registration)
                   )
                     return;
@@ -165,6 +172,11 @@ export function ClubStudioSoleReview({
               </button>
               {used && <p>Original scan selected for {used} for this app session.</p>}
             </div>
+          )}
+          {review?.result && sameRegistration.length > compatible.length && (
+            <p>
+              For Ground replay, choose the same measured face axes in the saved club setup and this scan registration.
+            </p>
           )}
           {review?.result && (
             <p role="status">
