@@ -15,6 +15,7 @@ import {
   routeDesktopWindowClose, startBackend, stopBackend, waitForBackendReady,
 } from './backendProcess.js';
 import { classifyBackendOutput, classifyBackendStages, recordBackendStartup } from './backendStartupLog.js';
+import { startPackagedCameraFixture } from './packagedFixtureStart.js';
 import { armWindowsExitGuard } from './windowsExitGuard.js';
 
 const targetUrl = resolveTargetUrl(process.env, process.argv);
@@ -558,111 +559,106 @@ async function runDashboardSmoke(win) {
           if (!setup) throw new Error('Camera submenu did not expose camera setup');
           const summary = setup.querySelector(':scope > summary');
           if (summary?.parentElement instanceof HTMLDetailsElement && !summary.parentElement.open) summary.click();
-          const start = [...setup.querySelectorAll('button')].find(button => button.textContent.trim() === 'Start or reconnect fixture');
-          start.click();
-          for (let attempt = 0; attempt < 100; attempt++) {
-            if (setup.textContent.includes('320 × 200') && setup.textContent.includes('fixture · fixture_match')) {
-              const status = await (await fetch('http://127.0.0.1:8080/api/camera/usb/status')).json();
-              if (status.capture_diagnostics?.buffer.history_frames < 18) {
-                await new Promise(resolve => setTimeout(resolve, 100));
-                continue;
-              }
-              const response = await call('record', { pre_frames: 18, post_frames: 20 });
-              if (!response.ok || response.headers.get('X-OpenFlight-Exported-Frames') !== '38' ||
-                  (await response.blob()).size < 1000) {
-                throw new Error('Packaged 38-frame diagnostic ZIP unavailable');
-              }
-              const cameraStatus = async () =>
-                (await (await fetch('http://127.0.0.1:8080/api/camera/usb/status')).json()).capture_diagnostics;
-              for (let poll = 0; poll < 40 && (await cameraStatus())?.buffer.history_frames < 20; poll++) {
-                await new Promise(resolve => setTimeout(resolve, 50));
-              }
-              const clubPreview = await call('live-club-preview', {
-                identity: 'fixture:camera-setup-v1', mode: null, marker_threshold: 100,
-              });
-              const preview = await clubPreview.json();
-              if (!clubPreview.ok || preview.width !== 320 || preview.height !== 200 ||
-                  preview.count !== 0 || !preview.jpeg_base64) {
-                throw new Error('Packaged Club Library source snapshot unavailable');
-              }
-              const diagnostics = await call('record', {
-                pre_frames: 20, post_frames: 20, include_trigger_frame: true,
-              });
-              if (!diagnostics.ok || diagnostics.headers.get('X-OpenFlight-Exported-Frames') !== '41' ||
-                  (await diagnostics.blob()).size < 1000) {
-                throw new Error('Packaged 20 + trigger + 20 diagnostic ZIP unavailable');
-              }
-              const recordingResponse = await call('continuous-start', { seconds: 1, countdown: 0 });
-              if (!recordingResponse.ok) {
-                const failure = await recordingResponse.json().catch(() => null);
-                const detail = typeof failure?.error === 'string'
-                  ? failure.error.slice(0, 240) : 'no JSON error from the local service';
-                throw new Error('Packaged continuous recording did not start (HTTP ' +
-                  recordingResponse.status + '): ' + detail);
-              }
-              const { id } = await recordingResponse.json();
-              let completed = false;
-              for (let poll = 0; poll < 40; poll++) {
-                const state = await (await call('continuous-status', {})).json();
-                if (state.recording?.state === 'complete') {
-                  completed = state.recording.written > 0;
-                  break;
-                }
-                if (state.recording?.state === 'partial') break;
-                await new Promise(resolve => setTimeout(resolve, 100));
-              }
-              if (!completed) throw new Error('Packaged continuous recording did not finish');
-              const replay = await call('continuous-frame', { id, index: 0 });
-              if (!replay.ok || replay.headers.get('Content-Type') !== 'image/png') {
-                throw new Error('Packaged recording replay unavailable');
-              }
-              const analysisResponse = await call('continuous-analyze', {
-                id, threshold: 220, minimum_area: 200, marker_count: 4
-              });
-              if (!analysisResponse.ok) throw new Error('Packaged recording analysis unavailable');
-              const report = await analysisResponse.json();
-              if (report.validation_status !== 'uncalibrated_diagnostic' ||
-                  report.indexed < 3 || report.departure_candidate_index !== null) {
-                throw new Error('Unexpected packaged offline observation report');
-              }
-              const original = await call('continuous-open', { id });
-              if (!original.ok) throw new Error('Packaged original recording is unavailable');
-              const originalManifest = await original.json();
-              const exportResponse = await call('continuous-export', { id, first: 1, last: 2 });
-              if (!exportResponse.ok) throw new Error('Packaged original interval export failed');
-              const ticket = await exportResponse.json();
-              const prefix = '/api/face-impact/camera-setup/continuous-download/';
-              if (typeof ticket.download !== 'string' || !ticket.download.startsWith(prefix) ||
-                  !/^[a-zA-Z0-9_-]+$/.test(ticket.download.slice(prefix.length))) {
-                throw new Error('Packaged recording export did not return a local ticket');
-              }
-              const archive = await fetch('http://127.0.0.1:8080' + ticket.download);
-              if (!archive.ok) throw new Error('Packaged original ZIP download failed');
-              const reimport = await fetch(endpoint + 'continuous-original-import', {
-                method: 'POST', headers: { 'Content-Type': 'application/zip', 'X-OpenFlight-Camera-Setup': '1' },
-                body: await archive.blob(),
-              });
-              if (!reimport.ok) {
-                const failure = await reimport.json().catch(() => null);
-                throw new Error('Packaged original ZIP import failed: ' + (failure?.error ?? reimport.status));
-              }
-              const copied = await reimport.json();
-              const openedCopy = await call('continuous-open', { id: copied.recording_id });
-              if (!openedCopy.ok) throw new Error('Packaged copied original could not be opened');
-              const copy = await openedCopy.json();
-              if (copied.recording_id === id || copy.source !== 'imported_original_replay' ||
-                  copy.physically_validated !== false || copy.frames.length !== 2 ||
-                  !copy.frames.every((row, i) => row.original_export_frame_index === i + 1 &&
-                    row.sha256 === originalManifest.frames[i + 1].sha256)) {
-                throw new Error('Packaged original ZIP round trip did not preserve the source frame hashes');
-              }
-              const stopped = await call('stop', {});
-              if (!stopped.ok) throw new Error('Packaged fixture did not stop');
-              return true;
+          await (${startPackagedCameraFixture.toString()})({
+            findSetup: cameraSetup,
+            readStatus: async () => {
+              const response = await fetch('http://127.0.0.1:8080/api/camera/usb/status');
+              return response.ok ? response.json() : null;
+            },
+            pause: () => new Promise(resolve => setTimeout(resolve, 100)),
+          });
+          const response = await call('record', { pre_frames: 18, post_frames: 20 });
+          if (!response.ok || response.headers.get('X-OpenFlight-Exported-Frames') !== '38' ||
+              (await response.blob()).size < 1000) {
+            throw new Error('Packaged 38-frame diagnostic ZIP unavailable');
+          }
+          const cameraStatus = async () =>
+            (await (await fetch('http://127.0.0.1:8080/api/camera/usb/status')).json()).capture_diagnostics;
+          for (let poll = 0; poll < 40 && (await cameraStatus())?.buffer.history_frames < 20; poll++) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          const clubPreview = await call('live-club-preview', {
+            identity: 'fixture:camera-setup-v1', mode: null, marker_threshold: 100,
+          });
+          const preview = await clubPreview.json();
+          if (!clubPreview.ok || preview.width !== 320 || preview.height !== 200 ||
+              preview.count !== 0 || !preview.jpeg_base64) {
+            throw new Error('Packaged Club Library source snapshot unavailable');
+          }
+          const diagnostics = await call('record', {
+            pre_frames: 20, post_frames: 20, include_trigger_frame: true,
+          });
+          if (!diagnostics.ok || diagnostics.headers.get('X-OpenFlight-Exported-Frames') !== '41' ||
+              (await diagnostics.blob()).size < 1000) {
+            throw new Error('Packaged 20 + trigger + 20 diagnostic ZIP unavailable');
+          }
+          const recordingResponse = await call('continuous-start', { seconds: 1, countdown: 0 });
+          if (!recordingResponse.ok) {
+            const failure = await recordingResponse.json().catch(() => null);
+            const detail = typeof failure?.error === 'string'
+              ? failure.error.slice(0, 240) : 'no JSON error from the local service';
+            throw new Error('Packaged continuous recording did not start (HTTP ' +
+              recordingResponse.status + '): ' + detail);
+          }
+          const { id } = await recordingResponse.json();
+          let completed = false;
+          for (let poll = 0; poll < 40; poll++) {
+            const state = await (await call('continuous-status', {})).json();
+            if (state.recording?.state === 'complete') {
+              completed = state.recording.written > 0;
+              break;
             }
+            if (state.recording?.state === 'partial') break;
             await new Promise(resolve => setTimeout(resolve, 100));
           }
-          throw new Error('Packaged camera setup did not deliver fixture frames');
+          if (!completed) throw new Error('Packaged continuous recording did not finish');
+          const replay = await call('continuous-frame', { id, index: 0 });
+          if (!replay.ok || replay.headers.get('Content-Type') !== 'image/png') {
+            throw new Error('Packaged recording replay unavailable');
+          }
+          const analysisResponse = await call('continuous-analyze', {
+            id, threshold: 220, minimum_area: 200, marker_count: 4
+          });
+          if (!analysisResponse.ok) throw new Error('Packaged recording analysis unavailable');
+          const report = await analysisResponse.json();
+          if (report.validation_status !== 'uncalibrated_diagnostic' ||
+              report.indexed < 3 || report.departure_candidate_index !== null) {
+            throw new Error('Unexpected packaged offline observation report');
+          }
+          const original = await call('continuous-open', { id });
+          if (!original.ok) throw new Error('Packaged original recording is unavailable');
+          const originalManifest = await original.json();
+          const exportResponse = await call('continuous-export', { id, first: 1, last: 2 });
+          if (!exportResponse.ok) throw new Error('Packaged original interval export failed');
+          const ticket = await exportResponse.json();
+          const prefix = '/api/face-impact/camera-setup/continuous-download/';
+          if (typeof ticket.download !== 'string' || !ticket.download.startsWith(prefix) ||
+              !/^[a-zA-Z0-9_-]+$/.test(ticket.download.slice(prefix.length))) {
+            throw new Error('Packaged recording export did not return a local ticket');
+          }
+          const archive = await fetch('http://127.0.0.1:8080' + ticket.download);
+          if (!archive.ok) throw new Error('Packaged original ZIP download failed');
+          const reimport = await fetch(endpoint + 'continuous-original-import', {
+            method: 'POST', headers: { 'Content-Type': 'application/zip', 'X-OpenFlight-Camera-Setup': '1' },
+            body: await archive.blob(),
+          });
+          if (!reimport.ok) {
+            const failure = await reimport.json().catch(() => null);
+            throw new Error('Packaged original ZIP import failed: ' + (failure?.error ?? reimport.status));
+          }
+          const copied = await reimport.json();
+          const openedCopy = await call('continuous-open', { id: copied.recording_id });
+          if (!openedCopy.ok) throw new Error('Packaged copied original could not be opened');
+          const copy = await openedCopy.json();
+          if (copied.recording_id === id || copy.source !== 'imported_original_replay' ||
+              copy.physically_validated !== false || copy.frames.length !== 2 ||
+              !copy.frames.every((row, i) => row.original_export_frame_index === i + 1 &&
+                row.sha256 === originalManifest.frames[i + 1].sha256)) {
+            throw new Error('Packaged original ZIP round trip did not preserve the source frame hashes');
+          }
+          const stopped = await call('stop', {});
+          if (!stopped.ok) throw new Error('Packaged fixture did not stop');
+          return true;
         })()
       `);
     }
