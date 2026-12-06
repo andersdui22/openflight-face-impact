@@ -105,3 +105,13 @@ A different club, calibration revision, recording, target hash, missing
 native receipt, unreadable frames or failed bracket comparison withhold it.
 Imported clips and calibration captures do not use this route. The operation
 does not write the recording, change the existing shot or save a metric.
+
+**Suggest a foreground box** is optional. It requires a compact connected
+luminance change relative to all three independent, locally stable address
+images. The component must cross the expected ball rim and extend into
+the surrounding original image; enough of its actual changed inner pixels
+must agree with the separately prepared planar or curved depth model.
+Darkness inside the ball image alone, a broadly changed exposure window,
+two competing regions or incompatible depth withhold the suggestion.
+The result is an editable rectangle, not an observed occlusion; the user
+must independently confirm visible foreground before any optical review.

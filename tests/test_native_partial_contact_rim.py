@@ -111,3 +111,25 @@ def test_native_partial_rim_withholds_unbound_or_nonindependent_evidence(problem
         options["independently_observed_mask"][:] = False
     with pytest.raises(ValueError, match=reason):
         review_native_partial_contact_rim(*inputs, **options)
+
+
+def test_foreground_box_is_withheld_when_depth_order_disagrees_with_raster_change():
+    from openflight.camera.native_partial_contact_rim import (
+        suggest_native_partial_contact_foreground,
+    )
+
+    inputs, options = _case()
+    profile, records, _, shot = inputs
+    frame = records[-2][1]
+    frame.image = records[0][1].image.copy()
+    frame.image[225:255, 336:358] = 92
+    options.pop("independently_observed_mask")
+    options["target_luma_sha256"] = sha256(frame.image.tobytes()).hexdigest()
+    assert suggest_native_partial_contact_foreground(*inputs, **options) is not None
+    optics = profile.calibration
+    dots_behind = cv.projectPoints(
+        np.asarray(profile.marker_xyz_mm, dtype=float), np.array([3.10, .09, .05]),
+        np.array([18., 0., 700.]), optics.camera_matrix, optics.distortion,
+    )[0].reshape(-1, 2).tolist()
+    shot["local_clubhead"]["frames"][0]["positions_px"] = dots_behind
+    assert suggest_native_partial_contact_foreground(*inputs, **options) is None

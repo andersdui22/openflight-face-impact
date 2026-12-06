@@ -471,16 +471,24 @@ export function RealShotOpticalRimReview({
   );
 }
 
-type NativeComparison = {
-  status: 'conditional_visible_rim_review';
+type NativeScope = {
   recording_id: string;
   profile_revision: string;
   target_frame_index: number;
   target_payload_sha256: string;
-  address_frame_indexes: number[];
   physically_validated: false;
-  sensor_contact_time_known: false;
   archived: false;
+};
+
+type NativeForeground = NativeScope & {
+  status: 'foreground_suggestion_only';
+  suggestion: { xyxy: Roi; operator_confirmation_required: true; physically_validated: false } | null;
+};
+
+type NativeComparison = NativeScope & {
+  status: 'conditional_visible_rim_review';
+  address_frame_indexes: number[];
+  sensor_contact_time_known: false;
   review: {
     candidate: {
       samples_xy_px: Point[];
@@ -507,6 +515,7 @@ export function NativeReplayPartialRim({
   const [preview, setPreview] = useState<Preview>();
   const [selection, setSelection] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [suggestionNote, setSuggestionNote] = useState('');
   const [result, setResult] = useState<NativeComparison>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -515,18 +524,42 @@ export function NativeReplayPartialRim({
     .split(/[\s,]+/)
     .filter(Boolean)
     .map(Number);
-  const validBox =
-    rectangle.length === 4 &&
-    rectangle.every(Number.isInteger) &&
-    rectangle[0] >= 0 &&
-    rectangle[1] >= 0 &&
-    rectangle[2] <= width &&
-    rectangle[3] <= height &&
-    rectangle[2] > rectangle[0] &&
-    rectangle[3] > rectangle[1];
+  const validBox = boxIsValid(rectangle);
+  const scope = {
+    id: recordingId,
+    club_id: clubId,
+    club_profile: clubProfile,
+    target_frame_index: original.index,
+    target_payload_sha256: original.sha256,
+  };
+
+  function boxIsValid(box: number[]): boolean {
+    return (
+      box.length === 4 &&
+      box.every(Number.isInteger) &&
+      box[0] >= 0 &&
+      box[1] >= 0 &&
+      box[2] <= width &&
+      box[3] <= height &&
+      box[2] > box[0] &&
+      box[3] > box[1]
+    );
+  }
+
+  function matchesOriginal(reply: NativeScope) {
+    return (
+      reply.recording_id === recordingId &&
+      reply.target_frame_index === original.index &&
+      reply.target_payload_sha256 === original.sha256 &&
+      reply.profile_revision === revision &&
+      reply.physically_validated === false &&
+      reply.archived === false
+    );
+  }
 
   function changeBox(value: string) {
     setSelection(value);
+    setSuggestionNote('');
     setConfirmed(false);
     setResult(undefined);
     setError('');
@@ -551,6 +584,38 @@ export function NativeReplayPartialRim({
     }
   }
 
+  async function suggest() {
+    if (!preview) return;
+    setBusy(true);
+    setError('');
+    setSuggestionNote('');
+    try {
+      const reply: NativeForeground = await (
+        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'suggest_foreground' })
+      ).json();
+      if (!matchesOriginal(reply) || reply.status !== 'foreground_suggestion_only') {
+        throw new Error('Suggestion does not match the saved frame and original calibration.');
+      }
+      if (!reply.suggestion) {
+        setSuggestionNote('No single foreground suggestion. You can mark what you see instead.');
+        return;
+      }
+      if (
+        reply.suggestion.operator_confirmation_required !== true ||
+        reply.suggestion.physically_validated !== false ||
+        !Array.isArray(reply.suggestion.xyxy) ||
+        !boxIsValid(reply.suggestion.xyxy)
+      )
+        throw new Error('An unconfirmed box could not be displayed for this original.');
+      changeBox(reply.suggestion.xyxy.join(', '));
+      setSuggestionNote('Unconfirmed suggestion. Check it against the original and adjust if needed.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Foreground suggestion unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function review() {
     if (!preview || !confirmed || !validBox) return;
     setBusy(true);
@@ -559,24 +624,15 @@ export function NativeReplayPartialRim({
     try {
       const reply: NativeComparison = await (
         await setupRequest('continuous-native-partial-rim-review', {
-          id: recordingId,
-          club_id: clubId,
-          club_profile: clubProfile,
-          target_frame_index: original.index,
-          target_payload_sha256: original.sha256,
+          ...scope,
           observed_occlusion_xyxy: rectangle,
           confirmed_visible_occluder: true,
         })
       ).json();
       if (
-        reply.recording_id !== recordingId ||
+        !matchesOriginal(reply) ||
         reply.status !== 'conditional_visible_rim_review' ||
-        reply.target_frame_index !== original.index ||
-        reply.target_payload_sha256 !== original.sha256 ||
-        reply.profile_revision !== revision ||
-        reply.physically_validated !== false ||
-        reply.sensor_contact_time_known !== false ||
-        reply.archived !== false
+        reply.sensor_contact_time_known !== false
       )
         throw new Error('Review does not match the saved frame and original calibration.');
       setResult(reply);
@@ -625,6 +681,10 @@ export function NativeReplayPartialRim({
             disabled={busy}
             onBox={changeBox}
           />
+          <button type="button" onClick={() => void suggest()}>
+            Suggest a foreground box
+          </button>
+          {suggestionNote && <p>{suggestionNote}</p>}
           <label>
             Visible foreground box X0, Y0, X1, Y1
             <input value={selection} onChange={(event) => changeBox(event.target.value)} />

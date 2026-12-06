@@ -137,3 +137,20 @@ def test_recorded_review_abstains_when_saved_evidence_no_longer_matches(problem,
         manifest["automatic_shot"]["detection_settings"]["threshold"] = 253
     with pytest.raises(ValueError, match=reason):
         review_recorded_native_partial_rim(stream, manifest, data)
+
+
+def test_recorded_foreground_proposal_uses_original_replay_without_confirming_a_mask():
+    from openflight.camera.recorded_native_partial_rim import review_recorded_native_partial_rim
+
+    stream, manifest, data = _retained()
+    del data["confirmed_visible_occluder"], data["observed_occlusion_xyxy"]
+    result = review_recorded_native_partial_rim(stream, manifest, {**data, "operation": "suggest_foreground"})
+    assert result["status"] == "foreground_suggestion_only"
+    assert result["suggestion"]["xyxy"] == (341, 215, 354, 267)
+    assert result["suggestion"]["operator_confirmation_required"] is True
+    assert result["physically_validated"] is result["archived"] is False
+    assert "review" not in result
+    with pytest.raises(ValueError, match="independently visible"):
+        review_recorded_native_partial_rim(
+            stream, manifest, {**data, "observed_occlusion_xyxy": list(result["suggestion"]["xyxy"])},
+        )

@@ -68,6 +68,32 @@ test('desktop reuses the saved native calibration with an independently marked f
   );
   let queries = 0;
   await page.route('**/api/face-impact/camera-setup/continuous-native-partial-rim-review', (route) => {
+    if (route.request().postDataJSON().operation === 'suggest_foreground') {
+      expect(route.request().postDataJSON()).toEqual({
+        id,
+        club_id: namedClub.id,
+        club_profile: namedClub,
+        target_frame_index: target,
+        target_payload_sha256: targetHash,
+        operation: 'suggest_foreground',
+      });
+      return route.fulfill({
+        json: {
+          status: 'foreground_suggestion_only',
+          recording_id: id,
+          target_frame_index: target,
+          target_payload_sha256: targetHash,
+          profile_revision: revision,
+          physically_validated: false,
+          archived: false,
+          suggestion: {
+            xyxy: [117, 16, 151, 97],
+            operator_confirmation_required: true,
+            physically_validated: false,
+          },
+        },
+      });
+    }
     expect(route.request().postDataJSON()).toEqual({
       id,
       club_id: namedClub.id,
@@ -120,7 +146,14 @@ test('desktop reuses the saved native calibration with an independently marked f
   await expect(frame).toBeVisible();
   const check = panel.getByRole('button', { name: 'Check visible edge without saving' });
   await expect(check).toBeDisabled();
-  await panel.getByLabel('Visible foreground box').fill('117, 16, 151, 97');
+  await panel.getByRole('button', { name: 'Suggest a foreground box' }).click();
+  await expect(panel.getByLabel('Visible foreground box')).toHaveValue('117, 16, 151, 97');
+  await expect(panel.getByText('Unconfirmed suggestion.', { exact: false })).toBeVisible();
+  await expect(panel.getByLabel('I can see the foreground')).not.toBeChecked();
+  await expect(check).toBeDisabled();
+  if (process.env.OPENFLIGHT_NATIVE_RIM_SCREENSHOT) {
+    await panel.screenshot({ path: process.env.OPENFLIGHT_NATIVE_RIM_SCREENSHOT, type: 'jpeg' });
+  }
   await panel.getByLabel('I can see the foreground').check();
   await check.click();
   await expect(panel.getByRole('alert')).toContainText('does not match');
@@ -128,9 +161,6 @@ test('desktop reuses the saved native calibration with an independently marked f
   await check.click();
   await expect(panel.getByRole('status')).toContainText('No Face Impact or sensor timing');
   await expect(frame.getByLabel('Interpolated comparison, not observed pixels').locator('circle')).toHaveCount(2);
-  if (process.env.OPENFLIGHT_NATIVE_RIM_SCREENSHOT) {
-    await panel.screenshot({ path: process.env.OPENFLIGHT_NATIVE_RIM_SCREENSHOT, type: 'jpeg' });
-  }
   await panel.getByLabel('Visible foreground box').fill('119, 18, 152, 99');
   await expect(check).toBeDisabled();
   await expect(panel.getByRole('status')).toHaveCount(0);
