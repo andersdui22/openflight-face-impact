@@ -429,3 +429,14 @@ def test_native_alternate_radius_does_not_cross_missing_delivery_evidence(case):
         estimate_live_metric(
             *_native_alternate_address_scene(case), native_media_foundation=True,
         )
+
+
+def test_distinct_native_delivery_indexes_cannot_make_reused_endpoint_pixels_a_contact():
+    profile, observations, report, shot = _scene(False)
+    first, last = (row[1] for row in observations)
+    last.image = first.image.copy()
+    first.driver_sample = _native_sample(208)
+    last.driver_sample = _native_sample(209)
+    report["frames"][1]["ball"] = report["frames"][0]["ball"].copy()
+    with pytest.raises(ValueError, match="Departure endpoint luminance is byte-identical"):
+        estimate_live_metric(profile, observations, report, shot, native_media_foundation=True)

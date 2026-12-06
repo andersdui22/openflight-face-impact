@@ -288,6 +288,8 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
         raise ValueError(
             "Both original frames need a directly localized ball and bound marker observations"
         )
+    if np.array_equal(images[before], images[after]):
+        raise ValueError("Departure endpoint luminance is byte-identical")
     if any(markers[index].get("candidate_policy") == GEOMETRIC_REACQUISITION for index in bracket):
         raise ValueError("The geometric marker reacquisition does not establish a continuous contact pose")
     native_sequences = _native_contact_sequences(frames, bracket) if native_media_foundation else {}
