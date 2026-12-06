@@ -188,7 +188,12 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
         if suggest:
             if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
                 raise ValueError("Stop recording or automatic shots before suggesting reference identities")
-            return suggest_live_reference_binding(metadata, data.get("club_profile"), data.get("setup"))
+            return suggest_live_reference_binding(
+                metadata, data.get("club_profile"), data.get("setup"),
+                reference_anchors=data.get("reference_anchors", ()),
+            )
+        if "reference_anchors" in data:
+            raise ValueError("Known anchors are only used when suggesting reference identities")
         prepared = prepare_live_metric_profile(metadata, data.get("club_profile"), data.get("setup"))
         return {
             "revision": prepared.revision, "reference_fit_rms_px": prepared.reference_fit_rms_px,

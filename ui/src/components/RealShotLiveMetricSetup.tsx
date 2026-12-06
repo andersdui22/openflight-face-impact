@@ -86,15 +86,25 @@ export function RealShotLiveMetricSetup({
   const [error, setError] = useState('');
   const [referenceOrder, setReferenceOrder] = useState(prior?.reference_marker_ids.join(', ') ?? '');
   const [referenceConfirmed, setReferenceConfirmed] = useState(false);
+  const [manualSlots, setManualSlots] = useState<Partial<Record<number, string>>>({});
   const family: Family = faceChoice === 'hybrid-planar' || faceChoice === 'hybrid-curved' ? 'hybrid' : faceChoice;
   const curved = faceChoice === 'driver' || faceChoice === 'wood' || faceChoice === 'hybrid-curved';
   const markerIds = ['A', 'B', 'C', 'D', 'E'].slice(0, profile.reference_px.length);
   const assigned = referenceOrder.trim().split(/[\s,]+/);
   const validOrder = assigned.length === markerIds.length && markerIds.every((id) => assigned.includes(id));
+  const anchors = markerIds.flatMap((_, reference_index) => {
+    const marker_id = manualSlots[reference_index];
+    return marker_id && marker_id === assigned[reference_index] ? [{ reference_index, marker_id }] : [];
+  });
 
   function changeOrder(order: string) {
     setReferenceOrder(order);
     setReferenceConfirmed(false);
+  }
+
+  function changeSlot(index: number, label: string) {
+    setManualSlots((slots) => ({ ...slots, [index]: label || undefined }));
+    changeOrder(markerIds.map((_, slot) => (slot === index ? label || '-' : assigned[slot] || '-')).join(', '));
   }
 
   function setupFromForm(
@@ -131,6 +141,7 @@ export function RealShotLiveMetricSetup({
   async function suggest(form: HTMLFormElement) {
     setNotice('');
     setError('');
+    setReferenceConfirmed(false);
     setBusy(true);
     try {
       const setup = setupFromForm(form, false);
@@ -139,6 +150,7 @@ export function RealShotLiveMetricSetup({
         club_profile: profile,
         setup,
         suggest_reference_binding: true,
+        ...(anchors.length ? { reference_anchors: anchors } : {}),
       });
       const result = await response.json();
       const labels: unknown = result.reference_marker_ids;
@@ -147,7 +159,8 @@ export function RealShotLiveMetricSetup({
         !Number.isFinite(result.reference_fit_rms_px) ||
         !Array.isArray(labels) ||
         labels.length !== markerIds.length ||
-        !markerIds.every((id) => labels.includes(id))
+        !markerIds.every((id) => labels.includes(id)) ||
+        anchors.some(({ reference_index, marker_id }) => labels[reference_index] !== marker_id)
       )
         throw new Error('No supported automatic marker assignment was returned.');
       changeOrder(labels.join(', '));
@@ -176,6 +189,7 @@ export function RealShotLiveMetricSetup({
         throw new Error('This reference did not produce a supported software fit.');
       }
       onSave(setup);
+      setManualSlots({});
       setNotice(
         `Saved live reference. Image fit ${result.reference_fit_rms_px.toFixed(2)} px; not physical precision.`
       );
@@ -273,6 +287,13 @@ export function RealShotLiveMetricSetup({
             )}
             <p>Match the measured A–{markerIds.at(-1)} labels to these saved reference positions:</p>
             <SavedMarkerLayout points={profile.reference_px} />
+            <p>
+              If you know a marker's physical identity, choose it in the slot menu before asking for a suggestion. Only
+              labels you select in these menus count as anchors; saved labels, typed labels and suggestions do not.
+            </p>
+            <p>
+              {anchors.length} manual {anchors.length === 1 ? 'anchor' : 'anchors'} for the next suggestion.
+            </p>
             <button
               type="button"
               onClick={(event) => {
@@ -287,13 +308,7 @@ export function RealShotLiveMetricSetup({
                   Marker for saved slot {i + 1}
                   <select
                     value={markerIds.includes(assigned[i]) ? assigned[i] : ''}
-                    onChange={(event) =>
-                      changeOrder(
-                        markerIds
-                          .map((_, slot) => (slot === i ? event.target.value || '-' : assigned[slot] || '-'))
-                          .join(', ')
-                      )
-                    }
+                    onChange={(event) => changeSlot(i, event.target.value)}
                   >
                     <option value="">Unassigned</option>
                     {markerIds.map((id) => (
@@ -304,13 +319,20 @@ export function RealShotLiveMetricSetup({
                   </select>
                   <small>
                     X {x.toFixed(1)}, Y {y.toFixed(1)} px
+                    {manualSlots[i] && manualSlots[i] === assigned[i] ? ' · Manual anchor' : ''}
                   </small>
                 </label>
               ))}
             </div>
             <label>
               Physical labels in saved pixel order{' '}
-              <input value={referenceOrder} onChange={(event) => changeOrder(event.target.value)} />
+              <input
+                value={referenceOrder}
+                onChange={(event) => {
+                  setManualSlots({});
+                  changeOrder(event.target.value);
+                }}
+              />
             </label>
             {!validOrder && (
               <p>Assign every physical label once. The image layout alone does not establish identity.</p>
@@ -349,7 +371,13 @@ export function RealShotLiveMetricSetup({
               Verify and save live setup
             </button>
             {measurements && (
-              <button type="button" onClick={() => onSave()}>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualSlots({});
+                  onSave();
+                }}
+              >
                 {prior ? 'Remove live metric setup' : 'Remove retained measurements'}
               </button>
             )}

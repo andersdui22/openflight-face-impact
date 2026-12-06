@@ -93,15 +93,37 @@ def _reference_pose(calibration, pixels, marker_xyz, handedness, *, max_rms=1.5)
     )
 
 
-def suggest_live_reference_binding(manifest, club, setup):
+def _known_reference_anchors(rows, markers):
+    if not isinstance(rows, (list, tuple)) or len(rows) > len(markers):
+        raise ValueError("Supply the known reference anchors as a list of distinct saved slots")
+    result = {}
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"reference_index", "marker_id"}:
+            raise ValueError("Each known anchor needs a saved slot and its measured label")
+        slot, marker = row["reference_index"], row["marker_id"]
+        slot_is_index = isinstance(slot, int) and not isinstance(slot, bool)
+        valid_slot = slot_is_index and 0 <= slot < len(markers)
+        valid_label = isinstance(marker, str) and marker in markers
+        if not valid_slot or not valid_label or slot in result or marker in seen:
+            raise ValueError("Known anchors must bind distinct saved slots and measured labels")
+        result[slot] = marker
+        seen.add(marker)
+    return result
+
+
+def suggest_live_reference_binding(manifest, club, setup, *, reference_anchors=()):
     """Offer one unambiguous fit-derived ordering, not a confirmed physical identity."""
     calibration, reference, _, _, points, handedness = _geometry_inputs(manifest, club, setup)
     if handedness is None:
         raise ValueError("Choose club handedness before suggesting marker identities")
     if len(points) != len(reference):
         raise ValueError("Measured points must match the saved reference count")
+    anchors = _known_reference_anchors(reference_anchors, points)
     ranked = []
     for order in permutations(points):
+        if any(order[slot] != marker for slot, marker in anchors.items()):
+            continue
         try:
             fit = _reference_pose(calibration, reference, [points[name] for name in order], handedness)
         except ValueError as error:
