@@ -291,6 +291,30 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     return route.fulfill({
       json: {
         schema: 'openflight-recorded-club-surface-review-v1',
+        review_preview: {
+          outline_xy: [
+            [-40, -25],
+            [40, -25],
+            [40, 25],
+            [-40, 25],
+          ],
+          fit_xy: [
+            [-34, -20],
+            [-12, -20],
+            [12, -20],
+            [34, -20],
+            [-34, 20],
+            [-12, 20],
+            [12, 20],
+            [34, 20],
+          ],
+          check_xy: [
+            [-19, -11],
+            [19, 9],
+            [-22, 16],
+            [22, -16],
+          ],
+        },
         recording_id: same,
         physically_validated: false,
         metric_impact_ready: false,
@@ -337,6 +361,8 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await surfaceReview.click();
   const surfaceResult = surface.getByLabel('Measured surface review result');
   await expect(surfaceResult).toContainText('Review candidate only');
+  await expect(surfaceResult.getByRole('img', { name: 'Observed surface sample preview' })).toBeVisible();
+  await expect(surfaceResult).toContainText('not a verified sweet spot');
   if (process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT) {
     await surfaceResult.screenshot({ path: process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT, type: 'jpeg' });
   }

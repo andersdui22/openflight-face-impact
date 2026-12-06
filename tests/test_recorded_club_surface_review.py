@@ -87,6 +87,10 @@ def test_review_exact_scale_and_disjoint_physical_roles_from_original_camera_spl
     assert {row["sha256"] for row in result["fit_images"]}.isdisjoint(
         row["sha256"] for row in result["validation_images"]
     )
+    preview = result["review_preview"]
+    np.testing.assert_allclose(preview["outline_xy"], [[40, -25], [-40, -25], [-40, 25], [40, 25]], atol=1e-4)
+    np.testing.assert_allclose(preview["fit_xy"], [[-x, y] for x in (-34, -12, 12, 34) for y in (-20, 20)], atol=1e-4)
+    np.testing.assert_allclose(preview["check_xy"], [[19, -11], [-19, 9], [22, 16], [-22, -16]], atol=1e-4)
     assert not result["metric_impact_ready"] and not result["physically_validated"]
 
 

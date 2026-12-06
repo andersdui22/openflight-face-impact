@@ -1,3 +1,5 @@
+import { RecordedSurfaceSamplePreview } from './RecordedSurfaceSamplePreview';
+import { isSurfacePreview, type SurfacePreview } from '../utils/recordedSurfacePreview';
 import { useEffect, useRef, useState } from 'react';
 import { RealShotBoardAnnotation, type AnnotationSplit, type FaceLandmarkChoice } from './RealShotBoardAnnotation';
 import { readSurfaceDraft, surfaceDraftKey, surfaceDraftStorage, writeSurfaceDraft } from '../utils/surfaceReviewDraft';
@@ -48,6 +50,7 @@ type Result = {
   independent_surface_check_max_error_mm: number;
   scale_check_error_mm: number;
   max_landmark_check_error_px: number;
+  review_preview: SurfacePreview;
 };
 
 export function RealShotRecordedSurfaceReview({
@@ -194,6 +197,7 @@ export function RealShotRecordedSurfaceReview({
         candidate.recording_id !== recordingId ||
         candidate.physically_validated !== false ||
         candidate.metric_impact_ready !== false ||
+        !isSurfacePreview(candidate.review_preview) ||
         residuals.some((value) => !Number.isFinite(value) || value < 0)
       )
         throw new Error('The review did not return valid checks for this clip.');
@@ -315,6 +319,7 @@ export function RealShotRecordedSurfaceReview({
       {result && (
         <section aria-label="Measured surface review result">
           <p role="status">Review candidate only. No club profile changed and no impact measurement was produced.</p>
+          <RecordedSurfaceSamplePreview data={result.review_preview} />
           <dl>
             <dt>Physical scale check error</dt>
             <dd>{result.scale_check_error_mm.toFixed(2)} mm</dd>
