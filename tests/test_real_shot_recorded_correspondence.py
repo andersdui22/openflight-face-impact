@@ -4,6 +4,7 @@ import json
 from hashlib import sha256
 
 import numpy as np
+import pytest
 import test_real_shot_marker_correspondence as scene
 import test_real_shot_multiview_calibration as reference
 
@@ -140,3 +141,11 @@ def test_route_refuses_overlapping_recording_analysis(monkeypatch, tmp_path):
     with routes._analysis_lock:
         result = server.app.test_client().post(BASE, json=data, headers=DESKTOP)
         assert result.status_code == 409
+
+
+def test_saved_held_out_frame_cannot_anchor_model_assisted_matching():
+    from openflight.camera.real_shot_recorded_correspondence import _confirmed_anchor
+
+    annotation = {"index": 9, "board_pixels_px": [[10, 10]], "marker_pixels_px": {"A": [2, 3]}}
+    with pytest.raises(ValueError, match="not the held-out"):
+        _confirmed_anchor({"fit_views": [], "validation_views": [annotation]}, 9, (512, 400))

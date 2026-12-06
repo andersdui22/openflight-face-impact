@@ -23,6 +23,21 @@ export type BoardView = {
   marker_pixels_px: Record<string, Point>;
 };
 export type AnnotationSplit = { fit_views: BoardView[]; validation_views: BoardView[] };
+type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
+type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]>;
+const roles = ['fit_views', 'validation_views'] as const;
+
+function validPlan(value: FramePlan) {
+  if (!value || value.fit_views?.length !== 3 || value.validation_views?.length !== 2) return false;
+  const frames = [...value.fit_views, ...value.validation_views];
+  return (
+    frames.every(
+      (frame) => Number.isSafeInteger(frame?.index) && frame.index >= 0 && /^[a-f0-9]{64}$/.test(frame.frame_sha256)
+    ) &&
+    new Set(frames.map((frame) => frame.index)).size === 5 &&
+    new Set(frames.map((frame) => frame.frame_sha256)).size === 5
+  );
+}
 type SuggestedMatch = { marker_id: string; pixel_xy: Point };
 type Suggestions = {
   frame_sha256: string;
@@ -64,6 +79,7 @@ export function RealShotBoardAnnotation({
   const [points, setPoints] = useState<Record<string, Point>>({});
   const [split, setSplit] = useState<keyof AnnotationSplit>('fit_views');
   const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<FramePlan | null>(null);
   const [error, setError] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
   const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
@@ -71,9 +87,12 @@ export function RealShotBoardAnnotation({
   const [threshold, setThreshold] = useState('100');
   const thresholdValue = Number(threshold);
   const validThreshold = Number.isInteger(thresholdValue) && thresholdValue >= 1 && thresholdValue <= 254;
-  const anchors = [...annotations.fit_views, ...annotations.validation_views].filter((view) =>
-    seedMarkerIds?.every((id) => id in view.marker_pixels_px)
-  );
+  const anchors = annotations.fit_views.filter((view) => seedMarkerIds?.every((id) => id in view.marker_pixels_px));
+  const plannedRole =
+    preview &&
+    roles.find((role) => plan?.[role].some((frame) => frame.frame_sha256 === preview.detection.frame_sha256));
+  const reservedCheck = plannedRole === 'validation_views';
+  const reviewByHand = !!plan;
   const assisted = !!preview && assistedHashes.has(preview.detection.frame_sha256);
   const mounted = useRef(false);
   useEffect(() => {
@@ -121,7 +140,36 @@ export function RealShotBoardAnnotation({
     };
   }, [preview]);
 
-  async function load() {
+  async function suggestPlan() {
+    if (!optics || !rigid || assistedHashes.size || annotations.fit_views.length || annotations.validation_views.length)
+      return;
+    setError('');
+    setBusy(true);
+    try {
+      if (optics.size > 64 * 1024) throw new Error('Choose an optics candidate up to 64 KiB.');
+      const result = await setupRequest('multiview-suggest-views', {
+        id: recordingId,
+        rigid_board_attachment_confirmed: true,
+        optics_candidate_json: await optics.text(),
+      }).then((response) => response.json() as Promise<FramePlan>);
+      if (!validPlan(result)) throw new Error('The saved recording did not return five distinct frame receipts.');
+      if (mounted.current) {
+        setPreview(null);
+        setPlan(result);
+      }
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : 'Frame selection failed.');
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function load(index = frameIndex) {
+    const planned = plan
+      ? roles
+          .map((role) => ({ role, candidate: plan[role].find((item) => item.index === index) }))
+          .find((entry) => entry.candidate)
+      : undefined;
     if (!optics) return;
     setPreview(null);
     setSuggestions(null);
@@ -136,22 +184,22 @@ export function RealShotBoardAnnotation({
       const [detection, blob] = await Promise.all([
         setupRequest('multiview-board-annotation', {
           id: recordingId,
-          index: frameIndex,
+          index,
           optics_candidate_json: await optics.text(),
         }).then((result) => result.json() as Promise<Detected>),
-        setupRequest('continuous-frame', { id: recordingId, index: frameIndex, view: 'raw' }).then((result) =>
-          result.blob()
-        ),
+        setupRequest('continuous-frame', { id: recordingId, index, view: 'raw' }).then((result) => result.blob()),
       ]);
       if (
-        detection.index !== frameIndex ||
+        detection.index !== index ||
+        (planned && planned.candidate?.frame_sha256 !== detection.frame_sha256) ||
         !detection.requires_orientation_confirmation ||
         !detection.board_choices.length
       )
         throw new Error('The board detection did not match the selected frame.');
       if (mounted.current) {
         setPreview({ detection, url: URL.createObjectURL(blob) });
-        if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
+        if (planned) setSplit(planned.role);
+        else if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
       }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : 'Board detection failed.');
@@ -161,7 +209,8 @@ export function RealShotBoardAnnotation({
   }
 
   async function suggest() {
-    if (!optics || !preview || !choice || !confirmed || duplicate || !seedMarkerIds || !validThreshold) return;
+    if (!optics || !preview || !choice || !confirmed || duplicate || !seedMarkerIds || !validThreshold || reviewByHand)
+      return;
     const chosen = anchors.find((view) => view.frame_sha256 === anchor);
     if (!chosen) return;
     const { index, frame_sha256 } = preview.detection;
@@ -205,6 +254,7 @@ export function RealShotBoardAnnotation({
       !confirmed ||
       duplicate ||
       (assisted && split === 'validation_views') ||
+      (plannedRole && plannedRole !== split) ||
       !Object.keys(points).length ||
       annotations[split].length >= 24
     )
@@ -232,6 +282,47 @@ export function RealShotBoardAnnotation({
         positive axes in every view. Click only dots you can see, and keep each letter assigned to the same physical
         dot.
       </p>
+      <button
+        type="button"
+        disabled={
+          disabled ||
+          busy ||
+          !optics ||
+          !rigid ||
+          !!plan ||
+          assistedHashes.size > 0 ||
+          annotations.fit_views.length > 0 ||
+          annotations.validation_views.length > 0
+        }
+        onClick={() => void suggestPlan()}
+      >
+        Suggest three fitting and two independent check frames
+      </button>
+      {plan && (
+        <fieldset aria-label="Guided calibration frames" disabled={disabled || busy}>
+          <legend>Guided calibration frames</legend>
+          <p>These are board views, not confirmed dot observations. Review the board axes and dots in each.</p>
+          {roles.map((role) => (
+            <p key={role}>
+              {role === 'fit_views' ? 'Fitting ' : 'Independent check '}
+              {plan[role].map((frame) => {
+                const marked = annotations[role].some((row) => row.frame_sha256 === frame.frame_sha256);
+                return (
+                  <button
+                    type="button"
+                    key={frame.frame_sha256}
+                    disabled={marked}
+                    onClick={() => void load(frame.index)}
+                  >
+                    {role === 'fit_views' ? 'Fit' : 'Check'} frame {frame.index}
+                    {marked ? ' (reviewed)' : ''}
+                  </button>
+                );
+              })}
+            </p>
+          ))}
+        </fieldset>
+      )}
       <button type="button" disabled={disabled || busy || !optics} onClick={() => void load()}>
         {busy ? 'Detecting checkerboard…' : `Detect board on replay frame ${frameIndex}`}
       </button>
@@ -285,7 +376,7 @@ export function RealShotBoardAnnotation({
               Use this frame for
               <select
                 value={split}
-                disabled={disabled}
+                disabled={disabled || !!plannedRole}
                 onChange={(e) => setSplit(e.target.value as keyof AnnotationSplit)}
               >
                 <option value="fit_views">Fitting</option>
@@ -295,7 +386,10 @@ export function RealShotBoardAnnotation({
               </select>
             </label>
           </div>
-          {seedMarkerIds && !duplicate && (
+          {reservedCheck && (
+            <p>Independent check frame: confirm the board and mark the visible dots without suggestions.</p>
+          )}
+          {seedMarkerIds && !duplicate && !reviewByHand && (
             <div className="impact-controls__fields">
               <label>
                 Confirmed marker anchor
@@ -478,7 +572,7 @@ export function RealShotBoardAnnotation({
         optics={optics}
         annotations={annotations}
         board={activeBoard}
-        enabled={rigid && !seedMarkerIds}
+        enabled={rigid && !seedMarkerIds && !reviewByHand}
         assistedHashes={assistedHashes}
         disabled={disabled || busy}
         onReview={(review) => {

@@ -148,6 +148,22 @@ def _fit_diagnostics(views: list[_View]) -> tuple[tuple[float, float], float, fl
     return span, scale_ratio, perspective
 
 
+def _verified_projections(stream, manifest, board, max_samples, minimum):
+    mode = manifest["mode"]
+    if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
+        raise ValueError("Checkerboard selection requires frames between 80×80 and 1920×1200")
+    entries = sorted(manifest["frames"], key=lambda entry: entry["index"])
+    count = min(max_samples, len(entries))
+    if count < minimum:
+        raise ValueError(f"Recording contains fewer than {minimum} frames")
+    sampled = [entries[index] for index in np.linspace(0, len(entries) - 1, count, dtype=int)]
+    try:
+        projections, rasters, complete = _sample_geometry(stream, manifest, board, sampled)
+    except cv.error as error:
+        raise ValueError("OpenCV could not inspect the sampled checkerboard frames") from error
+    return projections, rasters, complete, count
+
+
 def suggest_recording_checkerboard_views(
     stream, manifest, board: Checkerboard, *, max_samples: int = 36
 ) -> CheckerboardViewSelection:
@@ -166,18 +182,9 @@ def suggest_recording_checkerboard_views(
         _MIN_VIEWS <= max_samples <= 48
     ):
         raise ValueError("Choose a sampling budget of 13 to 48 frames")
-    mode = manifest["mode"]
-    if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
-        raise ValueError("Checkerboard selection requires frames between 80×80 and 1920×1200")
-    entries = sorted(manifest["frames"], key=lambda entry: entry["index"])
-    count = min(max_samples, len(entries))
-    if count < _MIN_VIEWS:
-        raise ValueError("Recording contains fewer than 13 frames")
-    sampled = [entries[index] for index in np.linspace(0, len(entries) - 1, count, dtype=int)]
-    try:
-        projections, rasters, complete = _sample_geometry(stream, manifest, board, sampled)
-    except cv.error as error:
-        raise ValueError("OpenCV could not inspect the sampled checkerboard frames") from error
+    projections, rasters, complete, count = _verified_projections(
+        stream, manifest, board, max_samples, _MIN_VIEWS,
+    )
     if len(projections) < _MIN_VIEWS:
         raise ValueError(
             f"Only {len(projections)} geometrically distinct usable checkerboard views "
@@ -195,3 +202,32 @@ def suggest_recording_checkerboard_views(
         tuple(sorted(view.index for view in validation)),
         count, rasters, complete, len(projections), span, scale_ratio, perspective,
     )
+
+
+def suggest_club_annotation_views(stream, manifest, board):
+    """Propose three fit and two disjoint review frames before reading any dots."""
+    if manifest.get("state") != "complete":
+        raise ValueError("Finish the original club-and-checkerboard recording first")
+    projections, rasters, complete, count = _verified_projections(stream, manifest, board, 36, 5)
+    if len(projections) < 5:
+        raise ValueError(
+            f"Found {len(projections)} distinct board views in {count} sampled frames; "
+            "need 3 fitting and 2 separate check views. Keep the board attached to the club "
+            "and vary the position and tilt while keeping the entire board in view."
+        )
+    ranked = _rank_candidates(projections, 5)
+    frames = {entry["index"]: entry["sha256"] for entry in manifest["frames"]}
+    groups = ((0, 1, 3), (2, 4))
+    return {
+        **{
+            role: [
+                {"index": ranked[i].index, "frame_sha256": frames[ranked[i].index]}
+                for i in indices
+            ]
+            for role, indices in zip(("fit_views", "validation_views"), groups, strict=True)
+        },
+        "sampled_frame_count": count,
+        "distinct_raster_count": rasters,
+        "complete_board_count": complete,
+        "physically_validated": False,
+    }

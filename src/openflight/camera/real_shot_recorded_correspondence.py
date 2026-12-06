@@ -49,14 +49,13 @@ def _candidate_pixels(image, threshold):
 
 
 def _confirmed_anchor(annotations, index, image_size):
-    for split in ("fit_views", "validation_views"):
-        for existing in annotations[split]:
-            if existing["index"] == index:
-                return RegisteredMarkerView(
-                    str(index), image_size, np.asarray(existing["board_pixels_px"]),
-                    existing["marker_pixels_px"],
-                )
-    raise ValueError("Select a fully labelled anchor from the fit or held-out views")
+    for existing in annotations["fit_views"]:
+        if existing["index"] == index:
+            return RegisteredMarkerView(
+                str(index), image_size, np.asarray(existing["board_pixels_px"]),
+                existing["marker_pixels_px"],
+            )
+    raise ValueError("Select a fully labelled anchor from the fit views, not the held-out views")
 
 
 def _seed_geometry(candidate):
