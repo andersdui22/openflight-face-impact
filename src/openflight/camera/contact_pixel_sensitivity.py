@@ -44,12 +44,28 @@ def _radial_cases(endpoint):
         yield (None, ()) if points is None else ({**endpoint, "silhouette_rim_px": points}, points)
 
 
+
+def _joint_translation(endpoint, dx, dy, *, rim_side):
+    if not endpoint["markers"]:
+        return None, ()
+    markers = [{**marker, "xy_px": [marker["xy_px"][0] + dx, marker["xy_px"][1] + dy]}
+               for marker in endpoint["markers"]]
+    rim = [[x + rim_side * dx, y + rim_side * dy] for x, y in endpoint["silhouette_rim_px"]]
+    return {**endpoint, "markers": markers, "silhouette_rim_px": rim}, [
+        *rim, *(marker["xy_px"] for marker in markers),
+    ]
+
+
 def _cases(endpoint, group):
     if group == "ball_rim_radial":
         yield from _radial_cases(endpoint)
         return
     for dx, dy in _SHIFTS:
-        if group == "ball_rim_translation":
+        if group in ("common_marker_rim_translation", "opposing_marker_rim_translation"):
+            yield _joint_translation(
+                endpoint, dx, dy, rim_side=1 if group.startswith("common") else -1,
+            )
+        elif group == "ball_rim_translation":
             points = [[x + dx, y + dy] for x, y in endpoint["silhouette_rim_px"]]
             yield {**endpoint, "silhouette_rim_px": points}, points
         else:
@@ -66,7 +82,10 @@ def review_contact_pixel_sensitivity(endpoints, image_size, nominal, evaluate):
     width, height = image_size
     groups = {}
     anchor = np.array([nominal["x_mm"], nominal["y_mm"]])
-    for group in ("single_marker_shift", "ball_rim_translation", "ball_rim_radial"):
+    for group in (
+        "single_marker_shift", "ball_rim_translation", "ball_rim_radial",
+        "common_marker_rim_translation", "opposing_marker_rim_translation",
+    ):
         valid = []
         attempted = 0
         for index, endpoint in enumerate(endpoints):

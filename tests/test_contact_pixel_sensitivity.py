@@ -24,7 +24,7 @@ def test_single_endpoint_changes_no_inputs_and_counts_off_image_and_abstention()
         endpoints, (3, 3), {"x_mm": 1.0, "y_mm": 2.0}, reject_all
     )
     assert endpoints == baseline
-    assert len(changes) == 8
+    assert len(changes) == 12
     for group in ("single_marker_shift", "ball_rim_translation"):
         assert result["groups"][group] == {"attempted": 8, "supported": 0, "max_shift_mm": None}
     assert result["groups"]["ball_rim_radial"] == {
@@ -64,3 +64,30 @@ def test_coherent_rim_size_moves_points_radially_without_changing_originals():
     assert group["attempted"] == group["supported"] == 4
     assert abs(group["max_shift_mm"] - 2) < 1e-5
     assert value["physically_validated"] is False
+
+
+
+def test_joint_stress_keeps_common_and_opposing_biases_separate():
+    original = {"markers": [{"id": "A", "xy_px": [10, 10]}], "silhouette_rim_px": [[15, 20], [20, 25]]}
+    baseline = [deepcopy(original), deepcopy(original)]
+    inputs = deepcopy(baseline)
+
+    def evaluate(rows):
+        changed, = [row for row in rows if row != original]
+        marker = [value - ref for value, ref in zip(
+            changed["markers"][0]["xy_px"], original["markers"][0]["xy_px"], strict=True,
+        )]
+        delta = [value - ref for value, ref in zip(
+            changed["silhouette_rim_px"][0], original["silhouette_rim_px"][0], strict=True,
+        )]
+        return {"x_mm": 1 + math.dist(marker, delta), "y_mm": 2}
+
+    result = review_contact_pixel_sensitivity(inputs, (32, 32), {"x_mm": 1, "y_mm": 2}, evaluate)
+    assert inputs == baseline
+    assert result["groups"]["common_marker_rim_translation"] == {
+        "attempted": 8, "supported": 8, "max_shift_mm": 0.0,
+    }
+    assert result["groups"]["opposing_marker_rim_translation"] == {
+        "attempted": 8, "supported": 8, "max_shift_mm": 2.0,
+    }
+    assert result["physically_validated"] is False

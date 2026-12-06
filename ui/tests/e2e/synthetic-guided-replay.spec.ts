@@ -390,11 +390,15 @@ async function exerciseGuidedReplay(page: Page, request: APIRequestContext, fami
         single_marker_shift: { attempted: 36 },
         ball_rim_translation: { attempted: 8 },
         ball_rim_radial: { attempted: 4 },
+        common_marker_rim_translation: { attempted: 8 },
+        opposing_marker_rim_translation: { attempted: 8 },
       },
     });
     expect(result.pixel_sensitivity.groups.ball_rim_translation.supported).toBeGreaterThan(0);
     await expect(sensitivity).toContainText('Whole ball rim shifted');
     await expect(sensitivity).toContainText('Ball rim expanded or shrunk');
+    await expect(sensitivity).toContainText('Markers and ball rim shifted together');
+    await expect(sensitivity).toContainText('Markers and ball rim shifted in opposite directions');
     await expect(sensitivity).toContainText('not a physical uncertainty bound');
     if (process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT)
       await sensitivity.screenshot({ path: process.env.OPENFLIGHT_GUIDED_REAL_SCREENSHOT, type: 'jpeg' });
