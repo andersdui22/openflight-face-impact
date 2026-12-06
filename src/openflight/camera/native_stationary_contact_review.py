@@ -1,6 +1,7 @@
 """Cross-check a stationary approach contact against independent native optical originals."""
 
 from dataclasses import dataclass, field
+from hashlib import sha256
 from math import isfinite
 from typing import Literal
 
@@ -60,6 +61,9 @@ def review_native_stationary_contact(profile, observations, report, shot, *, max
         profile, observations, report, shot, native_media_foundation=True,
     )
     address = review_native_stationary_address(observations, report, shot)
+    departure_hashes = {sha256(image.tobytes()).hexdigest() for image in prepared.images}
+    if departure_hashes.intersection(address.original_luma_sha256):
+        raise ValueError("Address and departure originals share identical luminance")
     centers = _independent_address_centers(profile, address.rim, len(address.frame_indexes))
     spread = float(np.linalg.norm(centers[:, None] - centers, axis=-1).max())
     delta = float(np.linalg.norm(centers - prepared.geometries[0][1], axis=1).max())

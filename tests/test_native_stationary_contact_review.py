@@ -57,3 +57,13 @@ def test_bad_delivery_or_unconfirmed_optical_support_abstains():
     data = _address_scene(False)
     with pytest.raises(ValueError, match="disagree in depth"):
         review_native_stationary_contact(*data, max_center_delta_mm=.01)
+
+
+def test_address_verification_cannot_reuse_endpoint_luminance_under_another_delivery_index():
+    profile, records, report, shot = _address_scene(False)
+    records[-2][1].image = records[0][1].image.copy()
+    # Valid-looking intervening deliveries and saved duplicate flags do not
+    # make identical luminance an independent observation.
+    assert records[0][1].driver_sample != records[-2][1].driver_sample
+    with pytest.raises(ValueError, match="Address and departure originals share identical luminance"):
+        review_native_stationary_contact(profile, records, report, shot, max_center_delta_mm=10.)
