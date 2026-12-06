@@ -1,6 +1,6 @@
 """Cross-check independently identified occlusion against calibrated depth ordering."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
@@ -65,4 +65,8 @@ def review_planar_face_partial_rim(  # pylint: disable=too-many-arguments,too-ma
     )
     if any(observed[y, x] for x, y in candidate.samples_xy_px):
         raise ValueError("a proposed rim pixel conflicts with the independent occluder observation")
+    if candidate.subpixel and any(
+        observed[y, x] for edge in candidate.subpixel.edges for x, y in (edge.outside_xy_px,)
+    ):
+        candidate = replace(candidate, subpixel=None)
     return PlanarFaceRimReview(candidate, len(xy), len(near))

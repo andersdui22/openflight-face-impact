@@ -90,3 +90,32 @@ def test_no_planar_assumption_for_driver_and_no_use_of_resized_luma():
     inputs["independently_observed_mask"] = inputs["independently_observed_mask"][1:, :]
     with pytest.raises(ValueError, match="match calibrated optics"):
         review_planar_face_partial_rim(image[1:, :], **inputs)
+
+
+def test_synthetic_sphere_depth_comparison_uses_visible_arc_without_promoting_it():
+    from openflight.camera.real_shot_pose_3d import estimate_bound_ball_position
+
+    image, inputs = _scene()
+    profile = replace(inputs["profile"], ball_radius_mm=21.35)
+    inputs["profile"] = profile
+    cam = profile.calibration
+    fx, fy = cam.camera_matrix[0, 0], cam.camera_matrix[1, 1]
+    cx, cy = inputs["center_xy_px"]
+    radius_px = inputs["radius_px"]
+    true_depth = profile.ball_radius_mm * np.hypot(fx / radius_px, 1.)
+    inputs["independent_ball_center_mm"] = (0., 0., true_depth)
+    yy, xx = np.indices(image.shape)
+    d = np.hypot(xx - cx, (yy - cy) * fx / fy)
+    image = np.rint(28 + 164 * np.clip(.5 + (radius_px - d) / 2, 0, 1)).astype(np.uint8)
+    image[inputs["independently_observed_mask"]] = 220
+    result = review_planar_face_partial_rim(image, **inputs)
+    refined = result.candidate.subpixel
+    assert refined is not None
+    options = dict(image_size=cam.image_size, radius_mm=21.35, max_residual_rad=.003)
+    raw = estimate_bound_ball_position(cam, result.candidate.samples_xy_px, **options)
+    interpolated = estimate_bound_ball_position(
+        cam, [sample.interpolated_xy_px for sample in refined.edges], **options,
+    )
+    assert abs(interpolated.center_camera_mm[2] - true_depth) < .3
+    assert abs(interpolated.center_camera_mm[2] - true_depth) < abs(raw.center_camera_mm[2] - true_depth)
+    assert result.physically_validated is False

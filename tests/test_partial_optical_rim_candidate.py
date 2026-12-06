@@ -99,3 +99,51 @@ def test_local_unexplained_gap_is_not_bridged_despite_adequate_total_support():
     image[(angle > 1.10) & (angle < 1.55) & ~MASK] = 28
     with pytest.raises(ValueError, match="unexplained gap"):
         _propose(image)
+
+
+def test_subpixel_comparison_uses_exact_visible_edge_brackets_and_reduces_radius_bias():
+    center = (80.27, 69.68)
+    true_radius = 25.3
+    radial = np.hypot(X - center[0], Y - center[1])
+    # A sampled 2 px roll-off with a known midpoint at the true optical edge.
+    image = np.rint(28 + 164 * np.clip(.5 + (true_radius - radial) / 2, 0, 1)).astype(np.uint8)
+    image[MASK] = 220
+    candidate = _propose(image, center=center, radius=true_radius)
+
+    refined = candidate.subpixel
+    assert refined is not None
+    assert abs(refined.fitted_radius_px - true_radius) < .20
+    assert abs(refined.fitted_radius_px - true_radius) < abs(candidate.fitted_radius_px - true_radius)
+    assert refined.angular_span_deg >= 210
+    assert set(row.inside_xy_px for row in refined.edges).issubset(candidate.samples_xy_px)
+    for row in refined.edges:
+        x0, y0 = row.inside_xy_px
+        x1, y1 = row.outside_xy_px
+        assert not MASK[y0, x0] and not MASK[y1, x1]
+        assert image[y0, x0] >= 110 > image[y1, x1]
+        xy = np.array(row.interpolated_xy_px)
+        steps = np.subtract(row.outside_xy_px, row.inside_xy_px)
+        assert np.dot(xy - row.inside_xy_px, steps) >= 0
+        assert np.dot(xy - row.outside_xy_px, steps) <= 0
+        assert xy == pytest.approx((x0, y0) + steps * (float(image[y0, x0]) - 110) /
+                                   (float(image[y0, x0]) - float(image[y1, x1])))
+
+
+def test_refinement_does_not_make_an_unexplained_arc_or_clip_acceptable():
+    image = _scene()
+    angle = np.arctan2(Y - CENTER[1], X - CENTER[0])
+    image[(angle > 1.10) & (angle < 1.55) & ~MASK] = 255
+    with pytest.raises(ValueError, match="unexplained gap"):
+        _propose(image)
+
+
+def test_weak_local_crossing_withholds_only_the_interpolation():
+    image = _scene()
+    image[70, 55] = 113
+    image[70, 54] = 108
+    candidate = propose_partial_optical_rim_candidate(
+        image, center_xy_px=CENTER, radius_px=25.3, known_occlusion_mask=MASK,
+        thresholds=(100, 110, 112), clip_level=250,
+    )
+    assert (55, 70) in candidate.samples_xy_px
+    assert candidate.subpixel is None

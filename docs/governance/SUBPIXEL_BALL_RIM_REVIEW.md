@@ -39,3 +39,27 @@ original frame that did not satisfy the existing optical prerequisites.
 uv run --extra camera pytest -q tests/test_subpixel_optical_rim.py \
     tests/test_real_shot_live_optical.py tests/test_real_shot_pose_3d.py
 ```
+
+## Separately qualified partial rim in saved Replay
+
+The comparison above still requires a closed rim. The separate partial-rim
+sampler now also compares interpolated visible edges **after** it accepts its
+unchanged original-pixel evidence. The obstruction still needs independent
+confirmation, and the same visible coverage, original sample support, clipping
+and shape tests still apply. For each accepted source ray, keep its original
+inside pixel and the immediately adjacent outside pixel. Interpolate the
+original luminance crossing of the requested middle level only between these
+two positions. A weak crossing or a comparison fit which no longer meets the
+existing arc/shape requirements withholds the entire refinement, not the
+original qualified evidence. Planar depth review cannot interpolate through
+the independently observed foreground. No hidden section is filled.
+
+On a fixed generated edge profile with 36 combinations of fractional center
+and radius, the median absolute radius difference to the generated circle
+was 0.48 px for the bright-side pixels and 0.001 px for the interpolated
+variant, rounded. This is a deliberately ideal linear luminance model, not a
+claim of optical resolution, physical ball range precision or accuracy on a
+golf shot. A separate generated 42.70 mm sphere case exercises the calibrated
+cone solver on both sets of positions. The saved review draws a separate cyan
+overlay and never passes interpolated positions as observed pixels, copies
+them into the contact review, or changes the live metric acceptance policy.

@@ -130,6 +130,18 @@ def test_known_occlusion_retains_visible_original_partial_samples_without_metric
     assert intact["status"] == "candidate_requires_optical_review"
     assert partial["supported_angular_span_deg"] >= 210
     assert all(x < 117 and rasters[0][y, x] == 164 for x, y in partial["samples_xy_px"])
+    refined = partial["partial_subpixel_comparison"]
+    assert refined["status"] == "interpolated_visible_edges_only"
+    assert refined["supported_angular_span_deg"] >= 210
+    assert "partial_subpixel_comparison" not in intact
+    assert [row["inside_xy_px"] for row in refined["edges"]] == partial["samples_xy_px"]
+    for row in refined["edges"]:
+        inner, outer, middle = (np.array(row[name]) for name in (
+            "inside_xy_px", "outside_xy_px", "interpolated_xy_px",
+        ))
+        assert inner[0] < 117 and outer[0] < 117
+        assert np.all(np.minimum(inner, outer) <= middle)
+        assert np.all(middle <= np.maximum(inner, outer))
     assert "ball_pixel_evidence" not in partial
     assert call("continuous-metric-history").json["shots"] == []
 

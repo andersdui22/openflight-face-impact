@@ -89,8 +89,35 @@ def _partial_frame(image, roi, settings, partial):
         known_occlusion_mask=mask, thresholds=settings["thresholds"],
         clip_level=settings["clip_level"],
     )
-    return {"status": rim.status, "samples_xy_px": [(x+x0, y+y0) for x, y in rim.samples_xy_px],
-            "supported_angular_span_deg": rim.angular_span_deg}
+    row = {
+        "status": rim.status,
+        "samples_xy_px": [(x + x0, y + y0) for x, y in rim.samples_xy_px],
+        "supported_angular_span_deg": rim.angular_span_deg,
+    }
+    if rim.subpixel is not None:
+        row["partial_subpixel_comparison"] = _subpixel_row(rim.subpixel, x0, y0)
+    return row
+
+
+def _subpixel_row(refined, x0, y0):
+    def original(point):
+        return point[0] + x0, point[1] + y0
+
+    return {
+        "status": "interpolated_visible_edges_only",
+        "fitted_center_xy_px": original(refined.fitted_center_xy_px),
+        "fitted_radius_px": refined.fitted_radius_px,
+        "supported_angular_span_deg": refined.angular_span_deg,
+        "edges": [
+            {
+                "inside_xy_px": original(edge.inside_xy_px),
+                "outside_xy_px": original(edge.outside_xy_px),
+                "interpolated_xy_px": original(edge.interpolated_xy_px),
+            }
+            for edge in refined.edges
+        ],
+    }
+
 
 
 def _review_frame(image, entry, roi, settings, partial):

@@ -11,6 +11,10 @@ type Endpoint = {
   roi_xyxy: [number, number, number, number];
   samples_xy_px: [number, number][];
   original_png_base64: string;
+  partial_subpixel_comparison?: {
+    status: 'interpolated_visible_edges_only';
+    edges: { interpolated_xy_px: [number, number] }[];
+  };
   occlusion_xyxy?: [number, number, number, number];
 };
 type Review = {
@@ -155,6 +159,13 @@ function RimFrame({
         )}
         {!draft &&
           reviewed?.samples_xy_px.map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r="1.5" fill="#e6cf42" />)}
+        {!draft && reviewed?.partial_subpixel_comparison?.status === 'interpolated_visible_edges_only' && (
+          <g aria-label="Interpolated comparison, not observed pixels">
+            {reviewed.partial_subpixel_comparison.edges.map(({ interpolated_xy_px: [x, y] }, index) => (
+              <circle key={index} cx={x} cy={y} r="2.1" fill="none" stroke="#62e7ff" strokeWidth="0.8" />
+            ))}
+          </g>
+        )}
       </svg>
       <figcaption>
         Frame {preview.index} · SHA-256 {preview.sha256.slice(0, 12)}
@@ -165,6 +176,8 @@ function RimFrame({
               ? `${reviewed.samples_xy_px.length} visible partial rim samples; amber is the excluded box`
               : `${reviewed.samples_xy_px.length} candidate raster samples`))
           : 'Drag to set the blue box'}
+        {reviewed?.partial_subpixel_comparison?.status === 'interpolated_visible_edges_only' &&
+          ' · Cyan rings: interpolated visible edges only, not observed pixels'}
       </figcaption>
       {selectionError && <p role="status">{selectionError}</p>}
     </figure>

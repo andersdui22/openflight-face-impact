@@ -10,6 +10,27 @@ from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
 # OpenCV members are supplied by the native extension.
 # pylint: disable=no-member
 
+_MIN_EDGE_CODE_DROP = 6
+
+
+@dataclass(frozen=True)
+class InterpolatedRimEdge:
+    """An estimate bracketed by two original pixel centers."""
+
+    inside_xy_px: tuple[int, int]
+    outside_xy_px: tuple[int, int]
+    interpolated_xy_px: tuple[float, float]
+
+
+@dataclass(frozen=True)
+class PartialSubpixelRim:
+    """Refinement of the accepted visible arc only, with no reconstructed pixels."""
+
+    edges: tuple[InterpolatedRimEdge, ...]
+    fitted_center_xy_px: tuple[float, float]
+    fitted_radius_px: float
+    angular_span_deg: float
+
 
 @dataclass(frozen=True)
 class PartialOpticalRimCandidate:
@@ -20,6 +41,7 @@ class PartialOpticalRimCandidate:
     fitted_radius_px: float
     angular_span_deg: float
     status: str = "partial_candidate_requires_optical_review"
+    subpixel: PartialSubpixelRim | None = None
 
 
 def _validated_inputs(image, mask, proposal, levels, clip):
@@ -48,8 +70,8 @@ def _validated_inputs(image, mask, proposal, levels, clip):
     return raster, occluded, center
 
 
-def _ray_sample(values, points, levels, clip):
-    """Sample the original bright-side pixel of exactly one stable falling edge."""
+def _stable_edge_index(values, points, levels, clip):
+    """Locate the original bright-side index of exactly one stable falling edge."""
     transitions = [
         np.flatnonzero((values[:-1] >= level) & (values[1:] < level)) for level in levels
     ]
@@ -66,7 +88,35 @@ def _ray_sample(values, points, levels, clip):
         or np.any(values[low + 1 : low + 3] >= levels[0])
     ):
         return None
-    return tuple(int(v) for v in points[middle])
+    return middle
+
+
+def _ray_sample(values, points, levels, clip):
+    index = _stable_edge_index(values, points, levels, clip)
+    return None if index is None else tuple(int(v) for v in points[index])
+
+
+def _interpolated_edge(values, points, index, level, clip):
+    inside, outside = map(float, values[index:index + 2])
+    if inside >= clip or inside - outside < _MIN_EDGE_CODE_DROP:
+        return None
+    fraction = (inside - level) / (inside - outside)
+    x0, x1 = points[index:index + 2]
+    refined = x0 + fraction * (x1 - x0)
+    return InterpolatedRimEdge(tuple(map(int, x0)), tuple(map(int, x1)), tuple(map(float, refined)))
+
+
+def _refined_arc(edges, center, radius):
+    if any(edge is None for edge in edges):
+        return None
+    try:
+        fitted, radius_fit, span = _review_fit(
+            tuple(edge.interpolated_xy_px for edge in edges), center, radius,
+        )
+    except ValueError:
+        return None
+    return PartialSubpixelRim(tuple(edges), fitted, radius_fit, span)
+
 
 
 def _review_fit(samples, center, radius):
@@ -146,11 +196,16 @@ def _sample_partial_rim(  # pylint: disable=too-many-arguments
             missing.append(False)
             continue
         open_rays += 1
-        point = _ray_sample(raster[yy, xx], points, thresholds, clip_level)
-        missing.append(point is None)
-        if point is not None:
+        values = raster[yy, xx]
+        index = _stable_edge_index(values, points, thresholds, clip_level)
+        missing.append(index is None)
+        if index is not None:
             support += 1
-            samples[point] = None
+            point = tuple(map(int, points[index]))
+            if point not in samples:
+                samples[point] = _interpolated_edge(
+                    values, points, index, thresholds[1], clip_level,
+                )
     if not blocked_rays:
         raise ValueError("known occlusion does not intersect the search annulus")
     if len(samples) < 20 or support < 0.80 * open_rays:
@@ -160,4 +215,7 @@ def _sample_partial_rim(  # pylint: disable=too-many-arguments
         raise ValueError("unexplained gap outside the known occlusion")
     observed = tuple(samples)
     fitted_center, fitted_radius, span = _review_fit(observed, center, radius_px)
-    return PartialOpticalRimCandidate(observed, fitted_center, fitted_radius, span)
+    return PartialOpticalRimCandidate(
+        observed, fitted_center, fitted_radius, span,
+        subpixel=_refined_arc(tuple(samples.values()), center, radius_px),
+    )
