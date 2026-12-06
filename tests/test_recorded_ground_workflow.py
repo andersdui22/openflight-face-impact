@@ -343,3 +343,45 @@ def test_ground_replay_recomputes_optional_exact_registered_mesh_sole(case):
     wrong_frame = {**replay, "marker_measurement_frame_id": "unmatched physical frame"}
     assert post(wrong_frame).status_code == 422
     assert not archive.exists()
+
+
+def _with_departure_fixture(case, pose_indexes, centers):
+    client, data, root, _ = case
+    old_frames = (root / _STRIKE_ID / "frames.bin").read_bytes()
+    frame_bytes = SIZE[0] * SIZE[1] * 3 // 2
+    new_id = "e" * 32
+    meta = data["club_profile"]
+    payloads, rows = [], []
+    for i, (pose, center) in enumerate(zip(pose_indexes, centers, strict=True)):
+        source = old_frames[pose * frame_bytes:(pose + 1) * frame_bytes]
+        raster = np.frombuffer(source, dtype=np.uint8, count=SIZE[0] * SIZE[1]).reshape(SIZE[::-1]).copy()
+        raster[0, 0] = 50 + i
+        if center is not None:
+            cv.circle(raster, center, 18, 194, -1)  # pylint: disable=no-member
+        payload = _pack(raster)
+        payloads.append(payload)
+        annotation = deepcopy(data["annotations"][pose])
+        annotation["origin"].update(
+            recording_id=new_id, frame_index=i, delivery_sequence=i+1,
+            payload_sha256=sha256(payload).hexdigest(),
+            luminance_sha256=sha256(raster.tobytes()).hexdigest(),
+        )
+        rows.append(annotation)
+    _record(root, new_id, meta["mode"], {"opened": meta["camera_identity"]}, payloads)
+    return client, {**data, "id": new_id, "strike_window": [0, len(rows)-1], "annotations": rows}
+
+
+@pytest.mark.parametrize(("poses", "departure", "order", "reason"), [
+    ((0, 1, 2, 3, 3, 3, 3), True, "modeled_crossing_before_departure", None),
+    ((0, 0, 0, 0, 1, 2, 3), True, "inconclusive", "event_intervals_overlap_or_touch"),
+    ((0, 1, 2, 3, 3, 3, 3), False, "inconclusive", "need_bound_observed_ball_departure"),
+])
+def test_ground_replay_binds_departure_independently_to_original_window(case, poses, departure, order, reason):
+    centers = [(140, 180)] * 4 + ([(173, 180), (206, 180), (239, 180)] if departure else [None] * 3)
+    client, data = _with_departure_fixture(case, poses, centers)
+    response = _post(client, data)
+    assert response.status_code == 200, response.json
+    info = response.json["result"]["departure_order"]
+    assert info == {
+        "order": order, "reason": reason, "physically_validated": False, "sensor_timing_verified": False,
+    }

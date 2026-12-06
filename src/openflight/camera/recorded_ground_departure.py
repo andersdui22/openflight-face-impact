@@ -1,0 +1,74 @@
+"""Recompute optical departure evidence separately from the replay club model."""
+
+from types import SimpleNamespace
+
+import cv2 as cv
+import numpy as np
+
+from .continuous_recording import read_payload
+from .ground_departure_order import compare_ground_to_ball_departure
+from .ground_replay_evidence import _window_issue
+from .live_address_ball import stationary_ball_contradicts_departure
+from .live_ball_occlusion import unsupported_ball_occlusion
+from .real_shot_live_optical import live_optical_rim
+from .real_shot_tracking import RealShotTracker
+from .recording_observations import decode_recorded_luma
+
+# pylint: disable=protected-access,no-member
+
+
+def _supported_departure(report, observations):
+    shots = report["shots"]
+    if len(shots) != 1:
+        return None
+    shot = shots[0]
+    bracket = shot["departure_bracket_indexes"]
+    before, after = bracket
+    confirm = shot["departure_confirmed_index"]
+    lock = shot["lock_frame_index"]
+    if after != before + 1 or confirm != after + 1 or lock is None or lock >= before:
+        return None
+    frames = {row["index"]: row for row in report["frames"]}
+    images = {index: frame.image for index, frame, _ in observations}
+    if any(frames[index]["ball_source"] != "configured" for index in (before, after, confirm)):
+        return None
+    try:
+        for index in (before, after, confirm):
+            live_optical_rim(images[index], frames[index]["ball"], shot["ball_lock_radius_px"])
+    except (ValueError, cv.error, np.linalg.LinAlgError):
+        return None
+    if (stationary_ball_contradicts_departure(observations, report, shot, bracket)
+            or unsupported_ball_occlusion(observations, report, shot, bracket)):
+        return None
+    return before, after
+
+
+def review_ground_departure_order(stream, manifest, origins, first_contact):
+    """Only compare separately corroborated trajectory and modeled crossing sources.
+
+    Uses original delivery/frame order, not interpolated contact times. Reuse the
+    production contour and false-departure guards without changing shot settings.
+    """
+    by_index = {origin.frame_index: origin for origin in origins}
+    crossing = first_contact.frame_bracket
+    crossing_sources = (
+        tuple(by_index[i] for i in crossing)
+        if crossing and all(i in by_index for i in crossing) else None
+    )
+    departure_sources = None
+    if first_contact.status == "estimated" and _window_issue(origins) is None:
+        tracker = RealShotTracker()
+        observations = []
+        for origin in origins:
+            i = origin.frame_index
+            entry = manifest["frames"][i]
+            image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
+            tracker.observe_image(image, i, detect_clubhead=False)
+            observations.append((i, SimpleNamespace(image=image), False))
+        bracket = _supported_departure(tracker.report(), observations)
+        if bracket is not None:
+            departure_sources = tuple(by_index[i] for i in bracket)
+    return compare_ground_to_ball_departure(
+        first_contact, verified_window=origins, crossing_sources=crossing_sources,
+        observed_departure_sources=departure_sources,
+    )
