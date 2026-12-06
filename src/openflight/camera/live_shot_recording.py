@@ -11,6 +11,7 @@ from threading import Event, Lock, Thread
 from time import perf_counter_ns
 from uuid import uuid4
 
+from .live_address_ball import stationary_ball_contradicts_departure
 from .live_ball_occlusion import unsupported_ball_occlusion
 from .live_contact_evidence_summary import (
     add_withheld_optical_review,
@@ -120,6 +121,8 @@ def _rejection_reason(observations, report, shot, bracket):
         return "unconfirmed_continued_ball_motion"
     if _address_ball_reappears_immediately(report, shot, bracket):
         return "ball_reappeared_at_address"
+    if stationary_ball_contradicts_departure(observations, report, shot, bracket):
+        return "ball_still_visible_at_address"
     if unsupported_ball_occlusion(observations, report, shot, bracket):
         return "unconfirmed_ball_occlusion"
     return None
@@ -581,7 +584,7 @@ class LiveShotRecording:
             "heel_toe_offset_mm": None, "high_low_offset_mm": None,
         }
         provenance = {
-            "app_sha": self.metadata["app_sha"], "source": (
+            "app_sha": self.metadata["app_sha"], "live_run_id": self.run_id, "source": (
                 "media_foundation_live" if self.metadata["source"] == "native_camera_diagnostic"
                 else "synthetic_camera_setup_fixture"
             ),

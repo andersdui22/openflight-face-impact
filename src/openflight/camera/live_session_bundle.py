@@ -101,8 +101,32 @@ def session_bundle(archive, root, selection, include_originals):
         raise
 
 
-def diagnostic_run_bundle(root, report, recording_ids):
-    """Export a run snapshot and its retained diagnostic originals, not training statistics."""
+def _write_run_results(package, archive, report, root, include, stats):
+    session = report.get("camera_session_id")
+    if not _identity(session):
+        raise ValueError("The diagnostic snapshot has no valid camera session identity")
+    rows = (row for row in archive.iter_shots(
+        "real_live", filters={"session_id": session}, include_excluded=True,
+    ) if row["provenance"].get("live_run_id") == report["run_id"])
+    with (
+        SpooledTemporaryFile(max_size=1 << 20, mode="w+b", dir=root) as csv_file,
+        SpooledTemporaryFile(max_size=1 << 20, mode="w+b", dir=root) as evidence_file,
+    ):
+        def capture():
+            for row in _with_optional_media(rows, package, root, include, stats):
+                evidence_file.write((json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n").encode())
+                yield row
+
+        for line in render_csv(capture()):
+            csv_file.write(line.encode())
+        for name, stream in (("shots.csv", csv_file), ("saved-evidence.jsonl", evidence_file)):
+            stream.seek(0)
+            with package.open(name, "w", force_zip64=True) as destination:
+                shutil.copyfileobj(stream, destination)
+
+
+def diagnostic_run_bundle(root, report, recording_ids, *, archive=None, include_originals=False):
+    """Export decisions and optionally saved shots and originals from this exact run."""
     run_id = report.get("run_id")
     if not _identity(run_id):
         raise ValueError("The diagnostic snapshot has no valid run identity")
@@ -130,13 +154,21 @@ def diagnostic_run_bundle(root, report, recording_ids):
                 if shutil.disk_usage(root).free < needed + RESERVE_BYTES:
                     raise OSError("Insufficient free disk space for original candidate clips")
                 _write_clip(package, path, {**manifest, "candidate_review": read_live_candidate_review(path)}, clip)
+            stats = {"shots": 0, "original_clips": 0, "original_payload_bytes": total_bytes}
+            if archive is not None:
+                _write_run_results(package, archive, report, root, include_originals, stats)
             package.writestr("manifest.json", json.dumps({
                 "schema": "openflight-run-evidence-export-v1",
+                **({
+                    "camera_session_id": report["camera_session_id"],
+                    "saved_shots": stats["shots"], "saved_shot_original_clips": stats["original_clips"],
+                    "originals_requested": include_originals,
+                } if archive is not None else {}),
                 "run_id": run_id, "candidate_recordings": len(recording_ids),
                 "retained_recordings_not_included": max(
                     0, report.get("candidate_diagnostic_recordings", len(recording_ids)) - len(recording_ids),
                 ),
-                "original_payload_bytes": total_bytes,
+                "original_payload_bytes": stats["original_payload_bytes"],
                 "physical_accuracy_validated_by_export": False,
                 "sensor_exposure_timing_verified": False,
             }, allow_nan=False, indent=2))

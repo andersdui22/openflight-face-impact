@@ -47,6 +47,11 @@ def _check_archive(raw, run):
         assert archive.testzip() is None
         info = json.loads(archive.read("manifest.json"))
         assert info["run_id"] == run and info["candidate_recordings"] == 2, info
+        assert info["saved_shots"] == 2 and info["saved_shot_original_clips"] == 0, info
+        rows = [json.loads(line) for line in archive.read("saved-evidence.jsonl").splitlines()]
+        assert len(rows) == 2 and all(row["provenance"]["live_run_id"] == run for row in rows)
+        assert all(row["evidence"]["measurement_status"] == "withheld" for row in rows)
+        assert "shot_id" in archive.read("shots.csv").decode()
         assert not info["sensor_exposure_timing_verified"] and not info["physical_accuracy_validated_by_export"]
         clips = [name for name in archive.namelist() if name.endswith("/recording.json")]
         assert len(clips) == 2
@@ -93,7 +98,7 @@ def _exercise(origin):
     assert after["latest_shot"]["measurement_status"] == "withheld"
     assert after["processing_diagnostics"]["detector"]["samples"] > 0
     assert call("continuous-live-stop")["live"]["state"] == "stopped"
-    ticket = call("continuous-live-diagnostic-bundle", {"run_id": run, "include_originals": True})["download"]
+    ticket = call("continuous-live-diagnostic-bundle", {"run_id": run, "include_originals": True, "include_session_results": True})["download"]
     return _check_archive(get(ticket), run)
 
 
