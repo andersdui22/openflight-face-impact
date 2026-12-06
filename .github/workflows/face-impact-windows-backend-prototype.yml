@@ -42,6 +42,7 @@ on:
       - src/openflight/camera/offline_recording_cli.py
       - src/openflight/camera/synthetic_offline_impact_demo.py
       - tests/windows_packaged_smoke.ps1
+      - tests/test_windows_usb_camera.py
       - tests/windows_live_face_impact_smoke.py
       - tests/face_impact_usb_fixture_server.py
       - ui/electron/main.js

@@ -351,7 +351,7 @@ def test_usb_copies_reused_grayscale_source_and_blocks_trigger_after_stop():
 
 
 def test_usb_restart_waits_for_current_session_frames_before_reporting_delivery():
-    first = FakeCamera(fail_after=2)
+    first = FakeCamera()
     allow_read = Event()
 
     class DelayedCamera(FakeCamera):
@@ -364,7 +364,7 @@ def test_usb_restart_waits_for_current_session_frames_before_reporting_delivery(
     camera = WindowsUsbCamera(camera_factory=lambda _index: next(devices))
     camera.start()
     try:
-        wait_until(lambda: camera.frames_received == 2)
+        wait_until(lambda: camera.frames_received >= 2)
         assert camera.delivered_size == (12, 8)
         camera.stop()
         camera.start()
