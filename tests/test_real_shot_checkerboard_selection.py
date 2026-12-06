@@ -314,3 +314,66 @@ def test_square_board_axis_swap_cannot_manufacture_direction_separation():
         views.append(view)
     report = _board_direction_precheck(views, board, CAMERA)
     assert report["status"] == "more_sideways_separation_needed"
+
+
+@pytest.mark.parametrize("spare_kind", ["good", "clipped", "already_fit", "unknown_optics"])
+def test_club_plan_can_reuse_a_stronger_fitting_frame_without_changing_checks(
+    render_board, spare_kind,
+):
+    from dataclasses import replace
+
+    import cv2 as cv
+
+    from openflight.camera.checkerboard_calibration import CheckerboardCalibration
+    from openflight.camera.real_shot_checkerboard_selection import suggest_club_annotation_views
+
+    board = reference.BOARD
+    calibration = CheckerboardCalibration(reference.SIZE, reference.MATRIX, reference.DISTORTION,
+                                          .12, (.2, .15, .16))
+    center = board.object_points().astype(float).mean(axis=0)
+
+    def image(rotation, lateral=0.):
+        rotation = np.array(rotation)
+        origin = center + (lateral, 0., -460.)
+        return render_board(rotation, -(cv.Rodrigues(rotation)[0] @ origin))
+
+    rotations = ((.04, -.10, .02), (.04, .10, -.01), (-.10, -.05, -.2), (.07, .08, .23),
+                 (.09, -.08, -.13), (-.05, .05, .12), (.02, .02, -.35))
+    images = [image(rotation) for rotation in rotations]
+    alternate_angle = -.12 if spare_kind == "already_fit" else 0.
+    spare = image((0., np.arctan2(48., 460.), alternate_angle), 48.)
+    if spare_kind == "clipped":
+        spare[:, spare.shape[1] // 2:] = 150
+    images.append(spare)
+    if spare_kind != "already_fit":
+        # A stronger translated view that happens to be reserved for checking
+        # must not be used, even though its pose is attractive.
+        images.append(image((0., np.arctan2(68., 460.), .14), 68.))
+    if spare_kind == "unknown_optics":
+        calibration = replace(calibration, image_size=(320, 240))
+    stream, manifest = _record(images, native=True)
+    manifest["state"] = "complete"
+    initial = suggest_club_annotation_views(stream, manifest, board)
+    plan = suggest_club_annotation_views(stream, manifest, board, calibration=calibration)
+    assert plan["validation_views"] == initial["validation_views"]
+    fit_ids = [row["index"] for row in plan["fit_views"]]
+    if spare_kind == "good":
+        assert [row["index"] for row in initial["fit_views"]] == [9, 13, 15]
+        assert [row["index"] for row in initial["validation_views"]] == [7, 21]
+        assert fit_ids == [9, 13, 19]
+        assert plan["board_direction_precheck"]["status"] == "board_direction_separation_seen"
+        assert plan["board_direction_precheck"]["fit_frame_reselected"] is True
+        receipt = next(row for row in manifest["frames"] if row["index"] == 19)
+        assert next(row for row in plan["fit_views"] if row["index"] == 19)["frame_sha256"] == receipt["sha256"]
+        manifest["frames"].reverse()
+        assert suggest_club_annotation_views(stream, manifest, board, calibration=calibration) == plan
+        stream.seek(receipt["offset"])
+        stream.write(b"bad")
+        with pytest.raises(ValueError, match="SHA-256"):
+            suggest_club_annotation_views(stream, manifest, board, calibration=calibration)
+    else:
+        assert plan["fit_views"] == initial["fit_views"]
+        if spare_kind == "unknown_optics":
+            assert "board_direction_precheck" not in plan
+        else:
+            assert "fit_frame_reselected" not in plan["board_direction_precheck"]
