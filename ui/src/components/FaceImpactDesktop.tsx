@@ -263,6 +263,7 @@ export function FaceImpactDesktop({
                 liveDetection={liveDetection}
                 retentionLimit={retentionLimit}
                 diagnosticLimit={diagnosticLimit}
+                onChangeDiagnosticLimit={setDiagnosticLimit}
                 onDiagnosticStarted={() => setDiagnosticLimit(undefined)}
                 onRetentionStarted={() => setRetentionLimit(undefined)}
                 onChangeRetention={setRetentionLimit}

@@ -894,3 +894,60 @@ def test_opt_in_candidate_clips_preserve_real_flow_without_changing_training(app
         assert [row["frame_index"] for row in event["tracking_trace"]["frames"]] == [row[0] for row in rows]
         assert any(row["ball_observation_px"] for row in event["tracking_trace"]["frames"])
         assert event["reason"] == ("unconfirmed_ball_occlusion" if appearance == "shoe" else "departure_confirmed")
+
+
+def test_moving_specular_highlight_cannot_leave_the_original_ball_at_address():
+    """A brighter false candidate can hide a still-present IR ball from global detection."""
+    import cv2 as cv
+
+    saved = []
+    live = _live(lambda evidence, _provenance: saved.append(evidence) or evidence, window=(15, 12))
+    live._ball_options.update(ball_threshold=220, ball_minimum_area=200)
+    live._tracker.ball_threshold = 220
+    live._tracker.ball_minimum_area = 200
+    try:
+        for index in range(34):
+            image = np.full((120, 160), 12, np.uint8)
+            cv.circle(image, (38, 64), 10, 192, -1)  # pylint: disable=no-member
+            if 10 <= index <= 14:
+                cv.circle(image, (70 + 12 * (index - 10), 64), 10, 240, -1)  # pylint: disable=no-member
+            live._observe(index, _frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count + live.unconfirmed_motion_count == 1)
+        assert not saved
+        [event] = live.diagnostics()["recent_candidate_events"]
+        assert event["reason"] == "ball_still_visible_at_address"
+        assert event["departure_bracket_indexes"] == [9, 10]
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+
+
+@pytest.mark.parametrize("event", ("placement", "removal", "practice_swing", "occlusion", "light_shift"))
+def test_idle_golf_activity_does_not_save_a_shot(event):
+    """Ordinary address activity without outgoing ball motion must not save a result."""
+    import cv2 as cv
+
+    saved = []
+    live = _live(lambda evidence, _provenance: saved.append(evidence) or evidence)
+    try:
+        for index in range(35):
+            image = np.full((120, 160), 12, np.uint8)
+            hidden = (
+                (event == "placement" and index < 8)
+                or (event == "removal" and index >= 10)
+                or (event == "occlusion" and 10 <= index <= 12)
+            )
+            if not hidden:
+                cv.circle(image, (64, 64), 11, 234, -1)  # pylint: disable=no-member
+            if event == "practice_swing" and 6 <= index < 16:
+                for x, y in ((4, 17), (8, 24), (15, 20), (13, 30)):
+                    cv.circle(image, (x + 7 * index, y), 2, 255, -1)  # pylint: disable=no-member
+            if event == "light_shift" and 8 <= index < 12:
+                image[:] = np.minimum(image.astype(np.int16) + 99, 255)
+            live._observe(index, _frame(index, image, content_index=index))
+        live.stop()
+        assert live.finished.wait(2)
+        assert not saved
+    finally:
+        live.stop()
+        assert live.finished.wait(2)

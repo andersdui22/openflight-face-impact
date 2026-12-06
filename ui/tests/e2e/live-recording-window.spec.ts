@@ -279,7 +279,7 @@ test('run diagnostic ZIP includes camera originals only by explicit export choic
   await page.goto('/');
   const menu = page.getByLabel('Export run diagnostics');
   await menu.getByText('Export data', { exact: true }).click();
-  const checkbox = menu.getByLabel('Include original candidate clips');
+  const checkbox = menu.getByLabel('Include retained shot and candidate originals');
   await expect(checkbox).not.toBeChecked();
   const download = menu.getByRole('button', { name: 'Download diagnostic ZIP', exact: true });
   const first = page.waitForEvent('download');
@@ -294,7 +294,7 @@ test('run diagnostic ZIP includes camera originals only by explicit export choic
   await download.click();
   await second;
   expect(requests).toEqual([
-    { run_id: run, include_originals: false },
-    { run_id: run, include_originals: true },
+    { run_id: run, include_originals: false, include_session_results: true },
+    { run_id: run, include_originals: true, include_session_results: true },
   ]);
 });

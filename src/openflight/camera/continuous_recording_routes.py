@@ -347,10 +347,21 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if current is None or data.get("run_id") != current.run_id:
             return {"error": "The requested automatic run is no longer available"}, 409
         include = data.get("include_originals", False)
-        if type(include) is not bool:
-            raise ValueError("Choose whether to export retained candidate originals")
+        include_results = data.get("include_session_results", False)
+        if type(include) is not bool or type(include_results) is not bool:
+            raise ValueError("Choose whether to export retained originals and saved run results")
         report, recordings = current.diagnostic_export_snapshot(include)
-        return _issue_export_ticket("run-diagnostics", (root, report, recordings), None)
+        archive_path = None
+        if include_results:
+            metadata = current.metadata
+            report = {
+                **report, "camera_session_id": metadata["camera_session_id"],
+                "camera_settings": {
+                    key: metadata.get(key) for key in ("requested_fps", "driver_controls", "exposure_mode")
+                },
+            }
+            archive_path = Path(current_app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
+        return _issue_export_ticket("run-diagnostics", (root, report, recordings, archive_path, include), None)
     if action == "continuous-live-session-export":
         from .live_result_csv import selected_live_rows
         from .offline_session_archive import OfflineSessionArchive
@@ -729,10 +740,12 @@ def recording_download(token):
             return Response("Unable to write the session ZIP. Check available disk space.", status=507)
     if path == "run-diagnostics":
         from .live_session_bundle import diagnostic_run_bundle
+        from .offline_session_archive import OfflineSessionArchive
 
-        root, report, recordings = first
+        root, report, recordings, archive_path, include = first
         try:
-            output, size = diagnostic_run_bundle(root, report, recordings)
+            archive = OfflineSessionArchive(archive_path) if archive_path is not None else None
+            output, size = diagnostic_run_bundle(root, report, recordings, archive=archive, include_originals=include)
             response = send_file(output, mimetype="application/zip", as_attachment=True,
                                  download_name=f"openflight-run-{report['run_id']}.zip")
             response.content_length = size

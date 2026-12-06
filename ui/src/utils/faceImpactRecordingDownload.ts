@@ -117,6 +117,7 @@ export async function downloadLiveDiagnosticBundle(runId: string, includeOrigina
     await setupRequest('continuous-live-diagnostic-bundle', {
       run_id: runId,
       include_originals: includeOriginals,
+      include_session_results: true,
     })
   ).json();
   if (

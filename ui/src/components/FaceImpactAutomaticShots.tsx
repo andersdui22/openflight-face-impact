@@ -116,6 +116,7 @@ export function FaceImpactAutomaticShots({
   captureWindow,
   retentionLimit,
   diagnosticLimit,
+  onChangeDiagnosticLimit,
   onDiagnosticStarted,
   onRetentionStarted,
   onChangeRetention,
@@ -141,6 +142,7 @@ export function FaceImpactAutomaticShots({
   captureWindow?: LiveCaptureWindow;
   retentionLimit?: number;
   diagnosticLimit?: number;
+  onChangeDiagnosticLimit?: (limit?: number) => void;
   onDiagnosticStarted?: () => void;
   onRetentionStarted?: () => void;
   onChangeRetention?: (limit?: number) => void;
@@ -420,7 +422,7 @@ export function FaceImpactAutomaticShots({
           runReadiness={
             live && stageLabel ? (
               <span aria-label="Live registration and calibration status">
-                {stageLabel}
+                {latest && !running ? `Shot completed · ${stageLabel}` : stageLabel}
                 {running &&
                   live.metric_profile_ready !== undefined &&
                   (live.metric_profile_ready ? ' · Reviewed setup attached' : ' · No compatible metric setup')}
@@ -484,20 +486,31 @@ export function FaceImpactAutomaticShots({
                 >
                   <summary>Export data</summary>
                   <div className="live-stage__export-menu">
+                    {onChangeDiagnosticLimit && (
+                      <button
+                        type="button"
+                        disabled={running || busy}
+                        aria-pressed={running ? !!live?.retain_candidate_diagnostics : diagnosticLimit !== undefined}
+                        title="Keep original frames and tracking decisions for accepted and rejected candidates in the next run."
+                        onClick={() => onChangeDiagnosticLimit(diagnosticLimit === undefined ? 256 : undefined)}
+                      >
+                        Keep candidate originals
+                      </button>
+                    )}
                     {!runId && !latest && <p>No data from this run yet. Start shots or open Shot history.</p>}
                     {runId && (
                       <>
                         <button type="button" disabled={exportingClip} onClick={() => void exportRunDiagnostics(runId)}>
                           Download run diagnostics
                         </button>
-                        {Boolean(live?.candidate_diagnostic_count) && (
+                        {(Boolean(live?.candidate_diagnostic_count) || live?.retain_original_clips) && (
                           <label>
                             <input
                               type="checkbox"
                               checked={candidateOriginalsRun === runId}
                               onChange={(event) => setCandidateOriginalsRun(event.target.checked ? runId : undefined)}
                             />
-                            Include original candidate clips
+                            Include retained shot and candidate originals
                           </label>
                         )}
                         <button
