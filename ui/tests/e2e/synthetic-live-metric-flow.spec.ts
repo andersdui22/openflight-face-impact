@@ -81,10 +81,42 @@ async function checkMeasuredProfile(
     (id: string) => labels[setup.marker_ids_in_face_order.indexOf(id)]
   );
   if (checkReferenceEdit) {
-    await ready.getByRole('button', { name: 'Suggest marker identities' }).click();
-    await expect(ready.getByRole('status')).toContainText('Suggested marker identities');
-    await expect(ready.getByRole('checkbox')).not.toBeChecked();
-    await expect(saveSetup).toBeDisabled();
+    const clubBag = () => page.evaluate(() => localStorage.getItem('openflight.face-impact.player-club-profiles.v2'));
+    const savedBeforeSuggestion = await clubBag();
+    const suggest = async () => {
+      const requested = page.waitForRequest(
+        (req) =>
+          req.url().endsWith('/live-metric-profile-review') && req.postDataJSON()?.suggest_reference_binding === true
+      );
+      await ready.getByRole('button', { name: 'Suggest marker identities' }).click();
+      const requestBody = (await requested).postDataJSON();
+      await expect(ready.getByRole('status')).toContainText('Suggested marker identities');
+      await expect(ready.getByRole('checkbox')).not.toBeChecked();
+      await expect(saveSetup).toBeDisabled();
+      expect(await clubBag()).toBe(savedBeforeSuggestion);
+      return requestBody;
+    };
+    expect(await suggest()).not.toHaveProperty('reference_anchors');
+    await expect(ready.getByText('0 manual anchors for the next suggestion.')).toBeVisible();
+
+    const anchorSlot = ready.getByLabel('Marker for saved slot 1');
+    await anchorSlot.selectOption('');
+    await anchorSlot.selectOption(orderedLabels[0]);
+    await expect(ready.getByText('1 manual anchor for the next suggestion.')).toBeVisible();
+    const expectedAnchors = [{ reference_index: 0, marker_id: orderedLabels[0] }];
+    expect((await suggest()).reference_anchors).toEqual(expectedAnchors);
+    expect((await suggest()).reference_anchors).toEqual(expectedAnchors);
+    if (process.env.OPENFLIGHT_ANCHORED_BINDING_SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await ready
+        .getByText('1 manual anchor for the next suggestion.')
+        .evaluate((node) => node.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: process.env.OPENFLIGHT_ANCHORED_BINDING_SCREENSHOT, type: 'jpeg', quality: 78 });
+    }
+
+    await ready.getByLabel('Physical labels in saved pixel order').fill(orderedLabels.join(' '));
+    await expect(ready.getByText('0 manual anchors for the next suggestion.')).toBeVisible();
+    expect(await suggest()).not.toHaveProperty('reference_anchors');
   } else {
     for (const [index, label] of orderedLabels.entries()) {
       await ready.getByLabel(`Marker for saved slot ${index + 1}`).selectOption(label);

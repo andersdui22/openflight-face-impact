@@ -1,5 +1,7 @@
 """Known symmetric landmark layouts show why pose agreement is not identity."""
 
+from json import loads
+
 import cv2 as cv
 import numpy as np
 import pytest
@@ -75,3 +77,79 @@ def test_reference_suggestion_requires_a_known_identity_for_indistinguishable_bi
     setup["face_handedness"] = "left"
     with pytest.raises(ValueError, match="unique|ambiguous"):
         suggest_live_reference_binding(manifest, club, setup)
+
+
+def _symmetric_reference():
+    manifest, club, setup = _setup()
+    optics = loads(club["calibration_json"])["optics"]
+    club["reference_px"] = cv.projectPoints(
+        _MARKERS, cv.Rodrigues(ROTATION)[0], TRANSLATION,
+        np.asarray(optics["camera_matrix"]), np.asarray(optics["distortion"]),
+    )[0].reshape(-1, 2).tolist()
+    setup["face_reference"]["marker_xy_mm"] = _MARKERS[:, :2].tolist()
+    setup["face_handedness"] = "left"
+    return manifest, club, setup
+
+
+def test_known_physical_anchor_disambiguates_only_the_suggestion():
+    from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
+
+    manifest, club, setup = _symmetric_reference()
+    known = setup["marker_ids_in_face_order"]
+    draft = {**setup, "reference_marker_ids": [], "reference_confirmed": False}
+    anchors = [{"reference_index": 0, "marker_id": known[0]}]
+    result = suggest_live_reference_binding(manifest, club, draft, reference_anchors=anchors)
+    assert result["reference_marker_ids"] == known
+    assert result["reference_fit_rms_px"] < .001
+    assert result["physically_validated"] is False
+    assert draft["reference_marker_ids"] == []
+    with pytest.raises(ValueError, match="Confirm the visible"):
+        prepare_live_metric_profile(manifest, club, {**draft, "reference_marker_ids": known})
+
+
+@pytest.mark.parametrize("shape", ("wrong_index", "boolean", "unknown", "repeat_slot", "repeat_label", "extra", "null"))
+def test_suggestion_rejects_malformed_or_duplicate_known_anchors(shape):
+    manifest, club, setup = _symmetric_reference()
+    a, b = setup["marker_ids_in_face_order"][:2]
+    first = {"reference_index": 0, "marker_id": a}
+    inputs = {
+        "wrong_index": [{**first, "reference_index": 4}],
+        "boolean": [{**first, "reference_index": False}],
+        "unknown": [{**first, "marker_id": "unmeasured"}],
+        "repeat_slot": [first, {**first, "marker_id": b}],
+        "repeat_label": [first, {**first, "reference_index": 1}],
+        "extra": [{**first, "evidence": "guessed"}],
+        "null": None,
+    }
+    with pytest.raises(ValueError, match="anchor"):
+        suggest_live_reference_binding(manifest, club, setup, reference_anchors=inputs[shape])
+
+
+def test_geometrically_conflicting_anchors_do_not_generate_a_suggestion():
+    manifest, club, setup = _symmetric_reference()
+    labels = setup["marker_ids_in_face_order"]
+    anchors = [{"reference_index": index, "marker_id": labels[name]} for index, name in ((0, 0), (1, 2))]
+    with pytest.raises(ValueError, match="unique|ambiguous"):
+        suggest_live_reference_binding(manifest, club, setup, reference_anchors=anchors)
+
+
+def test_review_only_route_forwards_anchors_but_not_to_save(monkeypatch):
+    from openflight.camera import continuous_recording_routes as routes
+
+    manifest, club, setup = _symmetric_reference()
+    metadata = {**manifest, "source": "synthetic_camera_setup_fixture"}
+    monkeypatch.setattr(routes, "_recording_config", lambda _camera: (metadata, None, None))
+    monkeypatch.setattr(routes, "_job", None)
+    monkeypatch.setattr(routes, "_live", None)
+    labels = setup["marker_ids_in_face_order"]
+    draft = {**setup, "reference_marker_ids": [], "reference_confirmed": False}
+    body = {"club_profile": club, "setup": draft,
+            "reference_anchors": [{"reference_index": 0, "marker_id": labels[0]}]}
+    result = routes._live_recording_action(
+        "live-metric-profile-review", None, {**body, "suggest_reference_binding": True},
+        physical_authorized=False,
+    )
+    assert result["reference_marker_ids"] == labels and result["physically_validated"] is False
+    assert draft["reference_confirmed"] is False and not draft["reference_marker_ids"]
+    with pytest.raises(ValueError, match="only used when suggesting"):
+        routes._live_recording_action("live-metric-profile-review", None, body, physical_authorized=False)
