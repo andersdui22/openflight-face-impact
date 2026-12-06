@@ -216,6 +216,10 @@ def install_fixture(directory):
                 if isinstance(training, MetricTrainingDevice):
                     return {"connected": True, "club": training.club, "setup": training.metric_setup}
                 return {"connected": True}
+            if action == "prepare-face-landmarks" and training is not None:
+                from synthetic_face_landmark_recording import make_face_landmark_recording
+
+                return make_face_landmark_recording(server.app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
             if isinstance(training, TrainingDevice) and not training.released:
                 if action == "repeat-luma":
                     training.stamp_pixels = False
