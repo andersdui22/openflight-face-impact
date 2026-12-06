@@ -174,16 +174,23 @@ def test_same_luminance_with_different_native_payload_does_not_make_independent_
     with pytest.raises(ValueError, match="distinct luminance"):
         review_recorded_club_surface(new, manifest, packet)
 
-def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_board_evidence(
-    monkeypatch, tmp_path,
-):
-    from openflight import server
-    from openflight.camera import continuous_recording_routes as routes
+def _named_surface_fixture(textured=False):
     from openflight.camera.real_shot_marker_geometry_sidecar import build_review_only_marker_sidecar
     from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
-    from openflight.camera.recorded_club_surface_review import suggest_named_club_face_views
 
     stream, manifest, packet = _evidence(True, native=True)
+    if textured:
+        raw = bytearray(stream.getvalue())
+        patch = np.random.default_rng(726).integers(30, 230, size=(21, 21), dtype=np.uint8)
+        for index, (x, y, bright) in enumerate(((70, 50, 0), (76, 46, 15))):
+            entry = manifest["frames"][index]
+            start = entry["offset"]
+            luma = np.frombuffer(raw, offset=start, count=SIZE[0] * SIZE[1], dtype=np.uint8)
+            luma = luma.reshape(SIZE[1], SIZE[0])
+            luma[y-10:y+11, x-10:x+11] = patch + bright
+            entry["sha256"] = sha256(raw[start:start + entry["size"]]).hexdigest()
+            packet["annotations"]["fit_views"][index]["frame_sha256"] = entry["sha256"]
+        stream = BytesIO(raw)
     marker_packet = deepcopy(packet)
     association = list(FIT_IDS[:2] + FIT_IDS[-2:])
     for split in marker_packet["annotations"].values():
@@ -204,6 +211,17 @@ def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_boar
         "player_id": "named-player", "club_id": "test-driver", "profile": profile, "marker_review": sidecar,
         "confirmed_same_assembly": True,
     }
+    return stream, manifest, packet, association
+
+
+def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_board_evidence(
+    monkeypatch, tmp_path,
+):
+    from openflight import server
+    from openflight.camera import continuous_recording_routes as routes
+    from openflight.camera.recorded_club_surface_review import suggest_named_club_face_views
+
+    stream, manifest, packet, association = _named_surface_fixture()
     frozen = deepcopy(packet)
     compared = review_recorded_club_surface(stream, manifest, packet)["named_club_face_review"]
     assert compared["club_id"] == "test-driver"
@@ -272,4 +290,49 @@ def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_boar
     response = client.post(path, headers={**local, "X-OpenFlight-Physical-Camera": "review-test-token"}, json=frozen)
     assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
     assert response.json == plan
+    assert (tmp_path / "frames.bin").read_bytes() == original
+
+def test_fit_proposal_route_verifies_source_roles_and_never_admits_observations(monkeypatch, tmp_path):
+    from openflight import server
+    from openflight.camera import continuous_recording_routes as routes
+
+    stream, manifest, packet, _ = _named_surface_fixture(textured=True)
+    original = stream.getvalue()
+    (tmp_path / "frames.bin").write_bytes(original)
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(routes, "_root", lambda: tmp_path)
+    monkeypatch.setattr(routes, "_select", lambda _, __: tmp_path)
+    monkeypatch.setattr(routes, "_load_index", lambda _: manifest)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "review-test-token")
+    client = server.app.test_client()
+    path = "/api/face-impact/camera-setup/multiview-face-fit-proposal"
+    local = {"X-OpenFlight-Camera-Setup": "1"}
+    native = {**local, "X-OpenFlight-Physical-Camera": "review-test-token"}
+
+    def frame(index):
+        return {"index": index, "frame_sha256": manifest["frames"][index]["sha256"]}
+
+    request = {
+        "id": manifest["id"], "optics_candidate_json": packet["optics_candidate_json"],
+        "named_club_review": packet["named_club_review"], "rigid_board_attachment_confirmed": True,
+        "landmark_id": "surface-1", "observed_px": [70, 50], "confirmed_source_observation": True,
+        "source": frame(0), "target": frame(1),
+    }
+    assert client.post(path, headers=local, json=request).status_code == 403
+    response = client.post(path, headers=native, json=request)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert response.json["pixel_xy"] == [76, 46]
+    assert response.json["target"] == frame(1)
+    assert response.json["evidence_class"] == "suggested_correspondence_requires_review"
+    assert not response.json["observation_saved"] and not response.json["physically_validated"]
+    for key, value in (
+        ("target", frame(4)),
+        ("source", frame(5)),
+        ("source", frame(1)),
+        ("landmark_id", "check-1"),
+        ("confirmed_source_observation", False),
+        ("target", {**frame(1), "frame_sha256": "a" * 64}),
+    ):
+        assert client.post(path, headers=native, json={**request, key: value}).status_code == 422
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["frames.bin"]
     assert (tmp_path / "frames.bin").read_bytes() == original
