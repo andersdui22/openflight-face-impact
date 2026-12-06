@@ -115,3 +115,16 @@ Darkness inside the ball image alone, a broadly changed exposure window,
 two competing regions or incompatible depth withhold the suggestion.
 The result is an editable rectangle, not an observed occlusion; the user
 must independently confirm visible foreground before any optical review.
+
+### Independent third-pose sensitivity (development comparison)
+
+An original observation immediately before the existing departure bracket
+can constrain a second pose path. Translation and local rotation-vector
+coordinates are interpolated quadratically at order phases −1, 0 and 1.
+The original endpoint ball path is held fixed and both pose paths use the
+same contact, outline and phase-sensitivity gates. The three-pose result is
+reported separately from the original bracket result; it is not an accuracy
+bound or a preferred measurement. Native delivery must be consecutive and
+the third raw luminance image and bound marker observations independent.
+A missing or reacquired pose cannot fill the third observation. The phase
+coordinates are interpolation parameters, not sensor exposure times.

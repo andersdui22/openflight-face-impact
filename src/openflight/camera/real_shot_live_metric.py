@@ -1,6 +1,7 @@
 """Conditional contact estimate from two original live frames and prepared geometry."""
 
 from dataclasses import asdict, dataclass, replace
+from functools import partial
 
 import cv2 as cv
 import numpy as np
@@ -35,26 +36,31 @@ def _gap(hypothesis, radii, ball_radius):
     return float(np.linalg.norm(offset) - ball_radius)
 
 
-def _for_gap(left, right, radii, ball_radius, target):
+def _for_gap(path, radii, ball_radius, target):
     lower, upper = 0.0, 1.0
     for _ in range(24):
         phase = (lower + upper) / 2
-        hypothesis = next(_interpolate(left, right, [phase]))
+        hypothesis = next(path([phase]))
         if _gap(hypothesis, radii, ball_radius) > target:
             lower = phase
         else:
             upper = phase
-    return next(_interpolate(left, right, [(lower + upper) / 2]))
+    return next(path([(lower + upper) / 2]))
 
 
 def solve_live_contact_bracket(profile, left, right):
     """Estimate only a supported approach crossing, never a measured exposure time."""
+    return _solve_live_contact_path(profile, partial(_interpolate, left, right))
+
+
+def _solve_live_contact_path(profile, path):
+    """Reuse the same crossing, outline and phase-sensitivity gates for an explicit path."""
     outline = canonical_face_coordinates(profile.outline_xy_mm, profile.face_handedness)
     radii = _radii(profile.face, outline)
     ball_radius = profile.ball_radius_mm
     gaps = [
         _gap(hypothesis, radii, ball_radius)
-        for hypothesis in _interpolate(left, right, np.linspace(0, 1, 13))
+        for hypothesis in path(np.linspace(0, 1, 13))
     ]
     if (
         gaps[0] <= _TANGENCY_BAND_MM
@@ -63,7 +69,7 @@ def solve_live_contact_bracket(profile, left, right):
     ):
         raise ValueError("The two frames do not support a unique approaching contact crossing")
     nominal, early, late = [
-        _for_gap(left, right, radii, ball_radius, gap)
+        _for_gap(path, radii, ball_radius, gap)
         for gap in (0.0, _TANGENCY_BAND_MM, -_TANGENCY_BAND_MM)
     ]
     outcome = estimate_face_impact(
