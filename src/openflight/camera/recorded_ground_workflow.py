@@ -1,9 +1,11 @@
 """Decode explicit input for a non-saving offline ground review."""
 
 from dataclasses import asdict
+from math import isfinite
 
 from .club_mesh_sole_review import review_original_studio_sole
 from .ground_replay_evidence import GroundFrameOrigin
+from .mat_supported_ball_review import compare_mat_supported_ball
 from .measured_club_sole_review import (
     MeasuredSolePoint,
     MeasuredSoleProtocol,
@@ -117,11 +119,43 @@ def _board_and_address_ids(body):
     return board["id"], address["id"]
 
 
+def _mat_support_packet(data):
+    packet = _object(
+        data, {"resting_on_reviewed_mat", "max_disagreement_mm"},
+        "Supply the confirmed mat support and its comparison limit",
+    )
+    limit = packet["max_disagreement_mm"]
+    if (
+        packet["resting_on_reviewed_mat"] is not True
+        or not isinstance(limit, (int, float))
+        or isinstance(limit, bool)
+        or not isfinite(limit) or limit <= 0
+    ):
+        raise ValueError("Confirm the ball rested on the reviewed mat and provide a positive limit")
+    return limit
+
+
 def ground_address_source_ids(data):
     """Require original recording roles and exact, explicit address input."""
-    body = _object(data, {"board", "address", "optics_candidate_json"},
-                   "Supply the original board, address ball and shared optics")
+    keys = {"board", "address", "optics_candidate_json"}
+    if isinstance(data, dict) and "mat_support_check" in data:
+        _mat_support_packet(data["mat_support_check"])
+        keys.add("mat_support_check")
+    body = _object(data, keys, "Supply the original board, address ball and shared optics")
     return _board_and_address_ids(body)
+
+
+def _mat_support_summary(ball, packet):
+    limit = _mat_support_packet(packet)
+    try:
+        compared = compare_mat_supported_ball(
+            ball, resting_on_reviewed_mat=True, max_disagreement_mm=limit,
+        )
+    except ValueError as error:
+        return {"status": "withheld", "reason": str(error), "physically_validated": False}
+    return {
+        **asdict(compared), "status": "consistent_within_limit", "max_disagreement_mm": limit,
+    }
 
 
 def _review_board_and_address(data, optics, board_source, address_source):
@@ -147,7 +181,7 @@ def review_ground_stationary_address(data, *, board_source, address_source):
     """Report source-backed optical agreement, without persisting or publishing a ground model."""
     ground_address_source_ids(data)
     ball = _review_board_and_address(data, data["optics_candidate_json"], board_source, address_source)
-    return {
+    result = {
         "schema": "openflight-ground-stationary-address-review-v1",
         "recording_id": ball.recording_id,
         "frame_indexes": ball.frame_indexes,
@@ -159,7 +193,9 @@ def review_ground_stationary_address(data, *, board_source, address_source):
         "archived": False,
         "physically_validated": False,
     }
-
+    if "mat_support_check" in data:
+        result["mat_support_review"] = _mat_support_summary(ball, data["mat_support_check"])
+    return result
 
 
 def prepare_ground_strike_inputs(stream, manifest, data):

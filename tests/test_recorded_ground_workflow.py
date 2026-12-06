@@ -385,3 +385,39 @@ def test_ground_replay_binds_departure_independently_to_original_window(case, po
     assert info == {
         "order": order, "reason": reason, "physically_validated": False, "sensor_timing_verified": False,
     }
+
+
+def test_mat_check_is_optional_and_never_replaces_the_reviewed_optical_ball(case):
+    client, replay, root, archive = case
+    request = {
+        "board": replay["board"], "address": replay["address"],
+        "optics_candidate_json": replay["club_profile"]["calibration_json"],
+    }
+    source_bytes = {file: file.read_bytes() for file in root.glob("*/*")}
+    ordinary = _post_address(client, request)
+    assert ordinary.status_code == 200 and "mat_support_review" not in ordinary.json
+    request["mat_support_check"] = {
+        "resting_on_reviewed_mat": True, "max_disagreement_mm": .001,
+    }
+    result = _post_address(client, request)
+    assert result.status_code == 200, result.json
+    optical = result.json
+    comparison = optical.pop("mat_support_review")
+    assert optical == ordinary.json
+    assert comparison["status"] == "withheld"
+    assert comparison["physically_validated"] is False
+    assert "mat_constrained_center_mm" not in comparison
+    assert not archive.exists()
+    assert {file: file.read_bytes() for file in root.glob("*/*")} == source_bytes
+
+
+@pytest.mark.parametrize("confirmation,limit", [(False, 3), (1, 3), (True, 0), (True, True)])
+def test_requested_mat_check_requires_explicit_resting_confirmation_and_positive_limit(case, confirmation, limit):
+    client, replay, _, archive = case
+    request = {
+        "board": replay["board"], "address": replay["address"],
+        "optics_candidate_json": replay["club_profile"]["calibration_json"],
+        "mat_support_check": {"resting_on_reviewed_mat": confirmation, "max_disagreement_mm": limit},
+    }
+    assert _post_address(client, request).status_code == 422
+    assert not archive.exists()

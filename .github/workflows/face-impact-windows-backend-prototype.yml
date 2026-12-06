@@ -16,6 +16,8 @@ on:
       - src/openflight/camera/continuous_recording*.py
       - src/openflight/camera/recording_observations.py
       - src/openflight/camera/real_shot_tracking.py
+      - src/openflight/camera/recorded_ground_workflow.py
+      - src/openflight/camera/mat_supported_ball_review.py
       - src/openflight/camera/experimental_face_markers.py
       - ui/src/components/FaceImpactContinuousRecording.tsx
       - ui/src/components/FaceImpactAutomaticShots.tsx
@@ -33,6 +35,7 @@ on:
       - ui/src/utils/serverOrigin.ts
       - ui/src/components/FaceImpactCameraPreview.tsx
       - ui/src/components/FaceImpactCameraSetup.tsx
+      - ui/src/components/RealShotGroundAddressReview.tsx
       - .github/workflows/face-impact-windows-backend-prototype.yml
 
 permissions:
