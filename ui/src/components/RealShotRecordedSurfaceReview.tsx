@@ -31,6 +31,14 @@ const roles = groups.flatMap(({ points }) => points);
 const noAssistance = new Set<string>();
 const roleIds = new Set(roles.map(({ id }) => id));
 
+type DraftInputs = {
+  observations: AnnotationSplit;
+  plan: FramePlan | null;
+  surface: string;
+  hand: string;
+  span: string;
+};
+
 type Result = {
   schema: 'openflight-recorded-club-surface-review-v1';
   recording_id: string;
@@ -72,6 +80,13 @@ export function RealShotRecordedSurfaceReview({
   const [draftKey, setDraftKey] = useState<string | null | undefined>();
   const [draftPlan, setDraftPlan] = useState<FramePlan | null>(null);
   const [draftSaved, setDraftSaved] = useState(false);
+  const draftInputs = useRef<DraftInputs>({
+    observations: { fit_views: [], validation_views: [] },
+    plan: null,
+    surface: '',
+    hand: '',
+    span: '',
+  });
   useEffect(() => {
     if (!optics) return;
     let active = true;
@@ -80,8 +95,10 @@ export function RealShotRecordedSurfaceReview({
       const storage = surfaceDraftStorage();
       const previous = key && storage ? readSurfaceDraft(storage, key, roleIds) : null;
       if (previous) {
+        draftInputs.current = previous;
         setPicked(previous.observations);
         setDraftPlan(previous.plan);
+        setDraftSaved(true);
         setConfiguration({
           surface: previous.surface,
           hand: previous.hand,
@@ -96,21 +113,17 @@ export function RealShotRecordedSurfaceReview({
       active = false;
     };
   }, [recordingId, optics]);
-  useEffect(() => {
-    if (!draftKey || !(picked.fit_views.length || picked.validation_views.length || draftPlan)) return;
+
+  function saveDraft(patch: Partial<DraftInputs>) {
+    // The suggested frame plan arrives asynchronously. Merge it with the
+    // latest edits, not with values from when its request started.
+    const next = { ...draftInputs.current, ...patch };
+    draftInputs.current = next;
+    if (!draftKey || !(next.observations.fit_views.length || next.observations.validation_views.length || next.plan))
+      return;
     const storage = surfaceDraftStorage();
-    setDraftSaved(
-      !!storage &&
-        writeSurfaceDraft(storage, draftKey, {
-          version: 1,
-          observations: picked,
-          plan: draftPlan,
-          surface: configuration.surface,
-          hand: configuration.hand,
-          span: configuration.span,
-        })
-    );
-  }, [draftKey, draftPlan, picked, configuration.surface, configuration.hand, configuration.span]);
+    setDraftSaved(!!storage && writeSurfaceDraft(storage, draftKey, { ...next, version: 1 }));
+  }
 
   const available = roles.filter(
     ({ id }) =>
@@ -133,11 +146,13 @@ export function RealShotRecordedSurfaceReview({
     measured <= 500;
 
   function change<K extends keyof typeof configuration>(key: K, value: (typeof configuration)[K]) {
-    setConfiguration((current) => ({
-      ...current,
+    const next = {
+      ...configuration,
       ...(key === 'span' ? { scaleIndependent: false } : {}),
       [key]: value,
-    }));
+    };
+    setConfiguration(next);
+    if (key === 'surface' || key === 'hand' || key === 'span') saveDraft({ [key]: next[key] });
     setError('');
     setResult(null);
   }
@@ -208,7 +223,10 @@ export function RealShotRecordedSurfaceReview({
       <RealShotBoardAnnotation
         key={draftKey ?? 'no-draft-key'}
         initialPlan={draftPlan}
-        onPlan={setDraftPlan}
+        onPlan={(plan) => {
+          setDraftPlan(plan);
+          saveDraft({ plan });
+        }}
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
@@ -223,6 +241,7 @@ export function RealShotRecordedSurfaceReview({
         disabled={disabled || working || !rigid || (!!optics && draftKey === undefined)}
         onChange={(next) => {
           setPicked(next);
+          saveDraft({ observations: next });
           setConfiguration((current) => ({ ...current, confirmedFace: false, scaleIndependent: false }));
           setResult(null);
           setError('');
@@ -239,7 +258,7 @@ export function RealShotRecordedSurfaceReview({
           );
         })}
       </ul>
-      <fieldset disabled={disabled || working || !optics || !rigid}>
+      <fieldset disabled={disabled || working || !optics || !rigid || draftKey === undefined}>
         <legend>Independent scale and striking side</legend>
         <label>
           Face surface
