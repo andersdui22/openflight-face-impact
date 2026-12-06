@@ -24,7 +24,7 @@ export type BoardView = {
 };
 export type AnnotationSplit = { fit_views: BoardView[]; validation_views: BoardView[] };
 type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
-type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]>;
+export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]>;
 const roles = ['fit_views', 'validation_views'] as const;
 
 function validPlan(value: FramePlan) {
@@ -65,6 +65,8 @@ export function RealShotBoardAnnotation({
   faceLandmarks,
   annotationHeading,
   advanceOnClick = false,
+  initialPlan = null,
+  onPlan,
 }: {
   recordingId: string;
   frameIndex: number;
@@ -79,6 +81,8 @@ export function RealShotBoardAnnotation({
   faceLandmarks?: readonly FaceLandmarkChoice[];
   annotationHeading?: string;
   advanceOnClick?: boolean;
+  initialPlan?: FramePlan | null;
+  onPlan?: (value: FramePlan) => void;
 }) {
   const faceMode = !!faceLandmarks;
   const choices = faceLandmarks ?? ids.map((id) => ({ id, label: id }));
@@ -93,7 +97,7 @@ export function RealShotBoardAnnotation({
   const [points, setPoints] = useState<Record<string, Point>>({});
   const [split, setSplit] = useState<keyof AnnotationSplit>('fit_views');
   const [busy, setBusy] = useState(false);
-  const [plan, setPlan] = useState<FramePlan | null>(null);
+  const [plan, setPlan] = useState<FramePlan | null>(initialPlan);
   const [error, setError] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
   const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
@@ -170,6 +174,7 @@ export function RealShotBoardAnnotation({
       if (mounted.current) {
         setPreview(null);
         setPlan(result);
+        onPlan?.(result);
       }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : 'Frame selection failed.');
