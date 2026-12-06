@@ -179,3 +179,25 @@ def test_marker_ceiling_review_distinguishes_unavailable_candidate_extraction(mo
     report = assess_preview_sequence([_scene(i) for i in range(3)], PreviewView())["sequence"]
     assert report["marker_candidate_counts"] == [None] * 3
     assert report["near_ceiling_marker_candidate_counts"] == [None] * 3
+
+
+def test_dark_scene_with_repeated_local_ceiling_warns_against_brighter_reflections():
+    def dark(seed, marker):
+        raw = _scene(seed, marker=marker)
+        return np.where(raw < 50, 8, raw).astype(np.uint8)
+
+    bright = [dark(seed, marker=253) for seed in range(5)]
+    result = assess_preview_sequence(bright, PreviewView(ball_edge=40))
+    assert result["sequence"]["dark_frame_count"] == 5
+    assert result["sequence"]["near_ceiling_frame_count"] == 0
+    assert result["sequence"]["near_ceiling_marker_candidate_counts"] == [4] * 5
+    assert any("Keep the short-exposure profile" in tip for tip in result["sequence_suggestions"])
+    assert not any("First compare added continuous light" in tip for tip in result["sequence_suggestions"])
+
+    far_from_ceiling = [dark(seed, marker=216) for seed in range(5)]
+    ordinary = assess_preview_sequence(far_from_ceiling, PreviewView(ball_edge=40))
+    assert any("First compare added continuous light" in tip for tip in ordinary["sequence_suggestions"])
+
+    mixed = [*bright[:2], *far_from_ceiling[2:]]
+    limited = assess_preview_sequence(mixed, PreviewView(ball_edge=40))
+    assert not any("Keep the short-exposure profile" in tip for tip in limited["sequence_suggestions"])
