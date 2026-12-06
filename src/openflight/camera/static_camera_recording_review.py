@@ -64,7 +64,22 @@ def _source(stream, manifest, optics_json):
     )), board
 
 
-def _pairs(raw, sources):
+def _observation(selection, default, board, load):
+    if not isinstance(selection, dict):
+        raise ValueError("Choose a recorded checkerboard frame")
+    recording_id = selection.get("recording_id", default.manifest["id"])
+    if recording_id == default.manifest["id"]:
+        source = default
+    else:
+        source, actual_board = _source(*load(recording_id), default.optics_json)
+        if actual_board != board or source.camera.camera_id != default.camera.camera_id:
+            raise ValueError("An alternate clip must match the camera and checkerboard for its side")
+    frame = source.observed_board({key: value for key, value in selection.items()
+                                   if key != "recording_id"})
+    return frame, {"recording_id": recording_id, "index": selection["index"]}
+
+
+def _pairs(raw, sources, board, load):
     for index, pair in enumerate(raw):
         if not isinstance(pair, dict) or set(pair) != {
             "primary", "secondary", "same_static_board_and_order_confirmed",
@@ -72,12 +87,13 @@ def _pairs(raw, sources):
             raise ValueError("Each pair requires a reviewed view from both cameras")
         if pair["same_static_board_and_order_confirmed"] is not True:
             raise ValueError("Confirm that the board stayed still and its corner order matches")
-        yield StaticBoardPair(f"static-pair-{index + 1}",
-                              sources[0].observed_board(pair["primary"]),
-                              sources[1].observed_board(pair["secondary"]), True)
+        primary, primary_source = _observation(pair["primary"], sources[0], board, load)
+        secondary, secondary_source = _observation(pair["secondary"], sources[1], board, load)
+        yield (StaticBoardPair(f"static-pair-{index + 1}", primary, secondary, True),
+               {"primary_source": primary_source, "secondary_source": secondary_source})
 
 
-def review_static_recording_pair(primary, secondary, data):
+def review_static_recording_pair(primary, secondary, data, *, load):
     """Solve using only selected, checksum-verified frames and explicit board order."""
     sources, boards = zip(
         _source(*primary, data.get("primary_optics_candidate_json")),
@@ -93,7 +109,8 @@ def review_static_recording_pair(primary, secondary, data):
     if (not isinstance(fit, list) or not isinstance(held, list)
             or len(fit) < 3 or len(held) < 2 or len(fit) + len(held) > 16):
         raise ValueError("Use at least three fit and two distinct review pairs, up to 16 total")
-    pairs = tuple(_pairs((*fit, *held), sources))
+    records = tuple(_pairs((*fit, *held), sources, boards[0], load))
+    pairs, provenance = zip(*records, strict=True)
     review = review_static_camera_pair(
         sources[0].camera, sources[1].camera, boards[0], pairs[:len(fit)], pairs[len(fit):],
         measured_pitch_confirmed=True,
@@ -111,8 +128,10 @@ def review_static_recording_pair(primary, secondary, data):
         "board": asdict(review.board),
         "rotation": transform.rotation.tolist(),
         "translation_mm": transform.translation_mm.tolist(),
-        "fit": [asdict(score) for score in review.fit],
-        "held_out": [asdict(score) for score in review.held_out],
+        "fit": [asdict(score) | binding for score, binding in
+                zip(review.fit, provenance[:len(fit)], strict=True)],
+        "held_out": [asdict(score) | binding for score, binding in
+                     zip(review.held_out, provenance[len(fit):], strict=True)],
         "evidence_class": "operator_reviewed_static_board_candidate",
         "physically_validated": review.physically_validated,
         "exposure_sync_verified": review.exposure_sync_verified,

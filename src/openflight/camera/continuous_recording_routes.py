@@ -337,13 +337,22 @@ def _static_camera_recordings_review(root, data):
     if not _analysis_lock.acquire(blocking=False):
         return {"error": "A recording analysis is already running"}, 409
     try:
-        paths = tuple(_select(root, data.get(key)) for key in ("id", "secondary_id"))
-        if paths[0] == paths[1]:
+        ids = data.get("id"), data.get("secondary_id")
+        if ids[0] == ids[1]:
             raise ValueError("Select two distinct checkerboard recordings")
         with ExitStack() as stack:
-            sources = [(stack.enter_context((path / "frames.bin").open("rb")), _load_index(path))
-                       for path in paths]
-            return review_static_recording_pair(*sources, data), 200, {"Cache-Control": "no-store"}
+            sources = {}
+
+            def load(recording_id):
+                path = _select(root, recording_id)
+                if path not in sources:
+                    sources[path] = (stack.enter_context((path / "frames.bin").open("rb")),
+                                     _load_index(path))
+                return sources[path]
+
+            primary, secondary = (load(recording_id) for recording_id in ids)
+            return (review_static_recording_pair(primary, secondary, data, load=load),
+                    200, {"Cache-Control": "no-store"})
     finally:
         _analysis_lock.release()
 

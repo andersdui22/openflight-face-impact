@@ -14,7 +14,9 @@ continues to own the live shot path.
    from both positions. A pair does not need clock synchronization for this
    static review, but it does need the same stationary physical board. Use
    three or more distinct fit poses with changes in tilt and at least two
-   different held-out poses. Both cameras must see all inner corners.
+   different held-out poses. Both cameras must see all inner corners. You can
+   use one short clip per camera per pose: without moving the board, capture
+   the primary and secondary in turn, then adjust the board for the next pair.
 3. For each chosen frame request the existing `multiview-board-annotation`
    action. Select the zero-based `board_choices` entry matching the marked
    origin and axes. Do not select the same ordinal blindly across cameras.
@@ -25,12 +27,14 @@ continues to own the live shot path.
    `measured_pitch_confirmed` (true), `fit_pairs`, and `held_out_pairs`. Each
    pair has `primary`, `secondary` and
    `same_static_board_and_order_confirmed` (true). The two selections each have
-   `index`, `frame_sha256` and `orientation_choice`.
+   `index`, `frame_sha256` and `orientation_choice`. Optionally add
+   `recording_id` to a selection to use a short clip for that pose; it must
+   match its camera's bound optics and mode.
 5. Check every held-out cross-camera projection, not just the fit residual.
    The JSON is a review candidate only: the transform maps primary optical
    XYZ to secondary optical XYZ, in the supplied board's unit scale. It records
-   the two recording IDs, optical revisions, native modes and both hashes per
-   pair. There is no motion timing result, clubface zero or verified accuracy.
+   the two reference recording IDs, optical revisions and native modes, plus
+   both source recording IDs, selected indexes and hashes per pair. There is no motion timing result, clubface zero or verified accuracy.
 
 The fit uses fixed intrinsics and a robust joint reprojection refinement;
 independent board poses in both directions score the held-out views. The

@@ -143,3 +143,36 @@ def test_partial_recording_is_not_static_evidence(archives, tmp_path):
     )
     with pytest.raises(ValueError, match="finalized local checkerboard"):
         routes.recording_action("static-camera-pair-review", None, data, physical_authorized=True)
+
+
+def test_sequential_short_clips_can_supply_individual_static_pairs(archives, tmp_path):
+    data, truth = archives
+    selection = data["held_out_pairs"][0]["secondary"]
+    original = tmp_path / data["secondary_id"]
+    alternate_id = "f" * 32
+    alternate = tmp_path / alternate_id
+    alternate.mkdir()
+    manifest = json.loads((original / "recording.json").read_text(encoding="utf-8"))
+    manifest["id"] = alternate_id
+    entry = json.loads((original / "frames.jsonl").read_text(encoding="utf-8")
+                       .splitlines()[selection["index"]])
+    with (original / "frames.bin").open("rb") as stream:
+        stream.seek(entry["offset"])
+        payload = stream.read(entry["size"])
+    (alternate / "frames.bin").write_bytes(payload)
+    entry.update(index=0, offset=0)
+    (alternate / "frames.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    (alternate / "recording.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (alternate / "result.json").write_text(
+        json.dumps({"state": "complete", "written": 1}), encoding="utf-8"
+    )
+    selection.update(recording_id=alternate_id, index=0)
+    result, status, _headers = routes.recording_action(
+        "static-camera-pair-review", None, data, physical_authorized=True)
+    assert status == 200 and np.linalg.norm(result["translation_mm"] - truth[1]) < 1.
+    reviewed = result["held_out"][0]
+    assert reviewed["secondary_source"] == {"recording_id": alternate_id, "index": 0}
+    assert reviewed["secondary_frame_sha256"] == entry["sha256"]
+    selection.update(recording_id=data["id"])
+    with pytest.raises(ValueError, match="same camera and native mode"):
+        routes.recording_action("static-camera-pair-review", None, data, physical_authorized=True)
