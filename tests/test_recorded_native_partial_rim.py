@@ -16,7 +16,7 @@ from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_
 # pylint: disable=no-member
 
 
-def _retained():
+def _retained(*, occluded=True):
     manifest, club, setup = _setup()
     # Synthetic test scene, encoded in native layout; not a physical camera test.
     club["live_metric_setup"] = setup
@@ -33,10 +33,11 @@ def _retained():
     frames, chunks = [], []
     y, x = np.indices((480, 640))
     for index in range(9):
-        x_ball = 320 + (index - 6) * 55 if index > 6 else 320
-        disk = np.hypot(x - x_ball, y - 240) < 25
+        travel = max(index - 6, 0) * 55
+        x_ball, y_ball = (320 + travel, 240) if occluded else (320, 240 - travel)
+        disk = np.hypot(x - x_ball, y - y_ball) < 25
         image = np.where(disk, 165 + index, 28).astype(np.uint8)
-        if index == 6:
+        if index == 6 and occluded:
             image[215:267, 341:354] = 108
         for px in dots:
             cv.circle(image, tuple(np.rint(px).astype(int)), 2, 245, -1)
@@ -80,9 +81,11 @@ def test_replay_reconstructs_qualified_native_partial_rim_from_original_saved_ev
     assert result["review"]["candidate"]["angular_span_deg"] >= 210.
 
 
-def test_local_native_review_never_writes_history_or_originals(local_review):  # noqa: F811
+@pytest.mark.parametrize("operation", ("review", "compare_pose_paths"))
+def test_local_native_review_never_writes_history_or_originals(local_review, operation):  # noqa: F811
     _, path, call, _ = local_review
-    stream, manifest, data = _retained()
+    stream, manifest, data = _retained(occluded=operation == "review")
+    data["operation"] = operation
     manifest["id"] = data["id"] = path.name
     manifest["schema"] = "openflight-continuous-v1"
     metadata = {key: value for key, value in manifest.items() if key != "frames"}
@@ -100,9 +103,11 @@ def test_local_native_review_never_writes_history_or_originals(local_review):  #
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json["archived"] is False
     assert call("continuous-metric-history").json["shots"] == []
-    assert call("continuous-native-partial-rim-review", {
-        **data, "observed_occlusion_xyxy": [1, 2, 650, 400],
-    }).status_code == 422
+    if operation == "review":
+        assert call(action, {**data, "observed_occlusion_xyxy": [1, 2, 650, 400]}).status_code == 422
+    else:
+        assert response.json["status"] == "conditional_pose_path_comparison"
+        assert response.json["frame_indexes"] == [5, 6, 7]
     assert (path / "frames.bin").read_bytes() == payload
     assert (path / "frames.jsonl").read_text(encoding="utf-8") == ledger
 
@@ -154,3 +159,22 @@ def test_recorded_foreground_proposal_uses_original_replay_without_confirming_a_
         review_recorded_native_partial_rim(
             stream, manifest, {**data, "observed_occlusion_xyxy": list(result["suggestion"]["xyxy"])},
         )
+
+
+def test_saved_pose_comparison_has_no_foreground_requirement_and_never_promotes_a_result():
+    from openflight.camera.recorded_native_partial_rim import review_recorded_native_partial_rim
+
+    stream, manifest, data = _retained(occluded=False)
+    data = {key: value for key, value in data.items() if key not in (
+        "observed_occlusion_xyxy", "confirmed_visible_occluder",
+    )}
+    result = review_recorded_native_partial_rim(stream, manifest, {**data, "operation": "compare_pose_paths"})
+    assert result["status"] == "conditional_pose_path_comparison"
+    assert result["frame_indexes"] == (5, 6, 7)
+    assert result["delivery_sequences"] == (206, 207, 208)
+    assert len(set(result["original_luma_sha256"])) == 3
+    assert result["target_payload_sha256"] == data["target_payload_sha256"]
+    assert result["comparison"]["physically_validated"] is False
+    assert result["comparison"]["sensor_contact_time_known"] is False
+    assert result["archived"] is result["physically_validated"] is False
+    assert not result.get("impact") and "review" not in result

@@ -497,6 +497,23 @@ type NativeComparison = NativeScope & {
   };
 };
 
+type PoseImpact = { x_mm: number; y_mm: number };
+type NativePoseComparison = NativeScope & {
+  status: 'conditional_pose_path_comparison';
+  sensor_contact_time_known: false;
+  frame_indexes: [number, number, number];
+  comparison: {
+    baseline: PoseImpact | null;
+    baseline_reason: string | null;
+    three_pose: PoseImpact | null;
+    three_pose_reason: string | null;
+  };
+};
+
+function finitePoseImpact(impact: PoseImpact | null): impact is PoseImpact {
+  return impact != null && Number.isFinite(impact.x_mm) && Number.isFinite(impact.y_mm);
+}
+
 export function NativeReplayPartialRim({
   recordingId,
   mode,
@@ -517,6 +534,8 @@ export function NativeReplayPartialRim({
   const [confirmed, setConfirmed] = useState(false);
   const [suggestionNote, setSuggestionNote] = useState('');
   const [result, setResult] = useState<NativeComparison>();
+  const [poseComparison, setPoseComparison] = useState<NativePoseComparison>();
+  const [poseError, setPoseError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const { width, height } = mode;
@@ -643,6 +662,38 @@ export function NativeReplayPartialRim({
     }
   }
 
+  async function comparePosePaths() {
+    setBusy(true);
+    setPoseError('');
+    setPoseComparison(undefined);
+    try {
+      const reply: NativePoseComparison = await (
+        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'compare_pose_paths' })
+      ).json();
+      if (
+        !matchesOriginal(reply) ||
+        reply.status !== 'conditional_pose_path_comparison' ||
+        reply.sensor_contact_time_known !== false ||
+        !Array.isArray(reply.frame_indexes) ||
+        reply.frame_indexes.length !== 3 ||
+        reply.frame_indexes.some((frame, offset) => frame !== original.index + offset - 1) ||
+        !reply.comparison ||
+        (reply.comparison.baseline !== null && !finitePoseImpact(reply.comparison.baseline)) ||
+        (reply.comparison.three_pose !== null && !finitePoseImpact(reply.comparison.three_pose))
+      )
+        throw new Error('Pose comparison does not match the saved originals and calibration.');
+      setPoseComparison(reply);
+    } catch (failure) {
+      setPoseError(failure instanceof Error ? failure.message : 'Conditional pose comparison unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const chord = poseComparison?.comparison.baseline;
+  const third = poseComparison?.comparison.three_pose;
+  const separation = chord && third ? Math.hypot(chord.x_mm - third.x_mm, chord.y_mm - third.y_mm) : null;
+
   const edges = result?.review.candidate.subpixel?.edges;
   const overlay: Endpoint | undefined =
     result && preview
@@ -666,6 +717,42 @@ export function NativeReplayPartialRim({
         Uses the saved last stationary frame and three independent earlier address images. Drag a box over foreground
         you actually see. This does not save a measurement, fill a hidden contour, or change the shot result.
       </p>
+      <details aria-label="Contact pose model comparison">
+        <summary>Compare two and three observed club poses</summary>
+        <p>
+          Uses the same two ball observations in each model. The extra earlier club pose shows how the modeled contact
+          can change. Frame order is not sensor timing, and this comparison does not update the shot.
+        </p>
+        <button type="button" disabled={busy} onClick={() => void comparePosePaths()}>
+          Compare pose assumptions
+        </button>
+        {poseError && <p role="alert">{poseError}</p>}
+        {poseComparison && (
+          <div role="status">
+            <p>Separate comparison from original frames {poseComparison.frame_indexes.join(', ')}.</p>
+            {separation !== null ? (
+              <p>
+                Conditional contact estimates differ by {separation.toFixed(1)} mm. This is not a measurement
+                uncertainty bound.
+              </p>
+            ) : (
+              <>
+                {!chord && (
+                  <p>
+                    Two-pose result withheld: {poseComparison.comparison.baseline_reason ?? 'insufficient evidence'}.
+                  </p>
+                )}
+                {!third && (
+                  <p>
+                    Three-pose result withheld: {poseComparison.comparison.three_pose_reason ?? 'insufficient evidence'}
+                    .
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </details>
       <button type="button" disabled={busy} onClick={() => void load()}>
         Load last stationary original
       </button>
