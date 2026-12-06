@@ -94,9 +94,9 @@ export function RealShotMultiviewCalibration({
       <section aria-label="Automatic Club Calibration">
         <h3>Automatic Club Calibration</h3>
         <p>
-          Fit the camera optics first. Take several views with the board fixed to the club, then use those optics below
-          to measure the marker positions without importing files. One labelled view can help suggest the same dots in
-          later views. Keep separate views for an independent check.
+          Reuse matching saved optics if available. Capture a separate clip with the checkerboard rigidly fixed to the
+          club. Move and tilt them together while keeping the board and dots visible. Open that clip, then use the frame
+          suggestions below and confirm each view. No annotation file is needed.
         </p>
         <p aria-label="Club calibration evidence progress">
           {collected.fit_views.length} fit views · {collected.validation_views.length} independent check views. Each dot

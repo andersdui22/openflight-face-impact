@@ -137,3 +137,109 @@ def test_automatic_recording_fit_retains_independent_views_and_candidate_hash(bo
     assert result["view_selection"]["physically_validated"] is False
     with pytest.raises(ValueError, match="not both"):
         fit_recording_calibration(stream, manifest, {**data, "fit_frames": [0]})
+
+
+def test_suggests_three_fit_and_two_unassisted_check_frames_from_original_rasters(board_views):
+    from openflight.camera.real_shot_checkerboard_selection import suggest_club_annotation_views
+
+    # Exercise exact native NV12 and duplicate image content with different chroma.
+    stream, manifest = _record([board_views[0], board_views[0], *board_views[1:8]], native=True)
+    manifest["state"] = "complete"
+    result = suggest_club_annotation_views(stream, manifest, reference.BOARD)
+    fit, check = result["fit_views"], result["validation_views"]
+    assert len(fit) == 3 and len(check) == 2
+    assert len({row["frame_sha256"] for row in fit + check}) == 5
+    assert result["distinct_raster_count"] == 8
+    for row in fit + check:
+        assert row["frame_sha256"] == next(
+            entry["sha256"] for entry in manifest["frames"] if entry["index"] == row["index"]
+        )
+    assert not result["physically_validated"]
+    manifest["frames"].reverse()
+    assert suggest_club_annotation_views(stream, manifest, reference.BOARD) == result
+
+
+def test_club_plan_refuses_incomplete_or_repeated_checkerboard_views(board_views):
+    from openflight.camera.real_shot_checkerboard_selection import suggest_club_annotation_views
+
+    stream, manifest = _record([board_views[0]] * 7, native=True)
+    with pytest.raises(ValueError, match="Finish"):
+        suggest_club_annotation_views(stream, manifest, reference.BOARD)
+    manifest["state"] = "complete"
+    with pytest.raises(ValueError, match="Found 1 distinct"):
+        suggest_club_annotation_views(stream, manifest, reference.BOARD)
+    first = manifest["frames"][0]
+    stream.seek(first["offset"])
+    stream.write(b"BAD")
+    with pytest.raises(ValueError, match="SHA-256"):
+        suggest_club_annotation_views(stream, manifest, reference.BOARD)
+
+
+@pytest.mark.parametrize("depth", [0.0, 9.0])
+def test_guided_plan_supports_fit_and_independent_check_of_known_marker_geometry(
+    render_board, depth, monkeypatch, tmp_path,
+):
+    import json
+
+    import cv2 as cv
+
+    from openflight.camera import continuous_recording_routes as routes
+    from openflight.camera.real_shot_board_annotation import assist_recording_board_annotation
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    poses = (
+        ((-0.35, 0.29, 0.04), (-226, -96, 520)),
+        ((0.30, -0.33, 0.12), (25, -115, 465)),
+        ((0.26, 0.38, -0.13), (-213, -20, 510)),
+        ((-0.31, -0.27, 0.08), (25, -38, 550)),
+        ((0.45, 0.12, -0.05), (-110, -101, 365)),
+        ((-0.28, 0.40, -0.10), (-89, -83, 425)),
+        ((0.18, -0.47, 0.22), (-146, -126, 500)),
+    )
+    wanted = np.array([[24, 24, depth], [80, 28, depth], [97, 60, depth], [31, 64, depth]])
+    if depth:
+        wanted = np.vstack((wanted, [61, 58, 2 * depth]))
+    stream, manifest = _record([render_board(*pose) for pose in poses], native=True)
+    manifest.update(state="complete", id="club", identity={"opened": "test-camera"},
+                    source="native_camera_diagnostic")
+    raw = json.dumps({
+        "schema": "openflight-real-shot-calibration-candidate-v1",
+        "recording_id": "separate-optics", "camera_identity": "test-camera", "mode": manifest["mode"],
+        "board": {"columns": reference.BOARD.columns, "rows": reference.BOARD.rows,
+                  "square_size_mm": reference.BOARD.square_size_mm},
+        "optics": {"camera_matrix": reference.MATRIX.tolist(), "distortion": reference.DISTORTION.tolist(),
+                   "fit_rms_px": 0.1, "held_out_rms_px": [0.1, 0.1, 0.1]},
+    })
+
+    original = stream.getvalue()
+    (tmp_path / "frames.bin").write_bytes(original)
+    monkeypatch.setattr(routes, "_root", lambda: tmp_path)
+    monkeypatch.setattr(routes, "_select", lambda _, __: tmp_path)
+    monkeypatch.setattr(routes, "_load_index", lambda _: manifest)
+    request = {"id": "club", "rigid_board_attachment_confirmed": True, "optics_candidate_json": raw}
+    action = "multiview-suggest-views"
+    assert routes.recording_action(action, None, request, physical_authorized=False)[1] == 403
+    with pytest.raises(ValueError, match="rigidly attached"):
+        routes.recording_action(action, None, {"id": "club"}, physical_authorized=True)
+    plan = routes.recording_action(action, None, request, physical_authorized=True)
+    assert (tmp_path / "frames.bin").read_bytes() == original
+
+    def annotated(entry):
+        index = entry["index"]
+        rotation, translation = (np.array(vector, dtype=float) for vector in poses[(index - 5) // 2])
+        lens = (rotation, translation, reference.MATRIX, reference.DISTORTION)
+        oracle, _ = cv.projectPoints(reference.BOARD.object_points(), *lens)
+        dots, _ = cv.projectPoints(wanted, *lens)
+        detections = assist_recording_board_annotation(stream, manifest, {"index": index, "optics_candidate_json": raw})
+        # The fixture knows the physical board origin; production still requires the operator to identify it.
+        ordered = min(detections["board_choices"],
+                      key=lambda row: np.linalg.norm(np.asarray(row["board_pixels_px"]) - oracle.reshape(-1, 2)))
+        assert np.linalg.norm(np.asarray(ordered["board_pixels_px"]) - oracle.reshape(-1, 2)) < 8
+        return {**entry, "board_pixels_px": ordered["board_pixels_px"],
+                "marker_pixels_px": {chr(65 + i): dot.tolist() for i, dot in enumerate(dots.reshape(-1, 2))}}
+
+    annotations = {role: [annotated(entry) for entry in plan[role]] for role in ("fit_views", "validation_views")}
+    result = fit_recording_multiview_markers(stream, manifest, {"rigid_board_attachment_confirmed": True,
+                                              "optics_candidate_json": raw, "annotations": annotations})
+    assert np.max(np.abs(np.asarray(result["geometry"]["marker_xyz_board_mm"]) - wanted)) < 1
+    assert not result["metric_impact_ready"] and not result["physically_validated"]

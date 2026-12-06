@@ -36,7 +36,8 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "continuous-open", "continuous-frame", "continuous-export", "continuous-analyze",
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
             "continuous-ground-replay-review", "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
-            "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
+            "multiview-board-annotation", "multiview-suggest-views",
+            "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "static-camera-pair-review", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
             "live-metric-profile-review", "continuous-live-start", "continuous-live-status",
@@ -526,6 +527,20 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
                 raise ValueError("Select up to 24 compatible profiles for recognition")
             result["recognition"] = recognize_profile(result["reference_px"], profiles)
         return result
+    if action == "multiview-suggest-views":
+        from .real_shot_checkerboard_selection import suggest_club_annotation_views
+        from .real_shot_multiview_calibration import _recording_candidate
+
+        if data.get("rigid_board_attachment_confirmed") is not True:
+            raise ValueError("Confirm that the checkerboard was rigidly attached to the club")
+        board, _ = _recording_candidate(data.get("optics_candidate_json"), manifest)
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return suggest_club_annotation_views(stream, manifest, board)
+        finally:
+            _analysis_lock.release()
     if action == "multiview-board-annotation":
         from .real_shot_board_annotation import assist_recording_board_annotation
 

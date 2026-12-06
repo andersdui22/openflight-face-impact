@@ -159,4 +159,59 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await expect(multi.getByLabel('Evidence source')).toHaveValue('collected');
   await open(other);
   await expect(multi.getByRole('button', { name: 'Use matching camera optics', includeHidden: true })).toHaveCount(0);
+  await page.route('**/api/face-impact/camera-setup/multiview-suggest-views', (route) => {
+    const payload = route.request().postDataJSON();
+    expect(payload.id).toBe(same);
+    expect(payload.rigid_board_attachment_confirmed).toBe(true);
+    expect(JSON.parse(payload.optics_candidate_json).recording_id).toBe(first);
+    const frames = [0, 1, 2, 3, 4].map((index) => ({ index, frame_sha256: String(index).repeat(64) }));
+    return route.fulfill({
+      json: { fit_views: frames.slice(0, 3), validation_views: frames.slice(3), physically_validated: false },
+    });
+  });
+  await page.route('**/api/face-impact/camera-setup/multiview-board-annotation', (route) => {
+    const { index } = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        index,
+        frame_sha256: String(index).repeat(64),
+        requires_orientation_confirmation: true,
+        image_size: [640, 480],
+        board_choices: [
+          {
+            board_pixels_px: [[10, 10]],
+            origin_px: [10, 10],
+            positive_x_corner_px: [90, 10],
+            positive_y_corner_px: [10, 90],
+          },
+        ],
+      },
+    });
+  });
+  await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAm0AAAAASUVORK5CYII=',
+        'base64'
+      ),
+    })
+  );
+  await open(same);
+  await multi.getByText('Review multi-view marker geometry').click();
+  await multi.getByRole('button', { name: 'Use matching camera optics' }).click();
+  await multi.getByLabel('The board was rigidly fixed').check();
+  await multi.getByText('Annotate saved calibration frames', { exact: true }).click();
+  await multi.getByRole('button', { name: 'Suggest three fitting and two independent check frames' }).click();
+  const plan = multi.getByRole('group', { name: 'Guided calibration frames', exact: true });
+  await expect(plan.getByRole('button', { name: /Fit frame/ })).toHaveCount(3);
+  await expect(plan.getByRole('button', { name: /Check frame/ })).toHaveCount(2);
+  await plan.getByRole('button', { name: 'Check frame 3', exact: true }).click();
+  await expect(multi.getByLabel('Use this frame for')).toHaveValue('validation_views');
+  await expect(multi.getByLabel('Use this frame for')).toBeDisabled();
+  await expect(multi.getByText('Independent check frame:', { exact: false })).toBeVisible();
+  await expect(multi.getByRole('button', { name: 'Suggest marker identities', exact: true })).toHaveCount(0);
+  if (process.env.OPENFLIGHT_GUIDED_SCREENSHOT) {
+    await plan.screenshot({ path: process.env.OPENFLIGHT_GUIDED_SCREENSHOT, type: 'jpeg' });
+  }
 });
