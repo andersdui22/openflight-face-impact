@@ -78,3 +78,19 @@ foreground pixels before affecting partial-rim review. It does not derive
 an occlusion mask from shape alone, assign ball identity, or replace a missing
 optical contour in live or saved metrics. Missing or unusable curvature
 withholds the curved comparison rather than silently substituting a plane.
+
+### Native last-stationary frame review
+
+The native comparison now binds the last stationary candidate to its exact
+saved luminance hash and consecutive native delivery. It checks three earlier
+address originals and independently fits a sphere from each one, requiring
+agreement within a caller-supplied diagnostic limit. Neither departure
+endpoint contributes to that prior. The target still requires its own
+observed tracker localization, at least four strong, bound marker positions,
+and separately identified foreground pixels. Optical levels come from the
+shared acceptable address contrast, not from making the target pass.
+
+A requested mask for the first moving frame is rejected. Native delivery
+order is not sensor exposure timing. This is a conditional review primitive,
+not a new live acceptance path, replacement moving-ball position, or
+an automatically saved physical result.
