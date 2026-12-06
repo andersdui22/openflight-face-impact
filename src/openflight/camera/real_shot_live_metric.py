@@ -112,17 +112,21 @@ def _fit_marker_pose(profile, model, positions):
     )
 
 
-def _endpoint(profile, image, ball, stationary_radius, matched):
-    model, positions = _strong_marker_inputs(profile, matched)
-    pose = _fit_marker_pose(profile, model, positions)
-    rim = live_optical_rim(image, ball, stationary_radius)
-    sphere = estimate_bound_ball_position(
+def _fit_ball_center(profile, samples):
+    return estimate_bound_ball_position(
         profile.calibration,
-        rim.samples_xy_px,
+        samples,
         image_size=profile.calibration.image_size,
         radius_mm=profile.ball_radius_mm,
         max_residual_rad=0.003,
     )
+
+
+def _endpoint(profile, image, ball, stationary_radius, matched):
+    model, positions = _strong_marker_inputs(profile, matched)
+    pose = _fit_marker_pose(profile, model, positions)
+    rim = live_optical_rim(image, ball, stationary_radius)
+    sphere = _fit_ball_center(profile, rim.samples_xy_px)
     fit = {
         "strong_observed_dots": len(positions),
         "pose_method": pose.method,
@@ -131,7 +135,7 @@ def _endpoint(profile, image, ball, stationary_radius, matched):
         "optical_rim_threshold_shift_px": rim.max_threshold_shift_px,
         "sphere_max_residual_rad": sphere.max_residual_rad,
     }
-    return (pose.camera_from_face, sphere.center_camera_mm), fit
+    return (pose.camera_from_face, sphere.center_camera_mm), fit, rim.samples_xy_px
 
 
 def _address_rim(images, tracks, lock, bracket, radius):
@@ -236,6 +240,7 @@ class _PreparedLiveContact:
     sources: list
     address_frames: list
     marker_views: tuple
+    rim_samples: tuple
 
 
 def _prepare_live_contact(profile, observations, report, shot, *, native_media_foundation):
@@ -283,11 +288,11 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
         ]
     except (cv.error, np.linalg.LinAlgError) as error:
         raise ValueError("Optical or face geometry could not be resolved") from error
-    geometries, fits = zip(*endpoints, strict=True)
+    geometries, fits, rim_samples = zip(*endpoints, strict=True)
     return _PreparedLiveContact(
         tuple(bracket), tuple(images[index] for index in bracket),
         geometries, fits, native_sequences, sources, address_frames,
-        tuple(markers[index] for index in bracket),
+        tuple(markers[index] for index in bracket), rim_samples,
     )
 
 

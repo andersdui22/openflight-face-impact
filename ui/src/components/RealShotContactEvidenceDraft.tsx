@@ -25,29 +25,33 @@ type PixelSensitivity = {
   step_px: 1;
   physically_validated: false;
   method: 'one_axis_one_endpoint_pixel_stress';
-  groups: Record<'single_marker_shift' | 'ball_rim_translation', StressGroup>;
+  groups: Record<'single_marker_shift' | 'ball_rim_translation', StressGroup> & { ball_rim_radial?: StressGroup };
 };
 
 function PixelSensitivitySummary({ value }: { value: PixelSensitivity }) {
   const cases = [
     ['Single marker shifted', value.groups.single_marker_shift],
     ['Whole ball rim shifted', value.groups.ball_rim_translation],
+    ['Ball rim expanded or shrunk', value.groups.ball_rim_radial],
   ] as const;
   return (
     <section aria-label="One-pixel sensitivity">
       <h3>One-pixel sensitivity</h3>
       <dl>
-        {cases.map(([label, group]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>
-              {group.supported} of {group.attempted} scenarios supported
-              {group.max_shift_mm === null
-                ? '; no supported shift.'
-                : `; largest estimated shift ${group.max_shift_mm.toFixed(2)} mm.`}
-            </dd>
-          </div>
-        ))}
+        {cases.map(
+          ([label, group]) =>
+            group && (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>
+                  {group.supported} of {group.attempted} scenarios supported
+                  {group.max_shift_mm === null
+                    ? '; no supported shift.'
+                    : `; largest estimated shift ${group.max_shift_mm.toFixed(2)} mm.`}
+                </dd>
+              </div>
+            )
+        )}
       </dl>
       <p>
         Software stress test only. Unsupported scenarios are not zero error. This is not a physical uncertainty bound.
