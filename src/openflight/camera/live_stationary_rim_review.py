@@ -21,6 +21,7 @@ class NativeStationaryAddressReview:
     delivery_sequences: tuple[int, ...]
     original_luma_sha256: tuple[str, ...]
     rim: StationaryRimReview
+    thresholds: tuple[int, int, int]
 
 
 def _window_frames(observations, window, before):
@@ -88,7 +89,7 @@ def review_native_stationary_address(
         thresholds=thresholds, clip_level=clip_level,
     )
     hashes = tuple(sha256(image.tobytes()).hexdigest() for image in images)
-    return NativeStationaryAddressReview(window, sequences, hashes, rim)
+    return NativeStationaryAddressReview(window, sequences, hashes, rim, tuple(thresholds))
 
 
 
