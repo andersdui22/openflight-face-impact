@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RealShotInitialMarkerReview, type InitialMarkerReview } from './RealShotInitialMarkerReview';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { isFittingSample, readFitPointProposals, type FitPoint } from '../utils/recordedFitPointProposals';
 
 type Point = [number, number];
 type Orient = {
@@ -133,6 +134,43 @@ export function RealShotBoardAnnotation({
           board_pixels_px: choice.board_pixels_px,
         }
       : null;
+  // Only the first fitting frame may serve as a source. The UI never
+  // suggests a position in that frame, so proposals cannot chain.
+  const sourceReceipt = plan?.fit_views[0];
+  const sourceView =
+    sourceReceipt &&
+    annotations.fit_views.find(
+      (row) => row.index === sourceReceipt.index && row.frame_sha256 === sourceReceipt.frame_sha256
+    );
+  const sourcePoints =
+    sourceView && Object.fromEntries(Object.entries(sourceView.marker_pixels_px).filter(([id]) => isFittingSample(id)));
+  const fitPair =
+    faceMode &&
+    namedViewReview &&
+    confirmed &&
+    sourceReceipt &&
+    sourcePoints &&
+    preview &&
+    Object.keys(sourcePoints).length > 0 &&
+    plannedRole === 'fit_views' &&
+    activeBoard &&
+    split === 'fit_views' &&
+    sourceReceipt.index !== activeBoard.index
+      ? {
+          source: sourceReceipt,
+          target: { index: activeBoard.index, frame_sha256: activeBoard.frame_sha256 },
+          sourcePoints,
+          imageSize: preview.detection.image_size,
+          targetBoard: activeBoard.board_pixels_px,
+        }
+      : null;
+  const matchScope = fitPair ? JSON.stringify([recordingId, fitPair, namedPlanScope]) : '';
+  const [fitProposals, setFitProposals] = useState<{ scope: string; rows: FitPoint[] } | null>(null);
+  const fitRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => fitRequest.current?.abort(), [matchScope, optics]);
+  const fitRows = fitProposals?.scope === matchScope ? fitProposals.rows : null;
+  const availableProposals = fitRows?.filter((row) => row.pixel_xy && !(row.landmark_id in points)) ?? [];
+
   const initialTarget =
     activeBoard &&
     initialReview?.targets.find(
@@ -275,6 +313,44 @@ export function RealShotBoardAnnotation({
       }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : 'Marker suggestions failed.');
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function requestFitProposals() {
+    if (disabled || busy || !optics || !fitPair || !namedViewReview) return;
+    const controller = new AbortController();
+    fitRequest.current = controller;
+    setError('');
+    setFitProposals(null);
+    setBusy(true);
+    try {
+      const response = await setupRequest(
+        'multiview-face-fit-proposal',
+        {
+          id: recordingId,
+          optics_candidate_json: await optics.text(),
+          named_club_review: namedViewReview,
+          rigid_board_attachment_confirmed: true,
+          confirmed_source_observation: true,
+          source: fitPair.source,
+          target: fitPair.target,
+          observed_points: fitPair.sourcePoints,
+        },
+        controller.signal
+      );
+      const rows = readFitPointProposals(await response.json(), {
+        recordingId,
+        source: fitPair.source,
+        target: fitPair.target,
+        roles: Object.keys(fitPair.sourcePoints),
+        imageSize: fitPair.imageSize,
+      });
+      if (mounted.current && !controller.signal.aborted) setFitProposals({ scope: matchScope, rows });
+    } catch (failure) {
+      if (mounted.current && !controller.signal.aborted)
+        setError(failure instanceof Error ? failure.message : 'Fit point suggestions failed.');
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -493,6 +569,33 @@ export function RealShotBoardAnnotation({
               </button>
             </div>
           )}
+          {fitPair && !duplicate && (
+            <button type="button" disabled={disabled || busy} onClick={() => void requestFitProposals()}>
+              Suggest visible fitting points
+            </button>
+          )}
+          {fitRows && (
+            <div aria-label="Fitting point suggestions">
+              <p role="status">
+                {fitRows.filter((row) => row.pixel_xy).length} suggested ·{' '}
+                {fitRows.filter((row) => !row.pixel_xy).length} withheld. Dashed marks are suggestions only. Confirm a
+                point only if it is visible in the original image.
+              </p>
+              {availableProposals.map(({ landmark_id, pixel_xy }) => (
+                <button
+                  key={landmark_id}
+                  type="button"
+                  disabled={disabled || busy}
+                  onClick={() => {
+                    if (!pixel_xy) return;
+                    setPoints((old) => (landmark_id in old ? old : { ...old, [landmark_id]: pixel_xy }));
+                  }}
+                >
+                  Confirm visible {landmark_id}
+                </button>
+              ))}
+            </div>
+          )}
           {assisted && <p>This reviewed frame is not independent held-out evidence.</p>}
           {visibleSuggestions && (
             <p role="status">
@@ -585,6 +688,33 @@ export function RealShotBoardAnnotation({
                   </text>
                 </g>
               ))}
+              {availableProposals.map(
+                ({ landmark_id, pixel_xy }) =>
+                  pixel_xy && (
+                    <g key={landmark_id}>
+                      <circle
+                        cx={pixel_xy[0]}
+                        cy={pixel_xy[1]}
+                        r={8}
+                        fill="none"
+                        stroke="#49eaff"
+                        strokeWidth="2"
+                        strokeDasharray="3 2"
+                      />
+                      <text
+                        x={pixel_xy[0] + 8}
+                        y={pixel_xy[1] - 8}
+                        fill="white"
+                        stroke="black"
+                        strokeWidth="2"
+                        paintOrder="stroke"
+                        fontSize="18"
+                      >
+                        {landmark_id}?
+                      </text>
+                    </g>
+                  )
+              )}
               {Object.entries(points).map(([label, [x, y]]) => (
                 <g key={label}>
                   <circle cx={x} cy={y} r={5} fill="none" stroke="#ff63cf" strokeWidth="2" />

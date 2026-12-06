@@ -126,11 +126,41 @@ def _frame_receipt(receipt, fitting):
     return index
 
 
-def review_recorded_surface_fit_proposal(stream, manifest, data):
-    """Provide one read-only proposal with explicit original fit-view provenance."""
+def _source_points(data):
+    if data.get("confirmed_source_observation") is not True:
+        raise ValueError("Choose confirmed, manually observed surface fitting points")
+    if "observed_points" in data:
+        points = data["observed_points"]
+        if (not isinstance(points, dict) or not 1 <= len(points) <= len(FIT_IDS)
+                or set(points) - set(FIT_IDS) or "landmark_id" in data or "observed_px" in data):
+            raise ValueError("Choose only confirmed physical fitting sample points")
+        return points
     label = data.get("landmark_id")
-    if label not in FIT_IDS or data.get("confirmed_source_observation") is not True:
+    if label not in FIT_IDS:
         raise ValueError("Choose a confirmed, manually observed surface fitting point")
+    return {label: data.get("observed_px")}
+
+
+def _fit_proposal_response(images, points):
+    matches = []
+    for label, point in points.items():
+        proposal = propose_surface_fit_landmark(*images, point, target_role="fit_views")
+        matches.append({
+            "landmark_id": label, "pixel_xy": proposal.pixel_xy,
+            "reason": proposal.reason, "correlation": proposal.correlation,
+        })
+    # Closely spaced anchors must not silently become the same target point.
+    targets = [row["pixel_xy"] for row in matches if row["pixel_xy"] is not None]
+    for row in matches:
+        pixel = row["pixel_xy"]
+        if pixel is not None and targets.count(pixel) > 1:
+            row.update(pixel_xy=None, reason="ambiguous_shared_patch", correlation=None)
+    return matches
+
+
+def review_recorded_surface_fit_proposal(stream, manifest, data):
+    """Provide read-only proposals with explicit original fit-view provenance."""
+    points = _source_points(data)
     if data.get("rigid_board_attachment_confirmed") is not True:
         raise ValueError("Confirm that the checkerboard and striking face moved together")
     plan = suggest_named_club_face_views(stream, manifest, data)
@@ -142,16 +172,13 @@ def review_recorded_surface_fit_proposal(stream, manifest, data):
     entries = {row["index"]: row for row in manifest["frames"]}
     images = [decode_recorded_luma(read_payload(stream, entries[index]), manifest["mode"])
               for index in (anchor, target)]
-    result = propose_surface_fit_landmark(*images, data.get("observed_px"), target_role="fit_views")
+    proposals = _fit_proposal_response(images, points)
     return {
         "schema": "openflight-recorded-surface-fit-proposal-v1",
         "recording_id": manifest["id"],
         "source": data["source"],
         "target": data["target"],
-        "landmark_id": label,
-        "pixel_xy": result.pixel_xy,
-        "reason": result.reason,
-        "correlation": result.correlation,
+        **({"proposals": proposals} if "observed_points" in data else proposals[0]),
         "evidence_class": "suggested_correspondence_requires_review",
         "physically_validated": False,
         "observation_saved": False,

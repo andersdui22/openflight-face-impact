@@ -325,6 +325,22 @@ def test_fit_proposal_route_verifies_source_roles_and_never_admits_observations(
     assert response.json["target"] == frame(1)
     assert response.json["evidence_class"] == "suggested_correspondence_requires_review"
     assert not response.json["observation_saved"] and not response.json["physically_validated"]
+    batch = {key: value for key, value in request.items() if key not in {"landmark_id", "observed_px"}}
+    mixed = client.post(path, headers=native, json={
+        **batch, "observed_points": {"surface-1": [70, 50], "surface-2": [100, 50]},
+    })
+    assert mixed.status_code == 200 and [row["pixel_xy"] for row in mixed.json["proposals"]] == [
+        [76, 46], None,
+    ]
+    collided = client.post(path, headers=native, json={
+        **batch, "observed_points": {"surface-1": [70, 50], "surface-2": [70, 50]},
+    })
+    assert collided.status_code == 200 and all(
+        row["reason"] == "ambiguous_shared_patch" for row in collided.json["proposals"]
+    )
+    assert client.post(path, headers=native, json={
+        **batch, "observed_points": {"surface-1": [70, 50], "check-1": [70, 50]},
+    }).status_code == 422
     for key, value in (
         ("target", frame(4)),
         ("source", frame(5)),

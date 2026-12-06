@@ -102,3 +102,12 @@ normalized correlation peak in a bounded nearby search and a reverse
 match. Flat, repeated, blurred, hidden or out-of-range evidence can be
 withheld. The response is a suggestion, not a saved observation, and has no
 measurement or live effect. No UI automatically inserts these coordinates.
+
+With a matched saved-club frame plan, manually mark the first fitting
+view. The other fitting views can then show **Suggest visible fitting
+points**. Distinct supported positions appear dashed until each point
+is confirmed against the original image, and nothing enters the saved
+draft until **Add annotated frame**. Confirmed suggestions are not used
+as the source of another proposal. Matching two source points to the
+same target withholds both. The check views, axes, perimeter, scale
+and independent sample points still require manual observations.

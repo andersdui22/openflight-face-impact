@@ -356,6 +356,29 @@ test('fits optics with automatic frame selection and reuses it with a matching r
       },
     });
   });
+  await page.route('**/api/face-impact/camera-setup/multiview-face-fit-proposal', (route) => {
+    const payload = route.request().postDataJSON();
+    expect(payload.id).toBe(same);
+    expect(payload.source).toEqual({ index: 0, frame_sha256: '0'.repeat(64) });
+    expect(payload.target).toEqual({ index: 1, frame_sha256: '1'.repeat(64) });
+    expect(payload.confirmed_source_observation).toBe(true);
+    expect(Object.keys(payload.observed_points)).toEqual(Array.from({ length: 8 }, (_, i) => `surface-${i + 1}`));
+    return route.fulfill({
+      json: {
+        schema: 'openflight-recorded-surface-fit-proposal-v1',
+        recording_id: same,
+        source: payload.source,
+        target: payload.target,
+        evidence_class: 'suggested_correspondence_requires_review',
+        physically_validated: false,
+        observation_saved: false,
+        proposals: Object.keys(payload.observed_points).map((landmark_id) => ({
+          landmark_id,
+          pixel_xy: landmark_id === 'surface-1' ? [260, 200] : null,
+        })),
+      },
+    });
+  });
   const surface = multi.getByLabel('Review measured club surface', { exact: true });
   await surface.getByText('Review measured club surface', { exact: true }).click();
   await surface.getByText('Mark physical surface points in saved frames', { exact: true }).click();
@@ -403,7 +426,6 @@ test('fits optics with automatic frame selection and reuses it with a matching r
       .screenshot({ path: process.env.OPENFLIGHT_REUSED_VIEWS_SCREENSHOT, type: 'jpeg' });
   }
   await expect(surface.getByLabel('Physical surface evidence progress')).toContainText('Physical fitting points: 0/8');
-  await surface.getByLabel('Compare with saved club').selectOption({ label: 'Review surface only' });
   const surfaceFrames = surface.getByRole('group', { name: 'Guided calibration frames', exact: true });
   for (const [index, use] of [
     [0, 'Fit'],
@@ -416,11 +438,26 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     await surface.getByLabel('Board orientation').selectOption('0');
     await surface.getByLabel('I confirm the physical board origin and both axes').check();
     const photo = surface.getByRole('img', { name: 'Raw saved frame for face landmark annotation' });
-    for (let point = 0; point < 21; point++) {
+    const propose = surface.getByRole('button', { name: 'Suggest visible fitting points' });
+    if (index === 1) {
+      await propose.click();
+      const suggestions = surface.getByLabel('Fitting point suggestions');
+      await expect(suggestions).toContainText('1 suggested · 7 withheld');
+      await expect(surface.getByLabel('Clicked landmark coordinates').locator('li')).toHaveCount(0);
+      await expect(surface.getByRole('button', { name: 'Add annotated frame' })).toBeDisabled();
+      if (process.env.OPENFLIGHT_FIT_PROPOSAL_SCREENSHOT) {
+        await suggestions.screenshot({ path: process.env.OPENFLIGHT_FIT_PROPOSAL_SCREENSHOT, type: 'jpeg' });
+      }
+      await suggestions.getByRole('button', { name: 'Confirm visible surface-1' }).click();
+      await expect(surface.getByLabel('Clicked landmark coordinates')).toContainText('surface-1: 260.0, 200.0 px');
+    }
+    if (index === 0 || use === 'Check') await expect(propose).toHaveCount(0);
+    for (let point = 0; point < (index === 1 ? 20 : 21); point++) {
       await photo.click({ position: { x: 120 + point * 3, y: 120 + 8 * Math.floor(point / 4) } });
     }
     await surface.getByRole('button', { name: 'Add annotated frame' }).click();
   }
+  await surface.getByLabel('Compare with saved club').selectOption({ label: 'Review surface only' });
   await expect(surface.getByLabel('Physical surface evidence progress')).toContainText('Physical fitting points: 8/8');
   await expect(surface.getByLabel('Physical surface evidence progress')).toContainText(
     'Separate physical check points: 4/4'
