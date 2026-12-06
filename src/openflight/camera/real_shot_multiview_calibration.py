@@ -74,6 +74,7 @@ class _Evidence:
     max_board_rms_px: float
     max_marker_error_px: float
     min_ray_angle_deg: float
+    max_reprojection_shift_mm: float | None = None
 
 
 def _positive_limit(value: float) -> bool:
@@ -178,21 +179,52 @@ def _ray_intersection(
     return point, max_angle
 
 
-def _max_reprojection(cv, marker_id, point, views, calibration) -> float:
-    largest_error = 0.0
+def _pixel_residuals(cv, marker_id, point, views, calibration):
+    """Residuals in the actual measured raster of each fixed board pose."""
+    zero = np.zeros(3)
+    residuals = []
     for view in views:
         camera = view.camera_from_board.apply(point.reshape(1, 3))
         if camera[0, 2] <= 0:
             raise ValueError(f"{marker_id}: triangulation lies behind a camera")
-        zero = np.zeros(3)
         projected, _ = cv.projectPoints(
-            camera, zero, zero, calibration.camera_matrix, calibration.distortion
+            camera, zero, zero, calibration.camera_matrix, calibration.distortion,
         )
-        residual = float(np.linalg.norm(projected.ravel() - view.marker_pixels_px[marker_id]))
-        if not math.isfinite(residual):
+        residual = projected.ravel() - view.marker_pixels_px[marker_id]
+        if not np.isfinite(residual).all():
             raise ValueError(f"{marker_id}: projection is not finite")
-        largest_error = max(largest_error, residual)
-    return largest_error
+        residuals.append(residual)
+    return np.asarray(residuals)
+
+
+def _max_reprojection(cv, marker_id, point, views, calibration) -> float:
+    residuals = _pixel_residuals(cv, marker_id, point, views, calibration)
+    return max(float(np.linalg.norm(row)) for row in residuals)
+
+
+def _refine_fit_reprojection(cv, marker_id, point, fit, evidence):
+    from scipy.optimize import least_squares  # pylint: disable=import-outside-toplevel
+
+    limit = evidence.max_reprojection_shift_mm
+    for view in fit:
+        pose = view.camera_from_board
+        depth = pose.apply(point.reshape(1, 3))[0, 2]
+        if depth <= limit * np.abs(pose.rotation[2]).sum():
+            raise ValueError(f"{marker_id}: refinement box could cross the camera plane")
+
+    def residual(offset):
+        return _pixel_residuals(cv, marker_id, point + offset, fit, evidence.calibration).ravel()
+
+    initial = residual(np.zeros(3))
+    result = least_squares(
+        residual, np.zeros(3), bounds=(-limit, limit), method="trf", max_nfev=32,
+    )
+    if (not result.success or not np.isfinite(result.x).all() or any(result.active_mask)
+            or np.linalg.norm(result.x) >= limit):
+        raise ValueError(f"{marker_id}: refinement shift is unresolved or exceeds its bound")
+    if result.fun @ result.fun > initial @ initial + 1e-10:
+        raise ValueError(f"{marker_id}: refinement did not preserve the training objective")
+    return point + result.x
 
 
 def _fit_marker(cv, marker_id, fit, held_out, evidence):
@@ -204,6 +236,11 @@ def _fit_marker(cv, marker_id, fit, held_out, evidence):
     fit_error = _max_reprojection(cv, marker_id, point, fit, evidence.calibration)
     if fit_error > evidence.max_marker_error_px:
         raise ValueError(f"{marker_id}: fit marker projection exceeds its error limit")
+    if evidence.max_reprojection_shift_mm is not None:
+        point = _refine_fit_reprojection(cv, marker_id, point, fit, evidence)
+        fit_error = _max_reprojection(cv, marker_id, point, fit, evidence.calibration)
+        if fit_error > evidence.max_marker_error_px:
+            raise ValueError(f"{marker_id}: refined fit marker projection exceeds its error limit")
     test_error = _max_reprojection(cv, marker_id, point, held_out, evidence.calibration)
     if test_error > evidence.max_marker_error_px:
         raise ValueError(f"{marker_id}: held-out marker projection exceeds its error limit")
@@ -223,12 +260,16 @@ def calibrate_multiview_markers(  # pylint: disable=too-many-arguments
     max_board_rms_px: float,
     max_marker_error_px: float,
     min_ray_angle_deg: float,
+    max_reprojection_shift_mm: float | None = None,
 ) -> MultiviewMarkerGeometry:
     """Fit on three or more independent views and test on at least two others.
 
     Each marker must meet those counts, but every view need not show every
     marker. Validation view pose uses only the ordered board corners, not
     the held-out marker pixels. Limits are explicit experiment parameters.
+    An optional positive reprojection shift budget enables a fit-only
+    experiment with fixed board poses. The default recorded workflow is
+    unchanged; a fit or held-out gate never relaxes for this candidate.
     """
     import cv2 as cv  # pylint: disable=import-outside-toplevel,no-member
 
@@ -241,8 +282,11 @@ def calibrate_multiview_markers(  # pylint: disable=too-many-arguments
     if not 1 <= min_ray_angle_deg <= 45:
         raise ValueError("minimum ray angle must be between 1 and 45 degrees")
 
+    if max_reprojection_shift_mm is not None and not _positive_limit(max_reprojection_shift_mm):
+        raise ValueError("the optional reprojection shift must be positive finite millimetres")
     evidence = _Evidence(
-        calibration, board, max_board_rms_px, max_marker_error_px, min_ray_angle_deg
+        calibration, board, max_board_rms_px, max_marker_error_px, min_ray_angle_deg,
+        max_reprojection_shift_mm,
     )
     try:
         views = _register_views(cv, (*fit_views, *validation_views), evidence)
