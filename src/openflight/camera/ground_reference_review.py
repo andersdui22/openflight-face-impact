@@ -1,6 +1,7 @@
 """Conditional metric ground-reference fit with unused plane checks."""
 
 from dataclasses import dataclass, field
+from math import asin, degrees, isfinite, radians, sin
 
 import numpy as np
 
@@ -30,6 +31,30 @@ class GroundReferenceEvidence:
 
 
 @dataclass(frozen=True)
+class GroundDirectionErrorEvidence:
+    """Independent 3D endpoint and plane-normal error bounds in the same frame."""
+
+    metric_frame_id: str
+    direction_landmark_ids: tuple[str, str]
+    endpoint_evidence_ids: tuple[str, str]
+    endpoint_error_mm: tuple[float, float]
+    independent_normal_evidence_id: str
+    normal_error_deg: float
+
+
+@dataclass(frozen=True)
+class GroundDirectionUncertainty:
+    """Conditional geometric aperture, not an instrument precision certification."""
+
+    evidence: GroundDirectionErrorEvidence
+    projected_span_mm: float
+    vector_error_mm: float
+    direction_error_deg: float | None
+    reason: str | None = None
+    physically_validated: bool = field(init=False, default=False)
+
+
+@dataclass(frozen=True)
 class GroundReferenceReview:
     """Model references and residuals, not a physical calibration claim."""
 
@@ -45,6 +70,7 @@ class GroundReferenceReview:
     ball_height_mm: float
     metric_from_ground: RigidFrameTransform
     reference_in_metric_frame: GroundReference
+    target_direction_uncertainty: GroundDirectionUncertainty | None = None
     physically_validated: bool = field(init=False, default=False)
 
 
@@ -124,13 +150,63 @@ def _ground_forward(direction_points, center, normal, budget):
     return forward / length
 
 
-def review_ground_reference(
+def _positive_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return isfinite(value) and value > 0
+    except OverflowError:
+        return False
+
+
+def _direction_evidence_inputs(bounds, evidence, direction_ids):
+    if (not isinstance(bounds, GroundDirectionErrorEvidence)
+            or bounds.metric_frame_id != evidence.metric_frame_id
+            or bounds.direction_landmark_ids != direction_ids):
+        raise ValueError("direction bounds must match the measured frame and landmarks")
+    sources = bounds.endpoint_evidence_ids
+    if not isinstance(sources, tuple) or len(sources) != 2:
+        raise ValueError("use separately identified direction-endpoint evidence")
+    ids = (*sources, bounds.independent_normal_evidence_id,
+           evidence.fit_evidence_id, evidence.held_out_evidence_id)
+    if not all(map(_identifier, ids)) or len(set(ids)) != len(ids):
+        raise ValueError("direction and normal bounds require separate independent evidence")
+    errors = bounds.endpoint_error_mm
+    if not isinstance(errors, tuple) or len(errors) != 2 or not all(map(_positive_number, errors)):
+        raise ValueError("direction endpoints need positive, finite XYZ-mm bounds")
+    if not _positive_number(bounds.normal_error_deg) or bounds.normal_error_deg >= 90:
+        raise ValueError("normal angular bound must be positive and below 90 degrees")
+    total_error = sum(map(float, errors))
+    if not isfinite(total_error):
+        raise ValueError("combined direction endpoint error must be finite")
+    return total_error, radians(bounds.normal_error_deg)
+
+
+def _review_target_direction(points, normal, direction_ids, evidence, bounds):
+    if bounds is None:
+        return None
+    endpoint_error, normal_angle = _direction_evidence_inputs(bounds, evidence, direction_ids)
+    delta = points[1] - points[0]
+    projected = delta - (delta @ normal) * normal
+    span = float(np.linalg.norm(projected))
+    # For unit normals, ||P_true - P_nominal||_2 is sin of their angle.
+    # Projection cannot amplify the vector error from either endpoint.
+    bound = float(endpoint_error + np.linalg.norm(delta) * sin(normal_angle))
+    unresolved = bound >= span
+    return GroundDirectionUncertainty(
+        bounds, span, bound, None if unresolved else degrees(asin(bound / span)),
+        "target_direction_unresolved_at_independent_error_bound" if unresolved else None,
+    )
+
+
+def review_ground_reference(  # pylint: disable=too-many-arguments
     fit: tuple[GroundLandmark, ...],
     held_out: tuple[GroundLandmark, ...],
     *,
     address_ball: GroundLandmark,
     direction: tuple[GroundLandmark, GroundLandmark],
     evidence: GroundReferenceEvidence,
+    direction_error_evidence: GroundDirectionErrorEvidence | None = None,
 ) -> GroundReferenceReview:
     """Fit the plane only to fit fiducials, then test unused observations.
 
@@ -154,6 +230,10 @@ def review_ground_reference(
     if height <= budget:
         raise ValueError("address ball center is not resolved above the ground plane")
     forward = _ground_forward(xyz[-2:], center, normal, budget)
+    direction_ids = direction[0].landmark_id, direction[1].landmark_id
+    target_uncertainty = _review_target_direction(
+        xyz[-2:], normal, direction_ids, evidence, direction_error_evidence,
+    )
     origin = ball - height * normal
     transform = RigidFrameTransform(
         np.column_stack((forward, np.cross(normal, forward), normal)), origin,
@@ -165,7 +245,8 @@ def review_ground_reference(
         fit_landmark_ids=tuple(point.landmark_id for point in fit),
         held_out_landmark_ids=tuple(point.landmark_id for point in held_out),
         address_ball_id=address_ball.landmark_id,
-        direction_landmark_ids=(direction[0].landmark_id, direction[1].landmark_id),
+        direction_landmark_ids=direction_ids,
+        target_direction_uncertainty=target_uncertainty,
         fit_rms_mm=fit_rms,
         fit_max_error_mm=fit_worst,
         held_out_rms_mm=check_rms,
