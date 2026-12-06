@@ -4,6 +4,7 @@ import { useLiveImpactCohort, type LiveImpactCohortEvidence } from '../hooks/use
 import { RealShotLiveImpact, type LiveImpact } from './RealShotLiveImpact';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { LiveImpactWithheldNotice, type LiveSetupArea } from './LiveImpactWithheldNotice';
+import { liveImpactBlockerExplanations } from '../utils/liveImpactBlockers';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { LiveDetectionSettings } from '../utils/liveDetectionSettings';
 import {
@@ -202,6 +203,15 @@ export function FaceImpactAutomaticShots({
       : live?.latest_eligible_shot === undefined
         ? displayedShot
         : live.latest_eligible_shot;
+  const withheldShot =
+    displayedShot &&
+    !displayedShot.live_metric &&
+    (!displayedShot.player_id || !selectedPlayer || displayedShot.player_id === selectedPlayer)
+      ? displayedShot
+      : null;
+  const withheldReason = withheldShot
+    ? (liveImpactBlockerExplanations(withheldShot.measurement_blockers)[0] ?? withheldShot.failure_reason)
+    : null;
   const stageLabel = live?.registration_stage ? registrationStage[live.registration_stage] : undefined;
   const earlierImpact = !!(impactShot?.live_metric && impactShot.shot_id !== displayedShot?.shot_id);
   const {
@@ -433,7 +443,7 @@ export function FaceImpactAutomaticShots({
             ) : undefined
           }
           earlierImpact={earlierImpact}
-          latestWithheldReason={displayedShot && !displayedShot.live_metric ? displayedShot.failure_reason : null}
+          latestWithheldReason={withheldReason}
           hasSavedShot={!!displayedShot}
           view={view}
           setView={setView}
@@ -708,17 +718,19 @@ export function FaceImpactAutomaticShots({
         )}
         {live?.latest_shot && (
           <>
-            {desktop && !live.latest_shot.live_metric ? (
+            {desktop && withheldShot && (
               <LiveImpactWithheldNotice
-                bracket={live.latest_shot.departure_bracket_indexes}
-                reason={live.latest_shot.failure_reason}
-                blockers={live.latest_shot.measurement_blockers}
-                evidence={latest?.contact_evidence}
-                clubAssigned={!!latest?.club_id}
-                hasOriginal={!!replayId}
+                key={withheldShot.shot_id}
+                bracket={withheldShot.departure_bracket_indexes}
+                reason={withheldShot.failure_reason}
+                blockers={withheldShot.measurement_blockers}
+                evidence={withheldShot.contact_evidence}
+                clubAssigned={!!withheldShot.club_id}
+                hasOriginal={!!withheldShot.replay_recording_id}
                 onOpenSetup={onOpenSetup}
               />
-            ) : (
+            )}
+            {(!desktop || displayedShot?.live_metric) && (
               <p>
                 Last departure: {live.latest_shot.departure_bracket_indexes.join(' → ')}.
                 {!live.latest_shot.live_metric && <> Physical impact withheld: {live.latest_shot.failure_reason}.</>}

@@ -150,3 +150,13 @@ and surface review remain review-only. Choosing a different device or
 mode does not undo attached data; the guide directs the operator to the
 compatible setup. A stale marker reference or unsaved edit receives
 a separate next action without asking the operator to refit valid optics.
+
+### Explain withheld measurements in Live Training and History
+
+The compact result shows the first applicable explanation from the
+saved measurement blockers. The expandable notice lists the other
+known blockers and separates incompatible optics, uncorroborated ball
+outline, and insufficient contact timing evidence. Shot History reuses
+the same explanations for the selected saved outcome. Older outcomes
+without blocker codes keep their recorded technical reason. This does
+not change tracking, shot registration, calibration, or estimation.

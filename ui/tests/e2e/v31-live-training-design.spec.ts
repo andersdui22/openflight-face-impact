@@ -141,6 +141,7 @@ for (const [width, height] of sizes) {
     );
     let latest: ReturnType<typeof syntheticShot> | null = null;
     let withholdLatest = false;
+    let includeSavedBlockers = false;
     let showEarlier = false;
     let aggregateRequests = 0;
     await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
@@ -162,6 +163,7 @@ for (const [width, height] of sizes) {
                       live_metric: undefined,
                       measurement_status: 'withheld',
                       failure_reason: 'No usable contact evidence',
+                      ...(includeSavedBlockers && { measurement_blockers: ['no_observed_optical_ball_rim'] }),
                     }
                   : latest,
               },
@@ -347,6 +349,13 @@ for (const [width, height] of sizes) {
     await expect(stage.getByTestId('live-latest-spot')).toBeVisible();
     await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['6.0 mm', '8.0 mm', '10.0 mm']);
     await expect(stage.getByLabel('Latest shot withholding reason')).toContainText('No usable contact evidence');
+    if (width === 1280) {
+      includeSavedBlockers = true;
+      await expect(stage.getByLabel('Latest shot withholding reason')).toContainText(
+        'The original images did not verify a usable ball outline.'
+      );
+      await expect(stage.getByLabel('Latest shot withholding reason')).not.toContainText('No usable contact evidence');
+    }
     if (width === 1280 && process.env.OPENFLIGHT_LATEST_ELIGIBLE_SCREENSHOT) {
       await page.screenshot({ path: process.env.OPENFLIGHT_LATEST_ELIGIBLE_SCREENSHOT, type: 'jpeg' });
     }
