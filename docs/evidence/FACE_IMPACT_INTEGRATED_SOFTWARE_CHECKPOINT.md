@@ -1,0 +1,36 @@
+# Integrated Face Impact software checkpoint
+
+This is a candidate Windows build. The developer tests exercise real application routes, synthetic camera adapters, and replay of authorized development footage. None certifies physical measurement accuracy, opens an ELP on the Windows runner, or verifies a sensor-exposure clock.
+
+## Previous stage: eight requirements
+
+| Area | Implemented and integrated | Software evidence | Remaining physical dependence |
+|---|---|---|---|
+| Club Library and calibration | Shared live camera preview, numbered candidates, freeze/zoom/edit, explicit 4/5 reference selection, optical and club geometry controls, profiles retained per club | Native adapter fixture, guided preview and saved/restored profiles, synthetic planar and curved scene | Independent optical scale, marker-to-club correspondence, face centre and curvature must be established on the actual equipment. A preview JPEG is not the original payload. |
+| Automatic Face Impact | Estimated ball and club pose, departure bracket, calibrated plane or curved geometry, offsets and model sensitivity, abstention | Production detector/estimator unit tests and synthetic native-mode flows | Time between observed frames and physical accuracy require independent evidence. A conditional value is not a physically validated measurement. |
+| Live Training | Direct player/club, Start/Stop, history, Replay, latest eligible estimate, strikes, heatmap and export, without a camera feed | 720p through 4K application viewport tests, active ownership and replay re-entry | Real simulator ergonomics and current installation only. |
+| Automatic shots | Stable address, coherent departure, duplicate handling, accepted and withheld separation, automatic rearm | Multi-shot USB fixture, adversarial synthetic inputs and original development replays | An unseen disturbance cannot be distinguished from an identical raster by software. |
+| Permanent settings | Exact ELP native identity/mode, camera capability/readback checks, opted-in IR preset, saved trigger windows | Media Foundation control stubs, reconnect/runtime integration and 20 + trigger + 20 packaged check | Confirm the offered modes, ranges and readback on the user's driver. |
+| Export and Replay | Session/selected CSV and evidence ZIP, optional raw originals, exact saved calibration revision, operator reviews | Archive and ticket integration, original byte receipts, Replay renderer and optional diagnostics | An unretained image cannot be recovered. |
+| Test and quality | Independent synthetic and footage replay levels, no changed private benchmark or physical acceptance criteria | Python, React, Electron, Chromium, portable package and Windows fixture jobs | Physically validate centre, heel/toe and high/low against an external mark. |
+| Working method and delivery | Reviewable draft stack, saved data kept, one integrated package after exact Windows checks | Source and package integrity verified separately | No main merge, release or physical sign-off. |
+
+## Second stage: software acceptance map
+
+| Requirement group | Implemented / integrated | Software test or limitation |
+|---|---|---|
+| User's failure report and new original | Reviewed through the actual recorder path | Whole original read; lossless payload hashes and source indexing. The failure log lacks the original images for its five false registrations; their individual causes are not identifiable. |
+| False registration and address phases | Stationary lock, candidate confirmation, broad-foreground rejection with measured approach or separation evidence, explicit collection/processing/rearm stages | Zero saved in the finite eleven-case negative set; positives replay with the existing default and reported 180 setting. This is not a universal false-positive guarantee. |
+| Ball detection / settings | Retains shape, area, contour, contrast, temporal lock and local fallback. No global sensitivity change for one recording | Authorized replays keep the genuine event. A dark silhouette can be unavailable. A hard-coded hitting zone was deliberately not imposed on arbitrary camera layouts. |
+| Markers and pose | Four/five profiled tracking, missing/weak/estimated observations distinguishable; ambiguous measured pose withheld | Existing high-speed, blur, varied lighting and partial-mark tests. In unprofiled recordings the legacy four-dot image-plane fallback is not the five physically named dots. |
+| Club catalog and setup | Manufacturer/model/type/number; separate player/guest bags; offline catalog edits; camera/geometry setup and frozen review | Named profile backup, old profile compatibility, local data edits and frozen JPEG byte check. Imports do not create a physical calibration. |
+| Face Impact estimate chain | Original luminance, measured club geometry, optics, raw optical rim, plane/curved contact hypotheses and model sensitivity | Synthetic planar, curved wood and hybrid cases; abstention on missing geometry, incompatible inputs, ambiguous approach and insufficient evidence. No hardware-validated millimetres. |
+| Latest / All strikes / heatmap | Latest compatible, eligible estimate retained while a newer withheld reason remains visible; inspect actual plotted shot and open retained clip; fixed concentration scale | Chart/archive binding tests and 720p–4K checks. Current Live plot is scoped to a compatible current session/club/player. Cross-session filters/comparison remain in Statistics/History. |
+| Camera and trigger settings | Exact mode/identity reconnect, no wrong-device substitution, reported values distinct from requested; diagnostic preferences and bounded original lead-in | USB adapter disconnection/reopen, Media Foundation stubs, 41-frame packaged path, delayed 29-frame bracket rejection after retaining genuine lead-in. |
+| Candidate diagnostics and export | Separate, off by default, capped; accepted/rejected/not analyzed evidence; raw and observed estimates preserved independently; operator true/false/uncertain labels | Candidate archive/CRC tests; one run ZIP with originals opt-in, plus metadata-only JSON and regular CSV. A full diagnostic queue may omit frames and is explicitly counted. |
+| History / Replay | Filters, controls for navigating original frames, binding/labels, exclusion without deleting data, export/import and reviewed replay | Exact original and calibration identity tests. Changing calibration will withhold instead of silently substituting it. |
+| Performance and fault recovery | Detector and analyzer timings separate from arrivals; bounded nonblocking queues and clip reservation | Paced software replay plus load/failure tests. The developer's machine feed is not a guarantee of Windows processing time or ELP exposure cadence. |
+| Ground Impact / Low Point / Club Studio | Existing workflows preserved; no change in evidence admission | Existing software/integration coverage remains. No new physical sign-off. |
+| Physical acceptance | Test protocol prepared; requires independent impact marks and scale | Compare X/Y/radial error, median/max/spread/bias, exclusions and matching coverage. Still outstanding. |
+
+The retained originals and diagnostic labels remain local. No private benchmark material is included in the repository or Windows package.
