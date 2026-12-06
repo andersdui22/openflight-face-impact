@@ -9,7 +9,7 @@ from .continuous_recording import read_payload
 from .real_shot_marker_bootstrap import bootstrap_registered_marker_prefill
 from .real_shot_marker_correspondence import UnlabelledMarkerView
 from .real_shot_multiview_calibration import RegisteredMarkerView, _recording_candidate
-from .real_shot_recorded_correspondence import _candidate_pixels, _int_exact, _target_frame
+from .real_shot_recorded_correspondence import _int_exact, _review_candidate_pixels, _target_frame
 from .recording_observations import decode_recorded_luma
 
 
@@ -65,7 +65,7 @@ def suggest_recording_marker_bootstrap(stream, manifest, data):
     )
     views, provenance = [], []
     for target, (entry, image) in zip(targets, payloads):
-        pixels = _candidate_pixels(image, threshold)
+        pixels, basis = _review_candidate_pixels(image, threshold)
         views.append(UnlabelledMarkerView(
             str(entry["index"]), calibration.image_size, np.asarray(target["board_pixels_px"]),
             pixels,
@@ -73,6 +73,7 @@ def suggest_recording_marker_bootstrap(stream, manifest, data):
         provenance.append({
             "index": entry["index"], "frame_sha256": entry["sha256"],
             "candidate_pixels_px": pixels.tolist(),
+            "localization_basis": basis,
         })
     result = bootstrap_registered_marker_prefill(
         calibration, board, anchor, views, max_board_rms_px=1.0, max_reprojection_error_px=2.0,

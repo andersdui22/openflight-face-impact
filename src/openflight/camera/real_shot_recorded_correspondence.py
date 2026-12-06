@@ -50,6 +50,24 @@ def _candidate_pixels(image, threshold):
 
 
 
+def _review_candidate_pixels(image, threshold):
+    """Refine each existing original-luma component independently, without making new detections."""
+    candidates = _candidate_pixels(image, threshold)
+    pixels, basis = [], []
+    for centroid in candidates:
+        try:
+            refined = refine_observed_marker(image, centroid)
+        except np.linalg.LinAlgError:
+            refined = None
+        if refined is None:
+            pixels.append(centroid.tolist())
+            basis.append("component_weighted_centroid")
+        else:
+            pixels.append(list(refined))
+            basis.append("original_luma_subpixel_candidate")
+    return np.asarray(pixels, dtype=np.float64).reshape(-1, 2), basis
+
+
 def suggest_unlabelled_anchor_pixels(stream, manifest, data):
     """Offer original visible reflection candidates without assigning labels."""
     receipt = data.get("frame")
@@ -66,25 +84,13 @@ def suggest_unlabelled_anchor_pixels(stream, manifest, data):
     if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
         raise ValueError("Anchor candidate review requires frames between 80×80 and 1920×1200")
     image = decode_recorded_luma(read_payload(stream, entry), mode)
-    candidates = _candidate_pixels(image, threshold)
-    pixels, basis = [], []
-    for centroid in candidates:
-        try:
-            refined = refine_observed_marker(image, centroid)
-        except np.linalg.LinAlgError:
-            refined = None
-        if refined is None:
-            pixels.append(centroid.tolist())
-            basis.append("component_weighted_centroid")
-        else:
-            pixels.append(list(refined))
-            basis.append("original_luma_subpixel_candidate")
+    pixels, basis = _review_candidate_pixels(image, threshold)
     return {
         "index": index,
         "frame_sha256": entry["sha256"],
         "image_size": [mode["width"], mode["height"]],
         "marker_threshold": threshold,
-        "unlabelled_pixels_px": pixels,
+        "unlabelled_pixels_px": pixels.tolist(),
         "localization_basis": basis,
         "evidence_class": "visible_candidate_requires_review",
     }
