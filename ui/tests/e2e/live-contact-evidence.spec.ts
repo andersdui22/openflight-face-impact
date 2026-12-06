@@ -22,6 +22,7 @@ test('reviews saved departure frame evidence without treating estimates as obser
     ...archived,
     shot_id: 'review-departure-evidence',
     failure_reason: 'Fixture withheld Face Impact.',
+    measurement_blockers: ['no_observed_optical_ball_rim', 'non_adjacent_departure_frames'],
     departure_bracket_indexes: [40, 42],
     contact_evidence: {
       schema: 'openflight-live-contact-evidence-v1',
@@ -91,6 +92,13 @@ test('reviews saved departure frame evidence without treating estimates as obser
   await expect(history.getByText('Status: withheld. Fixture withheld Face Impact.')).toBeVisible();
   await expect(history.getByText('Departure bracket: 40–42 (frame indices, not sensor time).')).toBeVisible();
 
+  const reason = history.getByLabel('Why Face Impact was withheld', { exact: true });
+  await reason.getByText('Why no measured impact point?').click();
+  await expect(reason).toContainText('The original images did not verify a usable ball outline.');
+  await expect(reason).toContainText('do not bracket contact on adjacent frames');
+  await expect(reason).toContainText('does not establish a physical impact measurement');
+  if (process.env.OPENFLIGHT_WITHHELD_REASON_SCREENSHOT)
+    await reason.screenshot({ path: process.env.OPENFLIGHT_WITHHELD_REASON_SCREENSHOT, type: 'jpeg' });
   const evidence = history.getByLabel('Saved contact evidence', { exact: true });
   const summary = evidence.getByText('Review departure endpoint evidence', { exact: true });
   await expect(summary).toBeVisible();
@@ -123,5 +131,14 @@ test('reviews saved departure frame evidence without treating estimates as obser
 
   await selection.selectOption(JSON.stringify([archived.session_id, archived.shot_id]));
   await expect(evidence).toHaveCount(0);
+  await expect(reason).toHaveCount(0);
   await expect(history.getByText('Status: withheld.', { exact: true })).toBeVisible();
+  await page.reload();
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'History & replay' })
+    .click();
+  await selection.selectOption(JSON.stringify([reviewed.session_id, reviewed.shot_id]));
+  await reason.getByText('Why no measured impact point?').click();
+  await expect(reason).toContainText('The original images did not verify a usable ball outline.');
 });

@@ -5,6 +5,7 @@ import { downloadLiveResultsCsv, downloadLiveSessionBundle } from '../utils/face
 import { readClubBag } from '../utils/realShotNamedClubStore';
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
 import { RealShotHistoryTransfer } from './RealShotHistoryTransfer';
+import { liveImpactBlockerExplanations } from '../utils/liveImpactBlockers';
 
 export type ShotHistoryFilters = {
   player_id: string;
@@ -106,6 +107,7 @@ type Outcome = {
   algorithm_version: string;
   measurement_status: string;
   failure_reason: string | null;
+  measurement_blockers?: string[];
   live_metric?: LiveImpact;
   departure_bracket_indexes?: [number, number];
   contact_evidence?: SavedContactEvidence;
@@ -236,6 +238,8 @@ export function RealShotOutcomeHistory({
     }
   }
 
+  const withholdingReasons =
+    selected?.measurement_status === 'withheld' ? liveImpactBlockerExplanations(selected.measurement_blockers) : [];
   return (
     <details
       aria-label="Automatic shot history"
@@ -292,12 +296,23 @@ export function RealShotOutcomeHistory({
           <p>
             Status: {selected.measurement_status}. {selected.failure_reason}
           </p>
+          {withholdingReasons.length > 0 && (
+            <details key={`withholding-${outcomeKey(selected)}`} aria-label="Why Face Impact was withheld">
+              <summary>Why no measured impact point?</summary>
+              <ul>
+                {withholdingReasons.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+              <p>Saving the shot does not establish a physical impact measurement.</p>
+            </details>
+          )}
           {selected.live_metric && <RealShotLiveImpact result={selected.live_metric} />}
           {selected.departure_bracket_indexes && (
             <p>Departure bracket: {selected.departure_bracket_indexes.join('–')} (frame indices, not sensor time).</p>
           )}
           <SavedLiveContactEvidence
-            key={outcomeKey(selected)}
+            key={`endpoint-evidence-${outcomeKey(selected)}`}
             evidence={selected.contact_evidence}
             bracket={selected.departure_bracket_indexes}
           />

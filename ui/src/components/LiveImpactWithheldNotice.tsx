@@ -1,4 +1,5 @@
 import { SavedLiveContactEvidence, type SavedContactEvidence } from './SavedLiveContactEvidence';
+import { liveImpactBlockerExplanations } from '../utils/liveImpactBlockers';
 
 export type LiveSetupArea = 'clubs' | 'calibration' | 'recording';
 
@@ -23,7 +24,7 @@ function nextStep({ blockers = [], clubAssigned, hasOriginal }: Props): {
     };
   if (blockers.includes('live_calibration_invalid') || blockers.includes('no_camera_mode_calibration_candidate'))
     return {
-      text: 'This club needs calibration that matches the current camera and recording mode.',
+      text: 'Reuse saved optics for this camera and recording mode if available; fit new optics only if needed.',
       action: { area: 'calibration', label: 'Open calibration' },
     };
   if (blockers.includes('unbound_physical_marker_geometry') || blockers.includes('no_measured_club_geometry'))
@@ -44,6 +45,7 @@ function nextStep({ blockers = [], clubAssigned, hasOriginal }: Props): {
 
 export function LiveImpactWithheldNotice(props: Props) {
   const { text, action } = nextStep(props);
+  const reasons = liveImpactBlockerExplanations(props.blockers);
   return (
     <section aria-label="Saved shot without a measured impact point">
       <p>
@@ -57,6 +59,14 @@ export function LiveImpactWithheldNotice(props: Props) {
       <details>
         <summary>Why no impact point?</summary>
         <p>Ball departure: frames {props.bracket.join(' → ')}. This is not a measured contact time.</p>
+        {reasons.length > 0 && (
+          <ul aria-label="Reasons Face Impact was withheld">
+            {reasons.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        )}
+        <p>Saving the shot does not establish a physical impact measurement.</p>
         {props.reason && <p>{props.reason}</p>}
         <SavedLiveContactEvidence evidence={props.evidence} bracket={props.bracket} />
       </details>
