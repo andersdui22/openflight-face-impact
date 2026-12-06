@@ -68,3 +68,21 @@ saved fit nor marks the camera or any metric Face Impact result physically
 validated. A missing source tag in an early rescue is reported separately;
 a different source tag is refused. Missing raw evidence prevents this
 offline refit but does not erase the existing calibration.
+
+## Portable window preview
+
+The local desktop camera-setup route `calibration-rescue-preview` accepts
+one bounded backup ZIP, with an optional explicit exported profile and club.
+It looks at the actually opened Media Foundation handle and exact delivered
+native image mode, not a camera name, claimed upload setting or fixture.
+An unambiguous matching profile can be reviewed directly; multiple matches
+only return a selection list. It returns an optics-only candidate with unchanged numerical optics and the
+saved file digest only if the
+verified original-frame fit and held-out fit reproduce it. If the camera or
+mode changes during the review, the result is withheld.
+
+This route neither imports a complete profile nor starts or changes the
+camera, and the ZIP is not saved. A successful response is an optics
+candidate for a subsequent explicitly chosen setup, not an installed
+calibration, club geometry, consent to replace existing data, or physical
+Face Impact validation. There is no UI hookup in this backend increment.

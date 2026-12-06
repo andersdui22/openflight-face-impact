@@ -227,6 +227,12 @@ def camera_setup(action):
         return {"error": "Local camera origin required"}, 403
     if not server.mock_mode:
         return {"error": "Camera setup is available in software test mode"}, 409
+    if action == "calibration-rescue-preview":
+        from .calibration_rescue_route import calibration_rescue_preview
+
+        if not physical_camera_authorized():
+            return {"error": "Calibration backup review requires the portable desktop app"}, 403
+        return calibration_rescue_preview(server)
     if action == "club-mesh-preview":
         from .club_mesh_preview_route import club_mesh_preview
 
