@@ -16,15 +16,19 @@ type Face = {
   roll_radius_mm?: number;
 };
 
-export type LiveMetricSetup = {
-  schema: 'openflight-live-metric-setup-v1';
+export type LiveMetricMeasurements = {
   face_reference: Face;
+  face_handedness?: 'right' | 'left';
+  ball_radius_mm: number;
+  ball_radius_source: string;
+};
+
+export type LiveMetricSetup = LiveMetricMeasurements & {
+  schema: 'openflight-live-metric-setup-v1';
   marker_ids_in_face_order: string[];
   reference_marker_ids: string[];
   marker_binding_source: string;
   reference_confirmed: true;
-  ball_radius_mm: number;
-  ball_radius_source: string;
 };
 
 function points(raw: string, dimensions: number) {
@@ -58,15 +62,18 @@ function candidateGeometry(raw?: string): Partial<Face> {
 
 export function RealShotLiveMetricSetup({
   profile,
+  retainedMeasurements,
   disabled,
   onSave,
 }: {
   profile: ClubMarkerProfile;
+  retainedMeasurements?: LiveMetricMeasurements;
   disabled: boolean;
   onSave: (setup?: LiveMetricSetup) => void;
 }) {
   const prior = profile.live_metric_setup;
-  const geometry = prior?.face_reference ?? candidateGeometry(profile.calibration_json);
+  const measurements = prior ?? retainedMeasurements;
+  const geometry = measurements?.face_reference ?? candidateGeometry(profile.calibration_json);
   const [faceChoice, setFaceChoice] = useState<FaceChoice>(
     geometry.family === 'hybrid'
       ? geometry.surface === 'curved'
@@ -90,36 +97,79 @@ export function RealShotLiveMetricSetup({
     setReferenceConfirmed(false);
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
+  function setupFromForm(
+    form: HTMLFormElement,
+    confirmed: boolean
+  ): Omit<LiveMetricSetup, 'reference_confirmed'> & { reference_confirmed: boolean } {
+    const fields = new FormData(form);
     const value = (name: string) => String(fields.get(name) ?? '').trim();
+    const xyz = points(value('markers'), curved ? 3 : 2);
+    if (xyz.length !== markerIds.length) throw new Error('Measured markers must match the saved reference count.');
+    const handedness = value('faceHandedness');
+    return {
+      schema: 'openflight-live-metric-setup-v1' as const,
+      face_reference: {
+        family,
+        surface: curved ? ('curved' as const) : ('planar' as const),
+        model_id: value('model'),
+        evidence_source: value('faceSource'),
+        face_outline_xy_mm: points(value('outline'), 2),
+        ...(curved
+          ? { marker_xyz_mm: xyz, bulge_radius_mm: Number(value('bulge')), roll_radius_mm: Number(value('roll')) }
+          : { marker_xy_mm: xyz }),
+      },
+      ...(handedness === 'right' || handedness === 'left' ? { face_handedness: handedness } : {}),
+      marker_ids_in_face_order: markerIds,
+      reference_marker_ids: assigned,
+      marker_binding_source: value('bindingSource'),
+      reference_confirmed: confirmed,
+      ball_radius_mm: Number(value('radius')),
+      ball_radius_source: value('radiusSource'),
+    };
+  }
+
+  async function suggest(form: HTMLFormElement) {
     setNotice('');
     setError('');
     setBusy(true);
     try {
-      if (!fields.has('confirmed')) throw new Error('Confirm the measured reference identities first.');
+      const setup = setupFromForm(form, false);
+      if (!setup.face_handedness) throw new Error('Choose the club’s physical handedness first.');
+      const response = await setupRequest('live-metric-profile-review', {
+        club_profile: profile,
+        setup,
+        suggest_reference_binding: true,
+      });
+      const result = await response.json();
+      const labels: unknown = result.reference_marker_ids;
+      if (
+        result.physically_validated !== false ||
+        !Number.isFinite(result.reference_fit_rms_px) ||
+        !Array.isArray(labels) ||
+        labels.length !== markerIds.length ||
+        !markerIds.every((id) => labels.includes(id))
+      )
+        throw new Error('No supported automatic marker assignment was returned.');
+      changeOrder(labels.join(', '));
+      setNotice('Suggested marker identities. Check each label against the club before confirming.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Marker identities could not be suggested.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setNotice('');
+    setError('');
+    setBusy(true);
+    try {
+      if (!new FormData(event.currentTarget).has('confirmed')) {
+        throw new Error('Confirm the measured reference identities first.');
+      }
       if (!validOrder) throw new Error('Assign each measured marker exactly once.');
-      const xyz = points(value('markers'), curved ? 3 : 2);
-      const setup: LiveMetricSetup = {
-        schema: 'openflight-live-metric-setup-v1',
-        face_reference: {
-          family,
-          surface: curved ? 'curved' : 'planar',
-          model_id: value('model'),
-          evidence_source: value('faceSource'),
-          face_outline_xy_mm: points(value('outline'), 2),
-          ...(curved
-            ? { marker_xyz_mm: xyz, bulge_radius_mm: Number(value('bulge')), roll_radius_mm: Number(value('roll')) }
-            : { marker_xy_mm: xyz }),
-        },
-        marker_ids_in_face_order: markerIds,
-        reference_marker_ids: assigned,
-        marker_binding_source: value('bindingSource'),
-        reference_confirmed: true,
-        ball_radius_mm: Number(value('radius')),
-        ball_radius_source: value('radiusSource'),
-      };
+      const setup: LiveMetricSetup = { ...setupFromForm(event.currentTarget, true), reference_confirmed: true };
       const response = await setupRequest('live-metric-profile-review', { club_profile: profile, setup });
       const result = await response.json();
       if (result.physically_validated !== false || !Number.isFinite(result.reference_fit_rms_px)) {
@@ -143,12 +193,27 @@ export function RealShotLiveMetricSetup({
         Set up once using independently measured club and ball geometry. The app attempts each shot automatically and
         withholds an estimate when the images do not support it.
       </p>
+      {retainedMeasurements && !prior && (
+        <p>
+          Physical measurements were retained. Assign and verify marker identities on this new reference before live
+          use.
+        </p>
+      )}
       {!profile.calibration_json ? (
         <p>First attach and save compatible camera optics for this club.</p>
       ) : (
         <form onSubmit={(event) => void save(event)}>
           <fieldset disabled={disabled || busy}>
             <legend>Measured geometry, with origin at face centre</legend>
+            <label>
+              Physical club handedness{' '}
+              <select name="faceHandedness" defaultValue={measurements?.face_handedness ?? ''}>
+                <option value="">Not specified (legacy setup)</option>
+                <option value="right">Right-handed club</option>
+                <option value="left">Left-handed club</option>
+              </select>
+            </label>
+            <p>Choose the physical club’s handedness, not the camera view or a mirrored graphic.</p>
             <label>
               Live face type{' '}
               <select value={faceChoice} onChange={(event) => setFaceChoice(event.target.value as FaceChoice)}>
@@ -208,6 +273,14 @@ export function RealShotLiveMetricSetup({
             )}
             <p>Match the measured A–{markerIds.at(-1)} labels to these saved reference positions:</p>
             <SavedMarkerLayout points={profile.reference_px} />
+            <button
+              type="button"
+              onClick={(event) => {
+                if (event.currentTarget.form) void suggest(event.currentTarget.form);
+              }}
+            >
+              Suggest marker identities
+            </button>
             <div className="impact-controls__fields">
               {profile.reference_px.map(([x, y], i) => (
                 <label key={i}>
@@ -248,10 +321,18 @@ export function RealShotLiveMetricSetup({
             </label>
             <label>
               Live measured ball radius (mm){' '}
-              <input name="radius" type="number" min="0.01" step="any" defaultValue={prior?.ball_radius_mm} required />
+              <input
+                name="radius"
+                type="number"
+                min="0.01"
+                step="any"
+                defaultValue={measurements?.ball_radius_mm}
+                required
+              />
             </label>
             <label>
-              Live ball radius source <input name="radiusSource" defaultValue={prior?.ball_radius_source} required />
+              Live ball radius source{' '}
+              <input name="radiusSource" defaultValue={measurements?.ball_radius_source} required />
             </label>
             <label>
               <input
@@ -267,9 +348,9 @@ export function RealShotLiveMetricSetup({
             <button type="submit" disabled={!validOrder || !referenceConfirmed}>
               Verify and save live setup
             </button>
-            {prior && (
+            {measurements && (
               <button type="button" onClick={() => onSave()}>
-                Remove live metric setup
+                {prior ? 'Remove live metric setup' : 'Remove retained measurements'}
               </button>
             )}
           </fieldset>

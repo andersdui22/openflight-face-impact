@@ -14,8 +14,10 @@ import {
   currentScanCandidate,
   defaultPlayer,
   guestId,
+  liveSetupAfterProfileEdit,
   observeClubBag,
   readClubBag,
+  sameOrderedMarkerReference,
   writeClubBag,
   type NamedClub as Entry,
   type NamedClubBag as Bag,
@@ -239,10 +241,19 @@ export function RealShotClubProfiles({
   const reviewProfile = current ? replayProfile(current) : null;
   const scanCandidate = current ? currentScanCandidate(current) : undefined;
   const selectionRevision = draftRevision.current;
+  let draftReference: Point[] | undefined;
+  if (current) {
+    try {
+      draftReference = parsePoints(points, current.mode);
+    } catch {
+      // Invalid drafts cannot reuse a verified binding.
+    }
+  }
   const reviewDraftChanged =
     !!current &&
-    (club !== current.club ||
-      points !== formatPoints(current.reference_px) ||
+    (club.trim() !== current.club ||
+      !draftReference ||
+      !sameOrderedMarkerReference(draftReference, current.reference_px) ||
       calibration !== current.calibration_json);
 
   function persistBag(next: Bag) {
@@ -404,7 +415,7 @@ export function RealShotClubProfiles({
         calibration_json: calibration,
         marker_geometry_review: current?.marker_geometry_review,
         studio_registration_candidate: reviewDraftChanged ? undefined : current?.studio_registration_candidate,
-        live_metric_setup: reviewDraftChanged ? undefined : current?.live_metric_setup,
+        ...liveSetupAfterProfileEdit(current, reviewDraftChanged),
       };
       const updatedProfiles = current
         ? entries.map((entry) => (entry.id === current.id ? result : entry))
@@ -442,14 +453,6 @@ export function RealShotClubProfiles({
     }
   }
 
-  function replaceReference(reference: string) {
-    if (calibration && reference !== points) {
-      setCalibration(undefined);
-      setNotice('The marker reference changed. Attach matching calibration again before using measured geometry.');
-    }
-    setPoints(reference);
-  }
-
   async function detect() {
     if (!onDetectReference || !mode) return;
     const revision = draftRevision.current;
@@ -460,10 +463,8 @@ export function RealShotClubProfiles({
       const reference = formatPoints(await onDetectReference());
       if (revision !== draftRevision.current) return;
       parsePoints(reference, mode);
-      replaceReference(reference);
-      if (!calibration || reference === points) {
-        setNotice(`${reference.split('\n').length} dots detected. Save the reference to this club.`);
-      }
+      setPoints(reference);
+      setNotice(`${reference.split('\n').length} dots detected. Save the reference to this club.`);
     } catch (failure) {
       if (revision === draftRevision.current)
         setError(failure instanceof Error ? failure.message : 'Dot detection failed');
@@ -695,7 +696,14 @@ export function RealShotClubProfiles({
           <ol>
             <li>Marker reference: {current ? `${current.reference_px.length} saved 2D points` : 'Not saved'}</li>
             <li>Camera optics: {current?.calibration_json ? 'Candidate attached' : 'Not linked to this club'}</li>
-            <li>Face geometry and live setup: {current?.live_metric_setup ? 'Candidate saved' : 'Not ready'}</li>
+            <li>
+              Face geometry and live setup:{' '}
+              {current?.live_metric_setup
+                ? 'Candidate saved'
+                : current?.retained_live_measurements
+                  ? 'Measurements retained; verify marker identities'
+                  : 'Not ready'}
+            </li>
             <li>Physical accuracy: Not established by this guide</li>
           </ol>
           {onOpenCalibration && (
@@ -718,7 +726,7 @@ export function RealShotClubProfiles({
               const reference = formatPoints(reviewed);
               parsePoints(reference, mode);
               setNotice('Reviewed 2D points are in the club draft. Save the club to keep them.');
-              replaceReference(reference);
+              setPoints(reference);
               setError('');
             } catch (failure) {
               setError(failure instanceof Error ? failure.message : 'Could not use these points.');
@@ -736,7 +744,7 @@ export function RealShotClubProfiles({
       )}
       <label hidden={clubsHidden || !mode}>
         Reference pixels, one X Y pair per line{' '}
-        <textarea disabled={locked} value={points} onChange={(event) => replaceReference(event.target.value)} />
+        <textarea disabled={locked} value={points} onChange={(event) => setPoints(event.target.value)} />
       </label>
       <label hidden={clubsHidden || !mode}>
         Camera and measured club geometry candidate (optional JSON)
@@ -813,8 +821,15 @@ export function RealShotClubProfiles({
         )}
         {!guest && current && reviewProfile && (
           <RealShotLiveMetricSetup
-            key={JSON.stringify([current.playerId, current.id, current.reference_px, current.calibration_json])}
+            key={JSON.stringify([
+              current.playerId,
+              current.id,
+              current.club,
+              current.reference_px,
+              current.calibration_json,
+            ])}
             profile={reviewProfile}
+            retainedMeasurements={current.retained_live_measurements}
             disabled={locked || reviewDraftChanged}
             onSave={(setup) => {
               const latest = readClubBag();
@@ -824,7 +839,12 @@ export function RealShotClubProfiles({
               if (!previous || JSON.stringify(previous) !== JSON.stringify(current)) {
                 throw new Error('This club profile changed before the live setup could be saved.');
               }
-              const next = { ...previous, live_metric_setup: setup, studio_registration_candidate: undefined };
+              const next = {
+                ...previous,
+                live_metric_setup: setup,
+                retained_live_measurements: undefined,
+                studio_registration_candidate: undefined,
+              };
               persistBag({ ...latest, profiles: latest.profiles.map((item) => (item === previous ? next : item)) });
               if (draftRevision.current === selectionRevision) select(next);
             }}

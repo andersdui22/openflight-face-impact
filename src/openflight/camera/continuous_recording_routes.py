@@ -172,11 +172,21 @@ def _live_recording_action(action, camera, data, *, physical_authorized):
     if (_live and _live.metadata["source"] == "native_camera_diagnostic" and not physical_authorized):
         return {"error": "Native recording access requires the portable desktop app"}, 403
     if action == "live-metric-profile-review":
-        from .real_shot_live_metric_profile import prepare_live_metric_profile
+        from .real_shot_live_metric_profile import (
+            prepare_live_metric_profile,
+            suggest_live_reference_binding,
+        )
 
         metadata, _, _ = _recording_config(camera)
         if metadata["source"] == "native_camera_diagnostic" and not physical_authorized:
             return {"error": "Native calibration review requires the portable desktop app"}, 403
+        suggest = data.get("suggest_reference_binding", False)
+        if type(suggest) is not bool:
+            raise ValueError("Invalid reference suggestion option")
+        if suggest:
+            if any(job is not None and not job.finished.is_set() for job in (_job, _live)):
+                raise ValueError("Stop recording or automatic shots before suggesting reference identities")
+            return suggest_live_reference_binding(metadata, data.get("club_profile"), data.get("setup"))
         prepared = prepare_live_metric_profile(metadata, data.get("club_profile"), data.get("setup"))
         return {
             "revision": prepared.revision, "reference_fit_rms_px": prepared.reference_fit_rms_px,

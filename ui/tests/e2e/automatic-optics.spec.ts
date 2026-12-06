@@ -109,6 +109,8 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   const multi = page.getByLabel('Multi-view marker calibration');
   await multi.getByText('Review multi-view marker geometry').click();
   await multi.getByRole('button', { name: 'Use optics fitted in this session' }).click();
+  await expect(multi.getByLabel('Evidence source')).toHaveValue('collected');
+  await expect(multi.getByLabel('Club calibration evidence progress')).toContainText('0 fit views');
   await multi.getByText('Annotate saved calibration frames', { exact: true }).click();
   await expect(multi.getByRole('button', { name: 'Detect board on replay frame 0' })).toBeEnabled();
   await open(other);
