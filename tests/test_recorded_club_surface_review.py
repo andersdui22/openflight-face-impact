@@ -174,9 +174,14 @@ def test_same_luminance_with_different_native_payload_does_not_make_independent_
     with pytest.raises(ValueError, match="distinct luminance"):
         review_recorded_club_surface(new, manifest, packet)
 
-def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_board_evidence():
+def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_board_evidence(
+    monkeypatch, tmp_path,
+):
+    from openflight import server
+    from openflight.camera import continuous_recording_routes as routes
     from openflight.camera.real_shot_marker_geometry_sidecar import build_review_only_marker_sidecar
     from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+    from openflight.camera.recorded_club_surface_review import suggest_named_club_face_views
 
     stream, manifest, packet = _evidence(True, native=True)
     marker_packet = deepcopy(packet)
@@ -235,3 +240,36 @@ def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_boar
             row["board_pixels_px"].reverse()
     with pytest.raises(ValueError, match="checkerboard orientation"):
         review_recorded_club_surface(stream, manifest, reversed_board)
+
+    plan = suggest_named_club_face_views(stream, manifest, frozen)
+    assert [row["index"] for row in plan["fit_views"]] == [0, 1, 2]
+    assert [row["index"] for row in plan["validation_views"]] == [4, 5]
+    for row in [*plan["fit_views"], *plan["validation_views"]]:
+        assert set(row) == {"index", "frame_sha256"}
+        assert row["frame_sha256"] == manifest["frames"][row["index"]]["sha256"]
+    with pytest.raises(ValueError, match="original club clip"):
+        suggest_named_club_face_views(stream, manifest, wrong_clip)
+    with pytest.raises(ValueError, match="no longer matches"):
+        suggest_named_club_face_views(stream, manifest, changed_mode)
+    legacy = deepcopy(frozen)
+    for row in legacy["named_club_review"]["marker_review"]["fit_images"]:
+        del row["ordered_board_pixels_sha256"]
+    with pytest.raises(ValueError, match="Review the marker views again"):
+        suggest_named_club_face_views(stream, manifest, legacy)
+    original = stream.getvalue()
+    with pytest.raises(ValueError, match="SHA-256"):
+        suggest_named_club_face_views(BytesIO(b"X" + original[1:]), manifest, frozen)
+    path = "/api/face-impact/camera-setup/multiview-suggest-views"
+    (tmp_path / "frames.bin").write_bytes(original)
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(routes, "_root", lambda: tmp_path)
+    monkeypatch.setattr(routes, "_select", lambda _, __: tmp_path)
+    monkeypatch.setattr(routes, "_load_index", lambda _: manifest)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "review-test-token")
+    client = server.app.test_client()
+    local = {"X-OpenFlight-Camera-Setup": "1"}
+    assert client.post(path, headers=local, json=frozen).status_code == 403
+    response = client.post(path, headers={**local, "X-OpenFlight-Physical-Camera": "review-test-token"}, json=frozen)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert response.json == plan
+    assert (tmp_path / "frames.bin").read_bytes() == original

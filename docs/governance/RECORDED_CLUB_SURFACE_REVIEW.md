@@ -78,3 +78,14 @@ For an older marker review without ordered board observations, repeat only
 the marker review on the existing clip; the saved optics and club stay
 untouched. This comparison does not store a new geometry, change any live
 settings or validate a millimetre impact measurement.
+
+### Reuse the already reviewed image selection
+
+After choosing the same saved club and confirming the assembly, **Use saved
+club review frames** reopens the existing fit/check views without finding
+them again. It checks the original frame bytes and distinct luminance, keeps
+the original fit and check roles, and requires at least three fitting and
+two check frames with ordered-board receipts. It transfers only indexes and
+hashes, never a clicked point or physical confirmation. Switching the club
+during selection cancels the pending proposal. The normal suggestion and
+manual workflows remain available for other recordings and old reviews.
