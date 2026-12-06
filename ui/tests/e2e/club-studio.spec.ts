@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 const triangle = Buffer.from('v 0 0 0\nv 2 0 0\nv 0 3 0\nf 1 2 3\n');
 
@@ -217,7 +217,7 @@ test('reviews only confirmed, independently entered synthetic span readings', as
   await expect(review.getByRole('status')).toHaveCount(0);
 });
 
-test('reviews a synthetic face using disjoint fit and held-out surface points', async ({ page }, info) => {
+async function reviewSyntheticStudioFace(page: Page, info: TestInfo, rightHanded: boolean) {
   const studio = await openStudio(page);
   const mesh = Buffer.from('v -40 -40 0\nv 60 -40 0\nv -40 60 0\nf 1 2 3\n');
   await studio.getByLabel('Open local club mesh', { exact: false }).setInputFiles({
@@ -235,7 +235,7 @@ test('reviews a synthetic face using disjoint fit and held-out surface points', 
   await studio.getByRole('button', { name: 'Confirm strike side faces me' }).click();
   const axes: [string, number, number][] = [
     ['Face centre', 0, 0],
-    ['Toe edge', 8, 0],
+    ['Toe edge', rightHanded ? -8 : 8, 0],
     ['Top edge', 0, 8],
     ['Dot 1', -12, -8],
     ['Dot 2', -2, -8],
@@ -276,6 +276,7 @@ test('reviews a synthetic face using disjoint fit and held-out surface points', 
   const face = studio.getByLabel('Face candidate review', { exact: true });
   const submit = face.getByRole('button', { name: 'Check face candidate' });
   await face.getByLabel('Face surface').selectOption('planar');
+  if (rightHanded) await face.getByLabel('Physical club handedness').selectOption('right');
   await expect(submit).toBeDisabled();
   await face.getByRole('checkbox').check();
   await submit.click();
@@ -315,7 +316,13 @@ test('reviews a synthetic face using disjoint fit and held-out surface points', 
   await studio.getByRole('button', { name: 'Undo held-out point' }).click();
   await expect(face.getByText('Model-only candidate: planar.', { exact: false })).toHaveCount(0);
   await expect(submit).toBeDisabled();
-});
+}
+
+for (const rightHanded of [false, true]) {
+  const shape = rightHanded ? 'right-handed' : 'legacy';
+  test(`reviews a synthetic ${shape} face using disjoint fit and held-out surface points`, ({ page }, info) =>
+    reviewSyntheticStudioFace(page, info, rightHanded));
+}
 
 test('keeps only an explicit local visual copy per named club and reopens its exact bytes', async ({ page }, info) => {
   const profileKey = 'openflight.face-impact.player-club-profiles.v2';

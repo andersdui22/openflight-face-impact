@@ -840,3 +840,12 @@ desktop calibration and saved recording views to collect static pairs and
 review holdout quality without file handling. Optics and reviewed pairs are
 session-only, not a live calibration; the panel does not start, stop, switch
 or restore any camera, alter existing profiles or save a measurement.
+
+### Club Studio: preserve the physical handedness of a scan candidate
+
+Base: draft #241, `35e62e7bef849376d979ec21f70e099324caf404`. Reproduce the
+known physical-axis issue on a synthetic right-handed Club Studio surface,
+which is separate from the live reference solver. Allow explicitly selecting
+physical hand while holding the existing outward validation and independent
+fit checks. Legacy input remains unchanged. This is a review-only candidate;
+no measurement or profile is updated. No admission of unreviewed face meshes.

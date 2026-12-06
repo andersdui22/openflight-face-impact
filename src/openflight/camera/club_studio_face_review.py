@@ -28,7 +28,7 @@ def _points(value, min_count, max_count):
     return [_xyz(point) for point in value]
 
 
-def _axes(value):
+def _axes(value, handedness):
     if not isinstance(value, dict) or set(value) != {"centre", "toe", "top", "view_outward"}:
         raise ValueError("Identify face centre, toe and top, and confirm the strike side")
     centre, toe, top, direction = (
@@ -38,7 +38,7 @@ def _axes(value):
         raise ValueError("Confirm a unit outward viewing direction")
     toe_span = dist(centre, toe)
     outward = tuple(axis + vector * toe_span for axis, vector in zip(centre, direction))
-    return MeshFaceAxes(centre, toe, top, outward)
+    return MeshFaceAxes(centre, toe, top, outward, handedness)
 
 
 def _scale_spans(value):
@@ -65,11 +65,14 @@ def _outline_input(value):
 
 def review_club_studio_face(data):
     """Reuse the bounded face candidate solver and expose only review data."""
-    if set(data) not in (_FACE_FIELDS, _FACE_FIELDS | {"outline"}):
+    if set(data) - {"outline", "face_handedness"} != _FACE_FIELDS:
         raise ValueError("Axis, measured scale and separate surface picks are required")
     if data["confirmed_review"] is not True:
         raise ValueError("Confirm the face side and the separation of held-out points")
-    axes = _axes(data["axes"])
+    handedness = data.get("face_handedness")
+    if "face_handedness" in data and handedness not in ("left", "right"):
+        raise ValueError("Choose left or right physical club handedness")
+    axes = _axes(data["axes"], handedness)
     fit = _points(data["fit"], 8, _FIT_MAX)
     held = _points(data["held_out"], 4, _CHECK_MAX)
     reference, check = _scale_spans(data["scale"])
@@ -92,6 +95,11 @@ def review_club_studio_face(data):
         "max_error_mm": float(data["scale"]["max_error_mm"]),
         "physically_validated": False,
     }
+    if handedness:
+        rigid_x = result.model_to_face_after_scaling.rotation[0]
+        reply["anatomical_toe_in_source_coordinates"] = (
+            -rigid_x if handedness == "right" else rigid_x
+        ).tolist()
     if "outline" in data:
         digest, perimeter = _outline_input(data["outline"])
         if set(perimeter).intersection(fit + held):
