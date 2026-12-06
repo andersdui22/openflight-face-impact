@@ -13,6 +13,7 @@ from .real_shot_contact_evidence_draft import _face_reference, _positive, _text
 from .real_shot_marker_profile import marker_profile
 from .real_shot_multiview_calibration import _recording_candidate
 from .real_shot_pose_3d import solve_bound_landmark_pose
+from .synthetic_face_landmark_pose import AmbiguousLandmarkPose
 
 # pylint: disable=protected-access
 
@@ -121,20 +122,36 @@ def suggest_live_reference_binding(manifest, club, setup, *, reference_anchors=(
         raise ValueError("Measured points must match the saved reference count")
     anchors = _known_reference_anchors(reference_anchors, points)
     ranked = []
+    closest_ambiguous = None
     for order in permutations(points):
         if any(order[slot] != marker for slot, marker in anchors.items()):
             continue
         try:
-            fit = _reference_pose(calibration, reference, [points[name] for name in order], handedness)
-        except ValueError as error:
-            if "ambiguous" in str(error):
-                raise ValueError("Marker identities are ambiguous. Verify the assignment visually.") from error
+            fit = _reference_pose(
+                calibration, reference, [points[name] for name in order], handedness,
+            )
+        except AmbiguousLandmarkPose as error:
+            if closest_ambiguous is None or error.best_rms_px < closest_ambiguous.best_rms_px:
+                closest_ambiguous = error
+            continue
+        except ValueError:
             continue
         ranked.append((fit.rms_px, order))
     ranked.sort()
-    if (not ranked or ranked[0][0] > 1.0 or
-            (len(ranked) > 1 and ranked[1][0] - ranked[0][0] < 0.35)):
-        raise ValueError("No unique marker assignment. Verify the measured labels and reference image.")
+    assignment_margin_px = 0.35
+    if closest_ambiguous is not None and (
+        not ranked or closest_ambiguous.best_rms_px - ranked[0][0] < assignment_margin_px
+    ):
+        raise ValueError(
+            "Marker identities are ambiguous. Verify the assignment visually."
+        ) from closest_ambiguous
+    if (
+        not ranked or ranked[0][0] > 1.0 or
+        (len(ranked) > 1 and ranked[1][0] - ranked[0][0] < assignment_margin_px)
+    ):
+        raise ValueError(
+            "No unique marker assignment. Verify the measured labels and reference image."
+        )
     rms, order = ranked[0]
     return {
         "reference_marker_ids": list(order), "reference_fit_rms_px": rms, "physically_validated": False,

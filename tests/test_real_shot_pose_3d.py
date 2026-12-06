@@ -9,6 +9,7 @@ from openflight.camera.real_shot_pose_3d import (
     estimate_bound_ball_position,
     solve_bound_landmark_pose,
 )
+from openflight.camera.synthetic_face_landmark_pose import AmbiguousLandmarkPose
 
 SIZE = (640, 480)
 CAL = CheckerboardCalibration(
@@ -53,8 +54,9 @@ def test_distant_planar_ambiguity_fails_closed():
     xyz = np.column_stack((LANDMARKS, np.zeros(len(LANDMARKS)))).astype(float)
     rotation = cv.Rodrigues(np.array([.02, .04, .1]))[0] @ np.diag([1., -1., -1.])
     pixels = _project(xyz, rotation, np.array([0., 0., 2100.]))
-    with pytest.raises(ValueError, match="ambiguous"):
+    with pytest.raises(AmbiguousLandmarkPose, match="ambiguous") as refused:
         solve_bound_landmark_pose(CAL, xyz, pixels, **OPTIONS)
+    assert 0 <= refused.value.best_rms_px < 1e-5
 
 
 def test_wrong_associations_fail_reprojection():
@@ -107,5 +109,6 @@ def test_nonplanar_depth_does_not_make_distant_orientation_observable():
     xyz = np.column_stack((LANDMARKS[:4], [0, 0, 0, 2])).astype(float)
     rotation = cv.Rodrigues(np.array([.02, .04, .1]))[0] @ np.diag([1., -1., -1.])
     pixels = _project(xyz, rotation, np.array([0., 0., 2100.]))
-    with pytest.raises(ValueError, match="ambiguous"):
+    with pytest.raises(AmbiguousLandmarkPose, match="ambiguous") as refused:
         solve_bound_landmark_pose(CAL, xyz, pixels, **OPTIONS)
+    assert 0 <= refused.value.best_rms_px < 1e-5
