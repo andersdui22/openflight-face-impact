@@ -35,3 +35,11 @@ without deleting the others. The guide reopens the exact original and
 checks the previously confirmed checkerboard axes before loading the saved
 points. Fitting or check role stays fixed. Cancel preserves the previous
 version; **Save corrected frame** is explicit and updates only that view.
+
+When exactly one saved optics fit applies to a different recording from
+the same camera and native mode, **Use matching saved optics and suggest
+views** starts the desktop guide in one action after rigid attachment is
+confirmed. It uses that same fit for the plan and initial original image.
+The fit is scoped to the current review; it does not refit the camera or
+write a profile. No automatic offer is made for conflicting saved fits,
+a mismatched mode, or the optics recording itself.

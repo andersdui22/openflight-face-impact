@@ -1155,6 +1155,7 @@ export function FaceImpactContinuousRecording({
           <RealShotMultiviewCalibration
             key={`multiview-${recording.id}`}
             guidedNavigation={desktop}
+            guidedStartOptics={desktop && page === 'calibration' ? matchingOptics : null}
             recordingId={recording.id}
             sessionOptics={matchingOptics}
             onMarkerCandidate={(raw) => {
