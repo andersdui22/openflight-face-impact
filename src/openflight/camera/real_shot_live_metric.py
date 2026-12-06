@@ -83,20 +83,24 @@ def solve_live_contact_bracket(profile, left, right):
     return outcome
 
 
-def _strong_marker_inputs(profile, matched):
+def _strong_marker_indexes(profile, matched):
     evidence = matched.get("marker_evidence", [])
     observed = matched.get("observed", [])
     tracked = matched.get("positions_px", [])
     n = len(profile.marker_ids)
     if len(evidence) != n or len(observed) != n or len(tracked) != n:
         raise ValueError("No compatible live marker correspondence")
-    indexes = [i for i in range(n) if observed[i] is True and evidence[i] == "observed"]
+    return [i for i in range(n) if observed[i] is True and evidence[i] == "observed"]
+
+
+def _strong_marker_inputs(profile, matched):
+    indexes = _strong_marker_indexes(profile, matched)
     if len(indexes) < 4:
         raise ValueError("At least four distinct strong observed dots are needed at each endpoint")
     model = canonical_face_coordinates(
         [profile.marker_xyz_mm[i] for i in indexes], profile.face_handedness,
     )
-    return model, [tracked[i] for i in indexes]
+    return model, [matched["positions_px"][i] for i in indexes]
 
 
 def _fit_marker_pose(profile, model, positions):
