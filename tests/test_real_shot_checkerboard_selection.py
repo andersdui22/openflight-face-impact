@@ -222,6 +222,14 @@ def test_guided_plan_supports_fit_and_independent_check_of_known_marker_geometry
     with pytest.raises(ValueError, match="rigidly attached"):
         routes.recording_action(action, None, {"id": "club"}, physical_authorized=True)
     plan = routes.recording_action(action, None, request, physical_authorized=True)
+    assert plan["board_direction_precheck"]["basis"] == "unconfirmed_board_center_only"
+    incompatible = json.loads(raw)
+    incompatible["camera_identity"] = "other-camera"
+    with pytest.raises(ValueError, match="camera"):
+        routes.recording_action(
+            action, None, {**request, "optics_candidate_json": json.dumps(incompatible)},
+            physical_authorized=True,
+        )
     assert (tmp_path / "frames.bin").read_bytes() == original
 
     def annotated(entry):
@@ -243,3 +251,66 @@ def test_guided_plan_supports_fit_and_independent_check_of_known_marker_geometry
                                               "optics_candidate_json": raw, "annotations": annotations})
     assert np.max(np.abs(np.asarray(result["geometry"]["marker_xyz_board_mm"]) - wanted)) < 1
     assert not result["metric_impact_ready"] and not result["physically_validated"]
+
+
+@pytest.mark.parametrize("motion, expected", [
+    ("rotation", "more_sideways_separation_needed"),
+    ("translated", "board_direction_separation_seen"),
+    ("corner_error", "unavailable"),
+])
+def test_board_view_precheck_distinguishes_rotation_from_baseline(motion, expected):
+    from test_real_shot_multiview_calibration import BOARD, CAMERA, SIZE, cv
+
+    from openflight.camera.real_shot_checkerboard_selection import (
+        _board_direction_precheck,
+        _projection,
+    )
+
+    points = BOARD.object_points().astype(float)
+    board_center = points.mean(axis=0)
+    views = []
+    for index, rotation in enumerate(((.05, .01, .05), (-.10, .12, -.10), (.14, -.13, .13))):
+        matrix = cv.Rodrigues(np.array(rotation))[0]
+        offset = (index * 40. if motion == "translated" else 0., 0., -430.)
+        origin = board_center + offset
+        pixels = cv.projectPoints(
+            points, np.array(rotation), -(matrix @ origin), CAMERA.camera_matrix, CAMERA.distortion,
+        )[0].reshape(-1, 2)
+        if index == 1:
+            pixels = pixels.reshape(BOARD.rows, BOARD.columns, 2)[:, ::-1].reshape(-1, 2)
+            if motion == "corner_error":
+                pixels[10] += (19, 13)
+        view = _projection(index, pixels, BOARD, SIZE)
+        assert view is not None
+        views.append(view)
+    report = _board_direction_precheck(views, BOARD, CAMERA)
+    assert report["status"] == expected
+    assert report["basis"] == "unconfirmed_board_center_only"
+    assert report["physically_validated"] is False
+
+
+def test_square_board_axis_swap_cannot_manufacture_direction_separation():
+    from test_real_shot_multiview_calibration import CAMERA, SIZE, cv
+
+    from openflight.camera.checkerboard_calibration import Checkerboard
+    from openflight.camera.real_shot_checkerboard_selection import (
+        _board_direction_precheck,
+        _projection,
+    )
+
+    board = Checkerboard(5, 5, 18.)
+    points = board.object_points().astype(float)
+    origin = points.mean(axis=0) + (74., 17., -450.)
+    views = []
+    for index, rotation in enumerate(((.08, .02, .10), (-.12, .09, -.12), (.10, -.11, .13))):
+        matrix = cv.Rodrigues(np.array(rotation))[0]
+        pixels = cv.projectPoints(
+            points, np.array(rotation), -(matrix @ origin), CAMERA.camera_matrix, CAMERA.distortion,
+        )[0].reshape(board.rows, board.columns, 2)
+        if index == 1:
+            pixels = pixels.transpose(1, 0, 2)[::-1]
+        view = _projection(index, pixels.reshape(-1, 2), board, SIZE)
+        assert view is not None
+        views.append(view)
+    report = _board_direction_precheck(views, board, CAMERA)
+    assert report["status"] == "more_sideways_separation_needed"

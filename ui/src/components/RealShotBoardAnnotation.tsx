@@ -25,7 +25,13 @@ export type BoardView = {
 };
 export type AnnotationSplit = { fit_views: BoardView[]; validation_views: BoardView[] };
 type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
-export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]>;
+export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]> & {
+  board_direction_precheck?: {
+    basis: 'unconfirmed_board_center_only';
+    status: 'more_sideways_separation_needed' | 'board_direction_separation_seen' | 'unavailable';
+    physically_validated: false;
+  };
+};
 const roles = ['fit_views', 'validation_views'] as const;
 
 function validPlan(value: FramePlan) {
@@ -436,6 +442,14 @@ export function RealShotBoardAnnotation({
               ? 'These are board views, not confirmed face landmarks. Review the board axes and visible landmarks in each.'
               : 'These are board views, not confirmed dot observations. Review the board axes and dots in each.'}
           </p>
+          {plan.board_direction_precheck?.basis === 'unconfirmed_board_center_only' &&
+            plan.board_direction_precheck.physically_validated === false &&
+            plan.board_direction_precheck.status === 'more_sideways_separation_needed' && (
+              <p role="status">
+                Depth may be weak in these fitting views. For a stronger recording, move the club and attached board
+                sideways together while keeping the entire board in view. Tilting alone may not give enough depth.
+              </p>
+            )}
           {roles.map((role) => (
             <p key={role}>
               {role === 'fit_views' ? 'Fitting ' : 'Independent check '}
