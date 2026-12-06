@@ -7,14 +7,21 @@ from typing import BinaryIO
 
 import numpy as np
 
-from .continuous_recording import CHECKERBOARD_PURPOSE
+from .continuous_recording import CHECKERBOARD_PURPOSE, read_payload
 from .real_shot_board_annotation import assist_recording_board_annotation
+from .real_shot_live_optical import live_optical_rim
 from .real_shot_multiview_calibration import _recording_candidate
+from .recording_observations import decode_recorded_luma
 from .static_camera_pair_review import (
     StaticBoardImage,
     StaticBoardPair,
     StaticCameraOptics,
     review_static_camera_pair,
+)
+from .static_two_camera_ball_review import (
+    StaticBallDepthLimits,
+    StationaryBallView,
+    review_static_ball_depth,
 )
 
 
@@ -74,8 +81,9 @@ def _observation(selection, default, board, load):
         source, actual_board = _source(*load(recording_id), default.optics_json)
         if actual_board != board or source.camera.camera_id != default.camera.camera_id:
             raise ValueError("An alternate clip must match the camera and checkerboard for its side")
-    frame = source.observed_board({key: value for key, value in selection.items()
-                                   if key != "recording_id"})
+    frame = source.observed_board(
+        {key: value for key, value in selection.items() if key != "recording_id"},
+    )
     return frame, {"recording_id": recording_id, "index": selection["index"]}
 
 
@@ -136,4 +144,66 @@ def review_static_recording_pair(primary, secondary, data, *, load):
         "physically_validated": review.physically_validated,
         "exposure_sync_verified": review.exposure_sync_verified,
         "eligible_for_live_impact": review.eligible_for_live_impact,
+        **({"stationary_ball_check": _static_ball_check(
+            load, sources, review, data["stationary_ball_check"],
+        )} if "stationary_ball_check" in data else {}),
+    }
+
+
+def _stationary_ball_view(load, side, packet):
+    fields = {"recording_id", "index", "frame_sha256", "center_hint_xy_px", "radius_hint_px"}
+    if not isinstance(packet, dict) or set(packet) != fields:
+        raise ValueError(
+            "Choose one original stationary-ball frame and its search region per camera"
+        )
+    stream, manifest = load(packet["recording_id"])
+    if (
+        manifest.get("state") != "complete"
+        or manifest.get("source") not in {
+            "native_camera_diagnostic", "synthetic_camera_setup_fixture",
+        }
+        or manifest.get("capture_purpose") is not None
+    ):
+        raise ValueError("Select an independent finalized stationary-ball recording for each side")
+    _recording_candidate(side.optics_json, manifest)
+    index = packet["index"]
+    entry = next((row for row in manifest["frames"] if row["index"] == index), None)
+    if (
+        not isinstance(index, int) or isinstance(index, bool)
+        or entry is None or entry["sha256"] != packet["frame_sha256"]
+    ):
+        raise ValueError("The stationary-ball frame must match its original payload hash")
+    xy = packet["center_hint_xy_px"]
+    if not isinstance(xy, list) or len(xy) != 2:
+        raise ValueError("Choose an independent ball search center in original image pixels")
+    image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
+    rim = live_optical_rim(image, {"x": xy[0], "y": xy[1]}, packet["radius_hint_px"])
+    return StationaryBallView(side.camera, entry["sha256"], rim.samples_xy_px), {
+        "recording_id": manifest["id"], "index": index,
+        "original_frame_sha256": entry["sha256"], "original_rim_samples": len(rim.samples_xy_px),
+    }
+
+
+def _static_ball_check(load, sources, review, packet):
+    fields = {"primary", "secondary", "same_unmoved_ball_confirmed", "measured_ball_radius_mm",
+              "min_parallax_deg", "max_ray_separation_mm", "max_same_center_delta_mm"}
+    if not isinstance(packet, dict) or set(packet) != fields:
+        raise ValueError("Provide both stationary-ball originals and explicit review limits")
+    if packet["same_unmoved_ball_confirmed"] is not True:
+        raise ValueError("Confirm that the same ball stayed still and neither camera moved")
+    (a, a_source), (b, b_source) = (
+        _stationary_ball_view(load, side, packet[key])
+        for side, key in zip(sources, ("primary", "secondary"), strict=True)
+    )
+    limits = StaticBallDepthLimits(
+        packet["min_parallax_deg"], packet["max_ray_separation_mm"],
+        packet["max_same_center_delta_mm"], .003,
+    )
+    result = review_static_ball_depth(
+        review, a, b, same_unmoved_ball_confirmed=True,
+        radius_mm=packet["measured_ball_radius_mm"], limits=limits,
+    )
+    return asdict(result) | {
+        "primary_source": a_source, "secondary_source": b_source,
+        "evidence_class": "operator_bound_stationary_ball_depth_crosscheck",
     }

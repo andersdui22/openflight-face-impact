@@ -52,3 +52,23 @@ or out-of-view boards, insufficient diversity and a cross-camera RMS above
 residual. Restaging the setup, changing focus or changing the native mode
 requires a new review. A marked reference board cannot define the shape,
 centre or sweet spot of a curved driver face.
+
+## Optional stationary ball developer check
+
+In the same authorized request, include `stationary_ball_check` with
+`primary`, `secondary`, `same_unmoved_ball_confirmed` (true), the measured
+`measured_ball_radius_mm`, and engineering limits `min_parallax_deg`,
+`max_ray_separation_mm`, and `max_same_center_delta_mm`. Choose independent
+finalized original ball recordings, not checkerboard or shot diagnostic
+recordings. Each side specifies `recording_id`, `index`, `frame_sha256`,
+`center_hint_xy_px`, and `radius_hint_px` in original pixels. The hints only
+select a search region; the helper redetects an optical rim from each verified
+raw raster using the existing conservative contour gates.
+
+Use the same stationary ball and fixed camera positions as the pair geometry.
+A separate optical range from each view and geometric triangulation must agree
+within the supplied limits. The receipt includes both original IDs/checksums,
+rim sample counts, those three conditional estimates, and disagreement
+diagnostics. The API does not save the receipt or produce a live contact or
+clock result. There is no assumption of time synchronization or physical
+accuracy. The check is optional: omit the packet for existing board-only review.

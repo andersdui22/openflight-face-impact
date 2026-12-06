@@ -26,8 +26,15 @@ def _project(xyz, matrix, rotation, translation):
     )[0].reshape(-1, 2)
 
 
-def _clip(tmp, camera, size, matrix, relative):
+def _payload(image, mode):
+    luma = image.tobytes()
+    return luma + bytes([128]) * (image.size // 2) if mode["pixel_format"] == "NV12" else luma
+
+
+def _clip(tmp, camera, size, matrix, relative, *, nv12=False):
     mode = {"pixel_format": "GRAY8", "width": size[0], "height": size[1]}
+    if nv12:
+        mode.update(pixel_format="NV12", numerator=60, denominator=1, format=2)
     optics = json.dumps({
         "schema": "openflight-real-shot-calibration-candidate-v1",
         "recording_id": f"separate-intrinsics-{camera}", "camera_identity": camera,
@@ -56,7 +63,7 @@ def _clip(tmp, camera, size, matrix, relative):
                               dtype=np.float32)
             homography = cv.getPerspectiveTransform(source, edge_px)
             image = cv.warpPerspective(PATTERN, homography, size, borderValue=255)
-            payload = image.tobytes()
+            payload = _payload(image, mode)
             frames.append({"index": i, "offset": stream.tell(), "size": len(payload),
                            "sha256": sha256(payload).hexdigest()})
             stream.write(payload)
@@ -75,12 +82,13 @@ def _clip(tmp, camera, size, matrix, relative):
 
 
 @pytest.fixture
-def archives(tmp_path, monkeypatch):
+def archives(tmp_path, monkeypatch, request):
+    nv12 = getattr(request, "param", False)
     first = _clip(tmp_path, "primary", (640, 480), np.array(
-        [[670., 0, 320.], [0, 670., 240.], [0, 0, 1.]]), (np.eye(3), np.zeros(3)))
+        [[670., 0, 320.], [0, 670., 240.], [0, 0, 1.]]), (np.eye(3), np.zeros(3)), nv12=nv12)
     truth = cv.Rodrigues(np.array([.15, -.15, .08]))[0], np.array([-65., 42., 33.])
     second = _clip(tmp_path, "overhead", (960, 720), np.array(
-        [[1150., 0, 480.], [0, 1140., 360.], [0, 0, 1.]]), truth)
+        [[1150., 0, 480.], [0, 1140., 360.], [0, 0, 1.]]), truth, nv12=nv12)
     manifests = {entry[0]: entry[1] for entry in (first, second)}
     for directory, manifest in manifests.items():
         rows = manifest["frames"]
@@ -175,4 +183,106 @@ def test_sequential_short_clips_can_supply_individual_static_pairs(archives, tmp
     assert reviewed["secondary_frame_sha256"] == entry["sha256"]
     selection.update(recording_id=data["id"])
     with pytest.raises(ValueError, match="same camera and native mode"):
+        routes.recording_action("static-camera-pair-review", None, data, physical_authorized=True)
+
+
+def _stationary_ball_clip(root, optics_json, center, *, radius_mm=21.35, contrast=155):
+    optics = json.loads(optics_json)
+    mode = optics["mode"]
+    camera = optics["camera_identity"]
+    matrix = np.asarray(optics["optics"]["camera_matrix"])
+    length = np.linalg.norm(center)
+    axis = center / length
+    right = np.cross((0., 1., 0.), axis)
+    right /= np.linalg.norm(right)
+    down = np.cross(axis, right)
+    angles = np.linspace(0., 2 * np.pi, 96, endpoint=False)
+    alpha = np.arcsin(radius_mm / length)
+    rays = np.cos(alpha) * axis + np.sin(alpha) * (
+        np.cos(angles)[:, None] * right + np.sin(angles)[:, None] * down
+    )
+    rim = _project(rays, matrix, np.eye(3), np.zeros(3))
+    shape = mode["height"], mode["width"]
+    raster = np.full(shape, 30, dtype=np.uint8)
+    cv.fillConvexPoly(raster, np.rint(rim).astype(np.int32), 30 + contrast)
+    payload = _payload(raster, mode)
+    digest = sha256(payload).hexdigest()
+    id_ = sha256(f"static-ball:{camera}".encode()).hexdigest()[:32]
+    path = root / id_
+    path.mkdir()
+    manifest = {"schema": "openflight-continuous-v1", "id": id_, "mode": mode,
+                "identity": {"opened": camera}, "source": "native_camera_diagnostic"}
+    (path / "recording.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (path / "result.json").write_text(
+        json.dumps({"state": "complete", "written": 1}), encoding="utf-8",
+    )
+    (path / "frames.bin").write_bytes(payload)
+    (path / "frames.jsonl").write_text(json.dumps(
+        {"index": 0, "offset": 0, "size": len(payload), "sha256": digest},
+    ) + "\n", encoding="utf-8")
+    middle = rim.mean(axis=0)
+    return {
+        "recording_id": id_, "index": 0, "frame_sha256": digest,
+        "center_hint_xy_px": middle.tolist(),
+        "radius_hint_px": float(np.linalg.norm(rim - middle, axis=1).mean()),
+    }
+
+
+def _static_ball_packet(directory, data, truth, *, contrast=155):
+    point = np.array([3., 1., 350.])
+    rotation, translation = truth
+    primary = _stationary_ball_clip(directory, data["primary_optics_candidate_json"], point)
+    secondary = _stationary_ball_clip(directory, data["secondary_optics_candidate_json"],
+                                      rotation @ point + translation, contrast=contrast)
+    return {
+        "primary": primary, "secondary": secondary, "same_unmoved_ball_confirmed": True,
+        "measured_ball_radius_mm": 21.35, "min_parallax_deg": 4.0,
+        "max_ray_separation_mm": 2.0, "max_same_center_delta_mm": 10.0,
+    }, point
+
+
+@pytest.mark.parametrize("archives", (False, True), indirect=True)
+def test_stationary_ball_route_checks_original_optical_rims_not_submitted_centers(archives, tmp_path):
+    data, truth = archives
+    packet, point = _static_ball_packet(tmp_path, data, truth)
+    data["stationary_ball_check"] = packet
+    before = {p: sha256(p.read_bytes()).digest() for p in tmp_path.glob("*/*")}
+    client = server.app.test_client()
+    reply = client.post(
+        "/api/face-impact/camera-setup/static-camera-pair-review", json=data,
+        headers={"X-OpenFlight-Camera-Setup": "1", "X-OpenFlight-Physical-Camera": "test-token"},
+    )
+    assert reply.status_code == 200, reply.json
+    result = reply.json["stationary_ball_check"]
+    assert np.linalg.norm(result["triangulated_center_in_primary_mm"] - point) < 3.
+    assert result["source_hashes"] == [packet["primary"]["frame_sha256"], packet["secondary"]["frame_sha256"]]
+    assert min(result[key]["original_rim_samples"] for key in ("primary_source", "secondary_source")) >= 20
+    assert not result["eligible_for_live_impact"]
+    assert not result["physically_validated"]
+    assert not result["exposure_sync_verified"]
+    assert before == {p: sha256(p.read_bytes()).digest() for p in tmp_path.glob("*/*")}
+
+
+@pytest.mark.parametrize("reason,contrast,pattern", [
+    ("contrast", 6, "contrast"),
+    ("hash", 155, "original payload hash"),
+    ("pixels", 155, "SHA-256"),
+    ("wrong-camera", 155, "same camera and native mode"),
+    ("not-static", 155, "same ball stayed still"),
+])
+def test_bad_stationary_ball_evidence_does_not_yield_a_depth(archives, tmp_path, reason, contrast, pattern):
+    data, truth = archives
+    packet, _ = _static_ball_packet(tmp_path, data, truth, contrast=contrast)
+    data["stationary_ball_check"] = packet
+    second = packet["secondary"]
+    if reason == "hash":
+        second["frame_sha256"] = "0" * 64
+    elif reason == "pixels":
+        with (tmp_path / second["recording_id"] / "frames.bin").open("rb+") as payload:
+            payload.write(b"x")
+    elif reason == "wrong-camera":
+        packet["secondary"] = packet["primary"]
+    elif reason == "not-static":
+        packet["same_unmoved_ball_confirmed"] = False
+    with pytest.raises(ValueError, match=pattern):
         routes.recording_action("static-camera-pair-review", None, data, physical_authorized=True)
