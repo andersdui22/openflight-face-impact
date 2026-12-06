@@ -135,6 +135,8 @@ export function RealShotBoardAnnotation({
   const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
   const [anchor, setAnchor] = useState('');
   const [threshold, setThreshold] = useState('100');
+  const [anchorPixels, setAnchorPixels] = useState<{ scope: string; points: Point[] } | null>(null);
+  const anchorRequest = useRef<AbortController | null>(null);
   const thresholdValue = Number(threshold);
   const validThreshold = Number.isInteger(thresholdValue) && thresholdValue >= 1 && thresholdValue <= 254;
   const anchors = annotations.fit_views.filter((view) => seedMarkerIds?.every((id) => id in view.marker_pixels_px));
@@ -163,6 +165,23 @@ export function RealShotBoardAnnotation({
   // Only the first fitting frame may serve as a source. The UI never
   // suggests a position in that frame, so proposals cannot chain.
   const sourceReceipt = plan?.fit_views[0];
+  const anchorDetection =
+    !faceMode &&
+    guidedNavigation &&
+    rigid &&
+    confirmed &&
+    split === 'fit_views' &&
+    !correction &&
+    sourceReceipt &&
+    preview?.detection.index === sourceReceipt.index &&
+    preview.detection.frame_sha256 === sourceReceipt.frame_sha256
+      ? preview.detection
+      : null;
+  const anchorScope = anchorDetection
+    ? JSON.stringify([recordingId, anchorDetection.index, anchorDetection.frame_sha256, orientation])
+    : '';
+  const shownAnchor = anchorPixels?.scope === anchorScope ? anchorPixels.points : null;
+  useEffect(() => () => anchorRequest.current?.abort(), [anchorScope]);
   const sourceView =
     sourceReceipt &&
     annotations.fit_views.find(
@@ -289,6 +308,7 @@ export function RealShotBoardAnnotation({
     setPreview(null);
     setCorrection(null);
     setSuggestions(null);
+    setAnchorPixels(null);
     setError('');
     setOrientation('');
     setConfirmed(false);
@@ -384,6 +404,53 @@ export function RealShotBoardAnnotation({
       if (mounted.current) setError(failure instanceof Error ? failure.message : 'Marker suggestions failed.');
     } finally {
       if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function requestAnchorPixels() {
+    if (disabled || busy || !anchorDetection) return;
+    const controller = new AbortController();
+    anchorRequest.current?.abort();
+    anchorRequest.current = controller;
+    setError('');
+    setAnchorPixels(null);
+    setBusy(true);
+    const { index, frame_sha256, image_size } = anchorDetection;
+    try {
+      const response = await setupRequest(
+        'multiview-marker-anchor-pixels',
+        {
+          id: recordingId,
+          frame: { index, frame_sha256 },
+        },
+        controller.signal
+      );
+      const result = await response.json();
+      const raw: unknown = result?.unlabelled_pixels_px;
+      if (
+        result?.index !== index ||
+        result.frame_sha256 !== frame_sha256 ||
+        result.evidence_class !== 'visible_candidate_requires_review' ||
+        JSON.stringify(result.image_size) !== JSON.stringify(image_size) ||
+        !Array.isArray(raw) ||
+        raw.length > 12 ||
+        !raw.every(
+          (point) =>
+            Array.isArray(point) &&
+            point.length === 2 &&
+            point.every((x, axis) => Number.isFinite(x) && x >= 0 && x < image_size[axis])
+        )
+      )
+        throw new Error('The reflection proposals did not match the selected original frame.');
+      if (mounted.current && !controller.signal.aborted) {
+        setAnchorPixels({ scope: anchorScope, points: raw as Point[] });
+        if (raw.length) onAssisted([frame_sha256]);
+      }
+    } catch (failure) {
+      if (mounted.current && !controller.signal.aborted)
+        setError(failure instanceof Error ? failure.message : 'Reflection candidates could not be found.');
+    } finally {
+      if (mounted.current && anchorRequest.current === controller) setBusy(false);
     }
   }
 
@@ -687,6 +754,36 @@ export function RealShotBoardAnnotation({
               </button>
             </div>
           )}
+          {anchorDetection && !duplicate && (
+            <div aria-label="Unlabelled anchor reflections">
+              <button type="button" disabled={disabled || busy} onClick={() => void requestAnchorPixels()}>
+                Find visible reflections
+              </button>
+              {shownAnchor && (
+                <>
+                  <p role="status">
+                    {shownAnchor.length} unlabelled reflections. Confirm only a dot you can see in the original. Choose
+                    its label above first. You can also mark it manually.
+                  </p>
+                  {shownAnchor.map((point, index) => (
+                    <button
+                      type="button"
+                      key={index}
+                      disabled={
+                        disabled ||
+                        busy ||
+                        marker in points ||
+                        Object.values(points).some(([x, y]) => Math.hypot(x - point[0], y - point[1]) < 2)
+                      }
+                      onClick={() => setPoints((old) => (marker in old ? old : { ...old, [marker]: point }))}
+                    >
+                      Confirm {marker} at reflection {index + 1}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
           {fitPair && !duplicate && (
             <button type="button" disabled={disabled || busy} onClick={() => void requestFitProposals()}>
               Suggest visible fitting points
@@ -790,6 +887,14 @@ export function RealShotBoardAnnotation({
                   ))}
                 </>
               )}
+              {shownAnchor?.map(([x, y], index) => (
+                <g key={index}>
+                  <circle cx={x} cy={y} r={8} fill="none" stroke="#49eaff" strokeWidth="2" strokeDasharray="3 2" />
+                  <text x={x + 9} y={y - 7} fill="white" stroke="black" strokeWidth="2" paintOrder="stroke">
+                    {index + 1}
+                  </text>
+                </g>
+              ))}
               {visibleSuggestions?.matches.map(({ marker_id, pixel_xy: [x, y] }) => (
                 <g key={marker_id}>
                   <circle cx={x} cy={y} r={8} fill="none" stroke="#49eaff" strokeWidth="2" strokeDasharray="3 2" />

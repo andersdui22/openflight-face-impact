@@ -28,7 +28,7 @@ test('guides fitting and independent views without confirming or saving observat
   await page.route('**/camera-setup/continuous-frame', (route) =>
     route.fulfill({
       contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#222"/></svg>',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#222"/><g fill="#e8e8e8"><circle cx="110" cy="125" r="3"/><circle cx="170" cy="127" r="3"/><circle cx="220" cy="137" r="3"/><circle cx="245" cy="139" r="3"/></g></svg>',
     })
   );
   await page.route('**/camera-setup/multiview-suggest-views', (route) =>
@@ -57,6 +57,26 @@ test('guides fitting and independent views without confirming or saving observat
             [480, 350],
           ],
         },
+      ],
+    });
+  });
+
+  let staleAnchor = true;
+  await page.route('**/camera-setup/multiview-marker-anchor-pixels', (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      id,
+      frame: { index: 0, frame_sha256: digest(0) },
+    });
+    return reply(route, {
+      index: 0,
+      frame_sha256: staleAnchor ? digest(4) : digest(0),
+      image_size: [640, 480],
+      evidence_class: 'visible_candidate_requires_review',
+      unlabelled_pixels_px: [
+        [110, 125],
+        [170, 127],
+        [220, 137],
+        [245, 139],
       ],
     });
   });
@@ -91,7 +111,29 @@ test('guides fitting and independent views without confirming or saving observat
     await annotation.getByLabel('Board orientation').selectOption('0');
     await annotation.getByLabel('I confirm the physical board origin').check();
     const image = annotation.getByRole('img', { name: 'Raw saved frame for marker annotation' });
+    const findReflections = annotation.getByRole('button', { name: 'Find visible reflections' });
+    if (index === 0) {
+      await findReflections.click();
+      await expect(annotation.getByRole('alert')).toContainText('did not match the selected original frame');
+      await expect(save).toBeDisabled();
+      staleAnchor = false;
+      await findReflections.click();
+      await expect(annotation.getByText('4 unlabelled reflections.', { exact: false })).toBeVisible();
+      await expect(save).toBeDisabled();
+      await annotation.getByRole('button', { name: 'Confirm A at reflection 1', exact: true }).click();
+      await expect(annotation.getByRole('button', { name: 'Confirm A at reflection 2', exact: true })).toBeDisabled();
+      await annotation.getByLabel('Marker to annotate').selectOption('B');
+      await expect(annotation.getByRole('button', { name: 'Confirm B at reflection 1', exact: true })).toBeDisabled();
+      if (process.env.OPENFLIGHT_ANCHOR_CANDIDATE_SCREENSHOT) {
+        await image.locator('..').screenshot({
+          path: process.env.OPENFLIGHT_ANCHOR_CANDIDATE_SCREENSHOT,
+          type: 'jpeg',
+          quality: 76,
+        });
+      }
+    } else await expect(findReflections).toHaveCount(0);
     for (const [offset, label] of labels.entries()) {
+      if (index === 0 && label === 'A') continue;
       await annotation.getByLabel('Marker to annotate').selectOption(label);
       await image.click({ position: { x: 120 + 20 * offset, y: 120 + 10 * (offset % 2) } });
     }

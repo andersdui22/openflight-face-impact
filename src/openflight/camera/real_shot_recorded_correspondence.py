@@ -48,6 +48,33 @@ def _candidate_pixels(image, threshold):
     return np.asarray(pixels, dtype=np.float64).reshape(-1, 2)
 
 
+
+def suggest_unlabelled_anchor_pixels(stream, manifest, data):
+    """Offer original visible reflection candidates without assigning labels."""
+    receipt = data.get("frame")
+    if not isinstance(receipt, dict) or set(receipt) != {"index", "frame_sha256"}:
+        raise ValueError("Select the original anchor frame with its payload hash")
+    index = receipt["index"]
+    entry = next((frame for frame in manifest["frames"] if frame["index"] == index), None)
+    if not _int_exact(index) or entry is None or entry["sha256"] != receipt["frame_sha256"]:
+        raise ValueError("Anchor frame must match its original payload hash")
+    threshold = data.get("marker_threshold", 100)
+    if not _int_exact(threshold) or not 1 <= threshold <= 254:
+        raise ValueError("Marker threshold must be between 1 and 254")
+    mode = manifest["mode"]
+    if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
+        raise ValueError("Anchor candidate review requires frames between 80×80 and 1920×1200")
+    pixels = _candidate_pixels(decode_recorded_luma(read_payload(stream, entry), mode), threshold)
+    return {
+        "index": index,
+        "frame_sha256": entry["sha256"],
+        "image_size": [mode["width"], mode["height"]],
+        "marker_threshold": threshold,
+        "unlabelled_pixels_px": pixels.tolist(),
+        "evidence_class": "visible_candidate_requires_review",
+    }
+
+
 def _confirmed_anchor(annotations, index, image_size):
     for existing in annotations["fit_views"]:
         if existing["index"] == index:

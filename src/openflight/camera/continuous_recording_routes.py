@@ -37,6 +37,7 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
             "continuous-ground-replay-review", "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-suggest-views",
+            "multiview-marker-anchor-pixels",
             "multiview-face-landmarks", "multiview-face-surface", "multiview-face-fit-proposal",
             "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "static-camera-pair-review", "continuous-metric-history",
@@ -562,6 +563,13 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
                 return suggest_club_annotation_views(stream, manifest, board, calibration=calibration)
         finally:
             _analysis_lock.release()
+    if action == "multiview-marker-anchor-pixels":
+        from .real_shot_recorded_correspondence import suggest_unlabelled_anchor_pixels
+
+        with (path / "frames.bin").open("rb") as stream:
+            return suggest_unlabelled_anchor_pixels(stream, manifest, data), 200, {
+                "Cache-Control": "no-store",
+            }
     if action == "multiview-board-annotation":
         from .real_shot_board_annotation import assist_recording_board_annotation
 
