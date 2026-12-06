@@ -29,3 +29,9 @@ visible, or use another original image in the same role. A repeated frame
 or a check already used for assisted annotation cannot increase support.
 Counts allow the separate geometry test; they are not a physical or metric
 accuracy claim. The imported annotation path is unchanged.
+
+Use **Edit frame** beside a reviewed image to correct its marker observations
+without deleting the others. The guide reopens the exact original and
+checks the previously confirmed checkerboard axes before loading the saved
+points. Fitting or check role stays fixed. Cancel preserves the previous
+version; **Save corrected frame** is explicit and updates only that view.
