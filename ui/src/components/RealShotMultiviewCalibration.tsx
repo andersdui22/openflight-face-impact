@@ -21,12 +21,14 @@ export function RealShotMultiviewCalibration({
   recordingId,
   frameIndex,
   sessionOptics,
+  guidedNavigation = false,
   onMarkerCandidate,
   disabled,
 }: {
   recordingId: string;
   frameIndex: number;
   sessionOptics?: OpticsCandidate | null;
+  guidedNavigation?: boolean;
   disabled: boolean;
   onMarkerCandidate?: (raw: string) => void;
 }) {
@@ -180,6 +182,7 @@ export function RealShotMultiviewCalibration({
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
+        guidedNavigation={guidedNavigation}
         annotations={collected}
         rigid={rigid}
         assistedHashes={assistedHashes}

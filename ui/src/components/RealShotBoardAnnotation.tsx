@@ -45,6 +45,15 @@ function validPlan(value: FramePlan) {
     new Set(frames.map((frame) => frame.frame_sha256)).size === 5
   );
 }
+function unreviewedPlanFrames(plan: FramePlan, annotations: AnnotationSplit) {
+  return roles.flatMap((role) =>
+    plan[role].filter(
+      (frame) =>
+        !annotations[role].some((view) => view.index === frame.index && view.frame_sha256 === frame.frame_sha256)
+    )
+  );
+}
+
 type SuggestedMatch = { marker_id: string; pixel_xy: Point };
 type Suggestions = {
   frame_sha256: string;
@@ -72,6 +81,7 @@ export function RealShotBoardAnnotation({
   faceLandmarks,
   annotationHeading,
   advanceOnClick = false,
+  guidedNavigation = false,
   initialPlan = null,
   namedViewReview,
   onPlan,
@@ -89,6 +99,7 @@ export function RealShotBoardAnnotation({
   faceLandmarks?: readonly FaceLandmarkChoice[];
   annotationHeading?: string;
   advanceOnClick?: boolean;
+  guidedNavigation?: boolean;
   initialPlan?: FramePlan | null;
   namedViewReview?: Record<string, unknown>;
   onPlan?: (value: FramePlan) => void;
@@ -108,6 +119,9 @@ export function RealShotBoardAnnotation({
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<FramePlan | null>(initialPlan);
   const planRequest = useRef<AbortController | null>(null);
+  const frameRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => frameRequest.current?.abort(), [recordingId, optics]);
+  const remainingPlanFrames = guidedNavigation && plan ? unreviewedPlanFrames(plan, annotations) : null;
   const namedPlanScope = JSON.stringify(namedViewReview ?? null);
   useEffect(() => () => planRequest.current?.abort(), [namedPlanScope, optics]);
   const [error, setError] = useState('');
@@ -232,6 +246,7 @@ export function RealShotBoardAnnotation({
         setPreview(null);
         setPlan(result);
         onPlan?.(result);
+        if (guidedNavigation) await load(result.fit_views[0].index, result);
       }
     } catch (failure) {
       if (mounted.current && !controller.signal.aborted)
@@ -241,13 +256,16 @@ export function RealShotBoardAnnotation({
     }
   }
 
-  async function load(index = frameIndex) {
-    const planned = plan
+  async function load(index = frameIndex, reviewedPlan = plan) {
+    const planned = reviewedPlan
       ? roles
-          .map((role) => ({ role, candidate: plan[role].find((item) => item.index === index) }))
+          .map((role) => ({ role, candidate: reviewedPlan[role].find((item) => item.index === index) }))
           .find((entry) => entry.candidate)
       : undefined;
     if (!optics) return;
+    frameRequest.current?.abort();
+    const controller = new AbortController();
+    frameRequest.current = controller;
     setPreview(null);
     setSuggestions(null);
     setError('');
@@ -259,12 +277,18 @@ export function RealShotBoardAnnotation({
     try {
       if (optics.size > 64 * 1024) throw new Error('Choose an optics candidate up to 64 KiB.');
       const [detection, blob] = await Promise.all([
-        setupRequest('multiview-board-annotation', {
-          id: recordingId,
-          index,
-          optics_candidate_json: await optics.text(),
-        }).then((result) => result.json() as Promise<Detected>),
-        setupRequest('continuous-frame', { id: recordingId, index, view: 'raw' }).then((result) => result.blob()),
+        setupRequest(
+          'multiview-board-annotation',
+          {
+            id: recordingId,
+            index,
+            optics_candidate_json: await optics.text(),
+          },
+          controller.signal
+        ).then((result) => result.json() as Promise<Detected>),
+        setupRequest('continuous-frame', { id: recordingId, index, view: 'raw' }, controller.signal).then((result) =>
+          result.blob()
+        ),
       ]);
       if (
         detection.index !== index ||
@@ -273,15 +297,16 @@ export function RealShotBoardAnnotation({
         !detection.board_choices.length
       )
         throw new Error('The board detection did not match the selected frame.');
-      if (mounted.current) {
+      if (mounted.current && !controller.signal.aborted) {
         setPreview({ detection, url: URL.createObjectURL(blob) });
         if (planned) setSplit(planned.role);
         else if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
       }
     } catch (failure) {
-      if (mounted.current) setError(failure instanceof Error ? failure.message : 'Board detection failed.');
+      if (mounted.current && !controller.signal.aborted)
+        setError(failure instanceof Error ? failure.message : 'Board detection failed.');
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current && frameRequest.current === controller) setBusy(false);
     }
   }
 
@@ -364,6 +389,8 @@ export function RealShotBoardAnnotation({
 
   function add() {
     if (
+      disabled ||
+      busy ||
       !preview ||
       !choice ||
       !confirmed ||
@@ -374,7 +401,7 @@ export function RealShotBoardAnnotation({
       annotations[split].length >= 24
     )
       return;
-    onChange({
+    const updated = {
       ...annotations,
       [split]: [
         ...annotations[split],
@@ -385,16 +412,23 @@ export function RealShotBoardAnnotation({
           marker_pixels_px: points,
         },
       ],
-    });
+    };
+    onChange(updated);
     setPreview(null);
+    if (guidedNavigation && plan && plannedRole) {
+      const next = unreviewedPlanFrames(plan, updated)[0];
+      if (next) void load(next.index, plan);
+    }
   }
 
   return (
     <details aria-label={heading}>
       <summary>{heading}</summary>
       <p>
-        Use the replay timeline to select a frame, then load it here. Confirm the same physical board origin and
-        positive axes in every view.{' '}
+        {guidedNavigation
+          ? 'Start with the suggested views. The guide opens the next view after you add your observations. '
+          : 'Use the replay timeline to select a frame, then load it here. '}
+        Confirm the same physical board origin and positive axes in every view.{' '}
         {annotationHeading
           ? 'Click the confirmed point for the selected role. Leave hidden or uncertain points unmarked.'
           : faceMode
@@ -437,6 +471,13 @@ export function RealShotBoardAnnotation({
       {plan && (
         <fieldset aria-label="Guided calibration frames" disabled={disabled || busy}>
           <legend>Guided calibration frames</legend>
+          {remainingPlanFrames && (
+            <p role="status">
+              {remainingPlanFrames.length
+                ? `${5 - remainingPlanFrames.length} of 5 views reviewed`
+                : 'All five views reviewed. Run the separate fit and check.'}
+            </p>
+          )}
           <p>
             {faceMode
               ? 'These are board views, not confirmed face landmarks. Review the board axes and visible landmarks in each.'
