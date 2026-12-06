@@ -168,7 +168,8 @@ async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
   await button.click();
   const result = await resultPromise;
   expect(result.ok(), await result.text()).toBeTruthy();
-  expect(await result.json()).toMatchObject({
+  const optical = await result.json();
+  expect(optical).toMatchObject({
     recording_id: fixture.ground_address_id,
     board_recording_id: fixture.ground_board_id,
     frame_indexes: [0, 2, 4],
@@ -180,6 +181,26 @@ async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
   if (process.env.OPENFLIGHT_GROUND_ADDRESS_SCREENSHOT) {
     await panel.evaluate((node) => node.scrollIntoView({ block: 'start' }));
     await page.screenshot({ path: process.env.OPENFLIGHT_GROUND_ADDRESS_SCREENSHOT, type: 'jpeg' });
+  }
+  expect(optical).not.toHaveProperty('mat_support_review');
+  await panel.getByLabel('The ball rested directly on the same reviewed mat').check();
+  await expect(button).toBeDisabled();
+  await panel.getByLabel('Mat model comparison limit (mm)').fill('0.001');
+  const alternatePromise = page.waitForResponse('**/api/face-impact/camera-setup/continuous-ground-address-review');
+  await button.click();
+  const response = await alternatePromise;
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const submitted = response.request().postDataJSON();
+  expect(submitted.mat_support_check).toEqual({ resting_on_reviewed_mat: true, max_disagreement_mm: 0.001 });
+  const { mat_support_review: comparison, ...sameOptical } = await response.json();
+  expect(sameOptical).toEqual(optical);
+  expect(comparison).toMatchObject({ status: 'withheld', physically_validated: false });
+  const displayed = panel.getByRole('group', { name: 'Mat-support comparison', exact: true });
+  await expect(displayed).toContainText('Mat comparison withheld:');
+  await expect(displayed).toContainText('does not change the optical reference or verify contact');
+  if (process.env.OPENFLIGHT_MAT_SUPPORT_SCREENSHOT) {
+    await displayed.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await displayed.screenshot({ path: process.env.OPENFLIGHT_MAT_SUPPORT_SCREENSHOT, type: 'jpeg', quality: 76 });
   }
   await panel.getByRole('button', { name: 'Use reviewed ball for Ground replay' }).click();
 }

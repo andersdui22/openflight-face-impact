@@ -5,6 +5,10 @@ import './RealShotGroundAddressReview.css';
 
 type Point = [number, number];
 type AddressRecording = { id: string; frames: { sha256?: string }[]; mode: { width: number; height: number } };
+type MatSupportReview = { physically_validated: false } & (
+  | { status: 'withheld'; reason: string }
+  | { status: 'consistent_within_limit'; range_disagreement_mm: number; max_disagreement_mm: number }
+);
 type Result = {
   schema: 'openflight-ground-stationary-address-review-v1';
   recording_id: string;
@@ -14,6 +18,7 @@ type Result = {
   board_frame_sha256: string;
   center_disagreement_mm: number;
   max_angular_residual_rad: number;
+  mat_support_review?: MatSupportReview;
   archived: false;
   physically_validated: false;
 };
@@ -53,6 +58,8 @@ export function RealShotGroundAddressReview({
   const [diameter, setDiameter] = useState('');
   const [stationary, setStationary] = useState(false);
   const [fixed, setFixed] = useState(false);
+  const [resting, setResting] = useState(false);
+  const [matLimit, setMatLimit] = useState('');
   const [result, setResult] = useState<Result & { input: GroundAddressInput }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -64,6 +71,8 @@ export function RealShotGroundAddressReview({
   const distinct = hashes.every(hash) && new Set(hashes).size === 3 && !hashes.includes(board.source.frame_sha256);
   const diameterMm = Number(diameter);
   const radiusMm = diameterMm / 2;
+  const disagreementLimit = Number(matLimit);
+  const limitValid = Number.isFinite(disagreementLimit) && disagreementLimit > 0;
 
   useEffect(
     () => () => {
@@ -100,6 +109,7 @@ export function RealShotGroundAddressReview({
       objectUrls.current = images.map((image) => URL.createObjectURL(image));
       setPreview(objectUrls.current);
       setStationary(false);
+      setResting(false);
       setCenter(undefined);
       setRadius(undefined);
     } catch (failure) {
@@ -136,7 +146,8 @@ export function RealShotGroundAddressReview({
       !center ||
       !radius ||
       !Number.isFinite(radiusMm) ||
-      radiusMm <= 0
+      radiusMm <= 0 ||
+      (resting && !limitValid)
     )
       return;
     setBusy(true);
@@ -159,7 +170,17 @@ export function RealShotGroundAddressReview({
       };
       const response = await setupRequest(
         'continuous-ground-address-review',
-        { board: board.source, optics_candidate_json: board.optics, address: input },
+        {
+          board: board.source,
+          optics_candidate_json: board.optics,
+          address: input,
+          ...(resting && {
+            mat_support_check: {
+              resting_on_reviewed_mat: true,
+              max_disagreement_mm: disagreementLimit,
+            },
+          }),
+        },
         controller.signal
       );
       const value = (await response.json()) as Result;
@@ -177,7 +198,21 @@ export function RealShotGroundAddressReview({
       ) {
         throw new Error('Review did not match the selected original board and ball frames.');
       }
-      setResult({ ...value, input });
+      const comparison = value.mat_support_review;
+      if (
+        resting &&
+        (!comparison ||
+          comparison.physically_validated !== false ||
+          !(comparison.status === 'withheld'
+            ? typeof comparison.reason === 'string' && comparison.reason.length > 0
+            : comparison.status === 'consistent_within_limit' &&
+              Number.isFinite(comparison.range_disagreement_mm) &&
+              comparison.range_disagreement_mm >= 0 &&
+              comparison.range_disagreement_mm <= disagreementLimit &&
+              comparison.max_disagreement_mm === disagreementLimit))
+      )
+        throw new Error('The mat comparison did not match this review request.');
+      setResult({ ...value, mat_support_review: resting ? comparison : undefined, input });
     } catch (failure) {
       if (!controller.signal.aborted)
         setError(failure instanceof Error ? failure.message : 'Stationary ball review failed.');
@@ -207,6 +242,7 @@ export function RealShotGroundAddressReview({
             objectUrls.current = [];
             setPreview(undefined);
             setStationary(false);
+            setResting(false);
             newInput();
           }}
         >
@@ -291,9 +327,47 @@ export function RealShotGroundAddressReview({
               The camera position and optics were unchanged since the board review.
             </label>
           </fieldset>
+          <fieldset disabled={busy} className="impact-controls__fields">
+            <legend>Optional mat-support comparison</legend>
+            <label>
+              <input
+                type="checkbox"
+                checked={resting}
+                onChange={(event) => {
+                  setResting(event.target.checked);
+                  newInput();
+                }}
+              />
+              The ball rested directly on the same reviewed mat, not on a tee.
+            </label>
+            {resting && (
+              <label>
+                Mat model comparison limit (mm)
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={matLimit}
+                  onChange={(event) => {
+                    setMatLimit(event.target.value);
+                    newInput();
+                  }}
+                />
+              </label>
+            )}
+          </fieldset>
           <button
             type="button"
-            disabled={busy || !distinct || !center || !radius || !(radiusMm > 0) || !stationary || !fixed}
+            disabled={
+              busy ||
+              !distinct ||
+              !center ||
+              !radius ||
+              !(radiusMm > 0) ||
+              !stationary ||
+              !fixed ||
+              (resting && !limitValid)
+            }
             onClick={() => void review()}
           >
             {busy ? 'Reviewing originals…' : 'Review stationary ball without saving'}
@@ -308,6 +382,20 @@ export function RealShotGroundAddressReview({
             Largest centre difference between fitted images: {result.center_disagreement_mm.toFixed(2)} mm. This is not
             a physical accuracy claim.
           </p>
+          {result.mat_support_review && (
+            <div role="group" aria-label="Mat-support comparison">
+              {result.mat_support_review.status === 'withheld' ? (
+                <p>Mat comparison withheld: {result.mat_support_review.reason}.</p>
+              ) : (
+                <p>
+                  Mat-supported hypothesis differs from the optical centre by{' '}
+                  {result.mat_support_review.range_disagreement_mm.toFixed(2)} mm, within the{' '}
+                  {result.mat_support_review.max_disagreement_mm} mm comparison limit.
+                </p>
+              )}
+              <p>This separate hypothesis does not change the optical reference or verify contact.</p>
+            </div>
+          )}
           <p>Not saved. This does not calculate ground contact or low point.</p>
           {onUse && (
             <button type="button" onClick={() => onUse(result.input)}>
