@@ -832,3 +832,11 @@ the saved frame payloads are hash-verified and no result is persisted. New
 inputs must be distinct, use the same measured pitch and confirm the same
 marked start corner and axes. No camera switching or acquisition changes,
 live fusion, timing claims, physical test, benchmark change, merge or release.
+
+### Static camera review desktop continuation
+
+Base: draft #240, `1240aa46d080f390fc793787f1c63707725869c7`. Reuse the
+desktop calibration and saved recording views to collect static pairs and
+review holdout quality without file handling. Optics and reviewed pairs are
+session-only, not a live calibration; the panel does not start, stop, switch
+or restore any camera, alter existing profiles or save a measurement.

@@ -1,0 +1,411 @@
+import { useEffect, useRef, useState } from 'react';
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import type { OpticsCandidate } from './RealShotCalibration';
+import './StaticCameraPairReview.css';
+
+type Selection = { recording_id: string; index: number; frame_sha256: string; orientation_choice: number };
+type Pair = { primary: Selection; secondary: Selection; same_static_board_and_order_confirmed: true };
+type Pixel = [number, number];
+type View = {
+  index: number;
+  frame_sha256: string;
+  image_size: Pixel;
+  board_choices: { origin_px: Pixel; positive_x_corner_px: Pixel; positive_y_corner_px: Pixel }[];
+};
+type Fit = { held_out: { primary_rms_px: number; secondary_rms_px: number }[] };
+
+const errorText = (failure: unknown) =>
+  failure instanceof Error ? failure.message : 'The saved checkerboard could not be reviewed.';
+
+function BoardView({
+  label,
+  optics,
+  recordings,
+  disabled,
+  onChoice,
+}: {
+  label: string;
+  optics: OpticsCandidate;
+  recordings: readonly string[];
+  disabled: boolean;
+  onChoice: (selection: Selection | null) => void;
+}) {
+  const [recordingId, setRecordingId] = useState('');
+  const [frame, setFrame] = useState('0');
+  const [panel, setPanel] = useState<{ image: string; view: View }>();
+  const [choice, setChoice] = useState('');
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (panel) URL.revokeObjectURL(panel.image);
+    },
+    [panel]
+  );
+  const ordered = choice === '' ? undefined : panel?.view.board_choices[Number(choice)];
+  const canLoad =
+    recordingId !== '' && frame.trim() !== '' && Number.isSafeInteger(Number(frame)) && Number(frame) >= 0;
+
+  async function load() {
+    if (!canLoad) return;
+    clear();
+    setError('');
+    setWorking(true);
+    const request = new AbortController();
+    pending.current = request;
+    try {
+      const evidence = { id: recordingId, index: Number(frame) };
+      const [annotation, image] = await Promise.all([
+        setupRequest(
+          'multiview-board-annotation',
+          { ...evidence, optics_candidate_json: JSON.stringify(optics) },
+          request.signal
+        ).then((response) => response.json() as Promise<View>),
+        setupRequest('continuous-frame', { ...evidence, view: 'raw' }, request.signal).then((response) =>
+          response.blob()
+        ),
+      ]);
+      if (request.signal.aborted) return;
+      if (image.type !== 'image/png' || !image.size) throw new Error('The saved frame is not a readable PNG.');
+      setPanel({ image: URL.createObjectURL(image), view: annotation });
+    } catch (failure) {
+      if (!request.signal.aborted) setError(errorText(failure));
+    } finally {
+      if (!request.signal.aborted) setWorking(false);
+    }
+  }
+
+  function clear() {
+    setChoice('');
+    setPanel(undefined);
+    onChoice(null);
+  }
+
+  return (
+    <fieldset disabled={disabled || working} className="static-pair-review__view">
+      <legend>{label}</legend>
+      <label>
+        {label} recording{' '}
+        <select
+          value={recordingId}
+          onChange={(event) => {
+            setRecordingId(event.target.value);
+            clear();
+          }}
+        >
+          <option value="">Select a saved checkerboard clip</option>
+          {recordings
+            .filter((id) => id !== optics.recording_id)
+            .map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label>
+        {label} frame{' '}
+        <input
+          value={frame}
+          type="number"
+          min={0}
+          step={1}
+          onChange={(event) => {
+            setFrame(event.target.value);
+            clear();
+          }}
+        />
+      </label>
+      <button type="button" onClick={() => void load()} disabled={!canLoad}>
+        Read {label.toLowerCase()} board
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {panel && (
+        <>
+          <label>
+            {label} board order{' '}
+            <select
+              value={choice}
+              onChange={(event) => {
+                const value = event.target.value;
+                setChoice(value);
+                onChoice(
+                  value === ''
+                    ? null
+                    : {
+                        recording_id: recordingId,
+                        index: panel.view.index,
+                        frame_sha256: panel.view.frame_sha256,
+                        orientation_choice: Number(value),
+                      }
+                );
+              }}
+            >
+              <option value="">Choose the physically marked order</option>
+              {panel.view.board_choices.map((_, index) => (
+                <option key={index} value={index}>
+                  Order {index + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+          <svg
+            role="img"
+            aria-label={`${label} board with origin and axes`}
+            viewBox={`0 0 ${panel.view.image_size.join(' ')}`}
+            style={{ width: '100%', maxHeight: '19rem' }}
+          >
+            <image href={panel.image} width={panel.view.image_size[0]} height={panel.view.image_size[1]} />
+            {ordered && (
+              <>
+                <line
+                  x1={ordered.origin_px[0]}
+                  y1={ordered.origin_px[1]}
+                  x2={ordered.positive_x_corner_px[0]}
+                  y2={ordered.positive_x_corner_px[1]}
+                  stroke="#ff7535"
+                  strokeWidth={4}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <line
+                  x1={ordered.origin_px[0]}
+                  y1={ordered.origin_px[1]}
+                  x2={ordered.positive_y_corner_px[0]}
+                  y2={ordered.positive_y_corner_px[1]}
+                  stroke="#56bbff"
+                  strokeWidth={4}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <circle cx={ordered.origin_px[0]} cy={ordered.origin_px[1]} r={8} fill="white" stroke="black" />
+              </>
+            )}
+          </svg>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+export function StaticCameraPairReview({
+  optics,
+  recordings,
+  disabled,
+}: {
+  optics: readonly OpticsCandidate[];
+  recordings: readonly string[];
+  disabled: boolean;
+}) {
+  const [primaryId, setPrimaryId] = useState('');
+  const [secondaryId, setSecondaryId] = useState('');
+  const [primary, setPrimary] = useState<Selection | null>(null);
+  const [secondary, setSecondary] = useState<Selection | null>(null);
+  const [boardConfirmed, setBoardConfirmed] = useState(false);
+  const [pitch, setPitch] = useState(false);
+  const [split, setSplit] = useState<'fit_pairs' | 'held_out_pairs'>('fit_pairs');
+  const [groups, setGroups] = useState<{ fit_pairs: Pair[]; held_out_pairs: Pair[] }>({
+    fit_pairs: [],
+    held_out_pairs: [],
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<Fit>();
+  const primaryOptics = optics.find((row) => row.candidate_sha256 === primaryId);
+  const secondaryOptics = optics.find((row) => row.candidate_sha256 === secondaryId);
+  const distinct =
+    primaryOptics && secondaryOptics && primaryOptics.camera_identity !== secondaryOptics.camera_identity;
+  const allPairs = [...groups.fit_pairs, ...groups.held_out_pairs];
+  const repeated =
+    primary &&
+    secondary &&
+    allPairs.some(({ primary: a, secondary: b }) =>
+      [a.frame_sha256, b.frame_sha256].some((hash) => hash === primary.frame_sha256 || hash === secondary.frame_sha256)
+    );
+  const allowReview = distinct && pitch && groups.fit_pairs.length >= 3 && groups.held_out_pairs.length >= 2;
+
+  function reset() {
+    setPrimary(null);
+    setSecondary(null);
+    setGroups({ fit_pairs: [], held_out_pairs: [] });
+    setBoardConfirmed(false);
+    setPitch(false);
+    setResult(undefined);
+    setError('');
+  }
+
+  async function review() {
+    if (!allowReview || !primaryOptics || !secondaryOptics) return;
+    setBusy(true);
+    setError('');
+    setResult(undefined);
+    try {
+      const response = await setupRequest('static-camera-pair-review', {
+        id: groups.fit_pairs[0].primary.recording_id,
+        secondary_id: groups.fit_pairs[0].secondary.recording_id,
+        primary_optics_candidate_json: JSON.stringify(primaryOptics),
+        secondary_optics_candidate_json: JSON.stringify(secondaryOptics),
+        measured_pitch_confirmed: pitch,
+        ...groups,
+      });
+      setResult((await response.json()) as Fit);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const fitWorst = result && Math.max(...result.held_out.flatMap((row) => [row.primary_rms_px, row.secondary_rms_px]));
+  const label = (candidate: OpticsCandidate) =>
+    `${String(candidate.mode.width)} × ${String(candidate.mode.height)} · ${candidate.recording_id.slice(0, 8)}`;
+
+  return (
+    <details aria-label="Static overhead camera review" className="static-pair-review">
+      <summary>Review two fixed cameras</summary>
+      <p>
+        Fit optics for both cameras in this session. Keep the board still for each pair and mark the same origin and
+        axes.
+      </p>
+      <p>This review does not open cameras, synchronize exposures, or enable Face Impact measurements.</p>
+      {!optics.length && <p>No camera optics fitted in this session yet.</p>}
+      <fieldset disabled={disabled || busy} style={{ minWidth: 0 }}>
+        <legend>Pair review</legend>
+        <label>
+          Primary optics{' '}
+          <select
+            value={primaryId}
+            onChange={(e) => {
+              setPrimaryId(e.target.value);
+              reset();
+            }}
+          >
+            <option value="">Select primary optics</option>
+            {optics.map((row) => (
+              <option key={row.candidate_sha256} value={row.candidate_sha256}>
+                {label(row)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Overhead optics{' '}
+          <select
+            value={secondaryId}
+            onChange={(e) => {
+              setSecondaryId(e.target.value);
+              reset();
+            }}
+          >
+            <option value="">Select overhead optics</option>
+            {optics
+              .filter((row) => row.camera_identity !== primaryOptics?.camera_identity)
+              .map((row) => (
+                <option key={row.candidate_sha256} value={row.candidate_sha256}>
+                  {label(row)}
+                </option>
+              ))}
+          </select>
+        </label>
+        {distinct && (
+          <>
+            <div className="static-pair-review__views" key={`${primaryId}/${secondaryId}`}>
+              <BoardView
+                label="Primary"
+                optics={primaryOptics}
+                recordings={recordings}
+                disabled={disabled || busy}
+                onChoice={(value) => {
+                  setPrimary(value);
+                  setBoardConfirmed(false);
+                }}
+              />
+              <BoardView
+                label="Overhead"
+                optics={secondaryOptics}
+                recordings={recordings}
+                disabled={disabled || busy}
+                onChoice={(value) => {
+                  setSecondary(value);
+                  setBoardConfirmed(false);
+                }}
+              />
+            </div>
+            <p>White = origin, orange = +X, blue = +Y. Compare the marked physical board in each image.</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={boardConfirmed}
+                disabled={!primary || !secondary}
+                onChange={(e) => setBoardConfirmed(e.target.checked)}
+              />
+              Board stayed still and its labelled corner order matches
+            </label>
+            <label>
+              Pair use{' '}
+              <select value={split} onChange={(e) => setSplit(e.target.value as typeof split)}>
+                <option value="fit_pairs">Fit</option>
+                <option value="held_out_pairs">Independent check</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={!primary || !secondary || !boardConfirmed || !!repeated || allPairs.length >= 16}
+              onClick={() => {
+                if (!primary || !secondary || repeated || !boardConfirmed) return;
+                setGroups({
+                  ...groups,
+                  [split]: [...groups[split], { primary, secondary, same_static_board_and_order_confirmed: true }],
+                });
+                setResult(undefined);
+                setBoardConfirmed(false);
+              }}
+            >
+              Add static pair
+            </button>
+            {repeated && <p>Choose two unused original frames before adding another pair.</p>}
+            <p aria-live="polite">
+              {groups.fit_pairs.length} fit pairs · {groups.held_out_pairs.length} independent check pairs
+            </p>
+            {(['fit_pairs', 'held_out_pairs'] as const).map(
+              (group) =>
+                groups[group].length > 0 && (
+                  <button
+                    key={group}
+                    type="button"
+                    onClick={() => {
+                      setGroups({ ...groups, [group]: groups[group].slice(0, -1) });
+                      setResult(undefined);
+                    }}
+                  >
+                    Remove last {group === 'fit_pairs' ? 'fit' : 'check'} pair
+                  </button>
+                )
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={pitch}
+                onChange={(e) => {
+                  setPitch(e.target.checked);
+                  setResult(undefined);
+                }}
+              />
+              I measured the board pitch at its actual print size or screen zoom
+            </label>
+            <button type="button" disabled={!allowReview || busy} onClick={() => void review()}>
+              {busy ? 'Reviewing paired board views…' : 'Review static camera geometry'}
+            </button>
+          </>
+        )}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <p role="status">
+          Static review only. Worst independent cross-camera RMS: {fitWorst?.toFixed(3)} px. No timing or physical
+          precision has been verified.
+        </p>
+      )}
+    </details>
+  );
+}

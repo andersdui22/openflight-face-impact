@@ -32,6 +32,7 @@ import {
   type LiveInputDiagnostics,
 } from './FaceImpactAutomaticShots';
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
+import { StaticCameraPairReview } from './StaticCameraPairReview';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 import type { LiveSetupArea } from './LiveImpactWithheldNotice';
@@ -206,6 +207,7 @@ export function FaceImpactContinuousRecording({
     mode: ClubMarkerProfile['mode'];
   } | null>(null);
   const [lastOptics, setLastOptics] = useState<OpticsCandidate | null>(null);
+  const [reviewOptics, setReviewOptics] = useState<OpticsCandidate[]>([]);
   const [opticalRimGuide, setOpticalRimGuide] = useState<OpticalRimGuide>();
   const [reviewedGroundBoard, setReviewedGroundBoard] = useState<ReviewedGroundBoard>();
   const [reviewedGroundAddress, setReviewedGroundAddress] = useState<GroundAddressInput>();
@@ -1099,7 +1101,15 @@ export function FaceImpactContinuousRecording({
             disabled={busy || active}
             frameIndex={index}
             markerThreshold={markerThreshold}
-            onCandidate={setLastOptics}
+            onCandidate={(candidate) => {
+              setLastOptics(candidate);
+              setReviewOptics((entries) =>
+                [candidate, ...entries.filter((row) => row.candidate_sha256 !== candidate.candidate_sha256)].slice(
+                  0,
+                  16
+                )
+              );
+            }}
             sessionOptics={matchingOptics}
             onOpenClubLibrary={desktop && onOpenSetup ? () => onOpenSetup('clubs') : undefined}
           />
@@ -1115,6 +1125,13 @@ export function FaceImpactContinuousRecording({
             }}
             frameIndex={index}
             disabled={busy || active}
+          />
+        )}
+        {desktop && (
+          <StaticCameraPairReview
+            optics={reviewOptics}
+            recordings={recordings}
+            disabled={busy || active || liveShotsRunning}
           />
         )}
       </FaceImpactDesktopArea>

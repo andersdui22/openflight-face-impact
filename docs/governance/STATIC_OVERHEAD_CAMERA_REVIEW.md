@@ -2,8 +2,16 @@
 
 This developer endpoint reviews two saved local checkerboard clips. It does
 not open either device, replace the primary camera, save a calibration, or
-calculate a golf result. It presently has no desktop user interface. The ELP
-continues to own the live shot path.
+calculate a golf result. The ELP continues to own the live shot path.
+
+In the desktop app, fit each camera separately under **Settings → Calibration**,
+then open **Review two fixed cameras** on the same page. For each side choose a
+saved checkerboard clip and a frame, read its corners and select the order
+matching the physical board. Confirm the pair, use at least three fitting pairs
+and two different check pairs, and confirm the measured pitch. All steps are
+in-app; the optics and pair selections are session-only. This panel reads
+saved clips and does not start either camera. The following steps also document
+the developer API used by this panel.
 
 1. Calibrate each lens independently in the **actual** camera mode used for its
    clip. Measure the checkerboard pitch across several squares after print or
