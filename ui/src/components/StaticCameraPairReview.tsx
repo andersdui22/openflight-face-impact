@@ -264,11 +264,11 @@ export function StaticCameraPairReview({
     <details aria-label="Static overhead camera review" className="static-pair-review">
       <summary>Review two fixed cameras</summary>
       <p>
-        Fit optics for both cameras in this session. Keep the board still for each pair and mark the same origin and
-        axes.
+        Choose saved or newly fitted optics for both cameras. Keep the board still for each pair and mark the same
+        origin and axes.
       </p>
       <p>This review does not open cameras, synchronize exposures, or enable Face Impact measurements.</p>
-      {!optics.length && <p>No camera optics fitted in this session yet.</p>}
+      {!optics.length && <p>No saved or newly fitted camera optics are available.</p>}
       <fieldset disabled={disabled || busy} style={{ minWidth: 0 }}>
         <legend>Pair review</legend>
         <label>

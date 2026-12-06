@@ -106,7 +106,7 @@ function saveFitEvidence(base, candidate, output) {
   fs.mkdirSync(output, {recursive: true});
   for (const [name, bytes] of outputPayloads) fs.writeFileSync(path.join(output, name), bytes, {flag: 'wx'});
   writeJson(path.join(output, 'frames.json'), {source: own(manifest,
-    ['schema', 'id', 'mode', 'identity', 'capture_purpose', 'sampling', 'controls', 'requested_controls',
+    ['schema', 'id', 'source', 'mode', 'identity', 'capture_purpose', 'sampling', 'driver_controls', 'requested_fps',
       'exposure_mode', 'created_unix_ns']), frames: shaEntries});
   return shaEntries.length;
 }

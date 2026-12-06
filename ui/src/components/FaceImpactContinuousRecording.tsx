@@ -1,3 +1,4 @@
+import { chooseSavedOptics, sameOpticsCamera, savedOpticsCatalog } from '../utils/savedOpticsCatalog';
 import { savedContactOptics } from '../utils/savedContactOptics';
 import type { BoundStudioSole } from '../services/clubStudioMesh';
 import { groundSoleClubBinding } from '../utils/groundSoleClubBinding';
@@ -292,14 +293,26 @@ export function FaceImpactContinuousRecording({
   const nextFrame = recording?.frames[index + 1];
   const step = replayPlaybackStep(frame, nextFrame, pacing);
   const playing = playRequested && step.delayMs !== null;
-  const matchingOptics =
+  const persistedOptics = useMemo(() => savedOpticsCatalog(soleClubBag.profiles), [soleClubBag]);
+  const reviewedOpticsChoices = useMemo(
+    () => [
+      ...reviewOptics,
+      ...persistedOptics.filter(
+        (candidate) => !reviewOptics.some((recent) => recent.candidate_sha256 === candidate.candidate_sha256)
+      ),
+    ],
+    [reviewOptics, persistedOptics]
+  );
+  const fittedOptics =
     lastOptics &&
-    recording?.identity?.opened === lastOptics.camera_identity &&
+    recording &&
     recording.id !== lastOptics.recording_id &&
-    Object.keys(recording.mode).length === Object.keys(lastOptics.mode).length &&
-    Object.entries(recording.mode).every(([key, value]) => lastOptics.mode[key] === value)
+    sameOpticsCamera(lastOptics, recording.identity?.opened, recording.mode)
       ? lastOptics
       : null;
+  const matchingOptics =
+    fittedOptics ??
+    (recording ? chooseSavedOptics(persistedOptics, recording.identity?.opened, recording.mode, recording.id) : null);
   const savedOptics =
     recording && !replayOnly && metricProfile?.guest === false
       ? savedContactOptics(clubProfile?.calibration_json, recording)
@@ -315,7 +328,7 @@ export function FaceImpactContinuousRecording({
         ? {
             raw: JSON.stringify(matchingOptics),
             digest: matchingOptics.candidate_sha256,
-            source: 'Optics fitted in this session',
+            source: fittedOptics ? 'Optics fitted in this session' : 'Saved camera optics',
           }
         : null;
   const suggestedContactPairs = useMemo(
@@ -349,14 +362,11 @@ export function FaceImpactContinuousRecording({
       : liveCamera;
   const profileMode = profileCamera?.mode;
   const profileIdentity = profileCamera?.identity;
-  const profileOpticsJson =
-    lastOptics &&
-    profileMode &&
-    profileIdentity === lastOptics.camera_identity &&
-    Object.keys(profileMode).length === Object.keys(lastOptics.mode).length &&
-    Object.entries(profileMode).every(([key, value]) => lastOptics.mode[key] === value)
-      ? JSON.stringify(lastOptics)
-      : null;
+  const currentProfileOptics =
+    lastOptics && sameOpticsCamera(lastOptics, profileIdentity, profileMode)
+      ? lastOptics
+      : chooseSavedOptics(persistedOptics, profileIdentity, profileMode);
+  const profileOpticsJson = currentProfileOptics ? JSON.stringify(currentProfileOptics) : null;
   const profileGeometry =
     lastMarkerCandidate &&
     profileMode &&
@@ -1129,7 +1139,7 @@ export function FaceImpactContinuousRecording({
         )}
         {desktop && (
           <StaticCameraPairReview
-            optics={reviewOptics}
+            optics={reviewedOpticsChoices}
             recordings={recordings}
             disabled={busy || active || liveShotsRunning}
           />
