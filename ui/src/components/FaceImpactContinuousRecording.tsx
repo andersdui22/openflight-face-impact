@@ -18,7 +18,7 @@ import {
 import { RealShotOutcomeHistory } from './RealShotOutcomeHistory';
 import { RealShotMetricReview } from './RealShotMetricReview';
 import { RealShotContactEvidenceDraft } from './RealShotContactEvidenceDraft';
-import { RealShotOpticalRimReview, type OpticalRimGuide } from './RealShotOpticalRimReview';
+import { NativeReplayPartialRim, RealShotOpticalRimReview, type OpticalRimGuide } from './RealShotOpticalRimReview';
 import { RealShotOpticalEdgeSupportReview } from './RealShotOpticalEdgeSupportReview';
 import { RealShotGroundBoardReview, type ReviewedGroundBoard } from './RealShotGroundBoardReview';
 import { RealShotGroundAddressReview, type GroundAddressInput } from './RealShotGroundAddressReview';
@@ -84,9 +84,10 @@ type Recording = {
   id: string;
   frames: Frame[];
   state: string;
+  source?: string;
   capture_purpose?: string;
   mode: ClubMarkerProfile['mode'];
-  identity?: { opened?: string };
+  identity?: { opened?: string; backend?: string };
   automatic_shot?: {
     replay_departure_bracket_indexes?: [number, number];
     detection_settings?: unknown;
@@ -246,6 +247,11 @@ export function FaceImpactContinuousRecording({
   const [replayCalibrationNotice, setReplayCalibrationNotice] = useState('');
   const [clubProfile, setClubProfile] = useState<ClubMarkerProfile | null>(null);
   const [metricProfile, setMetricProfile] = useState<MetricProfile | null>(null);
+  const nativePartialRevision =
+    recording?.automatic_shot?.replay_calibration_revision ?? recording?.automatic_shot?.calibration_id;
+  const nativePartialIndex = savedDeparture(recording)?.[0];
+  const nativePartialTarget = nativePartialIndex === undefined ? undefined : recording?.frames[nativePartialIndex];
+
   const [selectedLiveProfile, setSelectedLiveProfile] = useState<{
     club: ClubMarkerProfile | null;
     identity: MetricProfile | null;
@@ -1080,6 +1086,7 @@ export function FaceImpactContinuousRecording({
         {recording && !replayOnly && (
           <RealShotOpticalRimReview key={'rim-' + recording.id} recording={recording} onGuide={setOpticalRimGuide} />
         )}
+
         {recording && !replayOnly && (
           <RealShotOpticalEdgeSupportReview
             key={'optical-edges-' + recording.id}
@@ -1192,6 +1199,28 @@ export function FaceImpactContinuousRecording({
       {recording && (
         <FaceImpactDesktopArea page={page} area="replay">
           <>
+            {desktop &&
+              recording?.source === 'native_camera_diagnostic' &&
+              recording.identity?.backend === 'media_foundation' &&
+              recording.capture_purpose === 'automatic_shot_window' &&
+              recording.state === 'complete' &&
+              recording.mode.pixel_format === 'NV12' &&
+              nativePartialRevision &&
+              nativePartialTarget?.sha256 &&
+              clubProfile?.live_metric_setup &&
+              metricProfile?.clubId &&
+              metricProfile.clubId === recording.automatic_shot?.club_id && (
+                <NativeReplayPartialRim
+                  key={JSON.stringify([recording.id, nativePartialRevision, clubProfile])}
+                  recordingId={recording.id}
+                  mode={recording.mode}
+                  original={{ index: nativePartialTarget.index, sha256: nativePartialTarget.sha256 }}
+                  clubId={metricProfile.clubId}
+                  clubProfile={clubProfile}
+                  revision={nativePartialRevision}
+                />
+              )}
+
             <RecordedLumaWindowReview
               key={'luma-' + recording.id}
               recordingId={recording.id}

@@ -1,0 +1,137 @@
+import { expect, test } from '@playwright/test';
+import { clubBagKey, defaultPlayer } from '../../src/utils/realShotNamedClubStore';
+
+test('desktop reuses the saved native calibration with an independently marked foreground', async ({ page }) => {
+  const id = 'a'.repeat(32);
+  const revision = 'b'.repeat(64);
+  const targetHash = 'c'.repeat(64);
+  const mode = { width: 180, height: 120, pixel_format: 'NV12' };
+  const namedClub = {
+    id: 'native-iron',
+    playerId: defaultPlayer.id,
+    club: 'Synthetic replay iron',
+    camera_identity: 'fixture-native',
+    mode,
+    reference_px: [
+      [20, 20],
+      [70, 20],
+      [70, 75],
+      [20, 75],
+    ],
+    live_metric_setup: { reference_confirmed: true },
+  };
+  await page.addInitScript(
+    ({ key, player, entry }) => {
+      Object.defineProperty(window, 'openFlightDesktop', {
+        value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+      });
+      localStorage.setItem(key, JSON.stringify({ players: [player], profiles: [entry] }));
+    },
+    { key: clubBagKey, player: defaultPlayer, entry: namedClub }
+  );
+  await page.route('**/api/camera/usb/status', (route) =>
+    route.fulfill({ json: { state: 'disabled', enabled: false } })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
+    route.fulfill({ json: { recordings: [id] } })
+  );
+  const target = 6;
+  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) =>
+    route.fulfill({
+      json: {
+        id,
+        mode,
+        identity: { opened: namedClub.camera_identity, backend: 'media_foundation' },
+        state: 'complete',
+        source: 'native_camera_diagnostic',
+        capture_purpose: 'automatic_shot_window',
+        automatic_shot: {
+          club_id: namedClub.id,
+          replay_departure_bracket_indexes: [6, 7],
+          replay_calibration_revision: revision,
+        },
+        frames: Array.from({ length: 9 }, (_, index) => ({
+          index,
+          sha256: index === target ? targetHash : 'd'.repeat(64),
+          driver_sample: null,
+        })),
+      },
+    })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-replay-calibration', (route) =>
+    route.fulfill({ json: { revision, physically_validated: false } })
+  );
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAALQAAAB4CAAAAAB+jIchAAAA7klEQVR42u3cwQmDQBAFUJWUkcJSypQwpaTMnAIhJniQ2eyENxdRBJ+fWcVdcL0u/WpboKGhoaGhoaGhoaGhoaeoy0+uej8846Y9oKGhoaGhoaGhoaFPV/aaQsjXTbRA5/tuTI/OT4di7p7Okvbeugy+Yegicym6ylyJLjMXouvMXuOjgpb0qKAlDQ39x+jsiA7tAQ0NPeHjQ9Kjopb0qKgLk46W7REtezpaDsToiP6iPnsv1ZPqsf8emH8lYMfusebydGZ06emaQek1Dg0NDQ0NDQ0NDQ0NXVKrn5JAQ0NDQ0NDQ0NDQ0NDQ0Mf1wP+vRY1P6x0owAAAABJRU5ErkJggg==';
+  await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) =>
+    route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') })
+  );
+  let queries = 0;
+  await page.route('**/api/face-impact/camera-setup/continuous-native-partial-rim-review', (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      id,
+      club_id: namedClub.id,
+      club_profile: namedClub,
+      target_frame_index: target,
+      target_payload_sha256: targetHash,
+      observed_occlusion_xyxy: [117, 16, 151, 97],
+      confirmed_visible_occluder: true,
+    });
+    queries += 1;
+    return route.fulfill({
+      json: {
+        status: 'conditional_visible_rim_review',
+        recording_id: id,
+        target_frame_index: target,
+        target_payload_sha256: targetHash,
+        profile_revision: queries === 1 ? 'stale' : revision,
+        address_frame_indexes: [3, 4, 5],
+        physically_validated: false,
+        sensor_contact_time_known: false,
+        archived: false,
+        review: {
+          candidate: {
+            samples_xy_px: [
+              [105, 38],
+              [87, 57],
+            ],
+            subpixel: { edges: [{ interpolated_xy_px: [105, 37.75] }, { interpolated_xy_px: [86.8, 57] }] },
+          },
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'History & replay' })
+    .click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Replay & recordings' })
+    .click();
+  await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  await page.getByLabel('Saved recording').selectOption(id);
+  await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  const panel = page.getByLabel('Calibrated partial rim review');
+  await panel.getByText('Review visible ball edge with saved calibration').click();
+  await panel.getByRole('button', { name: 'Load last stationary original' }).click();
+  const frame = panel.getByRole('img', { name: /Original frame 6/ });
+  await expect(frame).toBeVisible();
+  const check = panel.getByRole('button', { name: 'Check visible edge without saving' });
+  await expect(check).toBeDisabled();
+  await panel.getByLabel('Visible foreground box').fill('117, 16, 151, 97');
+  await panel.getByLabel('I can see the foreground').check();
+  await check.click();
+  await expect(panel.getByRole('alert')).toContainText('does not match');
+  await expect(frame.getByLabel('Interpolated comparison, not observed pixels')).toHaveCount(0);
+  await check.click();
+  await expect(panel.getByRole('status')).toContainText('No Face Impact or sensor timing');
+  await expect(frame.getByLabel('Interpolated comparison, not observed pixels').locator('circle')).toHaveCount(2);
+  if (process.env.OPENFLIGHT_NATIVE_RIM_SCREENSHOT) {
+    await panel.screenshot({ path: process.env.OPENFLIGHT_NATIVE_RIM_SCREENSHOT, type: 'jpeg' });
+  }
+  await panel.getByLabel('Visible foreground box').fill('119, 18, 152, 99');
+  await expect(check).toBeDisabled();
+  await expect(panel.getByRole('status')).toHaveCount(0);
+});

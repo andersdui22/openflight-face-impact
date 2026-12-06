@@ -518,6 +518,20 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE:
             return {**manifest, "candidate_review": read_live_candidate_review(path)}
         return manifest
+    if action == "continuous-native-partial-rim-review":
+        from .recorded_native_partial_rim import review_recorded_native_partial_rim
+
+        if not physical_authorized:
+            return {"error": "Native optical review requires the portable desktop app"}, 403
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return review_recorded_native_partial_rim(stream, manifest, data), 200, {
+                    "Cache-Control": "no-store",
+                }
+        finally:
+            _analysis_lock.release()
     if action == "continuous-replay-calibration":
         from .real_shot_live_metric_profile import check_replay_calibration
 
