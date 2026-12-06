@@ -127,3 +127,16 @@ path; this exercise is not a physical ELP test or an accuracy claim.
 For development, the same smoke driver can run against the Python fixture:
 `uv run --extra camera python tests/windows_live_face_impact_smoke.py tests/face_impact_usb_fixture_server.py`.
 The Windows workflow supplies its frozen fixture executable instead.
+
+### Keep a recorded surface review with the club
+
+After a successful named-club comparison, the operator can explicitly
+save a compact review snapshot to that club. It stores the sampled sketch,
+review checks, original clip ID and split, and a digest of the current
+player, club, exact optics, mode and ordered marker evidence. It does not
+copy raw frames or replace live calibration. Saving the same review twice
+keeps one copy; earlier revisions are retained. The Club Library hides a
+stale sketch and explains that it no longer matches if the marker or
+optics binding changed. The private calibration-preservation export
+includes the saved snapshots. This is not a way to restore deleted raw
+recordings or a certificate of physical accuracy.

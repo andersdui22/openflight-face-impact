@@ -2,6 +2,7 @@ import type { ClubCatalogDetails } from './clubCatalogDetails';
 import type { ClubMarkerProfile } from '../components/RealShotClubProfiles';
 import type { LiveMetricMeasurements } from '../components/RealShotLiveMetricSetup';
 import type { MarkerGeometrySidecar } from '../components/RealShotMarkerGeometryReview';
+import type { RecordedSurfaceReceipt } from './recordedClubSurfaceReceipts';
 
 export type RegistrationReview = {
   mesh_sha256: string;
@@ -24,6 +25,7 @@ export type NamedClub = ClubMarkerProfile & {
   id: string;
   playerId: string;
   marker_geometry_review?: MarkerGeometrySidecar;
+  recorded_surface_reviews?: RecordedSurfaceReceipt[];
   retained_live_measurements?: LiveMetricMeasurements;
   studio_registration_candidate?: ScanCandidate;
 };
