@@ -95,6 +95,7 @@ for (const useSaved of [false, true]) {
         expect(payload).toMatchObject({
           id: shot,
           departure_confirmed: true,
+          check_marker_holdout: true,
           marker_ids_in_face_order: ['A', 'B', 'C', 'D'],
           face_reference: { model_id: 'measured iron', face_outline_xy_mm: outline },
           annotations: hashes.map((frame_sha256, index) => ({
@@ -126,6 +127,11 @@ for (const useSaved of [false, true]) {
             club_model_id: 'measured iron',
             departure_bracket_indexes: [0, 1],
             outline_xy_mm: outline,
+            marker_holdout: {
+              method: 'one_observed_marker_held_out_per_trial',
+              physically_validated: false,
+              frames: [0, 1].map((frame_index) => ({ frame_index, attempted: 0, supported: 0, max_shift_mm: null })),
+            },
             impact: { x_mm: 9, y_mm: 6, radial_mm: 10.82, x_bounds_mm: [8.6, 9.4], y_bounds_mm: [5.9, 6.1] },
           },
         });
@@ -205,10 +211,15 @@ for (const useSaved of [false, true]) {
       };
       for (const [label, value] of Object.entries(fields)) await review.getByLabel(label).fill(value);
       await review.getByLabel('I verified the transition', { exact: false }).check();
+      await review.getByLabel('Check sensitivity to leaving out one observed marker').check();
       await submit.click();
       await expect(review.getByRole('status')).toContainText('not saved or physically validated');
       await expect(review.getByRole('status')).toContainText('X 9.00 mm; Y 6.00 mm');
       await expect(review.getByRole('status')).toContainText('8.60 to 9.40 mm');
+      const holdout = review.getByRole('region', { name: 'Observed marker holdout' });
+      await expect(holdout.getByText('five observed markers are needed', { exact: false })).toHaveCount(2);
+      if (!useSaved && process.env.OPENFLIGHT_HOLDOUT_SCREENSHOT)
+        await holdout.screenshot({ path: process.env.OPENFLIGHT_HOLDOUT_SCREENSHOT, type: 'jpeg' });
       await expect(review.getByRole('img', { name: 'Estimated clubface impact and uncertainty bounds' })).toBeVisible();
       if (useSaved) {
         if (process.env.OPENFLIGHT_GUIDED_SCREENSHOT) {

@@ -32,6 +32,39 @@ type PixelSensitivity = {
   };
 };
 
+type MarkerHoldout = {
+  method: 'one_observed_marker_held_out_per_trial';
+  physically_validated: false;
+  frames: (StressGroup & { frame_index: number })[];
+};
+
+function MarkerHoldoutSummary({ value }: { value: MarkerHoldout }) {
+  return (
+    <section aria-label="Observed marker holdout">
+      <h3>Observed marker holdout</h3>
+      <dl>
+        {value.frames.map((row) => (
+          <div key={row.frame_index}>
+            <dt>Frame {row.frame_index}</dt>
+            <dd>
+              {row.attempted === 0
+                ? 'Not tested: five observed markers are needed to leave one out.'
+                : `${row.supported} of ${row.attempted} alternatives supported${
+                    row.max_shift_mm === null
+                      ? '; no supported shift.'
+                      : `; largest estimated shift ${row.max_shift_mm.toFixed(2)} mm.`
+                  }`}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p>
+        The original estimate is unchanged. This check is not a physical uncertainty bound or a vote to drop a marker.
+      </p>
+    </section>
+  );
+}
+
 function PixelSensitivitySummary({ value }: { value: PixelSensitivity }) {
   const cases = [
     ['Single marker shifted', value.groups.single_marker_shift],
@@ -218,6 +251,7 @@ export function RealShotContactEvidenceDraft({
   const [estimate, setEstimate] = useState<MetricShot | null>(null);
   const [error, setError] = useState('');
   const [sensitivity, setSensitivity] = useState<PixelSensitivity | null>(null);
+  const [markerHoldout, setMarkerHoldout] = useState<MarkerHoldout | null>(null);
   const [withheld, setWithheld] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -235,6 +269,7 @@ export function RealShotContactEvidenceDraft({
   function invalidate() {
     setEstimate(null);
     setSensitivity(null);
+    setMarkerHoldout(null);
     setWithheld(false);
     setError('');
   }
@@ -332,6 +367,7 @@ export function RealShotContactEvidenceDraft({
         ...faceEvidence,
         departure_confirmed: form.has('confirmed'),
         check_pixel_sensitivity: form.has('pixelSensitivity'),
+        check_marker_holdout: form.has('markerHoldout'),
         annotations: endpoints.map(({ index, frame_sha256, markers, rim }) => ({
           index,
           frame_sha256,
@@ -362,6 +398,26 @@ export function RealShotContactEvidenceDraft({
           stress.step_px === 1
         )
           setSensitivity(stress);
+        const held = result.marker_holdout as MarkerHoldout | undefined;
+        if (
+          form.has('markerHoldout') &&
+          held?.method === 'one_observed_marker_held_out_per_trial' &&
+          held.physically_validated === false &&
+          Array.isArray(held.frames) &&
+          held.frames.length === endpoints.length &&
+          held.frames.every(
+            (row, i) =>
+              row?.frame_index === endpoints[i].index &&
+              row.attempted === (Object.keys(endpoints[i].markers).length === 5 ? 5 : 0) &&
+              Number.isInteger(row.supported) &&
+              row.supported >= 0 &&
+              row.supported <= row.attempted &&
+              (row.supported === 0
+                ? row.max_shift_mm === null
+                : Number.isFinite(row.max_shift_mm) && row.max_shift_mm !== null && row.max_shift_mm >= 0)
+          )
+        )
+          setMarkerHoldout(held);
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Contact review failed.');
@@ -575,6 +631,10 @@ export function RealShotContactEvidenceDraft({
               <input type="checkbox" name="pixelSensitivity" disabled={busy || !ready} onChange={invalidate} /> Check
               sensitivity to one-pixel annotation shifts
             </label>
+            <label>
+              <input type="checkbox" name="markerHoldout" disabled={busy || !ready} onChange={invalidate} /> Check
+              sensitivity to leaving out one observed marker
+            </label>
             <button disabled={!ready || !confirmed || busy}>Review annotated contact without saving</button>
           </form>
         </>
@@ -593,6 +653,7 @@ export function RealShotContactEvidenceDraft({
             {estimate.impact.y_bounds_mm.map((value) => value.toFixed(2)).join(' to ')} mm.
           </p>
           {sensitivity && <PixelSensitivitySummary value={sensitivity} />}
+          {markerHoldout && <MarkerHoldoutSummary value={markerHoldout} />}
         </div>
       )}
     </details>

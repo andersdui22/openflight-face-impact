@@ -355,3 +355,43 @@ def test_guided_curved_draft_does_not_infer_missing_or_incompatible_geometry(cha
     data["face_reference"].update(change)
     with pytest.raises(ValueError, match=message):
         review_recorded_contact_draft(frames, manifest, data)
+
+
+def test_guided_marker_holdout_with_four_dots_does_not_remove_an_observation():
+    frames, manifest, data = _draft()
+    baseline = review_recorded_contact_draft(frames, manifest, data)
+    data["check_marker_holdout"] = True
+    compared = review_recorded_contact_draft(frames, manifest, data)
+    report = compared.pop("marker_holdout")
+    assert compared == baseline
+    assert report["frames"] == [
+        {"frame_index": i, "attempted": 0, "supported": 0, "max_shift_mm": None}
+        for i in (0, 1)
+    ]
+    assert report["physically_validated"] is False
+
+
+def test_guided_marker_holdout_changes_only_the_diagnostic_with_five_observed_markers():
+    frames, manifest, data = _draft()
+    baseline = review_recorded_contact_draft(frames, manifest, data)
+    pts = np.column_stack((data["face_reference"]["marker_xy_mm"], np.zeros(4)))
+    camera = np.array(json.loads(data["optics_candidate_json"])["optics"]["camera_matrix"])
+    fifth = np.array([[8., 14., 0.]])
+    for row in data["annotations"]:
+        ok, rotation, translation = cv.solvePnP(pts, np.array(list(row["marker_xy_px_by_id"].values())),
+                                                camera, None)
+        assert ok
+        new = cv.projectPoints(fifth, rotation, translation, camera, None)[0].ravel()
+        row["marker_xy_px_by_id"]["fifth"] = new.tolist()
+    data["face_reference"]["marker_xy_mm"].append(fifth[0, :2].tolist())
+    data["marker_ids_in_face_order"].append("fifth")
+    fitted = review_recorded_contact_draft(frames, manifest, data)
+    data["check_marker_holdout"] = True
+    compared = review_recorded_contact_draft(frames, manifest, data)
+    holdout = compared.pop("marker_holdout")
+    assert fitted == compared
+    assert fitted["impact"]["x_mm"] == pytest.approx(baseline["impact"]["x_mm"], abs=1e-4)
+    for index, row in enumerate(holdout["frames"]):
+        assert row["frame_index"] == index
+        assert row["attempted"] == row["supported"] == 5
+        assert row["max_shift_mm"] < 1e-4
