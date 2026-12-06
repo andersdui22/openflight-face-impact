@@ -230,3 +230,27 @@ def test_refuses_unconfirmed_board_binding_or_duplicates():
     data["annotations"]["validation_views"][0] = data["annotations"]["fit_views"][0]
     with pytest.raises(ValueError, match="different recorded frame payload"):
         fit_recording_multiview_markers(BytesIO(payloads), manifest, data)
+
+def test_original_receipt_distinguishes_a_consistent_reversed_checkerboard():
+    """Both fits converge, but equal frame bytes do not imply equal board axes."""
+    from copy import deepcopy
+    from io import BytesIO
+
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    _, payloads, manifest, data = _recording_case()
+    original = fit_recording_multiview_markers(BytesIO(payloads), manifest, data)
+    reversed_data = deepcopy(data)
+    for split in reversed_data["annotations"].values():
+        for row in split:
+            row["board_pixels_px"].reverse()
+    reversed_board = fit_recording_multiview_markers(BytesIO(payloads), manifest, reversed_data)
+    for key in ("fit_images", "validation_images"):
+        for forward, reverse in zip(original[key], reversed_board[key], strict=True):
+            assert forward["index"] == reverse["index"]
+            assert forward["sha256"] == reverse["sha256"]
+            assert forward["ordered_board_pixels_sha256"] != reverse["ordered_board_pixels_sha256"]
+    assert not np.allclose(
+        original["geometry"]["marker_xyz_board_mm"], reversed_board["geometry"]["marker_xyz_board_mm"],
+    )
+    assert not original["physically_validated"] and not reversed_board["physically_validated"]

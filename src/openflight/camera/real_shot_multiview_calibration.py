@@ -327,10 +327,16 @@ def _annotation_group(raw_group, *, minimum, evidence, stream, seen, max_points=
             raise ValueError(f"Use one to {max_points} independently observed point coordinates per view")
         read_payload(stream, frame)
         seen.add(frame["sha256"])
-        views.append(RegisteredMarkerView(
-            str(index), image_size, np.asarray(item["board_pixels_px"]), markers
-        ))
-        provenance.append({"index": index, "sha256": frame["sha256"]})
+        ordered_pixels = np.asarray(item["board_pixels_px"], dtype="<f8")
+        views.append(RegisteredMarkerView(str(index), image_size, ordered_pixels, markers))
+        # The same frame can define a different board coordinate system if
+        # its confirmed corners are ordered differently. The raw payload
+        # digest alone cannot bind independently prepared coordinate sets.
+        provenance.append({
+            "index": index,
+            "sha256": frame["sha256"],
+            "ordered_board_pixels_sha256": sha256(ordered_pixels.tobytes(order="C")).hexdigest(),
+        })
     return views, provenance
 
 
