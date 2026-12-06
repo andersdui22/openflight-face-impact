@@ -2,6 +2,7 @@
 
 import json
 from hashlib import sha256
+from math import hypot
 
 import cv2 as cv
 import numpy as np
@@ -32,6 +33,7 @@ _FIELDS = {
     "tangency_tolerance_mm",
     "max_spread_mm",
     "check_pixel_sensitivity",
+    "check_marker_holdout",
 }
 
 
@@ -199,6 +201,35 @@ def _original_pair(stream, manifest, annotations):
     return indexes, hashes
 
 
+def _review_marker_holdout(endpoints, baseline, evaluate):
+    """Fit alternatives without changing the saved annotations or the chosen result."""
+    rows = []
+    for side, endpoint in enumerate(endpoints):
+        markers = endpoint["markers"]
+        shifts = []
+        attempted = len(markers) if len(markers) == 5 else 0
+        for omitted in range(attempted):
+            candidate = endpoints.copy()
+            candidate[side] = {
+                **endpoint, "markers": markers[:omitted] + markers[omitted + 1:],
+            }
+            try:
+                impact = evaluate(candidate)
+            except (ValueError, cv.error, np.linalg.LinAlgError):
+                continue
+            if impact is not None:
+                shifts.append(hypot(impact["x_mm"] - baseline["x_mm"],
+                                    impact["y_mm"] - baseline["y_mm"]))
+        rows.append({
+            "frame_index": endpoint["index"], "attempted": attempted, "supported": len(shifts),
+            "max_shift_mm": max(shifts, default=None),
+        })
+    return {
+        "method": "one_observed_marker_held_out_per_trial",
+        "frames": rows, "physically_validated": False,
+    }
+
+
 def review_recorded_contact_draft(stream, manifest, data):
     """Review an operator-confirmed bracket; never save results or certify physical precision."""
     if set(data) - _FIELDS or data.get("id") != manifest["id"]:
@@ -208,6 +239,9 @@ def review_recorded_contact_draft(stream, manifest, data):
     stress = data.get("check_pixel_sensitivity", False)
     if not isinstance(stress, bool):
         raise ValueError("Pixel sensitivity must be explicitly enabled or disabled")
+    holdout = data.get("check_marker_holdout", False)
+    if not isinstance(holdout, bool):
+        raise ValueError("Marker holdout must be explicitly enabled or disabled")
     annotations = data.get("annotations")
     if not isinstance(annotations, list) or len(annotations) != 2:
         raise ValueError("Supply manual observations for both endpoints")
@@ -245,7 +279,7 @@ def review_recorded_contact_draft(stream, manifest, data):
         raise ValueError(
             "The supplied observations cannot support the calibrated pose or optical sphere"
         ) from error
-    if stress and result["impact"] is not None:
+    if (stress or holdout) and result["impact"] is not None:
         bound = document["bound_image_evidence"]
 
         def _scenario(shifted):
@@ -254,10 +288,13 @@ def review_recorded_contact_draft(stream, manifest, data):
             }
             return review_metric_impact(manifest, candidate_document)["impact"]
 
-        mode = manifest["mode"]
-        result["pixel_sensitivity"] = review_contact_pixel_sensitivity(
-            endpoints, (mode["width"], mode["height"]), result["impact"], _scenario,
-        )
+        if stress:
+            mode = manifest["mode"]
+            result["pixel_sensitivity"] = review_contact_pixel_sensitivity(
+                endpoints, (mode["width"], mode["height"]), result["impact"], _scenario,
+            )
+        if holdout:
+            result["marker_holdout"] = _review_marker_holdout(endpoints, result["impact"], _scenario)
     return {
         **result,
         "archived": False,
