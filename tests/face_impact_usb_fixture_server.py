@@ -216,15 +216,22 @@ def install_fixture(directory):
                 if isinstance(training, MetricTrainingDevice):
                     return {"connected": True, "club": training.club, "setup": training.metric_setup}
                 return {"connected": True}
-            if action in ("prepare-face-landmarks", "prepare-face-surface") and training is not None:
+            if action in (
+                "prepare-face-landmarks", "prepare-face-surface",
+                "prepare-fit-texture", "fit-texture-hashes",
+            ) and training is not None:
                 from synthetic_face_landmark_recording import (
+                    fit_patch_fixture_hashes,
                     make_club_surface_recording,
                     make_face_landmark_recording,
                 )
 
-                make = (make_club_surface_recording if action == "prepare-face-surface"
-                        else make_face_landmark_recording)
-                return make(server.app.config["OFFLINE_IMPACT_ARCHIVE_PATH"])
+                archive_path = server.app.config["OFFLINE_IMPACT_ARCHIVE_PATH"]
+                if action == "fit-texture-hashes":
+                    return fit_patch_fixture_hashes(archive_path)
+                if action in ("prepare-face-surface", "prepare-fit-texture"):
+                    return make_club_surface_recording(archive_path, patch_case=action == "prepare-fit-texture")
+                return make_face_landmark_recording(archive_path)
             if isinstance(training, TrainingDevice) and not training.released:
                 if action == "repeat-luma":
                     training.stamp_pixels = False

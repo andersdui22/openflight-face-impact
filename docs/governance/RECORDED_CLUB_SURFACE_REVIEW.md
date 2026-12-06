@@ -111,3 +111,19 @@ draft until **Add annotated frame**. Confirmed suggestions are not used
 as the source of another proposal. Matching two source points to the
 same target withholds both. The check views, axes, perimeter, scale
 and independent sample points still require manual observations.
+
+### Packaged software verification
+
+The existing Windows USB fixture smoke exercise also seeds an NV12 clip
+with synthetic textured fitting views. It uses the actual marker
+calibration, saved-marker comparison, fitting-frame plan and fitting
+proposal routes, checks the authorization failures, then confirms one
+known image proposal and one explicitly withheld sample. A held-out
+frame, changed hash and independent physical sample must each be refused.
+The four original synthetic recording files retain their SHA-256 values.
+The fixture first verifies the existing two-shot detection and diagnostic-export
+path; this exercise is not a physical ELP test or an accuracy claim.
+
+For development, the same smoke driver can run against the Python fixture:
+`uv run --extra camera python tests/windows_live_face_impact_smoke.py tests/face_impact_usb_fixture_server.py`.
+The Windows workflow supplies its frozen fixture executable instead.
