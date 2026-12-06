@@ -131,6 +131,87 @@ def _check_packaged_surface_review(post):
         raise AssertionError("A wrong independent span must not produce a reviewed face surface")
 
 
+def _expect_status(post, path, body, status, message=None):
+    try:
+        post(path, body)
+    except HTTPError as error:
+        assert error.code == status
+        if message:
+            assert message in json.load(error)["error"]
+    else:
+        raise AssertionError(f"{path} should return {status}")
+
+
+def _check_packaged_surface_fit_proposals(origin, post):
+    """Run the actual native routes, not a browser response fixture."""
+    fixture = post("/api/test/usb-training/prepare-fit-texture", {})
+    hashes_path = "/api/test/usb-training/fit-texture-hashes"
+    before = post(hashes_path, {})
+    request = fixture["request"]
+    roles = ("surface-1", "surface-2", "surface-7", "surface-8")
+    points = "marker_pixels_px"
+    fields = {
+        group: [
+            {**row, points: {key: row[points][key] for key in roles}}
+            for row in rows
+        ]
+        for group, rows in request["annotations"].items()
+    }
+    prefix = "/api/face-impact/camera-setup/"
+    candidate = post(prefix + "multiview-marker-calibration", {
+        **request, "annotations": fields,
+    })
+    profile = {
+        "club": "Synthetic texture fixture", "camera_identity": candidate["camera_identity"],
+        "mode": candidate["mode"], "calibration_json": request["optics_candidate_json"],
+        "reference_px": [fields["fit_views"][0][points][key] for key in roles],
+    }
+    selected = {"player_id": "fixture-player", "club_id": "fixture-club", "profile": profile}
+    sidecar = post(prefix + "club-marker-geometry-review", {
+        **selected, "candidate_json": json.dumps(candidate), "marker_ids_by_reference_index": roles,
+    })["sidecar"]
+    access = {
+        "id": request["id"], "optics_candidate_json": request["optics_candidate_json"],
+        "rigid_board_attachment_confirmed": True,
+        "named_club_review": {
+            **selected, "marker_review": sidecar, "confirmed_same_assembly": True,
+        },
+    }
+    _, unauthorized = _requests(origin, token="")
+    plan_path = prefix + "multiview-suggest-views"
+    _expect_status(unauthorized, plan_path, access, 403)
+    plan = post(plan_path, access)
+    assert [row["index"] for row in plan["fit_views"]] == [0, 1, 2]
+    assert [row["index"] for row in plan["validation_views"]] == [3, 4]
+    for group in plan:
+        for actual, original in zip(plan[group], fields[group], strict=True):
+            assert actual == {"index": original["index"], "frame_sha256": original["frame_sha256"]}
+    fit_request = {
+        **access, "confirmed_source_observation": True,
+        "source": plan["fit_views"][0], "target": plan["fit_views"][1],
+        "observed_points": {"surface-1": fixture["known_match_pixels"][0], "surface-2": [40, 40]},
+    }
+    fit_path = prefix + "multiview-face-fit-proposal"
+    _expect_status(unauthorized, fit_path, fit_request, 403)
+    checked = post(fit_path, fit_request)
+    assert checked["evidence_class"] == "suggested_correspondence_requires_review"
+    assert checked["physically_validated"] is False and checked["observation_saved"] is False
+    assert checked["source"] == fit_request["source"] and checked["target"] == fit_request["target"]
+    assert checked["proposals"][0]["pixel_xy"] == fixture["known_match_pixels"][1]
+    assert checked["proposals"][1]["pixel_xy"] is None
+    assert checked["proposals"][1]["reason"] == "insufficient_source_texture"
+    _expect_status(post, fit_path, {**fit_request, "target": plan["validation_views"][0]}, 422, "fitting")
+    _expect_status(post, fit_path, {
+        **fit_request, "target": {**fit_request["target"], "frame_sha256": "0" * 64},
+    }, 422, "fitting")
+    _expect_status(post, fit_path, {
+        **fit_request, "observed_points": {"check-1": [40, 40]},
+    }, 422, "fitting")
+    assert post(hashes_path, {}) == before
+    return {"fit_views": len(plan["fit_views"]), "check_views": len(plan["validation_views"]),
+            "proposed": 1, "withheld": 1, "original_file_hashes_unchanged": True}
+
+
 def _exercise(origin):
     get, post = _requests(origin)
 
@@ -168,6 +249,7 @@ def _exercise(origin):
     verified = _check_archive(get(ticket), run)
     _check_packaged_face_landmarks(origin, post)
     _check_packaged_surface_review(post)
+    verified["fit_proposal_smoke"] = _check_packaged_surface_fit_proposals(origin, post)
     return verified
 
 
