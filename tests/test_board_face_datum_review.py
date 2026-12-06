@@ -80,3 +80,45 @@ def test_rejects_stale_club_same_check_evidence_bad_scale_and_wrong_axes():
             review_board_face_datum(sidecar, profile, bad, **_BINDING)
     with pytest.raises(ValueError, match="stale"):
         review_board_face_datum(sidecar, profile, evidence, **{**_BINDING, "club_id": "different"})
+
+
+@pytest.mark.parametrize("hand", ["left", "right"])
+def test_observed_curved_face_edges_do_not_tilt_the_recovered_tangent(hand):
+    profile, candidate, labels = fixture._fixtures(5)
+    sidecar = fixture._bind(profile, candidate, labels)
+    evidence, world_rotation, origin = _evidence(sidecar, hand, True)
+
+    def point_on_face(x, y):
+        z = np.sqrt(250**2 - x*x) - 250 + np.sqrt(180**2 - y*y) - 180
+        return tuple(origin + world_rotation @ np.array([x, y, z]))
+
+    evidence = replace(evidence, axes=replace(
+        evidence.axes,
+        toe_xyz=point_on_face(-34 if hand == "right" else 34, 0),
+        crown_xyz=point_on_face(0, 17),
+    ))
+    result = review_board_face_datum(sidecar, profile, evidence, **_BINDING)
+    assert np.asarray(result["proper_board_to_face_rotation"]) == pytest.approx(world_rotation.T, abs=1e-6)
+    assert result["bulge_radius_mm"] == pytest.approx(250)
+    assert result["roll_radius_mm"] == pytest.approx(180)
+    assert result["held_out_max_error_mm"] < 1e-7
+    assert not result["metric_impact_ready"]
+
+
+def test_curved_tangent_is_frozen_before_independent_checks():
+    profile, candidate, labels = fixture._fixtures(5)
+    sidecar = fixture._bind(profile, candidate, labels)
+    evidence, world_rotation, _ = _evidence(sidecar, "right", True)
+    baseline = review_board_face_datum(sidecar, profile, evidence, **_BINDING)
+
+    def shift(mm):
+        point = tuple(np.asarray(evidence.held_out[0]) + world_rotation[:, 2] * mm)
+        return replace(evidence, held_out=(point, *evidence.held_out[1:]))
+
+    different_check = review_board_face_datum(sidecar, profile, shift(.05), **_BINDING)
+    assert different_check["proper_board_to_face_rotation"] == baseline["proper_board_to_face_rotation"]
+    assert different_check["bulge_radius_mm"] == baseline["bulge_radius_mm"]
+    assert different_check["roll_radius_mm"] == baseline["roll_radius_mm"]
+    assert different_check["held_out_max_error_mm"] == pytest.approx(.05)
+    with pytest.raises(ValueError, match="independent board-frame"):
+        review_board_face_datum(sidecar, profile, shift(.2), **_BINDING)

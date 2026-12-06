@@ -26,3 +26,12 @@ frame hashes and distinct fit/check splits into board-space XYZ candidates.
 It verifies the image provenance and pose/parallax/reprojection checks, but
 does not identify the centre, toe, or perimeter by itself. A displayed pixel
 cannot be used when the physical landmark is ambiguous or occluded.
+
+For a curved face, observable toe/top references lie below the centre
+tangent and act as chord directions. They establish anatomical directions,
+not tangent slopes. A bounded two-axis tangent and bulge/roll fit therefore
+uses the measured centre and only the independent fit surface sample.
+The held-out sample and the outline are evaluated after fitting and cannot
+bend the axes or radii to make the check pass. Insufficient coverage on both
+sides of both axes or unresolved curvature is rejected. This refinement
+is not used by any live calibration or impact estimator.
