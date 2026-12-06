@@ -397,3 +397,32 @@ def test_native_metric_retains_delivery_only_even_without_timestamps():
     assert [row["native_delivery_sequence"] for row in result["fit_diagnostics"]["endpoints"]] == [209, 210]
     assert result["sensor_contact_time_known"] is False
     assert result["physically_validated"] is False
+
+
+def _native_alternate_address_scene(case):
+    profile, observations, report, shot = _alternative_address_scene("valid")
+    for index, frame, _ in observations:
+        sequence = index + 201 + (1 if index >= 8 and case == "gap" else 0)
+        frame.driver_sample = _native_sample(
+            sequence, discontinuity=(index == 7 and case == "discontinuity"),
+        )
+        if index == 6 and case == "missing":
+            frame.driver_sample = None
+    return profile, observations, report, shot
+
+
+def test_native_alternate_radius_accepts_verified_consecutive_address_support():
+    result = estimate_live_metric(
+        *_native_alternate_address_scene("valid"), native_media_foundation=True,
+    )
+    assert result["address_rim_support_frame_indexes"] == [6, 7]
+    assert result["physically_validated"] is False
+    assert result["sensor_contact_time_known"] is False
+
+
+@pytest.mark.parametrize("case", ("gap", "discontinuity", "missing"))
+def test_native_alternate_radius_does_not_cross_missing_delivery_evidence(case):
+    with pytest.raises(ValueError, match="continued native delivery"):
+        estimate_live_metric(
+            *_native_alternate_address_scene(case), native_media_foundation=True,
+        )

@@ -16,6 +16,7 @@ on:
       - src/openflight/camera/continuous_recording*.py
       - src/openflight/camera/recording_observations.py
       - src/openflight/camera/real_shot_tracking.py
+      - src/openflight/camera/real_shot_live_metric.py
       - src/openflight/camera/recorded_ground_workflow.py
       - src/openflight/camera/mat_supported_ball_review.py
       - src/openflight/camera/experimental_face_markers.py
