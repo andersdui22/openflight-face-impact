@@ -10,7 +10,7 @@ import sys
 import time
 from hashlib import sha256
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
@@ -66,6 +66,33 @@ def _check_archive(raw, run):
     return info
 
 
+
+def _check_packaged_calibration_routes(call):
+    # Prove the packaged lazy imports resolve without touching either camera.
+    try:
+        call("static-camera-pair-review", {"id": "a" * 32, "secondary_id": "a" * 32})
+    except HTTPError as error:
+        assert error.code == 422 and "two distinct" in json.load(error)["error"]
+    else:
+        raise AssertionError("Static review must reject the same recording twice")
+
+    result = call("club-studio-face-review", {
+        "axes": {"centre": [0, 0, 0], "toe": [-25, 0, 0], "top": [0, 16, 0],
+                 "view_outward": [0, 0, 1]},
+        "fit": [[x, y, 0] for x in (-30, -10, 10, 30) for y in (-10, 10)],
+        "held_out": [[x, y, 0] for x in (-20, 20) for y in (-15, 15)],
+        "scale": {
+            "reference": {"endpoints": [[-16, 1, 0], [16, 1, 0]], "measured_mm": 32},
+            "check": {"endpoints": [[-12, -15, 0], [-12, 15, 0]], "measured_mm": 30},
+            "max_error_mm": .15, "confirmed_readings": True,
+        },
+        "surface": "planar", "face_handedness": "right", "confirmed_review": True,
+    })
+    assert result["anatomical_toe_in_source_coordinates"] == [-1, 0, 0]
+    assert result["axes_in_source_coordinates"][2] == [0, 0, 1]
+    assert result["physically_validated"] is False
+
+
 def _exercise(origin):
     get, post = _requests(origin)
 
@@ -98,6 +125,7 @@ def _exercise(origin):
     assert after["latest_shot"]["measurement_status"] == "withheld"
     assert after["processing_diagnostics"]["detector"]["samples"] > 0
     assert call("continuous-live-stop")["live"]["state"] == "stopped"
+    _check_packaged_calibration_routes(call)
     ticket = call("continuous-live-diagnostic-bundle", {"run_id": run, "include_originals": True, "include_session_results": True})["download"]
     return _check_archive(get(ticket), run)
 
