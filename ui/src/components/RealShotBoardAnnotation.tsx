@@ -66,6 +66,7 @@ export function RealShotBoardAnnotation({
   annotationHeading,
   advanceOnClick = false,
   initialPlan = null,
+  namedViewReview,
   onPlan,
 }: {
   recordingId: string;
@@ -82,6 +83,7 @@ export function RealShotBoardAnnotation({
   annotationHeading?: string;
   advanceOnClick?: boolean;
   initialPlan?: FramePlan | null;
+  namedViewReview?: Record<string, unknown>;
   onPlan?: (value: FramePlan) => void;
 }) {
   const faceMode = !!faceLandmarks;
@@ -98,6 +100,9 @@ export function RealShotBoardAnnotation({
   const [split, setSplit] = useState<keyof AnnotationSplit>('fit_views');
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<FramePlan | null>(initialPlan);
+  const planRequest = useRef<AbortController | null>(null);
+  const namedPlanScope = JSON.stringify(namedViewReview ?? null);
+  useEffect(() => () => planRequest.current?.abort(), [namedPlanScope, optics]);
   const [error, setError] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
   const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
@@ -158,26 +163,35 @@ export function RealShotBoardAnnotation({
     };
   }, [preview]);
 
-  async function suggestPlan() {
+  async function suggestPlan(useNamedReview = false) {
     if (!optics || !rigid || assistedHashes.size || annotations.fit_views.length || annotations.validation_views.length)
       return;
+    if (useNamedReview && !namedViewReview) return;
+    const controller = new AbortController();
+    planRequest.current = controller;
     setError('');
     setBusy(true);
     try {
       if (optics.size > 64 * 1024) throw new Error('Choose an optics candidate up to 64 KiB.');
-      const result = await setupRequest('multiview-suggest-views', {
-        id: recordingId,
-        rigid_board_attachment_confirmed: true,
-        optics_candidate_json: await optics.text(),
-      }).then((response) => response.json() as Promise<FramePlan>);
+      const result = await setupRequest(
+        'multiview-suggest-views',
+        {
+          id: recordingId,
+          rigid_board_attachment_confirmed: true,
+          optics_candidate_json: await optics.text(),
+          ...(useNamedReview && { named_club_review: namedViewReview }),
+        },
+        controller.signal
+      ).then((response) => response.json() as Promise<FramePlan>);
       if (!validPlan(result)) throw new Error('The saved recording did not return five distinct frame receipts.');
-      if (mounted.current) {
+      if (mounted.current && !controller.signal.aborted) {
         setPreview(null);
         setPlan(result);
         onPlan?.(result);
       }
     } catch (failure) {
-      if (mounted.current) setError(failure instanceof Error ? failure.message : 'Frame selection failed.');
+      if (mounted.current && !controller.signal.aborted)
+        setError(failure instanceof Error ? failure.message : 'Frame selection failed.');
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -321,6 +335,23 @@ export function RealShotBoardAnnotation({
       >
         Suggest three fitting and two independent check frames
       </button>
+      {namedViewReview && (
+        <button
+          type="button"
+          disabled={
+            disabled ||
+            busy ||
+            !optics ||
+            !rigid ||
+            assistedHashes.size > 0 ||
+            annotations.fit_views.length > 0 ||
+            annotations.validation_views.length > 0
+          }
+          onClick={() => void suggestPlan(true)}
+        >
+          Use saved club review frames
+        </button>
+      )}
       {plan && (
         <fieldset aria-label="Guided calibration frames" disabled={disabled || busy}>
           <legend>Guided calibration frames</legend>

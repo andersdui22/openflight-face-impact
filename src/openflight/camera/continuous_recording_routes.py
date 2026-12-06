@@ -483,7 +483,10 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if not physical_authorized:
             return {"error": "Native static camera review requires the portable desktop app"}, 403
         return _static_camera_recordings_review(root, data)
-    if action in ("multiview-face-landmarks", "multiview-face-surface") and not physical_authorized:
+    named_view_reuse = action == "multiview-suggest-views" and "named_club_review" in data
+    if (
+        action in ("multiview-face-landmarks", "multiview-face-surface") or named_view_reuse
+    ) and not physical_authorized:
         return {"error": "Face landmark review requires the portable desktop app"}, 403
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
@@ -536,11 +539,19 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
 
         if data.get("rigid_board_attachment_confirmed") is not True:
             raise ValueError("Confirm that the checkerboard was rigidly attached to the club")
-        board, _ = _recording_candidate(data.get("optics_candidate_json"), manifest)
+        board = None if named_view_reuse else _recording_candidate(
+            data.get("optics_candidate_json"), manifest
+        )[0]
         if not _analysis_lock.acquire(blocking=False):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
+                if named_view_reuse:
+                    from .recorded_club_surface_review import suggest_named_club_face_views
+
+                    return suggest_named_club_face_views(stream, manifest, data), 200, {
+                        "Cache-Control": "no-store",
+                    }
                 return suggest_club_annotation_views(stream, manifest, board)
         finally:
             _analysis_lock.release()

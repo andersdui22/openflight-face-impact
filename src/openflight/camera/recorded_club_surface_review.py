@@ -1,5 +1,6 @@
 """Review a surface from separately observed physical points in original board views."""
 
+from hashlib import sha256
 from math import isfinite
 from re import fullmatch
 
@@ -12,8 +13,11 @@ from .board_face_datum_review import (
     review_board_face_surface,
 )
 from .club_mesh_face_geometry import MeasuredMeshSpan, MeshFaceAxes
+from .continuous_recording import read_payload
 from .real_shot_marker_geometry_sidecar import marker_sidecar_matches_profile
+from .real_shot_multiview_calibration import _recording_candidate
 from .recorded_face_datum_landmarks import _review_observed_landmarks
+from .recording_observations import decode_recorded_luma
 
 # Both private entry points are used within the same calibration workflow.
 # pylint: disable=protected-access
@@ -98,7 +102,7 @@ def _matching_board_views(marker_evidence, surface_evidence):
     return matched
 
 
-def _review_named_club_face(binding, raw, evidence):
+def _named_club_reference(binding, raw):
     if not isinstance(binding, dict) or set(binding) != {
         "player_id", "club_id", "profile", "marker_review", "confirmed_same_assembly",
     } or binding["confirmed_same_assembly"] is not True:
@@ -118,6 +122,11 @@ def _review_named_club_face(binding, raw, evidence):
         raise ValueError(
             "Use the original club clip, native camera mode and exact optics from the marker review"
         )
+    return player, club, profile, sidecar
+
+
+def _review_named_club_face(binding, raw, evidence):
+    player, club, profile, sidecar = _named_club_reference(binding, raw)
     shared = _matching_board_views(sidecar, raw)
     reviewed = review_board_face_datum(
         sidecar, profile, evidence, player_id=player, club_id=club,
@@ -129,6 +138,55 @@ def _review_named_club_face(binding, raw, evidence):
         "anatomical_marker_positions": reviewed["anatomical_marker_positions"],
         "metric_impact_ready": False,
         "physically_validated": False,
+    }
+
+
+def _pick_review_frames(stream, recording_frames, receipts, count, seen):
+    native_mode, entries = recording_frames
+    picks = []
+    for row in sorted(receipts, key=lambda receipt: receipt["index"]):
+        order = row.get("ordered_board_pixels_sha256")
+        if not isinstance(order, str) or not fullmatch(r"[a-f0-9]{64}", order):
+            continue
+        entry = entries.get(row["index"])
+        if not entry or row["sha256"] != entry["sha256"]:
+            raise ValueError("A saved marker review frame does not match the original recording")
+        luma = decode_recorded_luma(read_payload(stream, entry), native_mode)
+        digest = sha256(luma.tobytes()).digest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        picks.append({"index": row["index"], "frame_sha256": row["sha256"]})
+        if len(picks) == count:
+            return picks
+    raise ValueError(
+        "Not enough distinct original marker views with saved board orientation. "
+        "Review the marker views again using this clip."
+    )
+
+
+def suggest_named_club_face_views(stream, manifest, data):
+    """Reuse original review receipts for navigation, never annotations or confirmations."""
+    if manifest.get("state") != "complete" or manifest.get("source") not in (
+        "native_camera_diagnostic", "synthetic_camera_setup_fixture",
+    ):
+        raise ValueError("Use a finalized original local board-and-club recording")
+    optics = data.get("optics_candidate_json")
+    _recording_candidate(optics, manifest)
+    _, _, _, sidecar = _named_club_reference(data.get("named_club_review"), {
+        "recording_id": manifest["id"], "camera_identity": manifest["identity"]["opened"],
+        "mode": manifest["mode"],
+        "optics_candidate_file_sha256": sha256(optics.encode()).hexdigest(),
+    })
+    frames = manifest["mode"], {entry["index"]: entry for entry in manifest["frames"]}
+    seen = set()
+    return {
+        "fit_views": _pick_review_frames(
+            stream, frames, sidecar["fit_images"], 3, seen,
+        ),
+        "validation_views": _pick_review_frames(
+            stream, frames, sidecar["validation_images"], 2, seen,
+        ),
     }
 
 

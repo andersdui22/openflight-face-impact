@@ -160,11 +160,21 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await expect(multi.getByLabel('Evidence source')).toHaveValue('collected');
   await open(other);
   await expect(multi.getByRole('button', { name: 'Use matching camera optics', includeHidden: true })).toHaveCount(0);
+  let reusedNamedFrames = 0;
   await page.route('**/api/face-impact/camera-setup/multiview-suggest-views', (route) => {
     const payload = route.request().postDataJSON();
     expect(payload.id).toBe(same);
     expect(payload.rigid_board_attachment_confirmed).toBe(true);
     expect(JSON.parse(payload.optics_candidate_json).recording_id).toBe(first);
+    if (payload.named_club_review) {
+      expect(payload.named_club_review).toMatchObject({
+        player_id: 'sample-player',
+        club_id: 'sample-driver',
+        confirmed_same_assembly: true,
+        marker_review: { recording_id: same },
+      });
+      reusedNamedFrames++;
+    }
     const frames = [0, 1, 2, 3, 4].map((index) => ({ index, frame_sha256: String(index).repeat(64) }));
     return route.fulfill({
       json: { fit_views: frames.slice(0, 3), validation_views: frames.slice(3), physically_validated: false },
@@ -351,7 +361,49 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await surface.getByText('Mark physical surface points in saved frames', { exact: true }).click();
   const surfaceReview = surface.getByRole('button', { name: 'Review the measured surface' });
   await expect(surfaceReview).toBeDisabled();
-  await surface.getByRole('button', { name: 'Suggest three fitting and two independent check frames' }).click();
+  const clubBag = await page.evaluate(
+    ({ identity, mode, candidate, same }) => {
+      const raw = JSON.stringify({
+        players: [{ id: 'sample-player', name: 'Software test player' }],
+        profiles: [
+          {
+            id: 'sample-driver',
+            playerId: 'sample-player',
+            club: 'Synthetic driver',
+            camera_identity: identity,
+            mode,
+            calibration_json: JSON.stringify(candidate),
+            reference_px: [
+              [1, 1],
+              [1, 6],
+              [8, 6],
+              [8, 1],
+            ],
+            marker_geometry_review: { recording_id: same },
+          },
+        ],
+      });
+      localStorage.setItem('openflight.face-impact.player-club-profiles.v2', raw);
+      window.dispatchEvent(new Event('openflight:named-club-bag-changed'));
+      return raw;
+    },
+    { identity, mode, candidate, same }
+  );
+  await surface
+    .getByLabel('Compare with saved club')
+    .selectOption({ label: 'Synthetic driver · Software test player' });
+  await expect(surface.getByRole('button', { name: 'Use saved club review frames' })).toHaveCount(0);
+  await surface.getByLabel('I confirm this is the same physical club', { exact: false }).check();
+  await surface.getByRole('button', { name: 'Use saved club review frames' }).click();
+  await expect(surface.getByRole('button', { name: 'Fit frame 0', exact: true })).toBeVisible();
+  expect(reusedNamedFrames).toBe(1);
+  if (process.env.OPENFLIGHT_REUSED_VIEWS_SCREENSHOT) {
+    await surface
+      .getByRole('group', { name: 'Guided calibration frames', exact: true })
+      .screenshot({ path: process.env.OPENFLIGHT_REUSED_VIEWS_SCREENSHOT, type: 'jpeg' });
+  }
+  await expect(surface.getByLabel('Physical surface evidence progress')).toContainText('Physical fitting points: 0/8');
+  await surface.getByLabel('Compare with saved club').selectOption({ label: 'Review surface only' });
   const surfaceFrames = surface.getByRole('group', { name: 'Guided calibration frames', exact: true });
   for (const [index, use] of [
     [0, 'Fit'],
@@ -387,34 +439,6 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   if (process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT) {
     await surfaceResult.screenshot({ path: process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT, type: 'jpeg' });
   }
-  const clubBag = await page.evaluate(
-    ({ identity, mode, candidate, same }) => {
-      const raw = JSON.stringify({
-        players: [{ id: 'sample-player', name: 'Software test player' }],
-        profiles: [
-          {
-            id: 'sample-driver',
-            playerId: 'sample-player',
-            club: 'Synthetic driver',
-            camera_identity: identity,
-            mode,
-            calibration_json: JSON.stringify(candidate),
-            reference_px: [
-              [1, 1],
-              [1, 6],
-              [8, 6],
-              [8, 1],
-            ],
-            marker_geometry_review: { recording_id: same },
-          },
-        ],
-      });
-      localStorage.setItem('openflight.face-impact.player-club-profiles.v2', raw);
-      window.dispatchEvent(new Event('openflight:named-club-bag-changed'));
-      return raw;
-    },
-    { identity, mode, candidate, same }
-  );
   await surface
     .getByLabel('Compare with saved club')
     .selectOption({ label: 'Synthetic driver · Software test player' });

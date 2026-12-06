@@ -108,6 +108,22 @@ export function RealShotRecordedSurfaceReview({
       !!club.marker_geometry_review
   );
   const selected = named.find((club) => JSON.stringify([club.playerId, club.id]) === clubKey);
+  const binding =
+    selected && sameClub
+      ? {
+          player_id: selected.playerId,
+          club_id: selected.id,
+          profile: {
+            club: selected.club,
+            camera_identity: selected.camera_identity,
+            mode: selected.mode,
+            calibration_json: selected.calibration_json,
+            reference_px: selected.reference_px,
+          },
+          marker_review: selected.marker_geometry_review,
+          confirmed_same_assembly: true,
+        }
+      : undefined;
 
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -212,22 +228,7 @@ export function RealShotRecordedSurfaceReview({
         scale_check: { measured_mm: measured, confirmed_independent: true },
         landmark_ids: roles.map(({ id }) => id),
         annotations: picked,
-        ...(selected &&
-          sameClub && {
-            named_club_review: {
-              player_id: selected.playerId,
-              club_id: selected.id,
-              profile: {
-                club: selected.club,
-                camera_identity: selected.camera_identity,
-                mode: selected.mode,
-                calibration_json: selected.calibration_json,
-                reference_px: selected.reference_px,
-              },
-              marker_review: selected.marker_geometry_review,
-              confirmed_same_assembly: true,
-            },
-          }),
+        ...(binding && { named_club_review: binding }),
       };
       if (new Blob([JSON.stringify(payload)]).size > 120 * 1024)
         throw new Error('Review fewer recorded views at once.');
@@ -284,9 +285,53 @@ export function RealShotRecordedSurfaceReview({
       </p>
       {optics && draftKey === undefined && <p>Opening the recorded surface draft…</p>}
       {draftSaved && <p>Added views are saved locally as a review draft. This does not save a club profile.</p>}
+      {(named.length > 0 || clubKey) && (
+        <fieldset disabled={disabled || working}>
+          <legend>Optional comparison with saved marker geometry</legend>
+          <label>
+            Compare with saved club
+            <select
+              value={clubKey}
+              onChange={(event) => {
+                setClubKey(event.target.value);
+                setSameClub(false);
+                setResult(null);
+                setError('');
+              }}
+            >
+              <option value="">Review surface only</option>
+              {clubKey && !selected && (
+                <option value={clubKey} disabled>
+                  Saved marker review is no longer available
+                </option>
+              )}
+              {named.map((club) => (
+                <option key={JSON.stringify([club.playerId, club.id])} value={JSON.stringify([club.playerId, club.id])}>
+                  {club.club} · {bag.players.find((player) => player.id === club.playerId)?.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected && (
+            <label>
+              <input
+                type="checkbox"
+                checked={sameClub}
+                onChange={(event) => {
+                  setSameClub(event.target.checked);
+                  setResult(null);
+                  setError('');
+                }}
+              />
+              I confirm this is the same physical club and rigid board assembly as in the saved marker review
+            </label>
+          )}
+        </fieldset>
+      )}
       <RealShotBoardAnnotation
         key={draftKey ?? 'no-draft-key'}
         initialPlan={draftPlan}
+        namedViewReview={binding}
         onPlan={(plan) => {
           setDraftPlan(plan);
           saveDraft({ plan });
@@ -372,49 +417,6 @@ export function RealShotRecordedSurfaceReview({
           I marked the same physical points across the views and was looking at the striking side
         </label>
       </fieldset>
-      {(named.length > 0 || clubKey) && (
-        <fieldset disabled={disabled || working}>
-          <legend>Optional comparison with saved marker geometry</legend>
-          <label>
-            Compare with saved club
-            <select
-              value={clubKey}
-              onChange={(event) => {
-                setClubKey(event.target.value);
-                setSameClub(false);
-                setResult(null);
-                setError('');
-              }}
-            >
-              <option value="">Review surface only</option>
-              {clubKey && !selected && (
-                <option value={clubKey} disabled>
-                  Saved marker review is no longer available
-                </option>
-              )}
-              {named.map((club) => (
-                <option key={JSON.stringify([club.playerId, club.id])} value={JSON.stringify([club.playerId, club.id])}>
-                  {club.club} · {bag.players.find((player) => player.id === club.playerId)?.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selected && (
-            <label>
-              <input
-                type="checkbox"
-                checked={sameClub}
-                onChange={(event) => {
-                  setSameClub(event.target.checked);
-                  setResult(null);
-                  setError('');
-                }}
-              />
-              I confirm this is the same physical club and rigid board assembly as in the saved marker review
-            </label>
-          )}
-        </fieldset>
-      )}
       <button type="button" disabled={!ready} onClick={() => void review()}>
         {working ? 'Checking surface evidence…' : 'Review the measured surface'}
       </button>
