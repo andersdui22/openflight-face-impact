@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from hashlib import sha256
+from math import cos, radians, sin
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ from openflight.camera.ground_impact import GroundReference
 
 REF = PathReference(
     GroundReference(np.zeros(3), np.array([0, 0, 1]), np.array([1, 0, 0]), np.zeros(3), 5),
-    "board-1", "right", 0.1,
+    "board-1", "right", 0.1, normal_error_deg=0.1,
 )
 
 
@@ -63,3 +64,45 @@ def test_repeated_delivery_gaps_and_unproven_target_are_not_measurements():
     assert review_contact_swing_path(REF, repeat, (11, 12)).reason == "repeat_payloads_cannot_corroborate_motion"
     assert review_contact_swing_path(REF, original, (11, 13)).classification == "inconclusive"
     assert review_contact_swing_path(None, original, (11, 12)).classification == "inconclusive"
+
+@pytest.mark.parametrize("invalid", [None, 0, -0.5, 90, True, float("nan"), "0.5"])
+def test_unknown_normal_uncertainty_is_not_an_exact_plane(invalid):
+    result = review_contact_swing_path(
+        replace(REF, normal_error_deg=invalid), samples([0, -6, -12, -18]), (11, 12),
+    )
+    assert result.classification == "inconclusive"
+    assert result.reason == "ground_normal_uncertainty_unknown"
+
+
+def test_identical_nominal_lateral_path_can_be_inconclusive_for_rising_club_only():
+    rising = tuple(
+        replace(sample, landmark_mm=(x, y, 100 + 50 * i))
+        for i, sample in enumerate(samples([0, -5, -10, -15]))
+        for x, y, _ in [sample.landmark_mm]
+    )
+    level = tuple(
+        replace(sample, landmark_mm=(x, y, 100))
+        for sample in rising for x, y, _ in [sample.landmark_mm]
+    )
+    tight = replace(REF, normal_error_deg=0.25)
+    wide = replace(REF, normal_error_deg=6.)
+    assert review_contact_swing_path(tight, rising, (11, 12)).classification == "in_to_out"
+    assert review_contact_swing_path(wide, level, (11, 12)).classification == "in_to_out"
+    result = review_contact_swing_path(wide, rising, (11, 12))
+    assert result.classification == "inconclusive"
+    # With a possible normal tilted by -6 degrees around the target axis,
+    # this very same trajectory is on the other side of the true target.
+    beta = radians(6)
+    assert -5 * cos(beta) + 50 * sin(beta) > 0
+
+
+def test_angle_near_forward_boundary_cannot_be_promoted_on_either_hand():
+    almost_across = tuple(
+        replace(sample, landmark_mm=(6 * i, -100 * i, 50.))
+        for i, sample in enumerate(samples([0, -1, -2, -3]))
+    )
+    for hand in ("left", "right"):
+        result = review_contact_swing_path(
+            replace(REF, hand=hand, normal_error_deg=4.), almost_across, (11, 12),
+        )
+        assert result.classification == "inconclusive"

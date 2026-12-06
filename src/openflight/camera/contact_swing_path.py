@@ -1,7 +1,7 @@
 """Review local club motion from observed metric 3D points in a calibrated frame."""
 
 from dataclasses import dataclass, field
-from math import asin, atan2, degrees, isfinite
+from math import asin, atan2, degrees, hypot, isfinite, radians, sin
 from typing import Literal
 
 import numpy as np
@@ -38,12 +38,17 @@ class PathReview:
 
 @dataclass(frozen=True)
 class PathReference:
-    """Reviewed target and uncertainty tied to one metric coordinate revision."""
+    """Reviewed target and independent normal bound in one metric revision.
+
+    The direction bound must already include the effect of this same normal
+    bound on the target vector, not just endpoint position error.
+    """
 
     ground: GroundReference
     revision: str
     hand: Literal["left", "right"]
     direction_error_deg: float
+    normal_error_deg: float | None = None
 
 
 def _check_path_samples(reference, samples, departure):
@@ -66,15 +71,17 @@ def _check_path_samples(reference, samples, departure):
     return None
 
 
-def _local_direction(delta, forward, outward, endpoint_error, target_error_deg):
+def _local_direction(delta, forward, outward, motion_error_mm, target_error_deg):
     along = float(delta @ forward)
     across = float(delta @ outward)
-    separation = float(np.hypot(along, across))
-    if along <= max(MIN_HOP_MM, endpoint_error):
+    separation = hypot(along, across)
+    if not isfinite(motion_error_mm) or along <= max(MIN_HOP_MM, motion_error_mm):
         return "inconclusive"
-    boundary = degrees(asin(endpoint_error / separation)) + target_error_deg
+    boundary = degrees(asin(motion_error_mm / separation)) + target_error_deg
     direction = degrees(atan2(across, along))
     low, high = direction - boundary, direction + boundary
+    if low <= -90.0 or high >= 90.0:
+        return "inconclusive"
     if low > NEUTRAL_DEGREES:
         return "in_to_out"
     if high < -NEUTRAL_DEGREES:
@@ -82,6 +89,19 @@ def _local_direction(delta, forward, outward, endpoint_error, target_error_deg):
     if low >= -NEUTRAL_DEGREES and high <= NEUTRAL_DEGREES:
         return "neutral"
     return "inconclusive"
+
+
+def _reference_issue(reference):
+    if reference is None or reference.hand not in ("left", "right") or not reference.revision:
+        return "need_calibrated_target_and_player_hand"
+    target_error = reference.direction_error_deg
+    if not isfinite(target_error) or not 0 <= target_error < 45:
+        return "target_direction_uncertainty_unknown"
+    normal_error = reference.normal_error_deg
+    if (not isinstance(normal_error, (float, int)) or isinstance(normal_error, bool)
+            or not isfinite(normal_error) or not 0 < normal_error < 90):
+        return "ground_normal_uncertainty_unknown"
+    return None
 
 
 def review_contact_swing_path(
@@ -97,12 +117,7 @@ def review_contact_swing_path(
     The samples must be four adjacent, distinct observations of the same
     fixed club landmark. Payload hashes identify inputs, not sensor timing.
     """
-    if reference is None or reference.hand not in ("left", "right") or not reference.revision:
-        return PathReview("inconclusive", "need_calibrated_target_and_player_hand")
-    target_error = reference.direction_error_deg
-    if not isfinite(target_error) or not 0 <= target_error < 45:
-        return PathReview("inconclusive", "target_direction_uncertainty_unknown")
-    reason = _check_path_samples(reference, samples, departure)
+    reason = _reference_issue(reference) or _check_path_samples(reference, samples, departure)
     if reason:
         return PathReview("inconclusive", reason)
     try:
@@ -115,8 +130,15 @@ def review_contact_swing_path(
         return PathReview("inconclusive", "invalid_observed_metric_landmark")
     toward_left = np.cross(normal, forward)
     outward = toward_left if reference.hand == "left" else -toward_left
+    # Projector difference has spectral norm sin(beta); the perturbed
+    # projector is a contraction on the separate endpoint error.
+    normal_term = sin(radians(reference.normal_error_deg))
     directions = [
-        _local_direction(delta, forward, outward, a.xyz_error_mm + b.xyz_error_mm, target_error)
+        _local_direction(
+            delta, forward, outward,
+            a.xyz_error_mm + b.xyz_error_mm + normal_term * hypot(*delta),
+            reference.direction_error_deg,
+        )
         for delta, a, b in zip(np.diff(positions, axis=0), samples[:-1], samples[1:], strict=True)
     ]
     if len(set(directions)) != 1 or directions[0] == "inconclusive":

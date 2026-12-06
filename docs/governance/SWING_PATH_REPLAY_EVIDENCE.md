@@ -28,3 +28,34 @@ this development entry point.
 uv run --extra camera pytest -q tests/test_recorded_swing_path.py \
     tests/test_contact_swing_path.py tests/test_recorded_ground_workflow.py
 ```
+
+### Uncertainty in the plane orientation
+
+The conditional solver now requires an independently established, strictly
+positive upper bound on the plane-normal angle, in the same reviewed metric
+frame. The separate target direction bound must include that plane's effect
+on the target vector. A fit residual in pixels or a distance to the fitted
+plane is neither of these angle bounds. A missing bound (or placeholder
+zero) cannot authorize a classification.
+
+For each of the three observed approach, departure and exit segments, let
+d be the nominal metric 3D displacement, e1 and e2 the endpoint position
+bounds and beta the normal-angle bound. If P is the nominal plane projector
+and Q is the true one, then the spectral norm of Q−P is bounded by sin(beta)
+and Q cannot amplify a perturbation. Thus the error in the projected segment
+is bounded in millimetres by `e1 + e2 + sin(beta) × length(d)`. Where the
+projected segment is sufficiently long and forward, its angular aperture is
+the arcsine of this radius divided by the nominal projected length.
+
+Add the separate target aperture, even though the plane error can be shared;
+the sum is a conservative bound, not a statistical confidence interval.
+Neither vector's projection onto the nominal plane can increase its angular
+deviation from its nominal direction for a supported forward interval.
+Projecting two vectors from the oriented true plane onto the nominal plane
+preserves the sign of their cross product because the normals' dot product
+is positive. The solver abstains when the interval can extend past forward
+motion, touches a non-neutral classification boundary, or the three
+segments do not agree. A rapidly rising club may therefore be unresolved
+even when an otherwise identical level trajectory is classifiable. This
+is conditional geometric review only, not a measured angle, a Live Training
+output, a timing source or physical validation.
