@@ -238,3 +238,85 @@ def test_curved_driver_keeps_measured_xyz_and_refuses_a_planar_substitute():
     candidate["geometry"] = {key: value for key, value in geometry.items() if key != "marker_xyz_mm"}
     with pytest.raises(ValueError, match="3D dots"):
         club_candidate_metadata(json.dumps(candidate), "fixture-camera", mode, 5)
+
+
+def test_recovered_optics_reproduces_original_fit_without_accepting_bad_evidence(board_views):
+    import json
+    from hashlib import sha256
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from openflight.camera.calibration_rescue_archive import CLUBS, review_rescue_zip
+    from openflight.camera.real_shot_calibration import fit_recording_calibration
+    from openflight.camera.recovered_optics_review import review_recovered_optics
+
+    width, height = SIZE
+    uv = bytes([128]) * (width * height // 2)
+    raw = [image.tobytes() + uv for image in board_views]
+    entries = [
+        {"index": i, "offset": i * len(payload), "size": len(payload), "sha256": sha256(payload).hexdigest()}
+        for i, payload in enumerate(raw)
+    ]
+    mode = {"width": width, "height": height, "pixel_format": "NV12",
+            "format": 2, "numerator": 30, "denominator": 1}
+    source = {
+        "id": "test-board", "schema": "openflight-continuous-v1", "capture_purpose": "optics_checkerboard",
+        "source": "native_camera_diagnostic", "mode": mode,
+        "identity": {"status": "handle_match", "backend": "media_foundation", "opened": "elp", "selected": "elp"},
+    }
+    candidate = fit_recording_calibration(BytesIO(b"".join(raw)), {**source, "frames": entries}, {
+        "columns": BOARD.columns, "rows": BOARD.rows, "square_size_mm": BOARD.square_size_mm,
+        "fit_frames": list(range(10)), "validation_frames": [10, 11, 12],
+    })
+    evidence = {"source": source, "frames": [
+        {**entry, "use": "fit" if i < 10 else "validation", "file": f"frame-{i}.raw"}
+        for i, entry in enumerate(entries)
+    ]}
+    assets = {f"frame-{i}.raw": payload for i, payload in enumerate(raw)}
+    args = {"active_identity": "elp", "active_mode": mode, "read_frame": lambda name, _size: assets[name]}
+    result = review_recovered_optics(json.dumps(candidate), evidence, **args)
+    assert result["optics_status"] == "original_fit_reproduced"
+    assert result["max_reprojected_ray_difference_px"] < 1e-8
+    assert result["fit_images"] == 10 and result["validation_images"] == 3
+    assert not result["metric_impact_ready"] and not result["physically_validated"]
+    with pytest.raises(ValueError, match="active camera"):
+        review_recovered_optics(json.dumps(candidate), evidence, **{**args, "active_identity": "overhead"})
+    with pytest.raises(ValueError, match="incomplete"):
+        review_recovered_optics(json.dumps(candidate), {**evidence, "frames": evidence["frames"][:-1]}, **args)
+    with pytest.raises(ValueError, match="failed SHA-256"):
+        review_recovered_optics(json.dumps(candidate), evidence, **{**args, "read_frame": lambda _name, size: b"0"*size})
+
+    # Review the exact same evidence through the rescue ZIP entry point.
+    result_record = {
+        "evidence": [{"recording_id": candidate["recording_id"],
+                      "candidate_sha256": candidate["candidate_sha256"],
+                      "status": "verified_selected_original_payloads"}],
+    }
+    prefix = "profile-1/fit-evidence/1"
+    files = {
+        "profile-1/openflight-calibration.json": json.dumps({"schema": "openflight-calibration-rescue-v1",
+            "storage": {CLUBS: {"profiles": [{"id": "test-club", "camera_identity": "elp",
+                "mode": mode, "calibration_json": json.dumps(candidate)}]}}}).encode(),
+        "profile-1/export-result.json": json.dumps(result_record).encode(),
+        f"{prefix}/frames.json": json.dumps(evidence).encode(),
+        **{f"{prefix}/{name}": bytes_ for name, bytes_ in assets.items()},
+    }
+
+    def zip_backup(*, corrupt=False):
+        result = BytesIO()
+        with ZipFile(result, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, b"tampered" if corrupt and name.endswith("/frames.json") else data)
+            archive.writestr("SHA256SUMS.txt", "\n".join(f"{sha256(data).hexdigest()}  {name}"
+                                                       for name, data in files.items()))
+        result.seek(0)
+        return result
+
+    selected = {"profile": 1, "club_id": "test-club", "active_identity": "elp", "active_mode": mode}
+    assert review_rescue_zip(zip_backup(), **selected)["optics_status"] == "original_fit_reproduced"
+    with pytest.raises(ValueError, match="entry failed SHA-256"):
+        review_rescue_zip(zip_backup(corrupt=True), **selected)
+
+    candidate["optics"]["camera_matrix"][0][2] += 5.0
+    with pytest.raises(ValueError, match="disagree"):
+        review_recovered_optics(json.dumps(candidate), evidence, **args)

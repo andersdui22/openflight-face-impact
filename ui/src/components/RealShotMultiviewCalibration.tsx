@@ -170,7 +170,7 @@ export function RealShotMultiviewCalibration({
             setCollected({ fit_views: [], validation_views: [] });
           }}
         >
-          Use optics fitted in this session
+          Use matching camera optics
         </button>
       )}
       <RealShotBoardAnnotation

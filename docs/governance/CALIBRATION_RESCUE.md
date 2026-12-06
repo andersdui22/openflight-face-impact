@@ -46,3 +46,25 @@ passwords, full capture directories or training history are included.
 The Windows packaged test uses an independent Chromium storage fixture, checks
 original file hashes before/after, checks calibration and exact frame payloads,
 and rejects export of an unrelated storage key.
+
+## Reusing a saved fit and reviewing a rescue ZIP
+
+The calibration screen can read existing named club optics after a restart.
+It treats each exact opened device and native mode separately. It does not
+choose automatically among distinct matching fits. When using optics in
+another club draft, it offers only an optics-only candidate; club-specific
+geometry is never transferred from another profile. The two-camera static
+review offers saved candidates explicitly rather than automatically changing
+their assigned camera. No existing records, user profile path, or shot
+history are changed by discovery.
+
+The internal read-only `review_rescue_zip` function verifies the export
+SHA-256 manifest, selected club and camera mode, and the original frame
+hashes stored in the candidate. It then independently refits those saved
+checkerboard images, checks the held-out split and compares the resulting
+pixel-to-ray map with the saved map across a grid. The current review-only
+equivalence limit is 0.25 pixel. It neither substitutes a new fit for the
+saved fit nor marks the camera or any metric Face Impact result physically
+validated. A missing source tag in an early rescue is reported separately;
+a different source tag is refused. Missing raw evidence prevents this
+offline refit but does not erase the existing calibration.

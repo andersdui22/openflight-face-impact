@@ -273,7 +273,7 @@ export function RealShotCalibration({
           a jig to keep the flat club dots in the same plane and within the former board footprint. Select the club
           frame in replay ({frameIndex}). Do not use this for curved faces.
         </p>
-        {sessionOptics && <p>Reuses compatible optics fitted earlier in this session unless you choose a file.</p>}
+        {sessionOptics && <p>Reuses compatible saved or newly fitted camera optics unless you choose a file.</p>}
         <details>
           <summary>Optional optics file instead of the in-app fit</summary>
           <label>

@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { gotoApp } from './helpers';
 
 test('fits optics with automatic frame selection and reuses it with a matching recording only', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 480 });
@@ -28,12 +27,22 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     });
   });
   const candidate = {
-    candidate_sha256: 'synthetic',
+    schema: 'openflight-real-shot-calibration-candidate-v1',
+    candidate_sha256: 'a'.repeat(64),
     recording_id: first,
     camera_identity: identity,
     mode,
     geometry: null,
-    optics: { fit_rms_px: 0.1, held_out_rms_px: [0.2, 0.3, 0.4] },
+    optics: {
+      camera_matrix: [
+        [700, 0, 320],
+        [0, 701, 240],
+        [0, 0, 1],
+      ],
+      distortion: [0.01, 0, 0, 0, 0],
+      fit_rms_px: 0.1,
+      held_out_rms_px: [0.2, 0.3, 0.4],
+    },
     view_selection: {
       fit_frame_indexes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
       validation_frame_indexes: [10, 11, 12],
@@ -50,7 +59,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     });
     return route.fulfill({ json: candidate });
   });
-  await gotoApp(page);
+  await page.goto('/');
   const close = page.getByRole('button', { name: 'Close Select club' });
   if (await close.isVisible()) await close.click();
   await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
@@ -82,7 +91,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await activeOptics.getByText('Prepare camera and clubface calibration', { exact: true }).click();
   await scale.click();
   await expect(
-    activeOptics.getByText('Reuses compatible optics fitted earlier in this session', { exact: false })
+    activeOptics.getByText('Reuses compatible saved or newly fitted camera optics', { exact: false })
   ).toBeVisible();
   await activeOptics.getByLabel('Board frame index').fill('0');
   await activeOptics.getByLabel('I physically placed the dots', { exact: false }).check();
@@ -108,13 +117,46 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await expect(activeOptics.getByRole('status')).toContainText('Not a calibrated face center');
   const multi = page.getByLabel('Multi-view marker calibration');
   await multi.getByText('Review multi-view marker geometry').click();
-  await multi.getByRole('button', { name: 'Use optics fitted in this session' }).click();
+  await multi.getByRole('button', { name: 'Use matching camera optics' }).click();
   await expect(multi.getByLabel('Evidence source')).toHaveValue('collected');
   await expect(multi.getByLabel('Club calibration evidence progress')).toContainText('0 fit views');
   await multi.getByText('Annotate saved calibration frames', { exact: true }).click();
   await expect(multi.getByRole('button', { name: 'Detect board on replay frame 0' })).toBeEnabled();
   await open(other);
-  await expect(
-    multi.getByRole('button', { name: 'Use optics fitted in this session', includeHidden: true })
-  ).toHaveCount(0);
+  await expect(multi.getByRole('button', { name: 'Use matching camera optics', includeHidden: true })).toHaveCount(0);
+  await page.evaluate((saved) => {
+    localStorage.setItem(
+      'openflight.face-impact.player-club-profiles.v2',
+      JSON.stringify({
+        players: [{ id: 'default', name: 'Default player' }],
+        profiles: [
+          {
+            id: 'fixture-club',
+            playerId: 'default',
+            club: 'Fixture iron',
+            camera_identity: saved.camera_identity,
+            mode: saved.mode,
+            calibration_json: JSON.stringify(saved),
+            reference_px: [
+              [1, 2],
+              [4, 2],
+              [2, 6],
+              [5, 7],
+            ],
+          },
+        ],
+      })
+    );
+  }, candidate);
+  await page.reload();
+  if (await close.isVisible()) await close.click();
+  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  if (!(await summary.evaluate((element) => (element.parentElement as HTMLDetailsElement).open))) await summary.click();
+  await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  await open(same);
+  await multi.getByText('Review multi-view marker geometry').click();
+  await multi.getByRole('button', { name: 'Use matching camera optics' }).click();
+  await expect(multi.getByLabel('Evidence source')).toHaveValue('collected');
+  await open(other);
+  await expect(multi.getByRole('button', { name: 'Use matching camera optics', includeHidden: true })).toHaveCount(0);
 });
