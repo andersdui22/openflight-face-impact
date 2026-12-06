@@ -84,3 +84,30 @@ def test_review_abstains_instead_of_skipping_or_filling_input(problem, reason):
         report["frames"].pop(1)
     with pytest.raises(ValueError, match=reason):
         _review(frames, report, shot)
+
+
+def test_automatic_common_contrast_is_review_only_and_attached_separately():
+    from openflight.camera.live_contact_evidence_summary import add_withheld_native_address_review
+
+    frames, report, shot = _window()
+    summary = {"endpoints": [{"frame_index": 8}, {"frame_index": 9}]}
+    add_withheld_native_address_review(summary, frames, report, shot)
+    review = summary["stationary_address_optical_review"]
+    assert review["status"] == "stationary_candidate_requires_review"
+    assert review["frame_indexes"] == [5, 6, 7]
+    assert review["native_delivery_sequences"] == [205, 206, 207]
+    assert review["supported_sectors"] >= 20
+    assert summary["endpoints"] == [{"frame_index": 8}, {"frame_index": 9}]
+    assert "x_mm" not in review and "sensor_exposure_time" not in review
+
+
+def test_native_summary_reports_an_unexplained_address_problem_without_advancing_measurement():
+    from openflight.camera.live_contact_evidence_summary import add_withheld_native_address_review
+
+    frames, report, shot = _window()
+    frames[1][1].image = np.where(frames[1][1].image > 28, 230, 160).astype(np.uint8)
+    summary = {"endpoints": [{"frame_index": 8}, {"frame_index": 9}]}
+    add_withheld_native_address_review(summary, frames, report, shot)
+    review = summary["stationary_address_optical_review"]
+    assert review == {"status": "withheld", "reason": "Stationary originals do not share reliable optical contrast levels"}
+    assert summary["endpoints"] == [{"frame_index": 8}, {"frame_index": 9}]

@@ -191,6 +191,9 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
             assert result["measurement_status"] == "withheld"
             assert "uninterrupted Media Foundation delivery evidence" in result["failure_reason"]
             assert result["measurement_blockers"] == ["unsupported_live_contact_evidence"]
+            stationary = contact_evidence["stationary_address_optical_review"]
+            assert stationary["status"] == "withheld"
+            assert "Media Foundation delivery" in stationary["reason"]
             assert result["x_mm"] is None
             assert "live_metric" not in result
             return

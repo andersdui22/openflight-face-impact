@@ -28,10 +28,18 @@ type FrameEvidence = {
   marker_evidence: MarkerCounts | null;
   optical_review?: OpticalReview;
 };
+type StationaryAddressReview = {
+  status: 'withheld' | 'stationary_candidate_requires_review';
+  reason?: string;
+  frame_indexes?: number[];
+  supported_sectors?: number;
+};
+
 export type SavedContactEvidence = {
   schema: 'openflight-live-contact-evidence-v1';
   endpoints: FrameEvidence[];
   metric_profile_ready: boolean;
+  stationary_address_optical_review?: StationaryAddressReview;
   intervening_frames?: { count: number; truncated: boolean; rows: FrameEvidence[] };
 };
 
@@ -79,6 +87,17 @@ export function SavedLiveContactEvidence({
     return null;
   }
 
+  const address = evidence.stationary_address_optical_review;
+  const stationary =
+    address?.status === 'stationary_candidate_requires_review' &&
+    bracket[1] === bracket[0] + 1 &&
+    address.frame_indexes?.length === 3 &&
+    address.frame_indexes.every((index, i) => index >= 0 && index === bracket[0] - 3 + i) &&
+    Number.isInteger(address.supported_sectors) &&
+    (address.supported_sectors ?? 0) > 0 &&
+    (address.supported_sectors ?? 0) <= 72
+      ? address
+      : null;
   const gap = evidence.intervening_frames;
   const gapRows =
     gap?.count === bracket[1] - bracket[0] - 1 &&
@@ -106,6 +125,15 @@ export function SavedLiveContactEvidence({
           </dl>
           <p>Unavailable frame evidence does not prove a missing exposure.</p>
         </section>
+      )}
+      {stationary && (
+        <p>
+          Stationary ball rim candidate: {stationary.supported_sectors} repeatable edge sectors in frames{' '}
+          {stationary.frame_indexes?.join(', ')}. These are earlier images, not a substitute for either departure frame.
+        </p>
+      )}
+      {address?.status === 'withheld' && typeof address.reason === 'string' && (
+        <p>Stationary ball rim not corroborated: {address.reason}.</p>
       )}
       <p>
         {evidence.metric_profile_ready

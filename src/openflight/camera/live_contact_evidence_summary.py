@@ -104,6 +104,36 @@ def add_withheld_optical_review(summary, observations, report, shot):
         row["optical_review"] = review
 
 
+
+def add_withheld_native_address_review(summary, observations, report, shot):
+    """Report stationary support separately; neither endpoint nor an estimate is filled."""
+    import cv2 as cv
+    from numpy.linalg import LinAlgError
+
+    from .live_stationary_rim_review import review_native_stationary_address
+
+    if not shot or not isinstance(shot.get("ball_lock_px"), (list, tuple)):
+        return
+    try:
+        result = review_native_stationary_address(observations, report, shot)
+    except (cv.error, LinAlgError):  # pylint: disable=no-member
+        receipt = {
+            "status": "withheld", "reason": "Stationary original luminance could not be analyzed",
+        }
+    except ValueError as error:
+        receipt = {"status": "withheld", "reason": str(error)}
+    else:
+        receipt = {
+            "status": "stationary_candidate_requires_review",
+            "frame_indexes": list(result.frame_indexes),
+            "native_delivery_sequences": list(result.delivery_sequences),
+            "original_luma_sha256": list(result.original_luma_sha256),
+            "supported_sectors": len(result.rim.support),
+            "angular_span_deg": round(result.rim.angular_span_deg, 1),
+        }
+    summary["stationary_address_optical_review"] = receipt
+
+
 def saved_tracking_trace(observations, report, shot):
     """Export the processing window's observed and estimated pixels without re-analysis."""
     local = shot["local_clubhead"] if shot else {}

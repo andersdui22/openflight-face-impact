@@ -17,6 +17,9 @@ on:
       - src/openflight/camera/recording_observations.py
       - src/openflight/camera/real_shot_tracking.py
       - src/openflight/camera/real_shot_live_metric.py
+      - src/openflight/camera/live_stationary_rim_review.py
+      - src/openflight/camera/live_contact_evidence_summary.py
+      - ui/src/components/SavedLiveContactEvidence.tsx
       - src/openflight/camera/real_shot_recorded_correspondence.py
       - src/openflight/camera/static_camera_recording_review.py
       - src/openflight/camera/static_two_camera_ball_review.py

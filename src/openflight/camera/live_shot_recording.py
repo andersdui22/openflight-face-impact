@@ -14,6 +14,7 @@ from uuid import uuid4
 from .live_address_ball import stationary_ball_contradicts_departure
 from .live_ball_occlusion import unsupported_ball_occlusion
 from .live_contact_evidence_summary import (
+    add_withheld_native_address_review,
     add_withheld_optical_review,
     saved_tracking_trace,
     summarize_contact_evidence,
@@ -604,6 +605,7 @@ class LiveShotRecording:
                 "actual_post_frames": observations[-1][0] - confirmed,
             },
         }
+        native_backend = self.metadata.get("identity", {}).get("backend") == "media_foundation"
         if selection.metric_profile_error:
             evidence.update(
                 failure_reason=selection.metric_profile_error, measurement_blockers=["live_calibration_invalid"],
@@ -615,12 +617,14 @@ class LiveShotRecording:
             if shot is not None:
                 _attach_live_estimate(
                     evidence, provenance, selection.metric_profile, (observations, report, shot),
-                    native_media_foundation=(
-                        self.metadata.get("identity", {}).get("backend") == "media_foundation"
-                    ),
+                    native_media_foundation=native_backend,
                 )
         if evidence["measurement_status"] == "withheld":
             add_withheld_optical_review(evidence["contact_evidence"], observations, report, shot)
+            if native_backend:
+                add_withheld_native_address_review(
+                    evidence["contact_evidence"], observations, report, shot,
+                )
         if self._retain_window is not None:
             self._retain_original_clip(observations, evidence, provenance, selection.metric_profile)
         saved = self._save_result(evidence, provenance)
