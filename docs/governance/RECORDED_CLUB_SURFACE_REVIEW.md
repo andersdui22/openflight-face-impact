@@ -53,3 +53,15 @@ points in the fitted face's anatomical coordinates. This is a sampled
 outline, not the true face contour, a photographic overlay or a measurement
 of a sweet spot. It does not change the saved draft, club geometry or live
 Face Impact.
+
+## Board-frame receipts
+
+New marker and surface review receipts identify the ordered checkerboard
+image points as well as the original frame payload. The added
+`ordered_board_pixels_sha256` hashes the checked point array in row-major
+little-endian float64 order. Reversing the checkerboard axes can yield two
+valid fits from identical frame bytes; it changes this receipt. Matching
+records provide evidence that both fits used the same ordering for that
+view, not that the physical origin was correctly identified. Older reviews
+remain readable but cannot provide this board-order evidence. This change
+does not combine coordinate sets or admit a profile for live measurements.
