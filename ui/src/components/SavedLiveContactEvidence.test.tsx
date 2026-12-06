@@ -63,3 +63,17 @@ it('separates stationary support from departure observations and suppresses mism
   evidence.stationary_address_optical_review = { status: 'withheld', reason: 'insufficient shared contrast' };
   expect(render()).toContain('Stationary ball rim not corroborated: insufficient shared contrast.');
 });
+
+it('explains a marker assignment conflict only on a distinct retained frame', () => {
+  const evidence: SavedContactEvidence = {
+    schema: 'openflight-live-contact-evidence-v1',
+    metric_profile_ready: false,
+    endpoints: [
+      { ...endpoint, marker_assignment_reason: 'conflicting_continuity' },
+      { ...endpoint, frame_index: 11, frame_state: 'duplicate', marker_assignment_reason: 'conflicting_continuity' },
+    ],
+  };
+  const html = renderToStaticMarkup(<SavedLiveContactEvidence evidence={evidence} bracket={[10, 11]} />);
+  expect(html.match(/Marker identities withheld/g)).toHaveLength(1);
+  expect(html).toContain('assigns the same reflection to different markers');
+});

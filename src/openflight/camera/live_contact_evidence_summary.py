@@ -1,5 +1,7 @@
 """Small, coordinate-free summary of what the live replay had at departure."""
 
+from .real_shot_marker_profile import CONFLICTING_CONTINUITY
+
 _SOURCES = ("configured", "dim_ir", "ambiguous", "not_detected")
 _COUNTS = {
     "observed": "strong_observed", "weak_observed": "weak_observed", "estimated": "estimated",
@@ -22,19 +24,31 @@ def _marker_counts(row, marker_count):
     return counts
 
 
+def _marker_conflict(row):
+    return (
+        row.get("status") == "ambiguous"
+        and row.get("marker_assignment_reason") == CONFLICTING_CONTINUITY
+        and row.get("positions_px") == []
+        and row.get("observed") == []
+    )
+
+
 def _summarize_frame(index, retained, reported, matched, marker_count):
     row = reported.get(index, {})
     state, source, counts = "unavailable", "unavailable", None
+    marker = matched.get(index, {})
     if retained.get(index) is True or row.get("duplicate") is True:
         state = "duplicate"
     elif retained.get(index) is False and row.get("duplicate") is False:
         state = "distinct_original"
         if row.get("ball_source") in _SOURCES:
             source = row["ball_source"]
-        counts = _marker_counts(matched.get(index, {}), marker_count)
+        counts = _marker_counts(marker, marker_count)
     return {
         "frame_index": index, "frame_state": state, "ball_localization": source,
         "marker_evidence": counts,
+        **({"marker_assignment_reason": CONFLICTING_CONTINUITY}
+           if state == "distinct_original" and counts is None and _marker_conflict(marker) else {}),
     }
 
 
@@ -159,6 +173,8 @@ def saved_tracking_trace(observations, report, shot):
             if ball:
                 item["ball_observation_px"] = {key: float(ball[key]) for key in ("x", "y", "radius")}
             marker = fitted.get(index)
+            if marker is not None and _marker_conflict(marker):
+                item["marker_assignment_reason"] = CONFLICTING_CONTINUITY
             positions = marker.get("positions_px", ()) if marker else row.get("marker_positions_px", ())
             observed = marker.get("observed", ()) if marker else row.get("marker_positions_observed", ())
             strength = marker.get("marker_evidence", ()) if marker else ()
