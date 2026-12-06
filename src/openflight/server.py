@@ -1741,6 +1741,9 @@ def windows_usb_camera_status():
 
 
 def _quality_from_preview(camera, *, sequence=False):
+    from hashlib import sha256
+    from json import dumps
+
     from .camera.camera_preview_quality import assess_camera_preview
     from .camera.camera_preview_views import preview_view_options
 
@@ -1756,12 +1759,20 @@ def _quality_from_preview(camera, *, sequence=False):
     if sequence:
         from .camera.camera_preview_temporal import assess_preview_sequence
 
+        identity = getattr(camera, "identity_diagnostics", None) or {}
         frames = camera.ring.recent_quality_frames()
         if not frames:
             return {"error": "Insufficient evidence: wait for buffered preview frames"}, 409
         quality = assess_preview_sequence([item.image for item in frames], options, **metadata)
         span = frames[-1].host_timestamp_ns - frames[0].host_timestamp_ns
         quality["sequence"]["host_window_ms"] = span / 1e6
+        if (
+            identity.get("backend") == "media_foundation" and identity.get("status") == "handle_match"
+            and identity.get("opened") and mode
+            and camera.identity_diagnostics == identity and camera.reported_native_mode == mode
+        ):
+            scope = dumps([identity["opened"].casefold(), mode], sort_keys=True, separators=(",", ":"))
+            quality["sequence"]["comparison_scope"] = sha256(scope.encode()).hexdigest()
     else:
         quality = assess_camera_preview(frame.image, options, **metadata)
     return jsonify(quality), 200, {"Cache-Control": "no-store"}

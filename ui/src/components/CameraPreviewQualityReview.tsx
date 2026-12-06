@@ -8,6 +8,8 @@ type Sequence = {
   repeated_sampled_frames: number;
   repeated_luma_kind?: 'uniform' | 'structured' | null;
   host_window_ms: number | null;
+  comparison_scope?: string;
+  distinct_luma_sha256?: string[];
   dark_frame_count?: number;
   near_ceiling_frame_count?: number;
   unique_round_contour_frames?: number;
@@ -64,6 +66,50 @@ function basis(value: CameraPreviewView) {
   return [value.markerLevel, value.ballEdge, value.faceEdge].join('/');
 }
 
+type PreviewSnapshot = { data: QualityReview; basis: string };
+
+function usableSnapshot(value?: PreviewSnapshot): value is PreviewSnapshot {
+  const sequence = value?.data.sequence;
+  const digests = sequence?.distinct_luma_sha256;
+  return (
+    sequence?.status === 'diagnostic' &&
+    sequence.unique_frames >= 3 &&
+    /^[0-9a-f]{64}$/.test(sequence.comparison_scope ?? '') &&
+    Array.isArray(digests) &&
+    digests.length === sequence.unique_frames &&
+    digests.length <= 12 &&
+    new Set(digests).size === digests.length &&
+    digests.every((digest) => /^[0-9a-f]{64}$/.test(digest))
+  );
+}
+
+function comparisonStatus(reference: PreviewSnapshot, current?: PreviewSnapshot) {
+  if (!usableSnapshot(current)) return 'Wait for at least three new distinct raw images from a confirmed native mode.';
+  if (reference.data.sequence.comparison_scope !== current.data.sequence.comparison_scope)
+    return 'Camera or native mode differs. Capture the reference again on this mode.';
+  if (reference.basis !== current.basis)
+    return 'Preview thresholds differ. Restore the reference thresholds or capture a new reference.';
+  if (
+    current.data.sequence.distinct_luma_sha256?.some((digest) =>
+      reference.data.sequence.distinct_luma_sha256?.includes(digest)
+    )
+  )
+    return 'These reviews share raw luminance images. Wait for a separate buffered sample.';
+  return null;
+}
+
+function qualityRows(review: PreviewSnapshot) {
+  const signal = review.data.sequence;
+  const tested = signal.optical_rim_precheck;
+  return [
+    String(signal.unique_frames),
+    tested?.status === 'tested' ? `${tested.supported} / ${tested.tested}` : 'Not tested',
+    metric(signal.stationary_round_candidate_size?.median_radius_px, 'px'),
+    metric(signal.marker_local_contrast_median, 'luma levels'),
+    metric(review.data.host_delivery_fps, 'host FPS'),
+  ];
+}
+
 export function CameraPreviewQualityReview({
   origin,
   value,
@@ -73,7 +119,9 @@ export function CameraPreviewQualityReview({
   value: CameraPreviewView;
   onChange: (value: CameraPreviewView) => void;
 }) {
-  const [review, setReview] = useState<{ data: QualityReview; basis: string }>();
+  const [review, setReview] = useState<PreviewSnapshot>();
+  const [reference, setReference] = useState<PreviewSnapshot>();
+  const [sameScene, setSameScene] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const requested = useRef(false);
@@ -127,6 +175,78 @@ export function CameraPreviewQualityReview({
         {pending ? 'Reviewing buffered frames…' : 'Review current image quality'}
       </button>
       {error && <p role="status">{error}</p>}
+      {usableSnapshot(review) && !stale && (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => {
+            setReference(review);
+            setSameScene(false);
+          }}
+        >
+          Keep as comparison reference
+        </button>
+      )}
+      {reference && (
+        <section aria-label="Compare preview samples">
+          <h3>Compare preview samples</h3>
+          <p>
+            Keep this reference, adjust lighting or driver settings, then review again. Match the camera, native mode
+            and preview thresholds. This does not read actual sensor exposure.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setReference(undefined);
+              setSameScene(false);
+            }}
+          >
+            Clear comparison reference
+          </button>
+          <label>
+            <input type="checkbox" checked={sameScene} onChange={(event) => setSameScene(event.target.checked)} />
+            The same stationary ball and scene stayed in view
+          </label>
+          {sameScene &&
+            (() => {
+              const issue = stale
+                ? 'Refresh the current review after changing preview thresholds.'
+                : comparisonStatus(reference, review);
+              if (issue || !review) return <p>{issue}</p>;
+              const before = qualityRows(reference),
+                after = qualityRows(review);
+              return (
+                <>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Observation</th>
+                        <th>Reference</th>
+                        <th>Current</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        'Distinct images',
+                        'Supported optical rims',
+                        'Round candidate radius',
+                        'Marker contrast',
+                        'Delivered preview rate',
+                      ].map((label, index) => (
+                        <tr key={label}>
+                          <th scope="row">{label}</th>
+                          <td>{before[index]}</td>
+                          <td>{after[index]}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p>Diagnostic comparison only; not a measurement of ball identity, exposure, or contact precision.</p>
+                </>
+              );
+            })()}
+        </section>
+      )}
       {data && signal && (
         <>
           <p role="status">

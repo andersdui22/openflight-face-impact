@@ -29,7 +29,7 @@ def _validate(images):
     for image in reversed(images):
         digest = sha256(image.tobytes()).digest()
         distinct.setdefault(digest, image)
-    return list(reversed(distinct.values()))
+    return list(reversed(distinct.values())), tuple(digest.hex() for digest in reversed(distinct))
 
 
 def _noise_proxy(images):
@@ -272,7 +272,7 @@ def assess_preview_sequence(
     images, options, *, host_fps=None, nominal_fps=None, payload_window=None,
 ):
     """Keep the one-frame review compatible and never infer physical camera measurements."""
-    distinct = _validate(images)
+    distinct, digests = _validate(images)
     result = assess_camera_preview(
         images[-1], options, host_fps=host_fps, nominal_fps=nominal_fps,
         payload_window=payload_window, suggest_marker_level=False,
@@ -282,6 +282,7 @@ def assess_preview_sequence(
     if len(images) > 1 and len(distinct) == 1:
         repeated_kind = "uniform" if result["luma"]["uniform_code"] is not None else "structured"
     sequence["repeated_luma_kind"] = repeated_kind
+    sequence["distinct_luma_sha256"] = digests
     proposed = {}
     if sequence["status"] == "diagnostic":
         proposed = _persistent_hint(distinct, options, sequence["marker_candidate_counts"])

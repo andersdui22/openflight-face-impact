@@ -38,6 +38,8 @@ test('automatically reviews distinct preview frames and applies suggestions only
           payload_window: null,
           sequence: {
             status: 'diagnostic',
+            comparison_scope: 'a'.repeat(64),
+            distinct_luma_sha256: (calls < 3 ? ['1', '2', '3', '4'] : ['5', '6', '7', '8']).map((id) => id.repeat(64)),
             sampled_frames: 6,
             unique_frames: 4,
             repeated_sampled_frames: 2,
@@ -47,13 +49,16 @@ test('automatically reviews distinct preview frames and applies suggestions only
             unique_round_contour_frames: 4,
             stationary_round_candidate_size: {
               observations: 4,
-              median_radius_px: 7.6,
+              median_radius_px: calls < 3 ? 7.6 : 13.1,
               min_radius_px: 7.4,
               max_radius_px: 7.7,
               live_rim_minimum_radius_px: 10,
               relative_to_minimum: 'below',
             },
-            optical_rim_precheck: { status: 'size_not_consistently_supported', tested: 0 },
+            optical_rim_precheck:
+              calls < 3
+                ? { status: 'size_not_consistently_supported', tested: 0 }
+                : { status: 'tested', tested: 4, supported: 3, failure_reasons: [] },
             marker_candidate_counts: [null, 4, 4, 5],
             near_ceiling_marker_candidate_counts: [null, 0, 2, 1],
             marker_candidate_luma_ceiling: 250,
@@ -106,6 +111,19 @@ test('automatically reviews distinct preview frames and applies suggestions only
   }
   if (process.env.OPENFLIGHT_CAMERA_SMALL_SCREENSHOT) {
     await review.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SMALL_SCREENSHOT, type: 'jpeg' });
+  }
+  await review.getByRole('button', { name: 'Keep as comparison reference' }).click();
+  const comparison = review.getByRole('region', { name: 'Compare preview samples' });
+  await expect(comparison.getByRole('table')).toHaveCount(0);
+  await comparison.getByLabel('The same stationary ball and scene stayed in view').check();
+  await expect(comparison).toContainText('These reviews share raw luminance images');
+  await review.getByRole('button', { name: 'Review current image quality' }).click();
+  await expect(comparison).toContainText('These reviews share raw luminance images');
+  await review.getByRole('button', { name: 'Review current image quality' }).click();
+  await expect(comparison.getByRole('row', { name: 'Supported optical rims Not tested 3 / 4' })).toBeVisible();
+  await expect(comparison).toContainText('not a measurement of ball identity, exposure, or contact precision');
+  if (process.env.OPENFLIGHT_CAMERA_COMPARISON_SCREENSHOT) {
+    await comparison.screenshot({ path: process.env.OPENFLIGHT_CAMERA_COMPARISON_SCREENSHOT, type: 'jpeg' });
   }
   await review.getByRole('button', { name: 'Try marker level 180 in preview only' }).click();
   await expect(preview.getByLabel('Frame view')).toHaveValue('marker');
