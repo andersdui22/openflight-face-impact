@@ -65,3 +65,16 @@ records provide evidence that both fits used the same ordering for that
 view, not that the physical origin was correctly identified. Older reviews
 remain readable but cannot provide this board-order evidence. This change
 does not combine coordinate sets or admit a profile for live measurements.
+
+## Compare with a named club without applying its geometry
+
+Use **Compare with saved club** in the recorded surface review. OpenFlight
+checks the existing named player's profile, native camera mode, exact optics
+bytes, ordered marker reference and original rigid assembly clip. For the
+shared views, at least three fitting and two independent check receipts
+must match both the original payload and the ordered board points. Swapped
+roles or a different ordered origin in any shared frame are rejected.
+For an older marker review without ordered board observations, repeat only
+the marker review on the existing clip; the saved optics and club stay
+untouched. This comparison does not store a new geometry, change any live
+settings or validate a millimetre impact measurement.

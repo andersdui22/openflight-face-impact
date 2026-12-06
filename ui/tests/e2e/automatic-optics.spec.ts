@@ -288,6 +288,15 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     expect(payload.annotations.fit_views).toHaveLength(3);
     expect(payload.annotations.validation_views).toHaveLength(2);
     expect(payload.scale_check).toEqual({ measured_mm: 35, confirmed_independent: true });
+    if (payload.named_club_review) {
+      expect(payload.named_club_review).toMatchObject({
+        player_id: 'sample-player',
+        club_id: 'sample-driver',
+        confirmed_same_assembly: true,
+        profile: { camera_identity: identity, mode },
+        marker_review: { recording_id: same },
+      });
+    }
     return route.fulfill({
       json: {
         schema: 'openflight-recorded-club-surface-review-v1',
@@ -322,6 +331,18 @@ test('fits optics with automatic frame selection and reuses it with a matching r
         surface_fit_rms_mm: 0.2,
         independent_surface_check_max_error_mm: 0.3,
         max_landmark_check_error_px: 0.4,
+        ...(payload.named_club_review && {
+          named_club_face_review: {
+            player_id: 'sample-player',
+            club_id: 'sample-driver',
+            physically_validated: false,
+            metric_impact_ready: false,
+            anatomical_marker_positions: Array.from({ length: 4 }, (_, i) => ({
+              marker_id: `marker-${i}`,
+              xyz_face_mm: [i * 3, 10, 0],
+            })),
+          },
+        }),
       },
     });
   });
@@ -366,6 +387,62 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   if (process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT) {
     await surfaceResult.screenshot({ path: process.env.OPENFLIGHT_FACE_SURFACE_SCREENSHOT, type: 'jpeg' });
   }
+  const clubBag = await page.evaluate(
+    ({ identity, mode, candidate, same }) => {
+      const raw = JSON.stringify({
+        players: [{ id: 'sample-player', name: 'Software test player' }],
+        profiles: [
+          {
+            id: 'sample-driver',
+            playerId: 'sample-player',
+            club: 'Synthetic driver',
+            camera_identity: identity,
+            mode,
+            calibration_json: JSON.stringify(candidate),
+            reference_px: [
+              [1, 1],
+              [1, 6],
+              [8, 6],
+              [8, 1],
+            ],
+            marker_geometry_review: { recording_id: same },
+          },
+        ],
+      });
+      localStorage.setItem('openflight.face-impact.player-club-profiles.v2', raw);
+      window.dispatchEvent(new Event('openflight:named-club-bag-changed'));
+      return raw;
+    },
+    { identity, mode, candidate, same }
+  );
+  await surface
+    .getByLabel('Compare with saved club')
+    .selectOption({ label: 'Synthetic driver · Software test player' });
+  await expect(surfaceReview).toBeDisabled();
+  await surface.getByLabel('I confirm this is the same physical club', { exact: false }).check();
+  await surfaceReview.click();
+  await expect(surfaceResult).toContainText('Synthetic driver: compared 4 saved markers');
+  expect(await page.evaluate(() => localStorage.getItem('openflight.face-impact.player-club-profiles.v2'))).toBe(
+    clubBag
+  );
+  if (process.env.OPENFLIGHT_NAMED_SURFACE_SCREENSHOT) {
+    await surfaceResult.screenshot({ path: process.env.OPENFLIGHT_NAMED_SURFACE_SCREENSHOT, type: 'jpeg' });
+  }
+  await page.evaluate((raw) => {
+    localStorage.setItem(
+      'openflight.face-impact.player-club-profiles.v2',
+      JSON.stringify({ ...JSON.parse(raw), profiles: [] })
+    );
+    window.dispatchEvent(new Event('openflight:named-club-bag-changed'));
+  }, clubBag);
+  await expect(surfaceResult).toHaveCount(0);
+  await expect(surfaceReview).toBeDisabled();
+  await surface.getByLabel('Compare with saved club').selectOption({ label: 'Review surface only' });
+  await expect(surfaceReview).toBeEnabled();
+  await page.evaluate((raw) => {
+    localStorage.setItem('openflight.face-impact.player-club-profiles.v2', raw);
+    window.dispatchEvent(new Event('openflight:named-club-bag-changed'));
+  }, clubBag);
   await surface.getByLabel('Independently measured span (mm)').fill('34');
   await expect(surfaceResult).toHaveCount(0);
   await expect(surface.getByLabel('I measured that separate physical span')).not.toBeChecked();
