@@ -230,6 +230,22 @@ def _native_contact_sequences(frames, bracket):
     return sequences
 
 
+
+def _check_native_address_support(frames, support, before):
+    # A fallback pair must belong to the same uninterrupted run as the
+    # last stationary frame. Contiguous retained indexes are not sample IDs.
+    try:
+        sequences = tuple(
+            _native_delivery_sequence(frames[index]) for index in range(support[0], before + 1)
+        )
+    except (KeyError, ValueError) as error:
+        raise ValueError(
+            "Address contour pair needs continued native delivery into the bracket"
+        ) from error
+    if any(second != first + 1 for first, second in zip(sequences, sequences[1:])):
+        raise ValueError("Address contour pair needs continued native delivery into the bracket")
+
+
 @dataclass(frozen=True)
 class _PreparedLiveContact:
     bracket: tuple
@@ -281,7 +297,11 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
         radius = shot["ball_lock_radius_px"]
         if "dim_ir" in sources:
             # Fallback detection localizes search only; it is not raw contour evidence.
-            radius, address_frames = _live_search_radius(images, tracks, lock, bracket, radius)
+            radius, address_frames = _live_search_radius(
+                images, tracks, lock, bracket, radius,
+            )
+            if native_media_foundation and len(address_frames) > 1:
+                _check_native_address_support(frames, address_frames, before)
         endpoints = [
             _endpoint(profile, images[index], tracks[index]["ball"], radius, markers[index])
             for index in bracket
