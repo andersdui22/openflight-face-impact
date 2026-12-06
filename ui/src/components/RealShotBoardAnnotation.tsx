@@ -24,6 +24,7 @@ export type BoardView = {
   marker_pixels_px: Record<string, Point>;
 };
 export type AnnotationSplit = { fit_views: BoardView[]; validation_views: BoardView[] };
+type FrameCorrection = { role: keyof AnnotationSplit; view: BoardView };
 type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
 export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]> & {
   board_direction_precheck?: {
@@ -112,6 +113,7 @@ export function RealShotBoardAnnotation({
     annotationHeading ?? (faceMode ? 'Mark face landmarks in saved frames' : 'Annotate saved calibration frames');
   const [preview, setPreview] = useState<{ detection: Detected; url: string } | null>(null);
   const [orientation, setOrientation] = useState('');
+  const [correction, setCorrection] = useState<FrameCorrection | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [marker, setMarker] = useState(firstMarker);
   const [points, setPoints] = useState<Record<string, Point>>({});
@@ -212,7 +214,7 @@ export function RealShotBoardAnnotation({
   const duplicate =
     preview &&
     [...annotations.fit_views, ...annotations.validation_views].some(
-      (row) => row.frame_sha256 === preview.detection.frame_sha256
+      (row) => row !== correction?.view && row.frame_sha256 === preview.detection.frame_sha256
     );
   useEffect(() => {
     const url = preview?.url;
@@ -256,7 +258,7 @@ export function RealShotBoardAnnotation({
     }
   }
 
-  async function load(index = frameIndex, reviewedPlan = plan) {
+  async function load(index = frameIndex, reviewedPlan = plan, edit?: FrameCorrection) {
     const planned = reviewedPlan
       ? roles
           .map((role) => ({ role, candidate: reviewedPlan[role].find((item) => item.index === index) }))
@@ -267,6 +269,7 @@ export function RealShotBoardAnnotation({
     const controller = new AbortController();
     frameRequest.current = controller;
     setPreview(null);
+    setCorrection(null);
     setSuggestions(null);
     setError('');
     setOrientation('');
@@ -297,9 +300,26 @@ export function RealShotBoardAnnotation({
         !detection.board_choices.length
       )
         throw new Error('The board detection did not match the selected frame.');
+      const savedOrientation = edit
+        ? detection.board_choices.findIndex(
+            (entry) =>
+              entry.board_pixels_px.length === edit.view.board_pixels_px.length &&
+              entry.board_pixels_px.every(
+                ([x, y], i) => x === edit.view.board_pixels_px[i][0] && y === edit.view.board_pixels_px[i][1]
+              )
+          )
+        : -1;
+      if (edit && (edit.view.frame_sha256 !== detection.frame_sha256 || savedOrientation < 0))
+        throw new Error('The saved frame or previously confirmed board axes could not be verified.');
       if (mounted.current && !controller.signal.aborted) {
         setPreview({ detection, url: URL.createObjectURL(blob) });
-        if (planned) setSplit(planned.role);
+        if (edit) {
+          setCorrection(edit);
+          setSplit(edit.role);
+          setOrientation(String(savedOrientation));
+          setConfirmed(true);
+          setPoints(edit.view.marker_pixels_px);
+        } else if (planned) setSplit(planned.role);
         else if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
       }
     } catch (failure) {
@@ -398,23 +418,24 @@ export function RealShotBoardAnnotation({
       (assisted && split === 'validation_views') ||
       (plannedRole && plannedRole !== split) ||
       !Object.keys(points).length ||
-      annotations[split].length >= 24
+      (correction ? !annotations[split].includes(correction.view) : annotations[split].length >= 24)
     )
       return;
+    const nextView = {
+      index: preview.detection.index,
+      frame_sha256: preview.detection.frame_sha256,
+      board_pixels_px: choice.board_pixels_px,
+      marker_pixels_px: points,
+    };
     const updated = {
       ...annotations,
-      [split]: [
-        ...annotations[split],
-        {
-          index: preview.detection.index,
-          frame_sha256: preview.detection.frame_sha256,
-          board_pixels_px: choice.board_pixels_px,
-          marker_pixels_px: points,
-        },
-      ],
+      [split]: correction
+        ? annotations[split].map((row) => (row === correction.view ? nextView : row))
+        : [...annotations[split], nextView],
     };
     onChange(updated);
     setPreview(null);
+    setCorrection(null);
     if (guidedNavigation && plan && plannedRole) {
       const next = unreviewedPlanFrames(plan, updated)[0];
       if (next) void load(next.index, plan);
@@ -518,13 +539,17 @@ export function RealShotBoardAnnotation({
       {error && <p role="alert">{error}</p>}
       {preview && (
         <>
-          <p>Annotation frame: {preview.detection.index}</p>
+          <p>
+            {correction
+              ? `Editing the saved observations for frame ${preview.detection.index}.`
+              : `Annotation frame: ${preview.detection.index}`}
+          </p>
           <div className="impact-controls__fields">
             <label>
               Board orientation
               <select
                 value={orientation}
-                disabled={disabled || busy}
+                disabled={disabled || busy || !!correction}
                 onChange={(e) => {
                   setOrientation(e.target.value);
                   setConfirmed(false);
@@ -565,7 +590,7 @@ export function RealShotBoardAnnotation({
               Use this frame for
               <select
                 value={split}
-                disabled={disabled || !!plannedRole}
+                disabled={disabled || !!plannedRole || !!correction}
                 onChange={(e) => setSplit(e.target.value as keyof AnnotationSplit)}
               >
                 <option value="fit_views">Fitting</option>
@@ -813,12 +838,24 @@ export function RealShotBoardAnnotation({
               !Object.keys(points).length ||
               !!duplicate ||
               (assisted && split === 'validation_views') ||
-              annotations[split].length >= 24
+              (correction ? !annotations[split].includes(correction.view) : annotations[split].length >= 24)
             }
             onClick={add}
           >
-            Add annotated frame
+            {correction ? 'Save corrected frame' : 'Add annotated frame'}
           </button>
+          {correction && (
+            <button
+              type="button"
+              disabled={disabled || busy}
+              onClick={() => {
+                setPreview(null);
+                setCorrection(null);
+              }}
+            >
+              Cancel correction
+            </button>
+          )}
         </>
       )}
       <RealShotInitialMarkerReview
@@ -846,9 +883,18 @@ export function RealShotBoardAnnotation({
           {annotations[group].map((row) => (
             <li key={row.frame_sha256}>
               Frame {row.index} · {Object.keys(row.marker_pixels_px).join(', ')}{' '}
+              {guidedNavigation && (
+                <button
+                  type="button"
+                  disabled={disabled || busy || !!correction}
+                  onClick={() => void load(row.index, plan, { role: group, view: row })}
+                >
+                  Edit frame {row.index}
+                </button>
+              )}
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || busy || !!correction}
                 onClick={() =>
                   onChange({
                     ...annotations,

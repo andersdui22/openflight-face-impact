@@ -123,10 +123,29 @@ test('guides fitting and independent views without confirming or saving observat
     await evidence.evaluate((element) => element.scrollIntoView({ block: 'center' }));
     await evidence.screenshot({ path: process.env.OPENFLIGHT_MARKER_EVIDENCE_SCREENSHOT, type: 'jpeg', quality: 76 });
   }
-  await annotation.getByRole('button', { name: 'Remove frame 3', exact: true }).click();
-  await annotation.getByRole('button', { name: 'Check frame 3', exact: true }).click();
-  await annotate(3);
+  await annotation.getByRole('button', { name: 'Edit frame 3', exact: true }).click();
+  await expect(annotation.getByText('Editing the saved observations for frame 3.')).toBeVisible();
+  const coordinates = annotation.getByRole('list', { name: 'Clicked marker coordinates' });
+  await expect(coordinates.getByRole('listitem')).toHaveCount(3);
+  await expect(annotation.getByLabel('Use this frame for')).toHaveValue('validation_views');
+  await expect(annotation.getByLabel('Use this frame for')).toBeDisabled();
+  await expect(annotation.getByLabel('I confirm the physical board origin')).toBeChecked();
+  await expect(fitButton).toBeDisabled();
+  await annotation.getByLabel('Marker to annotate').selectOption('D');
+  await annotation.getByRole('img', { name: 'Raw saved frame for marker annotation' }).click({
+    position: { x: 190, y: 145 },
+  });
+  await expect(fitButton).toBeDisabled();
+  await annotation.getByRole('button', { name: 'Cancel correction' }).click();
+  await expect(evidence.getByText('D: 3 fit · 1 check. Needs 1 more check.')).toBeVisible();
+  await annotation.getByRole('button', { name: 'Edit frame 3', exact: true }).click();
+  await expect(coordinates.getByRole('listitem')).toHaveCount(3);
+  await annotation.getByLabel('Marker to annotate').selectOption('D');
+  await annotation.getByRole('img', { name: 'Raw saved frame for marker annotation' }).click({
+    position: { x: 190, y: 145 },
+  });
+  await annotation.getByRole('button', { name: 'Save corrected frame' }).click();
   await expect(evidence.getByText('D: 3 fit · 2 check.')).toBeVisible();
   await expect(fitButton).toBeEnabled();
-  expect(requests).toEqual([0, 2, 2, 4, 1, 3, 3]);
+  expect(requests).toEqual([0, 2, 2, 4, 1, 3, 3, 3]);
 });

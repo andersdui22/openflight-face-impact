@@ -252,8 +252,8 @@ export function RealShotMultiviewCalibration({
             <p>Ready to run the separate geometry check. Counts alone do not validate the result.</p>
           ) : (
             <p>
-              Reopen a frame to mark only a clearly visible missing dot, or add another original in the missing role. Do
-              not copy a position or reuse a fitting frame for a check.
+              Edit a reviewed frame to mark a clearly visible missing dot, or add another original in the missing role.
+              Do not copy a position or reuse a fitting frame for a check.
             </p>
           )}
         </section>
