@@ -240,3 +240,91 @@ def test_desktop_diagnostic_keeps_twenty_each_side_and_one_explicit_anchor(monke
         assert frames[19].host_timestamp_ns < frames[20].host_timestamp_ns < frames[21].host_timestamp_ns
     finally:
         assert client.post(BASE + "stop", json={}, headers=HEADERS).status_code == 200
+
+
+def test_optics_rescue_upload_uses_live_handle_and_never_uses_uploaded_identity(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "test-token")
+    identity = {"opened": "native-elp", "selected": "native-elp", "backend": "media_foundation",
+                "status": "handle_match"}
+    mode = {"width": 640, "height": 480, "numerator": 210, "denominator": 1,
+            "pixel_format": "NV12", "format": 2}
+    camera = SimpleNamespace(is_running=True, delivery_stale=False, delivered_size=(640, 480),
+                             identity_diagnostics=identity, reported_native_mode=mode)
+    monkeypatch.setattr(server, "windows_usb_runtime", camera)
+    calls = []
+
+    def reviewed(source, **options):
+        calls.append((source.read(), options))
+        return {"optics_status": "original_fit_reproduced", "optics_candidate_json": "{}",
+                "physically_validated": False, "metric_impact_ready": False, "archived": False}
+
+    monkeypatch.setattr("openflight.camera.calibration_rescue_route.preview_rescue_zip", reviewed)
+    client = server.app.test_client()
+    headers = {**HEADERS, "X-OpenFlight-Physical-Camera": "test-token"}
+
+    def send(*, with_headers=headers, **selection):
+        return client.post(BASE + "calibration-rescue-preview", headers=with_headers,
+                           data={"backup": (io.BytesIO(b"local original archive"), "backup.zip"), **selection})
+
+    assert send(with_headers=HEADERS).status_code == 403
+    assert send(selection='{"profile":2,"club_id":"demo","active_identity":"untrusted"}').status_code == 422
+    response = send(selection='{"profile":2,"club_id":"demo"}')
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert response.json["archived"] is False
+    assert calls == [(b"local original archive", {"active_identity": "native-elp", "active_mode": mode,
+                                                 "selection": {"profile": 2, "club_id": "demo"}})]
+    camera.delivery_stale = True
+    assert send().status_code == 409
+    camera.delivery_stale = False
+    camera.identity_diagnostics = {**identity, "backend": "fixture"}
+    assert send().status_code == 409
+    assert server.windows_usb_runtime is camera
+    assert len(calls) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_optics_rescue_upload_withholds_if_the_camera_changes_during_review(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "test-token")
+    mode = {"width": 640, "height": 480, "format": 2}
+    identity = {"opened": "native-elp", "selected": "native-elp", "backend": "media_foundation",
+                "status": "handle_match"}
+    camera = SimpleNamespace(is_running=True, delivery_stale=False, delivered_size=(640, 480),
+                             identity_diagnostics=identity, reported_native_mode=mode)
+    monkeypatch.setattr(server, "windows_usb_runtime", camera)
+
+    def camera_switched(*_args, **_kwargs):
+        server.windows_usb_runtime = SimpleNamespace(**vars(camera))
+        return {"optics_candidate_json": "{}"}
+
+    monkeypatch.setattr("openflight.camera.calibration_rescue_route.preview_rescue_zip", camera_switched)
+    client = server.app.test_client()
+    response = client.post(BASE + "calibration-rescue-preview",
+                           headers={**HEADERS, "X-OpenFlight-Physical-Camera": "test-token"},
+                           data={"backup": (io.BytesIO(b"local original archive"), "backup.zip")})
+    assert response.status_code == 409
+    assert "optics_candidate_json" not in response.json
+
+
+def test_optics_rescue_upload_rejects_malformed_zip_without_disclosing_data(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setenv("OPENFLIGHT_PHYSICAL_CAMERA_TOKEN", "test-token")
+    monkeypatch.setattr(server, "windows_usb_runtime", SimpleNamespace(
+        is_running=True, delivery_stale=False, delivered_size=(640, 480),
+        identity_diagnostics={"opened": "native-elp", "selected": "native-elp",
+                              "backend": "media_foundation", "status": "handle_match"},
+        reported_native_mode={"width": 640, "height": 480, "format": 2},
+    ))
+    response = server.app.test_client().post(
+        BASE + "calibration-rescue-preview", headers={**HEADERS, "X-OpenFlight-Physical-Camera": "test-token"},
+        data={"backup": (io.BytesIO(b"unrelated private file bytes"), "backup.zip")},
+    )
+    assert response.status_code == 422 and response.headers["Cache-Control"] == "no-store"
+    assert b"unrelated" not in response.data

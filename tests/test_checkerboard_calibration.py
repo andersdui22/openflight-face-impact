@@ -246,7 +246,11 @@ def test_recovered_optics_reproduces_original_fit_without_accepting_bad_evidence
     from io import BytesIO
     from zipfile import ZipFile
 
-    from openflight.camera.calibration_rescue_archive import CLUBS, review_rescue_zip
+    from openflight.camera.calibration_rescue_archive import (
+        CLUBS,
+        preview_rescue_zip,
+        review_rescue_zip,
+    )
     from openflight.camera.real_shot_calibration import fit_recording_calibration
     from openflight.camera.recovered_optics_review import review_recovered_optics
 
@@ -313,6 +317,33 @@ def test_recovered_optics_reproduces_original_fit_without_accepting_bad_evidence
         return result
 
     selected = {"profile": 1, "club_id": "test-club", "active_identity": "elp", "active_mode": mode}
+    preview = preview_rescue_zip(zip_backup(), active_identity="elp", active_mode=mode)
+    assert preview["optics_status"] == "original_fit_reproduced"
+    assert json.loads(preview["optics_candidate_json"]) == candidate
+    assert preview["archived"] is False and preview["metric_impact_ready"] is False
+    assert preview["saved_optics_sha256"] == sha256(json.dumps(candidate).encode()).hexdigest()
+    with pytest.raises(ValueError, match="matching"):
+        preview_rescue_zip(zip_backup(), active_identity="different", active_mode=mode)
+    first_profile = files["profile-1/openflight-calibration.json"]
+    files["profile-2/openflight-calibration.json"] = first_profile
+    ambiguous = preview_rescue_zip(zip_backup(), active_identity="elp", active_mode=mode)
+    assert ambiguous["optics_status"] == "choose_matching_profile"
+    assert ambiguous["choices"] == [{"profile": i, "club_id": "test-club", "club": None} for i in (1, 2)]
+    assert "optics_candidate_json" not in ambiguous
+    explicit = preview_rescue_zip(zip_backup(), active_identity="elp", active_mode=mode,
+                                 selection={"profile": 1, "club_id": "test-club"})
+    assert explicit["saved_optics_sha256"] == preview["saved_optics_sha256"]
+    del files["profile-2/openflight-calibration.json"]
+
+    stored = json.loads(files["profile-1/openflight-calibration.json"])
+    stored_candidate = {**candidate, "geometry": {"unrelated": "club geometry"}, "private_note": "omit"}
+    stored["storage"][CLUBS]["profiles"][0]["calibration_json"] = json.dumps(stored_candidate)
+    files["profile-1/openflight-calibration.json"] = json.dumps(stored).encode()
+    projection = preview_rescue_zip(zip_backup(), active_identity="elp", active_mode=mode)
+    assert json.loads(projection["optics_candidate_json"]) == candidate
+    assert projection["saved_optics_sha256"] == sha256(json.dumps(stored_candidate).encode()).hexdigest()
+    files["profile-1/openflight-calibration.json"] = first_profile
+
     assert review_rescue_zip(zip_backup(), **selected)["optics_status"] == "original_fit_reproduced"
     with pytest.raises(ValueError, match="entry failed SHA-256"):
         review_rescue_zip(zip_backup(corrupt=True), **selected)
