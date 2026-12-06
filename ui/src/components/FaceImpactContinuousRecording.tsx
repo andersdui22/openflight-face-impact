@@ -34,6 +34,8 @@ import {
 } from './FaceImpactAutomaticShots';
 import { RealShotMultiviewCalibration } from './RealShotMultiviewCalibration';
 import { StaticCameraPairReview } from './StaticCameraPairReview';
+import { CalibrationBackupPreview } from './CalibrationBackupPreview';
+import { backupCameraKey } from '../utils/calibrationBackupPreview';
 import { RealShotCalibration, type OpticsCandidate } from './RealShotCalibration';
 import { RealShotTrackingSummary, type RealShotReport } from './RealShotTrackingSummary';
 import type { LiveSetupArea } from './LiveImpactWithheldNotice';
@@ -148,6 +150,7 @@ type Analysis = {
 
 export function FaceImpactContinuousRecording({
   liveCamera,
+  backupCameraReady,
   page,
   artworkSide,
   studioSole,
@@ -166,6 +169,7 @@ export function FaceImpactContinuousRecording({
   onRemoveStudioSole,
 }: {
   liveCamera?: { identity: string; mode: ClubMarkerProfile['mode'] };
+  backupCameraReady?: boolean;
   page?: FaceImpactPage;
   artworkSide?: 'left' | 'right';
   studioSole?: BoundStudioSole;
@@ -208,6 +212,9 @@ export function FaceImpactContinuousRecording({
     mode: ClubMarkerProfile['mode'];
   } | null>(null);
   const [lastOptics, setLastOptics] = useState<OpticsCandidate | null>(null);
+  const [backupOptics, setBackupOptics] = useState<{ candidate: OpticsCandidate; cameraKey: string } | null>(null);
+  const rescueCamera = backupCameraReady ? liveCamera : undefined;
+  const rescueCameraKey = backupCameraKey(rescueCamera);
   const [reviewOptics, setReviewOptics] = useState<OpticsCandidate[]>([]);
   const [opticalRimGuide, setOpticalRimGuide] = useState<OpticalRimGuide>();
   const [reviewedGroundBoard, setReviewedGroundBoard] = useState<ReviewedGroundBoard>();
@@ -362,10 +369,16 @@ export function FaceImpactContinuousRecording({
       : liveCamera;
   const profileMode = profileCamera?.mode;
   const profileIdentity = profileCamera?.identity;
+  const recoveredDraftOptics =
+    backupOptics?.cameraKey === rescueCameraKey &&
+    sameOpticsCamera(backupOptics.candidate, profileIdentity, profileMode)
+      ? backupOptics.candidate
+      : null;
   const currentProfileOptics =
-    lastOptics && sameOpticsCamera(lastOptics, profileIdentity, profileMode)
+    recoveredDraftOptics ??
+    (lastOptics && sameOpticsCamera(lastOptics, profileIdentity, profileMode)
       ? lastOptics
-      : chooseSavedOptics(persistedOptics, profileIdentity, profileMode);
+      : chooseSavedOptics(persistedOptics, profileIdentity, profileMode));
   const profileOpticsJson = currentProfileOptics ? JSON.stringify(currentProfileOptics) : null;
   const profileGeometry =
     lastMarkerCandidate &&
@@ -988,6 +1001,20 @@ export function FaceImpactContinuousRecording({
         />
       )}
       <FaceImpactDesktopArea page={page} area="calibration">
+        {page === 'calibration' && typeof window !== 'undefined' && window.openFlightDesktop?.preferredCameraStartup && onOpenSetup && (
+          <CalibrationBackupPreview
+            key={rescueCameraKey}
+            camera={rescueCamera}
+            disabled={busy || active || liveShotsRunning}
+            onClear={() => setBackupOptics(null)}
+            onUse={(candidate) => {
+              if (!rescueCameraKey || !sameOpticsCamera(candidate, rescueCamera?.identity, rescueCamera?.mode)) return;
+              setBackupOptics({ candidate, cameraKey: rescueCameraKey });
+              setUseLiveClubCapture(true);
+              onOpenSetup('clubs');
+            }}
+          />
+        )}
         {desktop && (
           <section aria-label="Capture checkerboard views" className="impact-controls">
             <h2>Capture checkerboard views</h2>

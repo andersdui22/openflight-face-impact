@@ -137,6 +137,14 @@ export function FaceImpactDesktop({
       ? { identity: diagnostics.identity.opened, mode: diagnostics.native_mode }
       : undefined;
 
+  const backupCameraReady =
+    !!liveCamera &&
+    diagnostics?.identity?.backend === 'media_foundation' &&
+    diagnostics.identity.selected === liveCamera.identity &&
+    !diagnostics.last_error &&
+    diagnostics.delivered_size?.[0] === liveCamera.mode.width &&
+    diagnostics.delivered_size?.[1] === liveCamera.mode.height;
+
   function select(next: FaceImpactPage) {
     if (page === next) return;
     if (content.current) content.current.scrollTop = 0;
@@ -257,6 +265,7 @@ export function FaceImpactDesktop({
             >
               <FaceImpactContinuousRecording
                 liveCamera={liveCamera}
+                backupCameraReady={backupCameraReady}
                 page={page}
                 artworkSide={artSide}
                 captureWindow={captureWindow}

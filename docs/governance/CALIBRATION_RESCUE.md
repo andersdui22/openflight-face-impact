@@ -85,4 +85,6 @@ This route neither imports a complete profile nor starts or changes the
 camera, and the ZIP is not saved. A successful response is an optics
 candidate for a subsequent explicitly chosen setup, not an installed
 calibration, club geometry, consent to replace existing data, or physical
-Face Impact validation. There is no UI hookup in this backend increment.
+Face Impact validation. In the portable app, open Settings → Calibration → Reuse optics from backup.
+After review, use the explicit Club Library button to offer the candidate to a
+compatible draft. The review and the hand-off do not save or replace a club.
