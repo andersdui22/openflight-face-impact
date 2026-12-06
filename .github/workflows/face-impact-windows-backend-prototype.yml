@@ -16,6 +16,7 @@ on:
       - src/openflight/camera/continuous_recording*.py
       - src/openflight/camera/recording_observations.py
       - src/openflight/camera/real_shot_tracking.py
+      - src/openflight/camera/real_shot_marker_profile.py
       - src/openflight/camera/real_shot_live_metric.py
       - src/openflight/camera/contact_pixel_sensitivity.py
       - ui/src/components/RealShotContactEvidenceDraft.tsx

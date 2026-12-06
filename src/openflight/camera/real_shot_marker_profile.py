@@ -126,15 +126,44 @@ def _match_with_continuity(reference, frame, hint, independent):
     own_fit = independent[0]
     if (
         (fit is None or fit["status"] != "matched_full")
-        and own_fit is not None
-        and own_fit["status"] == "matched_full"
-        and all(value == "observed" for value in own_fit["marker_evidence"])
+        and _full_observed_anchor(own_fit)
         and abs(_angle(own_fit["angle_relative_to_anchor_deg"] - hint)) > 45
     ):
         # A stale image-plane angle must not veto an independently identified
         # full pattern. This is a new image observation, not continuity evidence.
         return {**own_fit, "candidate_policy": GEOMETRIC_REACQUISITION}, None
     return fit, status
+
+
+
+def _full_observed_anchor(fit):
+    return fit is not None and fit["status"] == "matched_full" and all(
+        value == "observed" for value in fit["marker_evidence"]
+    )
+
+
+def _detected_slots(fit):
+    return {tuple(pixel): slot for slot, (pixel, observed) in enumerate(zip(
+        fit["positions_px"], fit["observed"], strict=True,
+    )) if observed}
+
+
+def _contradicts_other_side(reference, frame, fit, independent, direction):
+    """Only independent full observations can veto an angle-resolved alias."""
+    for distance in (1, 2):
+        other, _ = independent.get(frame["index"] + direction * distance, (None, None))
+        if not _full_observed_anchor(other):
+            continue
+        alternate, _ = _fit_profile(
+            reference, frame["marker_candidates_px"], other["angle_relative_to_anchor_deg"],
+            frame.get("marker_strong_candidates_px"),
+        )
+        if alternate is None:
+            continue
+        chosen, different = _detected_slots(fit), _detected_slots(alternate)
+        if any(chosen[point] != different[point] for point in chosen.keys() & different.keys()):
+            return True
+    return False
 
 
 def match_profile_window(frames, bracket, profile):
@@ -163,8 +192,15 @@ def match_profile_window(frames, bracket, profile):
             if frame.get("duplicate"):
                 fit, status = None, "duplicate"
             else:
-                hint = angle if last_match is not None and abs(index - last_match) <= 2 else None
+                hint = (angle if last_match is not None
+                        and abs(index - last_match) <= 2 else None)
                 fit, status = _match_with_continuity(reference, frame, hint, independent[index])
+                if (
+                    fit is not None and hint is not None
+                    and independent[index][1] == "ambiguous"
+                    and _contradicts_other_side(reference, frame, fit, independent, direction)
+                ):
+                    fit, status = None, "ambiguous"
             if fit is not None:
                 angle, last_match = fit["angle_relative_to_anchor_deg"], index
             result[index] = {
