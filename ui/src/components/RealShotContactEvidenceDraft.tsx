@@ -25,7 +25,11 @@ type PixelSensitivity = {
   step_px: 1;
   physically_validated: false;
   method: 'one_axis_one_endpoint_pixel_stress';
-  groups: Record<'single_marker_shift' | 'ball_rim_translation', StressGroup> & { ball_rim_radial?: StressGroup };
+  groups: Record<'single_marker_shift' | 'ball_rim_translation', StressGroup> & {
+    ball_rim_radial?: StressGroup;
+    common_marker_rim_translation?: StressGroup;
+    opposing_marker_rim_translation?: StressGroup;
+  };
 };
 
 function PixelSensitivitySummary({ value }: { value: PixelSensitivity }) {
@@ -33,6 +37,8 @@ function PixelSensitivitySummary({ value }: { value: PixelSensitivity }) {
     ['Single marker shifted', value.groups.single_marker_shift],
     ['Whole ball rim shifted', value.groups.ball_rim_translation],
     ['Ball rim expanded or shrunk', value.groups.ball_rim_radial],
+    ['Markers and ball rim shifted together', value.groups.common_marker_rim_translation],
+    ['Markers and ball rim shifted in opposite directions', value.groups.opposing_marker_rim_translation],
   ] as const;
   return (
     <section aria-label="One-pixel sensitivity">
