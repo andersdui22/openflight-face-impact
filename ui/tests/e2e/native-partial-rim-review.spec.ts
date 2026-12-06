@@ -68,6 +68,30 @@ test('desktop reuses the saved native calibration with an independently marked f
   );
   let queries = 0;
   await page.route('**/api/face-impact/camera-setup/continuous-native-partial-rim-review', (route) => {
+    if (route.request().postDataJSON().operation === 'compare_pose_paths') {
+      expect(route.request().postDataJSON()).toEqual({
+        id,
+        club_id: namedClub.id,
+        club_profile: namedClub,
+        target_frame_index: target,
+        target_payload_sha256: targetHash,
+        operation: 'compare_pose_paths',
+      });
+      return route.fulfill({
+        json: {
+          status: 'conditional_pose_path_comparison',
+          recording_id: id,
+          target_frame_index: target,
+          target_payload_sha256: targetHash,
+          profile_revision: revision,
+          physically_validated: false,
+          sensor_contact_time_known: false,
+          archived: false,
+          frame_indexes: [5, 6, 7],
+          comparison: { baseline: { x_mm: 2, y_mm: 1 }, three_pose: { x_mm: 3.2, y_mm: 1 } },
+        },
+      });
+    }
     if (route.request().postDataJSON().operation === 'suggest_foreground') {
       expect(route.request().postDataJSON()).toEqual({
         id,
@@ -141,6 +165,15 @@ test('desktop reuses the saved native calibration with an independently marked f
   await page.getByRole('button', { name: 'Open recording', exact: true }).click();
   const panel = page.getByLabel('Calibrated partial rim review');
   await panel.getByText('Review visible ball edge with saved calibration').click();
+  const paths = panel.getByLabel('Contact pose model comparison');
+  await paths.getByText('Compare two and three observed club poses').click();
+  await paths.getByRole('button', { name: 'Compare pose assumptions' }).click();
+  await expect(paths.getByRole('status')).toContainText('differ by 1.2 mm');
+  await expect(paths.getByRole('status')).toContainText('not a measurement uncertainty bound');
+  if (process.env.OPENFLIGHT_POSE_PATH_SCREENSHOT) {
+    await paths.screenshot({ path: process.env.OPENFLIGHT_POSE_PATH_SCREENSHOT, type: 'jpeg' });
+  }
+  await paths.getByText('Compare two and three observed club poses').click();
   await panel.getByRole('button', { name: 'Load last stationary original' }).click();
   const frame = panel.getByRole('img', { name: /Original frame 6/ });
   await expect(frame).toBeVisible();

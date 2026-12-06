@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from .contact_pose_path_review import review_native_contact_pose_path
 from .continuous_recording import read_payload
 from .native_partial_contact_rim import (
     review_native_partial_contact_rim,
@@ -103,8 +104,8 @@ def review_recorded_native_partial_rim(stream, manifest, data):
     if data.get("id") != manifest["id"]:
         raise ValueError("Choose the open original recording")
     operation = data.get("operation", "review")
-    if operation not in ("review", "suggest_foreground"):
-        raise ValueError("Choose an optical review or a foreground suggestion")
+    if operation not in ("review", "suggest_foreground", "compare_pose_paths"):
+        raise ValueError("Choose a supported native Replay review")
     index = _target(manifest, data)
     club = data.get("club_profile")
     check_replay_calibration(manifest, data.get("club_id"), club)
@@ -125,6 +126,12 @@ def review_recorded_native_partial_rim(stream, manifest, data):
         "profile_revision": prepared.revision,
         "archived": False,
     }
+    if operation == "compare_pose_paths":
+        comparison = review_native_contact_pose_path(prepared, rows, report, shots[0])
+        return {
+            **asdict(comparison), **scope, "status": "conditional_pose_path_comparison",
+            "physically_validated": False, "sensor_contact_time_known": False,
+        }
     options = {
         "target_frame_index": index,
         "target_luma_sha256": sha256(rows[index][1].image.tobytes()).hexdigest(),

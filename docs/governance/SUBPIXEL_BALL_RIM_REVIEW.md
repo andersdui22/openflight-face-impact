@@ -128,3 +128,11 @@ bound or a preferred measurement. Native delivery must be consecutive and
 the third raw luminance image and bound marker observations independent.
 A missing or reacquired pose cannot fill the third observation. The phase
 coordinates are interpolation parameters, not sensor exposure times.
+
+The desktop's saved-calibration review includes **Compare two and three
+observed club poses** for eligible native automatic clips. It repeats the
+recorded bracket with the original detection settings, requires the unchanged
+saved calibration and exact original frame receipts, and asks for no
+foreground annotation. It states the conditional difference only when both
+estimates pass the same gates; otherwise it describes which model was
+withheld. Nothing is written to recording, training history or Live.
