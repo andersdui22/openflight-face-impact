@@ -10,11 +10,20 @@ type Candidate = {
   geometry: {
     marker_ids: string[];
     marker_xyz_board_mm: [number, number, number][];
-    marker_quality: { marker_id: string; held_out_max_error_px: number; max_ray_angle_deg: number }[];
+    marker_quality: {
+      marker_id: string;
+      held_out_max_error_px: number;
+      max_ray_angle_deg: number;
+      board_depth_response_mm_per_px?: number | null;
+    }[];
     max_distance_from_fit_plane_mm: number;
   };
   physically_validated: false;
 };
+
+function usableDepthResponse(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
 
 const fileLimit = 64 * 1024;
 
@@ -284,9 +293,19 @@ export function RealShotMultiviewCalibration({
                 {item.held_out_max_error_px.toFixed(2)} px
                 {' · fit parallax '}
                 {item.max_ray_angle_deg.toFixed(1)}°
+                {usableDepthResponse(item.board_depth_response_mm_per_px) &&
+                  ` · board-depth sensitivity ${item.board_depth_response_mm_per_px.toFixed(2)} mm/px`}
               </li>
             ))}
           </ul>
+          {candidate.geometry.marker_quality.some((item) =>
+            usableDepthResponse(item.board_depth_response_mm_per_px)
+          ) && (
+            <p>
+              Depth sensitivity assumes fixed optics and board poses and one pixel of combined fit-view error. It helps
+              compare view geometry, not measure physical accuracy.
+            </p>
+          )}
           <button onClick={download}>Download marker candidate JSON</button>
         </>
       )}
