@@ -23,6 +23,7 @@ export function RealShotMultiviewCalibration({
   frameIndex,
   sessionOptics,
   guidedNavigation = false,
+  guidedStartOptics,
   onMarkerCandidate,
   disabled,
 }: {
@@ -30,6 +31,7 @@ export function RealShotMultiviewCalibration({
   frameIndex: number;
   sessionOptics?: OpticsCandidate | null;
   guidedNavigation?: boolean;
+  guidedStartOptics?: OpticsCandidate | null;
   disabled: boolean;
   onMarkerCandidate?: (raw: string) => void;
 }) {
@@ -188,6 +190,12 @@ export function RealShotMultiviewCalibration({
         frameIndex={frameIndex}
         optics={optics}
         guidedNavigation={guidedNavigation}
+        guidedStartOpticsJson={guidedStartOptics ? JSON.stringify(guidedStartOptics) : undefined}
+        onGuidedOptics={(file) => {
+          setOptics(file);
+          setSource('collected');
+          setCandidate(null);
+        }}
         annotations={collected}
         rigid={rigid}
         assistedHashes={assistedHashes}

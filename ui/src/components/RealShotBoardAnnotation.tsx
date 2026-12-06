@@ -83,6 +83,8 @@ export function RealShotBoardAnnotation({
   annotationHeading,
   advanceOnClick = false,
   guidedNavigation = false,
+  guidedStartOpticsJson,
+  onGuidedOptics,
   initialPlan = null,
   namedViewReview,
   onPlan,
@@ -101,6 +103,8 @@ export function RealShotBoardAnnotation({
   annotationHeading?: string;
   advanceOnClick?: boolean;
   guidedNavigation?: boolean;
+  guidedStartOpticsJson?: string;
+  onGuidedOptics?: (file: File) => void;
   initialPlan?: FramePlan | null;
   namedViewReview?: Record<string, unknown>;
   onPlan?: (value: FramePlan) => void;
@@ -122,10 +126,10 @@ export function RealShotBoardAnnotation({
   const [plan, setPlan] = useState<FramePlan | null>(initialPlan);
   const planRequest = useRef<AbortController | null>(null);
   const frameRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => frameRequest.current?.abort(), [recordingId, optics]);
+  useEffect(() => () => frameRequest.current?.abort(), [recordingId, optics, guidedStartOpticsJson]);
   const remainingPlanFrames = guidedNavigation && plan ? unreviewedPlanFrames(plan, annotations) : null;
   const namedPlanScope = JSON.stringify(namedViewReview ?? null);
-  useEffect(() => () => planRequest.current?.abort(), [namedPlanScope, optics]);
+  useEffect(() => () => planRequest.current?.abort(), [namedPlanScope, optics, guidedStartOpticsJson]);
   const [error, setError] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
   const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
@@ -223,23 +227,36 @@ export function RealShotBoardAnnotation({
     };
   }, [preview]);
 
-  async function suggestPlan(useNamedReview = false) {
-    if (!optics || !rigid || assistedHashes.size || annotations.fit_views.length || annotations.validation_views.length)
+  async function suggestPlan(kind: 'current' | 'named' | 'saved' = 'current') {
+    if (
+      busy ||
+      disabled ||
+      !rigid ||
+      assistedHashes.size ||
+      annotations.fit_views.length ||
+      annotations.validation_views.length
+    )
       return;
-    if (useNamedReview && !namedViewReview) return;
+    if (kind === 'named' && !namedViewReview) return;
+    if (kind === 'saved' && (!guidedStartOpticsJson || !onGuidedOptics || optics || plan)) return;
+    const source =
+      kind === 'saved' && guidedStartOpticsJson
+        ? new File([guidedStartOpticsJson], 'saved-camera-optics.json', { type: 'application/json' })
+        : optics;
+    if (!source) return;
     const controller = new AbortController();
     planRequest.current = controller;
     setError('');
     setBusy(true);
     try {
-      if (optics.size > 64 * 1024) throw new Error('Choose an optics candidate up to 64 KiB.');
+      if (source.size > 64 * 1024) throw new Error('Choose an optics candidate up to 64 KiB.');
       const result = await setupRequest(
         'multiview-suggest-views',
         {
           id: recordingId,
           rigid_board_attachment_confirmed: true,
-          optics_candidate_json: await optics.text(),
-          ...(useNamedReview && { named_club_review: namedViewReview }),
+          optics_candidate_json: await source.text(),
+          ...(kind === 'named' && { named_club_review: namedViewReview }),
         },
         controller.signal
       ).then((response) => response.json() as Promise<FramePlan>);
@@ -248,7 +265,8 @@ export function RealShotBoardAnnotation({
         setPreview(null);
         setPlan(result);
         onPlan?.(result);
-        if (guidedNavigation) await load(result.fit_views[0].index, result);
+        if (guidedNavigation) await load(result.fit_views[0].index, result, undefined, source);
+        if (kind === 'saved' && mounted.current && !controller.signal.aborted) onGuidedOptics?.(source);
       }
     } catch (failure) {
       if (mounted.current && !controller.signal.aborted)
@@ -258,13 +276,13 @@ export function RealShotBoardAnnotation({
     }
   }
 
-  async function load(index = frameIndex, reviewedPlan = plan, edit?: FrameCorrection) {
+  async function load(index = frameIndex, reviewedPlan = plan, edit?: FrameCorrection, source = optics) {
     const planned = reviewedPlan
       ? roles
           .map((role) => ({ role, candidate: reviewedPlan[role].find((item) => item.index === index) }))
           .find((entry) => entry.candidate)
       : undefined;
-    if (!optics) return;
+    if (!source) return;
     frameRequest.current?.abort();
     const controller = new AbortController();
     frameRequest.current = controller;
@@ -278,14 +296,14 @@ export function RealShotBoardAnnotation({
     setPoints({});
     setBusy(true);
     try {
-      if (optics.size > 64 * 1024) throw new Error('Choose an optics candidate up to 64 KiB.');
+      if (source.size > 64 * 1024) throw new Error('Choose an optics candidate up to 64 KiB.');
       const [detection, blob] = await Promise.all([
         setupRequest(
           'multiview-board-annotation',
           {
             id: recordingId,
             index,
-            optics_candidate_json: await optics.text(),
+            optics_candidate_json: await source.text(),
           },
           controller.signal
         ).then((result) => result.json() as Promise<Detected>),
@@ -456,6 +474,26 @@ export function RealShotBoardAnnotation({
             ? 'Click only a face landmark you can identify in the original image. Leave it unmarked if uncertain.'
             : 'Click only dots you can see, and keep each letter assigned to the same physical dot.'}
       </p>
+      {guidedNavigation && guidedStartOpticsJson && onGuidedOptics && !optics && (
+        <div role="group" aria-label="Start guide with saved optics">
+          <p>Matching optics are available for this recording. They will be used in this review only.</p>
+          <button
+            type="button"
+            disabled={
+              disabled ||
+              busy ||
+              !rigid ||
+              !!plan ||
+              !!assistedHashes.size ||
+              !!annotations.fit_views.length ||
+              !!annotations.validation_views.length
+            }
+            onClick={() => void suggestPlan('saved')}
+          >
+            Use matching saved optics and suggest views
+          </button>
+        </div>
+      )}
       <button
         type="button"
         disabled={
@@ -484,7 +522,7 @@ export function RealShotBoardAnnotation({
             annotations.fit_views.length > 0 ||
             annotations.validation_views.length > 0
           }
-          onClick={() => void suggestPlan(true)}
+          onClick={() => void suggestPlan('named')}
         >
           Use saved club review frames
         </button>
