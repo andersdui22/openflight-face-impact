@@ -312,7 +312,7 @@ def test_guided_strike_uses_exact_frame_receipts_and_same_calibration(case):
     assert mismatch.status_code == 422 and "same camera" in mismatch.json["error"]
     assert not archive.exists()
 
-def test_ground_replay_recomputes_optional_exact_registered_mesh_sole(case):
+def test_ground_replay_recomputes_optional_exact_registered_mesh_sole(case, monkeypatch):
     client, replay, _, archive = case
     route = "/api/face-impact/camera-setup/continuous-ground-mesh-replay-review?format=obj"
     headers = {"X-OpenFlight-Camera-Setup": "1"}
@@ -342,6 +342,16 @@ def test_ground_replay_recomputes_optional_exact_registered_mesh_sole(case):
     assert post(replay, raw + b"# different source\n").status_code == 422
     wrong_frame = {**replay, "marker_measurement_frame_id": "unmatched physical frame"}
     assert post(wrong_frame).status_code == 422
+
+    from openflight.camera import recorded_ground_workflow
+
+    def unexpected_review(*_args):
+        pytest.fail("A known scan/club axis mismatch must not start optical board/ball reconstruction")
+
+    monkeypatch.setattr(recorded_ground_workflow, "_review_board_and_address", unexpected_review)
+    mismatch = post({**replay, "metric_setup": {**replay["metric_setup"], "face_handedness": "right"}})
+    assert mismatch.status_code == 422
+    assert "same measured handedness frame" in mismatch.json["error"]
     assert not archive.exists()
 
 

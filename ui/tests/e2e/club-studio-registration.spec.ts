@@ -57,6 +57,7 @@ test('checks current mesh picks against separately measured fit and reserved lan
         reference_marker_ids: ['A', 'B', 'C', 'D'],
         marker_binding_source: 'synthetic test',
         reference_confirmed: true,
+        face_handedness: 'right',
         ball_radius_mm: 21.3,
         ball_radius_source: 'synthetic test',
       },
@@ -193,6 +194,7 @@ test('checks current mesh picks against separately measured fit and reserved lan
     vertex_count: 3,
     mesh_sha256: createHash('sha256').update(source).digest('hex'),
     measurement_frame_id: 'synthetic-face',
+    face_handedness: 'right',
     archived: false,
     physically_validated: false,
   });

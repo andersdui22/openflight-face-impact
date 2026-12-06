@@ -14,6 +14,7 @@ from .measured_club_sole_review import (
 from .real_shot_live_metric_profile import prepare_live_metric_profile
 from .recorded_calibrated_ground_replay import (
     CalibratedGroundReplayInputs,
+    require_registered_sole_axes,
     review_calibrated_ground_replay,
 )
 from .recorded_ground_address_ball import (
@@ -229,9 +230,10 @@ def review_ground_recordings(data, *, board_source, address_source, strike_sourc
     club = data["club_profile"]
     if not isinstance(club, dict) or not isinstance(data["metric_setup"], dict):
         raise ValueError("Use the reviewed club and measured setup")
-    ball = _review_board_and_address(data, club.get("calibration_json"), board_source, address_source)
     sole = (review_original_studio_sole(*sole_mesh_source, data["sole"])
             if sole_mesh_source else parse_recorded_measured_sole(data["sole"]))
+    require_registered_sole_axes(sole, data["metric_setup"])
+    ball = _review_board_and_address(data, club.get("calibration_json"), board_source, address_source)
     inputs = CalibratedGroundReplayInputs(
         ball, sole, club, data["metric_setup"],
         data["marker_measurement_frame_id"], data["expected_club_calibration_revision"],

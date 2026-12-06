@@ -12,3 +12,10 @@ export function groundSoleClubBinding(playerId: string, clubId: string, club: Cl
     club.live_metric_setup,
   ]);
 }
+
+export function studioSoleMatchesClubAxes(
+  club: 'left' | 'right' | undefined,
+  sole: 'left' | 'right' | null | undefined
+) {
+  return sole == null ? club !== 'right' : sole === club;
+}
