@@ -206,6 +206,9 @@ def test_one_pixel_sensitivity_uses_real_contact_solver_without_changing_nominal
     assert not result["physically_validated"]
     marker = result["groups"]["single_marker_shift"]
     rim = result["groups"]["ball_rim_translation"]
+    radial = result["groups"]["ball_rim_radial"]
+    assert 0 <= radial["supported"] <= radial["attempted"] == 4
+    assert (radial["max_shift_mm"] is None) == (radial["supported"] == 0)
     assert marker["attempted"] == 32
     assert 0 < rim["supported"] <= rim["attempted"] == 8
     if tolerance == 0.1:

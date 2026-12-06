@@ -1,5 +1,6 @@
 """One-pixel stress tests must not replace real or missing image evidence."""
 
+import math
 from copy import deepcopy
 
 from openflight.camera.contact_pixel_sensitivity import review_contact_pixel_sensitivity
@@ -24,7 +25,42 @@ def test_single_endpoint_changes_no_inputs_and_counts_off_image_and_abstention()
     )
     assert endpoints == baseline
     assert len(changes) == 8
-    assert result["groups"] == dict.fromkeys(
-        ("single_marker_shift", "ball_rim_translation"),
-        {"attempted": 8, "supported": 0, "max_shift_mm": None},
+    for group in ("single_marker_shift", "ball_rim_translation"):
+        assert result["groups"][group] == {"attempted": 8, "supported": 0, "max_shift_mm": None}
+    assert result["groups"]["ball_rim_radial"] == {
+        "attempted": 4, "supported": 0, "max_shift_mm": None,
+    }
+
+
+def test_coherent_rim_size_moves_points_radially_without_changing_originals():
+    centre = (48, 36)
+    points = [[centre[0] + 10 * math.cos(a * math.pi / 12),
+               centre[1] + 8 * math.sin(a * math.pi / 12)] for a in range(24)]
+    endpoints = [
+        {"markers": [], "silhouette_rim_px": deepcopy(points)},
+        {"markers": [], "silhouette_rim_px": deepcopy(points)},
+    ]
+    baseline = deepcopy(endpoints)
+    changes = []
+
+    def evaluate(variant):
+        changed = [a for a, b in zip(variant, baseline) if a != b]
+        assert len(changed) == 1
+        pairs = changed[0]["silhouette_rim_px"]
+        radial = [math.dist(shifted, centre) - math.dist(original, centre)
+                  for shifted, original in zip(pairs, points, strict=True)]
+        if all(abs(abs(change) - 1) < 1e-5 for change in radial):
+            changes.append(radial[0])
+            return {"x_mm": 1 + 2 * radial[0], "y_mm": 2}
+        return None
+
+    value = review_contact_pixel_sensitivity(
+        endpoints, (120, 100), {"x_mm": 1, "y_mm": 2}, evaluate,
     )
+    assert endpoints == baseline
+    assert len(changes) == 4
+    assert sum(change > 0 for change in changes) == 2
+    group = value["groups"]["ball_rim_radial"]
+    assert group["attempted"] == group["supported"] == 4
+    assert abs(group["max_shift_mm"] - 2) < 1e-5
+    assert value["physically_validated"] is False
