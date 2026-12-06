@@ -113,6 +113,24 @@ def _check_packaged_face_landmarks(origin, post):
         assert max(abs(value - expected) for value, expected in zip(point["xyz_board_mm"], truth)) < 1
 
 
+
+def _check_packaged_surface_review(post):
+    fixture = post("/api/test/usb-training/prepare-face-surface", {})
+    endpoint = "/api/face-impact/camera-setup/multiview-face-surface"
+    request = fixture["request"]
+    shape = post(endpoint, request)
+    assert not shape["metric_impact_ready"] and not shape["physically_validated"]
+    assert abs(shape["scale_check_error_mm"]) < .05
+    assert abs(shape["bulge_radius_mm"] - 250) < 1 and abs(shape["roll_radius_mm"] - 180) < 1
+    assert not set(shape["physical_fit_point_ids"]) & set(shape["physical_check_point_ids"])
+    try:
+        post(endpoint, {**request, "scale_check": {"measured_mm": 31, "confirmed_independent": True}})
+    except HTTPError as error:
+        assert error.code == 422 and "disagrees with checkerboard millimeters" in json.load(error)["error"]
+    else:
+        raise AssertionError("A wrong independent span must not produce a reviewed face surface")
+
+
 def _exercise(origin):
     get, post = _requests(origin)
 
@@ -149,6 +167,7 @@ def _exercise(origin):
     ticket = call("continuous-live-diagnostic-bundle", {"run_id": run, "include_originals": True, "include_session_results": True})["download"]
     verified = _check_archive(get(ticket), run)
     _check_packaged_face_landmarks(origin, post)
+    _check_packaged_surface_review(post)
     return verified
 
 

@@ -1,0 +1,260 @@
+import { useEffect, useRef, useState } from 'react';
+import { RealShotBoardAnnotation, type AnnotationSplit, type FaceLandmarkChoice } from './RealShotBoardAnnotation';
+import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+
+const sequence = (count: number, stem: string, label: string): FaceLandmarkChoice[] =>
+  Array.from({ length: count }, (_, index) => ({ id: `${stem}-${index + 1}`, label: `${label} ${index + 1}` }));
+
+const groups = [
+  {
+    label: 'Axes',
+    points: [
+      { id: 'centre', label: 'Identifiable face reference centre' },
+      { id: 'toe', label: 'Toe direction point' },
+      { id: 'top', label: 'Topline direction point' },
+    ],
+  },
+  { label: 'Physical fitting points', points: sequence(8, 'surface', 'Surface fit point') },
+  { label: 'Separate physical check points', points: sequence(4, 'check', 'Surface check point') },
+  { label: 'Ordered visible perimeter', points: sequence(4, 'edge', 'Ordered perimeter point') },
+  {
+    label: 'Independent measured span',
+    points: [
+      { id: 'span-start', label: 'Scale span start' },
+      { id: 'span-end', label: 'Scale span end' },
+    ],
+  },
+];
+const roles = groups.flatMap(({ points }) => points);
+const noAssistance = new Set<string>();
+
+type Result = {
+  schema: 'openflight-recorded-club-surface-review-v1';
+  recording_id: string;
+  physically_validated: false;
+  metric_impact_ready: false;
+  surface_fit_rms_mm: number;
+  independent_surface_check_max_error_mm: number;
+  scale_check_error_mm: number;
+  max_landmark_check_error_px: number;
+};
+
+export function RealShotRecordedSurfaceReview({
+  recordingId,
+  frameIndex,
+  optics,
+  rigid,
+  disabled,
+}: {
+  recordingId: string;
+  frameIndex: number;
+  optics: File | null;
+  rigid: boolean;
+  disabled: boolean;
+}) {
+  const [picked, setPicked] = useState<AnnotationSplit>({ fit_views: [], validation_views: [] });
+  const [configuration, setConfiguration] = useState({
+    surface: '',
+    hand: '',
+    span: '',
+    scaleIndependent: false,
+    confirmedFace: false,
+  });
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<Result | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  const available = roles.filter(
+    ({ id }) =>
+      picked.fit_views.filter((view) => id in view.marker_pixels_px).length >= 3 &&
+      picked.validation_views.filter((view) => id in view.marker_pixels_px).length >= 2
+  );
+  const measured = Number(configuration.span);
+  const ready =
+    !!optics &&
+    rigid &&
+    !disabled &&
+    !working &&
+    available.length === roles.length &&
+    !!configuration.surface &&
+    !!configuration.hand &&
+    configuration.confirmedFace &&
+    configuration.scaleIndependent &&
+    Number.isFinite(measured) &&
+    measured >= 8 &&
+    measured <= 500;
+
+  function change<K extends keyof typeof configuration>(key: K, value: (typeof configuration)[K]) {
+    setConfiguration((current) => ({
+      ...current,
+      ...(key === 'span' ? { scaleIndependent: false } : {}),
+      [key]: value,
+    }));
+    setError('');
+    setResult(null);
+  }
+
+  async function review() {
+    if (!ready || !optics) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setError('');
+    setResult(null);
+    setWorking(true);
+    try {
+      if (optics.size > 64 * 1024) throw new Error('Saved optics data exceeds the review limit.');
+      const payload = {
+        id: recordingId,
+        optics_candidate_json: await optics.text(),
+        rigid_board_attachment_confirmed: true,
+        visible_face_landmarks_confirmed: true,
+        strike_side_confirmed: true,
+        surface: configuration.surface,
+        face_handedness: configuration.hand,
+        scale_check: { measured_mm: measured, confirmed_independent: true },
+        landmark_ids: roles.map(({ id }) => id),
+        annotations: picked,
+      };
+      if (new Blob([JSON.stringify(payload)]).size > 120 * 1024)
+        throw new Error('Review fewer recorded views at once.');
+      const candidate = await setupRequest('multiview-face-surface', payload, controller.signal).then(
+        (response) => response.json() as Promise<Result>
+      );
+      const residuals = [
+        candidate.surface_fit_rms_mm,
+        candidate.independent_surface_check_max_error_mm,
+        candidate.scale_check_error_mm,
+        candidate.max_landmark_check_error_px,
+      ];
+      if (
+        candidate.schema !== 'openflight-recorded-club-surface-review-v1' ||
+        candidate.recording_id !== recordingId ||
+        candidate.physically_validated !== false ||
+        candidate.metric_impact_ready !== false ||
+        residuals.some((value) => !Number.isFinite(value) || value < 0)
+      )
+        throw new Error('The review did not return valid checks for this clip.');
+      if (!controller.signal.aborted) setResult(candidate);
+    } catch (failure) {
+      if (!controller.signal.aborted)
+        setError(failure instanceof Error ? failure.message : 'Face surface review failed.');
+    } finally {
+      if (!controller.signal.aborted) setWorking(false);
+    }
+  }
+
+  return (
+    <details aria-label="Review measured club surface">
+      <summary>Review measured club surface</summary>
+      <p>
+        Use the original clip with the checkerboard rigidly fixed to the club. For every role, identify the same
+        physical point in three fitting camera views and two distinct check camera views. The physical surface fitting
+        points and the separate physical check points are different locations on the face.
+      </p>
+      <p>
+        Spread surface points across both directions. Pick four identifiable edge points in perimeter order. Do not fill
+        a hidden edge or centre. If a point cannot be checked, no face candidate is produced.
+      </p>
+      <RealShotBoardAnnotation
+        recordingId={recordingId}
+        frameIndex={frameIndex}
+        optics={optics}
+        annotations={picked}
+        rigid={rigid}
+        assistedHashes={noAssistance}
+        onAssisted={() => {}}
+        seedMarkerIds={null}
+        faceLandmarks={roles}
+        annotationHeading="Mark physical surface points in saved frames"
+        advanceOnClick
+        disabled={disabled || working || !rigid}
+        onChange={(next) => {
+          setPicked(next);
+          setConfiguration((current) => ({ ...current, confirmedFace: false, scaleIndependent: false }));
+          setResult(null);
+          setError('');
+        }}
+      />
+      <ul aria-label="Physical surface evidence progress">
+        {groups.map(({ label, points }) => {
+          const missing = points.filter((point) => !available.includes(point));
+          return (
+            <li key={label}>
+              {label}: {points.length - missing.length}/{points.length} supported.
+              {missing.length > 0 && <small> Missing: {missing.map((point) => point.label).join(', ')}.</small>}
+            </li>
+          );
+        })}
+      </ul>
+      <fieldset disabled={disabled || working || !optics || !rigid}>
+        <legend>Independent scale and striking side</legend>
+        <label>
+          Face surface
+          <select value={configuration.surface} onChange={(event) => change('surface', event.target.value)}>
+            <option value="">Choose surface</option>
+            <option value="planar">Planar</option>
+            <option value="curved">Curved</option>
+          </select>
+        </label>
+        <label>
+          Actual club hand
+          <select value={configuration.hand} onChange={(event) => change('hand', event.target.value)}>
+            <option value="">Choose club hand</option>
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+          </select>
+        </label>
+        <label>
+          Independently measured span (mm)
+          <input
+            type="number"
+            min="8"
+            max="500"
+            step="any"
+            value={configuration.span}
+            onChange={(event) => change('span', event.target.value)}
+          />
+        </label>
+        <p>
+          Measure between the two distinct marked scale points on the fixed assembly. Do not reuse the checkerboard
+          pitch.
+        </p>
+        <label>
+          <input
+            type="checkbox"
+            checked={configuration.scaleIndependent}
+            onChange={(event) => change('scaleIndependent', event.target.checked)}
+          />
+          I measured that separate physical span
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={configuration.confirmedFace}
+            onChange={(event) => change('confirmedFace', event.target.checked)}
+          />
+          I marked the same physical points across the views and was looking at the striking side
+        </label>
+      </fieldset>
+      <button type="button" disabled={!ready} onClick={() => void review()}>
+        {working ? 'Checking surface evidence…' : 'Review the measured surface'}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <section aria-label="Measured surface review result">
+          <p role="status">Review candidate only. No club profile changed and no impact measurement was produced.</p>
+          <dl>
+            <dt>Physical scale check error</dt>
+            <dd>{result.scale_check_error_mm.toFixed(2)} mm</dd>
+            <dt>Independent physical surface check error</dt>
+            <dd>{result.independent_surface_check_max_error_mm.toFixed(2)} mm</dd>
+            <dt>Original camera landmark check error</dt>
+            <dd>{result.max_landmark_check_error_px.toFixed(2)} px</dd>
+          </dl>
+        </section>
+      )}
+    </details>
+  );
+}

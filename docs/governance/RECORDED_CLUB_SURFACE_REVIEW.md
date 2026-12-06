@@ -1,0 +1,36 @@
+# Recorded club surface review
+
+This is a non-saving geometry review, not live club calibration or a verified
+physical impact result. Use an original measured checkerboard-and-club clip,
+same-mode camera optics, and identifiable landmarks on the visible striking
+side. There is no manual XYZ input: the app triangulates the confirmed pixel
+observations with the existing camera solver.
+
+1. Choose **Review measured club surface**, then propose five usable board
+   views. Correct the physical board orientation in each and mark only the
+   actual visible point. The role list advances after a click. Add independent
+   original views if a particular point was obstructed. Never fill a hidden
+   edge or guessed centre. Roles not seen in at least three fitting and two
+   separate camera check views prevent a full surface review.
+2. Keep the eight physical surface fitting points separate from the four
+   physical surface check points. These are different surface locations,
+   even when photographed in the same camera views. The 3D separation
+   check rejects relabelled or nearly coincident roles. Separate original
+   payloads and distinct luminance are also required across the camera split.
+3. Pick four identifiable perimeter points in order and two distinct fixed
+   scale points on the same assembly. Independently measure the distance
+   between the scale points and enter that one distance in millimetres.
+   It is a check, not a rescaling and not the board pitch used to calibrate
+   the camera. The app declines if that check disagrees.
+4. Choose planar or curved and actual club hand. Confirm the same physical
+   locations and visible striking side. Fit-camera poses provide a directional
+   witness only; they do not supply the surface normal. Existing planar or
+   curved surface logic checks the fit, independent physical samples, and
+   the visible perimeter. The four-edge polygon is only the reviewed sampled
+   perimeter, not proof of unobserved contour.
+
+The screen shows the independent scale, surface, and camera residuals
+separately. The 0.75 mm geometric review limit is a software candidate
+threshold, not an accuracy claim. A new measured length or changed point
+invalidates the previous result. It never writes a club profile, starts
+recording, promotes a centre to sweet spot, or admits live measurements.

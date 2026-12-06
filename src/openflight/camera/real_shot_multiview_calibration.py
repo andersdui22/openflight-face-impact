@@ -305,7 +305,7 @@ def _recording_candidate(raw, manifest):
     return board, calibration
 
 
-def _annotation_group(raw_group, *, minimum, evidence, stream, seen):
+def _annotation_group(raw_group, *, minimum, evidence, stream, seen, max_points=5):
     image_size, frames = evidence
     views, provenance = [], []
     if not isinstance(raw_group, list) or not minimum <= len(raw_group) <= 24:
@@ -323,8 +323,8 @@ def _annotation_group(raw_group, *, minimum, evidence, stream, seen):
         ):
             raise ValueError("Every annotation must match a different recorded frame payload")
         markers = item["marker_pixels_px"]
-        if not isinstance(markers, dict) or not 1 <= len(markers) <= 5:
-            raise ValueError("Use one to five independently observed dot coordinates per view")
+        if not isinstance(markers, dict) or not 1 <= len(markers) <= max_points:
+            raise ValueError(f"Use one to {max_points} independently observed point coordinates per view")
         read_payload(stream, frame)
         seen.add(frame["sha256"])
         views.append(RegisteredMarkerView(
