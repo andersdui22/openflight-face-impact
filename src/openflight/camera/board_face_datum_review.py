@@ -5,12 +5,12 @@ from math import dist
 
 import numpy as np
 
+from .board_curved_tangent import fit_reviewed_curved_tangent
 from .club_mesh_face_geometry import (
     MeasuredMeshSpan,
     MeshFaceAxes,
     MeshFaceCandidate,
     _face_transform,
-    _fit_radii,
     _points,
     _positive,
     _residuals,
@@ -80,16 +80,25 @@ def _fit_surface(evidence, limit):
     if set(map(tuple, perimeter)) & set(map(tuple, np.vstack((fit, held)))):
         raise ValueError("Keep the perimeter separate from the fit and check observations")
     transform = _face_transform(axes, 1.0)
+    radii = None
+    if evidence.surface == "curved":
+        transform, radii = fit_reviewed_curved_tangent(transform, fit, residual_limit_mm=limit)
+        sight = np.asarray(axes.outward_xyz) - np.asarray(axes.origin_xyz)
+        if float(sight @ transform.rotation[2]) < .7 * np.linalg.norm(sight):
+            raise ValueError("Curved tangent disagrees with the independently confirmed face side")
     local_fit, local_held = transform.apply(fit), transform.apply(held)
     for group in (local_fit, local_held):
         _xy_coverage(group)
-    radii = _fit_radii(local_fit, local_held, limit) if evidence.surface == "curved" else None
+    if radii is not None and np.any(np.abs(local_held[:, :2]) >= radii):
+        raise ValueError("Held-out points are outside the reviewed curved surface domain")
     rms = float(np.sqrt(np.mean(_residuals(local_fit, radii) ** 2)))
     worst = float(np.max(np.abs(_residuals(local_held, radii))))
     if rms > limit or worst > limit:
         raise ValueError("Face surface disagrees with independent board-frame observations")
     bulge, roll = map(float, radii) if radii is not None else (None, None)
-    surface = MeshFaceCandidate(transform, 1.0, scale_error, rms, worst, evidence.surface, bulge, roll)
+    surface = MeshFaceCandidate(
+        transform, 1.0, scale_error, rms, worst, evidence.surface, bulge, roll,
+    )
     return surface, review_studio_outline(surface, perimeter, np.vstack((fit, held)), limit)
 
 
