@@ -315,6 +315,7 @@ def _camera_action(action, server):
                   "continuous-luma-window",
                   "continuous-impact-review", "multiview-board-annotation", "multiview-marker-calibration",
                   "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics",
+                  "static-camera-pair-review",
                   "history-transfer-preview", "history-transfer-restore",
                   "history-transfer-list", "history-transfer-export", "continuous-live-results-csv",
                   "continuous-live-session-export",
