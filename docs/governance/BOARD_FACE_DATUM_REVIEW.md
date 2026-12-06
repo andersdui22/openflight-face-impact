@@ -19,3 +19,10 @@ an assertion of impact precision. The board and face may be tilted or
 offset relative to each other; the software cannot infer a missing face
 datum from just reflective dots. The next step is to collect the datum
 landmarks from independently observed images or a measured fixture.
+
+The recording landmark review is an internal bridge for a future point-picking
+dialog: it turns confirmed, consistently labelled pixel picks with original
+frame hashes and distinct fit/check splits into board-space XYZ candidates.
+It verifies the image provenance and pose/parallax/reprojection checks, but
+does not identify the centre, toe, or perimeter by itself. A displayed pixel
+cannot be used when the physical landmark is ambiguous or occluded.

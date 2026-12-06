@@ -97,7 +97,7 @@ def review_board_face_datum(sidecar, profile, evidence, *, player_id, club_id):
     """Prepare a separate candidate without altering the measured marker sidecar or club."""
     matches = marker_sidecar_matches_profile(sidecar, profile, player_id=player_id, club_id=club_id)
     if not matches:
-        raise ValueError("Checkerboard marker geometry is stale or does not match the saved club")
+        raise ValueError("Checkerboard marker geometry is stale or mismatched")
     _check_data(evidence, sidecar)
     limit = _positive(evidence.max_error_mm, "face surface error budget")
     surface, outline = _fit_surface(evidence, limit)
