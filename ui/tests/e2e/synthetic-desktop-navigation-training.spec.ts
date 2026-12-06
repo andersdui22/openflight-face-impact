@@ -804,10 +804,11 @@ test('club library previews and corrects one bound synthetic camera image', asyn
   }
   await clubPreview.getByRole('button', { name: 'Resume live image' }).click();
   await page.getByRole('button', { name: 'Save and select club profile' }).click();
-  await expect(page.getByRole('region', { name: 'Club calibration progress' })).toContainText('4 saved 2D points');
-  await expect(page.getByRole('region', { name: 'Club calibration progress' })).toContainText(
-    'Physical accuracy: Not established'
-  );
+  const progress = page.getByRole('region', { name: 'Club calibration progress' });
+  await expect(progress.getByRole('heading', { name: /Synthetic club preview iron/ })).toBeVisible();
+  await expect(progress.getByText(/4 saved 2D reference points/i)).toBeVisible();
+  await expect(progress.getByText(/no live setup is saved/i)).toBeVisible();
+  await expect(progress.getByText(/do not establish physical strike-point accuracy/i)).toBeVisible();
   for (const [width, height] of [
     [1920, 1080],
     [2560, 1440],

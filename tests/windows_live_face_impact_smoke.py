@@ -212,6 +212,54 @@ def _check_packaged_surface_fit_proposals(origin, post):
             "proposed": 1, "withheld": 1, "original_file_hashes_unchanged": True}
 
 
+def _check_packaged_native_contact_sequences(get, call, live, training):
+    """Drive the production loopback routes through positive and missing native receipts."""
+    evidence = {}
+    for case, connect in (
+        ("consecutive", "connect-metric"), ("missing", "connect-metric-missing-receipts"),
+    ):
+        prepared = training(connect)
+        assert prepared["connected"]
+        club = prepared["club"]
+        _wait(lambda: json.loads(get("/api/camera/usb/status")),
+              lambda status: status.get("identity", {}).get("opened") == club["camera_identity"]
+              and status.get("delivered_size"),
+              "Metric fixture did not deliver original frames")
+        started = call("continuous-live-start", {
+            "threshold": 100, "minimum_area": 160, "marker_threshold": 210,
+            "capture_window": {"pre_frames": 7, "post_frames": 3},
+            "player_id": "generated-player", "club_id": "generated-wood",
+            "club_profile": {**club, "live_metric_setup": prepared["setup"]},
+        })["live"]
+        assert started["metric_profile_ready"], started
+        try:
+            _wait(live, lambda status: status["registration_stage"] == "ready_for_shot",
+                  "Metric fixture did not lock onto the original ball")
+            assert training("play")["playing"]
+            outcome = _wait(live, lambda status: status["confirmed_count"] == 1,
+                            "Metric fixture did not register the synthetic shot")
+            shot = outcome["latest_shot"]
+            assert shot["physically_validated"] is False
+            if case == "consecutive":
+                assert outcome["supported_impact_count"] == 1, shot
+                assert shot["measurement_status"] == "calibrated_input_estimate"
+                metric = shot["live_metric"]
+                assert metric["sensor_contact_time_known"] is metric["physically_validated"] is False
+                bindings = metric["fit_diagnostics"]["endpoints"]
+                first, second = [row["native_delivery_sequence"] for row in bindings]
+                assert type(first) is int and second == first + 1
+            else:
+                assert outcome["supported_impact_count"] == 0, shot
+                assert shot["measurement_status"] == "withheld"
+                assert not shot.get("live_metric")
+                assert "uninterrupted Media Foundation delivery evidence" in shot["failure_reason"]
+            evidence[case] = {"registered": 1, "status": shot["measurement_status"],
+                              "physically_validated": False}
+        finally:
+            assert call("continuous-live-stop")["live"]["state"] == "stopped"
+    return evidence
+
+
 def _exercise(origin):
     get, post = _requests(origin)
 
@@ -250,6 +298,9 @@ def _exercise(origin):
     _check_packaged_face_landmarks(origin, post)
     _check_packaged_surface_review(post)
     verified["fit_proposal_smoke"] = _check_packaged_surface_fit_proposals(origin, post)
+    verified["native_contact_sequence_smoke"] = _check_packaged_native_contact_sequences(
+        get, call, live, training,
+    )
     return verified
 
 
