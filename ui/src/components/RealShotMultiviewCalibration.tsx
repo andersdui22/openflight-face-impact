@@ -3,6 +3,7 @@ import { RealShotBoardAnnotation, type AnnotationSplit } from './RealShotBoardAn
 import { RealShotFaceLandmarkReview } from './RealShotFaceLandmarkReview';
 import { RealShotRecordedSurfaceReview } from './RealShotRecordedSurfaceReview';
 import type { OpticsCandidate } from './RealShotCalibration';
+import { markerAnnotationCoverage } from '../utils/markerAnnotationCoverage';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 type Candidate = {
@@ -38,8 +39,12 @@ export function RealShotMultiviewCalibration({
   const [assistedHashes, setAssistedHashes] = useState<Set<string>>(() => new Set());
   const [opticsRevision, setOpticsRevision] = useState(0);
   const [source, setSource] = useState<'import' | 'collected'>('import');
+  const coverage =
+    guidedNavigation && source === 'collected' ? markerAnnotationCoverage(collected, assistedHashes) : null;
   const ready =
-    source === 'import' ? !!observations : collected.fit_views.length >= 3 && collected.validation_views.length >= 2;
+    source === 'import'
+      ? !!observations
+      : (coverage?.ready ?? (collected.fit_views.length >= 3 && collected.validation_views.length >= 2));
   const [rigid, setRigid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -225,6 +230,34 @@ export function RealShotMultiviewCalibration({
           <option value="collected">Annotated in this review</option>
         </select>
       </label>
+      {coverage && coverage.markers.length > 0 && (
+        <section aria-label="Marker evidence before fitting">
+          <h4>Marker evidence before fitting</h4>
+          <p>Each of the four or five dots needs at least 3 fit views and 2 independent check views.</p>
+          {!coverage.independent && <p>Replace repeated or assisted check images with independent originals.</p>}
+          {!coverage.completeSet && <p>Record four or five distinct visible marker labels.</p>}
+          <ul>
+            {coverage.markers.map(({ label, fit, check, fitNeeded, checkNeeded }) => (
+              <li key={label}>
+                {label}: {fit} fit · {check} check.
+                {!!(fitNeeded || checkNeeded) &&
+                  ` Needs ${[
+                    ...(fitNeeded ? [`${fitNeeded} more fit`] : []),
+                    ...(checkNeeded ? [`${checkNeeded} more check`] : []),
+                  ].join(' and ')}.`}
+              </li>
+            ))}
+          </ul>
+          {coverage.ready ? (
+            <p>Ready to run the separate geometry check. Counts alone do not validate the result.</p>
+          ) : (
+            <p>
+              Reopen a frame to mark only a clearly visible missing dot, or add another original in the missing role. Do
+              not copy a position or reuse a fitting frame for a check.
+            </p>
+          )}
+        </section>
+      )}
       <button disabled={disabled || busy || !optics || !ready || !rigid} onClick={() => void fit()}>
         {busy ? 'Fitting marker views…' : 'Fit and check multi-view marker candidate'}
       </button>

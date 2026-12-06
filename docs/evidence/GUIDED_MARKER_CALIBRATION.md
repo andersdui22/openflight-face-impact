@@ -16,3 +16,16 @@ Board orientation and visible marker identities still require operator
 confirmation. This does not auto-label partly visible dots, replace a
 held-out view, fit geometry without a separate action, save any club
 profile, or establish physical measurement accuracy.
+
+## When a dot is missing in one view
+
+The desktop workflow counts observations of each label before enabling Fit.
+Finishing the five suggested views does not mean all the labels were seen
+often enough. Each of four or five observed labels needs at least three
+fitting observations and two independent checks, matching the solver.
+
+The app identifies the label and missing role. Only add the mark if it is
+visible, or use another original image in the same role. A repeated frame
+or a check already used for assisted annotation cannot increase support.
+Counts allow the separate geometry test; they are not a physical or metric
+accuracy claim. The imported annotation path is unchanged.
