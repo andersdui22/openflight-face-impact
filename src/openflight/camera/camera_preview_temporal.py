@@ -15,6 +15,7 @@ from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX, live_optical_rim
 
 MAX_PREVIEW_SAMPLES = 12
 MIN_DISTINCT_FRAMES = 3
+_MARKER_LUMA_CEILING = 250
 
 
 def _validate(images):
@@ -111,6 +112,9 @@ def _frame_summary(image, options):
         "unique_round_contour": len(circles) == 1,
         "round_count": len(circles),
         "marker_count": None if markers is None else len(markers),
+        "near_ceiling_marker_count": None if markers is None else sum(
+            point.peak_luma >= _MARKER_LUMA_CEILING for point in markers
+        ),
         "marker_contrasts": [point.local_contrast for point in markers or ()],
         "face_outline": next(_face_outlines(image, options.face_edge), None) is not None,
         "spread": _edge_spread(image, circles),
@@ -221,6 +225,10 @@ def _sequence_report(distinct, sampled, options):
         "stationary_round_candidate_size": size,
         "optical_rim_precheck": _optical_rim_precheck(distinct, measures, size) if eligible else None,
         "marker_candidate_counts": [row["marker_count"] for row in measures],
+        "near_ceiling_marker_candidate_counts": [
+            row["near_ceiling_marker_count"] for row in measures
+        ],
+        "marker_candidate_luma_ceiling": _MARKER_LUMA_CEILING,
         "marker_local_contrast_median": marker_contrast,
         "face_outline_candidate_frames": count_frames("face_outline"),
         "temporal_noise_proxy": _noise_proxy(distinct) if eligible else None,

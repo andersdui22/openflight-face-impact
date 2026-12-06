@@ -70,6 +70,7 @@ def test_sequence_preview_reports_distinct_luma_without_changing_buffer_or_legac
 
     ring = TriggeredFrameBuffer(3, 3, capacity=60)
     images = [np.full((48, 64), code, dtype=np.uint8) for code in (10, 10, 11, 12)]
+    images[-1][12:16, 14:18] = 252
     for index, image in enumerate(images):
         ring.add_frame(CameraFrame(image, index, index * 1_000_000, 0, 0,
                                   driver_sample={"delivery_sequence": index}))
@@ -90,6 +91,8 @@ def test_sequence_preview_reports_distinct_luma_without_changing_buffer_or_legac
     assert response.json["sequence"]["unique_frames"] == 3
     assert response.json["sequence"]["repeated_sampled_frames"] == 1
     assert response.json["sequence"]["host_window_ms"] == 3
+    assert response.json["sequence"]["near_ceiling_frame_count"] == 0
+    assert response.json["sequence"]["near_ceiling_marker_candidate_counts"] == [0, 0, 1]
     assert ring.buffered_frames == 4 and ring.session_id == identity
     assert ring.latest_frame.image is images[-1]
     assert not ring.capture_busy

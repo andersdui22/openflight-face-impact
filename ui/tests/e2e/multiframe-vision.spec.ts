@@ -55,6 +55,8 @@ test('automatically reviews distinct preview frames and applies suggestions only
             },
             optical_rim_precheck: { status: 'size_not_consistently_supported', tested: 0 },
             marker_candidate_counts: [null, 4, 4, 5],
+            near_ceiling_marker_candidate_counts: [null, 0, 2, 1],
+            marker_candidate_luma_ceiling: 250,
             marker_local_contrast_median: 64,
             face_outline_candidate_frames: 3,
             temporal_noise_proxy: { median_pair_p90_abs_delta_luma: 2, eligible_pairs: 2 },
@@ -90,11 +92,18 @@ test('automatically reviews distinct preview frames and applies suggestions only
   const review = preview.getByLabel('Image quality recommendations');
   await expect(review.getByRole('status')).toContainText('4 distinct luma images');
   await expect(review).toContainText('edge spread: Not enough evidence');
+  await expect(review).toContainText('Near-ceiling candidates per distinct image: unavailable, 0, 2, 1.');
+  await expect(review).toContainText('Candidate peak raw luma ≥ 250.');
+  await expect(review).toContainText("This is a review threshold, not the camera driver's clipping limit.");
+  await expect(review).toContainText('These are not confirmed markers.');
   await expect(review).toContainText('Radius 7.6 px across 4 distinct images');
   await expect(review).toContainText('If this is the ball, it appears too small for optical depth estimation.');
   await expect(review).toContainText('Not tested: the stationary candidate was not consistently large enough');
   expect(calls).toBe(1);
   expect(applied).toBe(false);
+  if (process.env.OPENFLIGHT_CAMERA_MARKER_CEILING_SCREENSHOT) {
+    await review.screenshot({ path: process.env.OPENFLIGHT_CAMERA_MARKER_CEILING_SCREENSHOT, type: 'jpeg' });
+  }
   if (process.env.OPENFLIGHT_CAMERA_SMALL_SCREENSHOT) {
     await review.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SMALL_SCREENSHOT, type: 'jpeg' });
   }
@@ -117,6 +126,8 @@ test('automatically reviews distinct preview frames and applies suggestions only
           unique_frames: 4,
           repeated_sampled_frames: 2,
           host_window_ms: null,
+          near_ceiling_marker_candidate_counts: [null, null, null, null],
+          marker_candidate_luma_ceiling: 250,
           optical_rim_precheck: {
             status: 'tested',
             tested: 4,
@@ -134,6 +145,7 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(review).toContainText('0 of 4 distinct candidate frames supported a rim');
   await expect(review).toContainText('does not confirm ball identity, a moving rim, or contact');
   await expect(review).toContainText('4 frames: The ball is too close to the image boundary');
+  await expect(review).not.toContainText('Near-ceiling candidates per distinct image');
   if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
     const note = preview.getByText('After changing driver settings, wait for new preview images', { exact: false });
     await note.scrollIntoViewIfNeeded();
@@ -176,5 +188,6 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(review).toContainText('15 repeated payloads');
   await expect(review).not.toContainText('If this is the ball');
   await expect(review).not.toContainText('Optical ball rim precheck');
+  await expect(review).not.toContainText('Near-ceiling candidates per distinct image');
   await expect(review.getByRole('button', { name: 'Try marker level 180 in preview only' })).toHaveCount(0);
 });
