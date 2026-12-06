@@ -94,3 +94,14 @@ A requested mask for the first moving frame is rejected. Native delivery
 order is not sensor exposure timing. This is a conditional review primitive,
 not a new live acceptance path, replacement moving-ball position, or
 an automatically saved physical result.
+
+In the desktop Replay page, an eligible retained native shot and its exact
+saved club calibration expose **Review visible ball edge with saved
+calibration**. Load the last stationary original, draw a rectangle over
+independently visible foreground, and confirm the annotation. Replay
+reconstructs the saved bracket with the original detection settings, requires
+the same confirmed departure, and displays the conditional comparison.
+A different club, calibration revision, recording, target hash, missing
+native receipt, unreadable frames or failed bracket comparison withhold it.
+Imported clips and calibration captures do not use this route. The operation
+does not write the recording, change the existing shot or save a metric.

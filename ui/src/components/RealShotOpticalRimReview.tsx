@@ -63,6 +63,7 @@ function RimFrame({
   coordinates,
   reviewed,
   disabled,
+  occlusionLabel = 'amber is the excluded box',
   onBox,
 }: {
   preview: Preview;
@@ -71,6 +72,7 @@ function RimFrame({
   coordinates: string;
   reviewed?: Endpoint;
   disabled: boolean;
+  occlusionLabel?: string;
   onBox: (box: string) => void;
 }) {
   const start = useRef<{ pointer: number; pixel: Point } | null>(null);
@@ -173,7 +175,7 @@ function RimFrame({
         {reviewed
           ? (reviewed.reason ??
             (occlusion
-              ? `${reviewed.samples_xy_px.length} visible partial rim samples; amber is the excluded box`
+              ? `${reviewed.samples_xy_px.length} visible partial rim samples; ${occlusionLabel}`
               : `${reviewed.samples_xy_px.length} candidate raster samples`))
           : 'Drag to set the blue box'}
         {reviewed?.partial_subpixel_comparison?.status === 'interpolated_visible_edges_only' &&
@@ -465,6 +467,193 @@ export function RealShotOpticalRimReview({
           />
         ))}
       </div>
+    </details>
+  );
+}
+
+type NativeComparison = {
+  status: 'conditional_visible_rim_review';
+  recording_id: string;
+  profile_revision: string;
+  target_frame_index: number;
+  target_payload_sha256: string;
+  address_frame_indexes: number[];
+  physically_validated: false;
+  sensor_contact_time_known: false;
+  archived: false;
+  review: {
+    candidate: {
+      samples_xy_px: Point[];
+      subpixel?: { edges: { interpolated_xy_px: Point }[] } | null;
+    };
+  };
+};
+
+export function NativeReplayPartialRim({
+  recordingId,
+  mode,
+  original,
+  clubId,
+  clubProfile,
+  revision,
+}: {
+  recordingId: string;
+  mode: Mode;
+  original: { index: number; sha256: string };
+  clubId: string;
+  clubProfile: object;
+  revision: string;
+}) {
+  const [preview, setPreview] = useState<Preview>();
+  const [selection, setSelection] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [result, setResult] = useState<NativeComparison>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { width, height } = mode;
+  const rectangle = selection
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(Number);
+  const validBox =
+    rectangle.length === 4 &&
+    rectangle.every(Number.isInteger) &&
+    rectangle[0] >= 0 &&
+    rectangle[1] >= 0 &&
+    rectangle[2] <= width &&
+    rectangle[3] <= height &&
+    rectangle[2] > rectangle[0] &&
+    rectangle[3] > rectangle[1];
+
+  function changeBox(value: string) {
+    setSelection(value);
+    setConfirmed(false);
+    setResult(undefined);
+    setError('');
+  }
+
+  async function load() {
+    setBusy(true);
+    setError('');
+    changeBox('');
+    try {
+      const response = await setupRequest('continuous-frame', {
+        id: recordingId,
+        index: original.index,
+        view: 'raw',
+      });
+      setPreview({ ...original, uri: await pngData(await response.blob()) });
+    } catch (failure) {
+      setPreview(undefined);
+      setError(failure instanceof Error ? failure.message : 'Original saved frame unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function review() {
+    if (!preview || !confirmed || !validBox) return;
+    setBusy(true);
+    setError('');
+    setResult(undefined);
+    try {
+      const reply: NativeComparison = await (
+        await setupRequest('continuous-native-partial-rim-review', {
+          id: recordingId,
+          club_id: clubId,
+          club_profile: clubProfile,
+          target_frame_index: original.index,
+          target_payload_sha256: original.sha256,
+          observed_occlusion_xyxy: rectangle,
+          confirmed_visible_occluder: true,
+        })
+      ).json();
+      if (
+        reply.recording_id !== recordingId ||
+        reply.status !== 'conditional_visible_rim_review' ||
+        reply.target_frame_index !== original.index ||
+        reply.target_payload_sha256 !== original.sha256 ||
+        reply.profile_revision !== revision ||
+        reply.physically_validated !== false ||
+        reply.sensor_contact_time_known !== false ||
+        reply.archived !== false
+      )
+        throw new Error('Review does not match the saved frame and original calibration.');
+      setResult(reply);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Conditional optical review unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const edges = result?.review.candidate.subpixel?.edges;
+  const overlay: Endpoint | undefined =
+    result && preview
+      ? {
+          index: original.index,
+          sha256: original.sha256,
+          status: 'partial_candidate_requires_optical_review',
+          reason: null,
+          roi_xyxy: [0, 0, width, height],
+          original_png_base64: '',
+          occlusion_xyxy: [rectangle[0], rectangle[1], rectangle[2], rectangle[3]],
+          samples_xy_px: result.review.candidate.samples_xy_px,
+          ...(edges && { partial_subpixel_comparison: { status: 'interpolated_visible_edges_only', edges } }),
+        }
+      : undefined;
+
+  return (
+    <details aria-label="Calibrated partial rim review">
+      <summary>Review visible ball edge with saved calibration</summary>
+      <p>
+        Uses the saved last stationary frame and three independent earlier address images. Drag a box over foreground
+        you actually see. This does not save a measurement, fill a hidden contour, or change the shot result.
+      </p>
+      <button type="button" disabled={busy} onClick={() => void load()}>
+        Load last stationary original
+      </button>
+      {preview && (
+        <fieldset className="impact-controls__fields" disabled={busy}>
+          <RimFrame
+            preview={preview}
+            width={width}
+            height={height}
+            coordinates={selection}
+            reviewed={overlay}
+            occlusionLabel="amber is your marked foreground"
+            disabled={busy}
+            onBox={changeBox}
+          />
+          <label>
+            Visible foreground box X0, Y0, X1, Y1
+            <input value={selection} onChange={(event) => changeBox(event.target.value)} />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={confirmed}
+              disabled={!validBox}
+              onChange={(event) => {
+                setConfirmed(event.target.checked);
+                setResult(undefined);
+                setError('');
+              }}
+            />
+            I can see the foreground in this original frame
+          </label>
+          <button type="button" disabled={!validBox || !confirmed} onClick={() => void review()}>
+            Check visible edge without saving
+          </button>
+        </fieldset>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <p role="status">
+          Conditional optical comparison from address frames {result.address_frame_indexes.join(', ')}. No Face Impact
+          or sensor timing was established.
+        </p>
+      )}
     </details>
   );
 }
