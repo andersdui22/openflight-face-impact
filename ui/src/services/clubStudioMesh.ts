@@ -53,6 +53,7 @@ export async function reviewLocalClubMeshScale(input: MeshScaleInput): Promise<M
 
 export type ClubStudioFaceInput = {
   surface: 'planar' | 'curved';
+  face_handedness?: 'left' | 'right';
   axes: { centre: MeshPoint; toe: MeshPoint; top: MeshPoint; view_outward: MeshPoint };
   scale: MeshScaleInput;
   fit: MeshPoint[];
@@ -75,6 +76,7 @@ export type ClubStudioOutlineCandidate = {
 export type ClubStudioFaceCandidate = {
   surface: ClubStudioFaceInput['surface'];
   axes_in_source_coordinates: [MeshPoint, MeshPoint, MeshPoint];
+  anatomical_toe_in_source_coordinates?: MeshPoint;
   fit_count: number;
   held_out_count: number;
   fit_rms_mm: number;

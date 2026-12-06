@@ -39,7 +39,14 @@ function FaceCandidateResult({ result }: { result: ClubStudioFaceCandidate }) {
         {['Toe axis', 'Top axis', 'Outward axis'].map((label, index) => (
           <div key={label}>
             <dt>{label}</dt>
-            <dd>{result.axes_in_source_coordinates[index].map((axis) => axis.toFixed(4)).join(', ')}</dd>
+            <dd>
+              {(index === 0 && result.anatomical_toe_in_source_coordinates
+                ? result.anatomical_toe_in_source_coordinates
+                : result.axes_in_source_coordinates[index]
+              )
+                .map((axis) => axis.toFixed(4))
+                .join(', ')}
+            </dd>
           </div>
         ))}
       </dl>
@@ -62,6 +69,7 @@ export default function ClubStudioFaceReview({
   scale,
 }: Props) {
   const [surface, setSurface] = useState<ClubStudioFaceInput['surface'] | ''>('');
+  const [hand, setHand] = useState<ClubStudioFaceInput['face_handedness']>();
   const [confirmed, setConfirmed] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [pending, setPending] = useState(false);
@@ -70,6 +78,7 @@ export default function ClubStudioFaceReview({
     centre && toe && top && outward && scale && fit.length >= 8 && heldOut.length >= 4 && surface
       ? {
           surface,
+          ...(hand && { face_handedness: hand }),
           axes: { centre, toe, top, view_outward: outward },
           scale,
           fit,
@@ -120,6 +129,21 @@ export default function ClubStudioFaceReview({
             <option value="">Choose the face type</option>
             <option value="planar">Planar</option>
             <option value="curved">Curved (bulge and roll)</option>
+          </select>
+        </label>
+        <label className="club-studio-label">
+          Physical club handedness
+          <select
+            value={hand ?? ''}
+            disabled={pending}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setHand(value === 'right' || value === 'left' ? value : undefined);
+            }}
+          >
+            <option value="">Not specified (existing convention)</option>
+            <option value="right">Right-handed club</option>
+            <option value="left">Left-handed club</option>
           </select>
         </label>
         <label className="club-studio-label">

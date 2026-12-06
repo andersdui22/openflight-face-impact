@@ -182,3 +182,24 @@ def test_curve_outline_refuses_extrapolation_beyond_radius_domain(client):
     response = client.post(URL, json=payload, headers=HEADERS)
     assert response.status_code == 422
     assert "curved surface domain" in response.json["error"]
+
+
+@pytest.mark.parametrize("curved", [False, True])
+def test_review_right_handed_club_keeps_outward_normal_and_anatomical_toe(client, curved):
+    """The anatomical toe axis can have the opposite sign from proper model-frame X."""
+    payload = _payload(curved)
+    payload["axes"]["toe"] = [-25, 0, 0]
+    payload["face_handedness"] = "right"
+    payload["outline"] = _outline(curved)
+    response = client.post(URL, json=payload, headers=HEADERS)
+    assert response.status_code == 200
+    result = response.json
+    assert result["physically_validated"] is False
+    assert result["axes_in_source_coordinates"] == np.eye(3).tolist()
+    assert result["anatomical_toe_in_source_coordinates"] == [-1, 0, 0]
+    assert result["outline_review"]["heel_to_toe_chord_mm"] == pytest.approx(84.)
+    if curved:
+        assert result["bulge_radius_mm"] == pytest.approx(240., abs=.01)
+        assert result["roll_radius_mm"] == pytest.approx(190., abs=.01)
+    payload["face_handedness"] = "left"
+    assert client.post(URL, json=payload, headers=HEADERS).status_code == 422

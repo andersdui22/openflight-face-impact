@@ -20,10 +20,13 @@ class MeasuredMeshSpan:
 
 @dataclass(frozen=True)
 class MeshFaceAxes:
+    """Anatomical axis picks from the model with optional physical club hand."""
+
     origin_xyz: tuple[float, float, float]
     toe_xyz: tuple[float, float, float]
     crown_xyz: tuple[float, float, float]
     outward_xyz: tuple[float, float, float]
+    face_handedness: str | None = None
 
 
 @dataclass(frozen=True)
@@ -95,7 +98,10 @@ def _face_transform(axes, scale):
     origin, toe, crown, outward = scale * _points(
         [axes.origin_xyz, axes.toe_xyz, axes.crown_xyz, axes.outward_xyz], (4, 4), "face axes",
     )
-    x = _direction(toe - origin)
+    if axes.face_handedness not in (None, "left", "right"):
+        raise ValueError("Choose left or right physical club handedness")
+    # Proper X points toward the heel on a right-hand club to preserve top and outward.
+    x = _direction(toe - origin) * (-1 if axes.face_handedness == "right" else 1)
     y_raw = _direction(crown - origin)
     if abs(float(x @ y_raw)) > .5:
         raise ValueError("Toe and crown directions do not constrain separate face axes")
