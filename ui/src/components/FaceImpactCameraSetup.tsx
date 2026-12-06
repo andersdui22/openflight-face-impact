@@ -8,6 +8,7 @@ import {
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactNativeControls } from './FaceImpactNativeControls';
+import { FaceImpactOverheadCamera } from './FaceImpactOverheadCamera';
 import { useEffect, useRef, useState } from 'react';
 import type { PreviewState } from './FaceImpactCameraPreview';
 
@@ -412,6 +413,14 @@ export function FaceImpactCameraSetup({
   return (
     <SetupContainer className="impact-controls" aria-label="Face Impact camera setup" hidden={!visible}>
       {page === undefined && <summary>Camera setup and diagnostics</summary>}
+      {(page === undefined || page === 'camera') && (
+        <FaceImpactOverheadCamera
+          primary={[identity, diagnostics?.identity?.selected, diagnostics?.identity?.opened]}
+          primaryBusy={busy}
+          hasCaptureOwner={diagnostics !== null}
+          backendReady={!waitingForBackend}
+        />
+      )}
       {page === 'vision' && (
         <p>
           Choose the device and load its modes under Camera setup. Start or reconnect there to apply a saved profile.
