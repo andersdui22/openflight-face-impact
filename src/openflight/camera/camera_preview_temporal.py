@@ -246,10 +246,26 @@ def _quality_notes(sequence, proposed):
         return ["Insufficient independent images. Wait for at least three distinct preview frames."]
     notes = []
     if sequence["dark_frame_count"] >= .75 * count:
-        notes.append(
-            "Across most sampled frames the scene is dark. First compare added continuous light "
-            "or a different light angle while retaining the working short-exposure IR profile."
+        # A bright component may occupy almost none of the raster. Do not
+        # recommend global brightening just because the wide field is dark.
+        ceiling_frames = sum(
+            total is not None and near is not None and 3 <= total <= 2 * near
+            for total, near in zip(sequence["marker_candidate_counts"],
+                                   sequence["near_ceiling_marker_candidate_counts"], strict=True)
         )
+        if ceiling_frames >= max(MIN_DISTINCT_FRAMES, (count + 1) // 2):
+            notes.append(
+                "Most of the image is dark while many marker candidates are near the raw luma "
+                "ceiling. Keep the short-exposure profile. Compare a different IR light angle or "
+                "diffuse fill toward the ball without brightening the dots. Recheck both the ball "
+                "rim and marker peaks."
+            )
+        else:
+            notes.append(
+                "Across most sampled frames the scene is dark. First compare added continuous "
+                "light or a different light angle while retaining the working short-exposure IR "
+                "profile."
+            )
     if sequence["near_ceiling_frame_count"] >= .5 * count:
         notes.append(
             "Many frames have extensive near-ceiling luma. Compare reduced light or gain before "
