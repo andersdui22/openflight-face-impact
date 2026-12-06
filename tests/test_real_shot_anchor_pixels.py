@@ -70,3 +70,28 @@ def test_native_recording_route_preserves_authorization_and_original(tmp_path, m
     assert status == 200 and headers["Cache-Control"] == "no-store"
     assert sorted(map(tuple, result["unlabelled_pixels_px"])) == sorted(centers)
     assert frames.read_bytes() == stream.getvalue()
+
+
+def test_anchor_refines_only_qualified_lobes_and_preserves_candidate_provenance():
+    stream, manifest, request, _ = _scene(0)
+    expected = (44.27, 38.41)
+    yy, xx = np.indices((100, 160))
+    image = np.full((100, 160), 35.0)
+    image += 190 * np.exp(-0.5 * ((xx - expected[0])**2 + (yy - expected[1])**2) / 1.15**2)
+    image[38:41, 101:104] = 255
+    luma = np.rint(image).astype(np.uint8)
+    raw = luma.tobytes() + bytes([128]) * (luma.size // 2)
+    manifest["frames"][0]["sha256"] = sha256(raw).hexdigest()
+    request["frame"]["frame_sha256"] = manifest["frames"][0]["sha256"]
+    stream = io.BytesIO(stream.getvalue()[:6] + raw)
+    original = stream.getvalue()
+
+    result = suggest_unlabelled_anchor_pixels(stream, manifest, request)
+    assert len(result["unlabelled_pixels_px"]) == 2
+    pairs = sorted(zip(result["unlabelled_pixels_px"], result["localization_basis"], strict=True))
+    assert pairs[0][0] == pytest.approx(expected, abs=0.025)
+    assert pairs[0][1] == "original_luma_subpixel_candidate"
+    assert pairs[1] == ([102., 39.], "component_weighted_centroid")
+    assert result["evidence_class"] == "visible_candidate_requires_review"
+    assert "labels" not in result
+    assert stream.getvalue() == original

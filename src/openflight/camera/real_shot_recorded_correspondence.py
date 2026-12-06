@@ -15,6 +15,7 @@ from .real_shot_multiview_calibration import (
     fit_recording_multiview_markers,
 )
 from .recording_observations import decode_recorded_luma
+from .subpixel_marker import refine_observed_marker
 
 
 def _int_exact(value):
@@ -64,13 +65,27 @@ def suggest_unlabelled_anchor_pixels(stream, manifest, data):
     mode = manifest["mode"]
     if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
         raise ValueError("Anchor candidate review requires frames between 80×80 and 1920×1200")
-    pixels = _candidate_pixels(decode_recorded_luma(read_payload(stream, entry), mode), threshold)
+    image = decode_recorded_luma(read_payload(stream, entry), mode)
+    candidates = _candidate_pixels(image, threshold)
+    pixels, basis = [], []
+    for centroid in candidates:
+        try:
+            refined = refine_observed_marker(image, centroid)
+        except np.linalg.LinAlgError:
+            refined = None
+        if refined is None:
+            pixels.append(centroid.tolist())
+            basis.append("component_weighted_centroid")
+        else:
+            pixels.append(list(refined))
+            basis.append("original_luma_subpixel_candidate")
     return {
         "index": index,
         "frame_sha256": entry["sha256"],
         "image_size": [mode["width"], mode["height"]],
         "marker_threshold": threshold,
-        "unlabelled_pixels_px": pixels.tolist(),
+        "unlabelled_pixels_px": pixels,
+        "localization_basis": basis,
         "evidence_class": "visible_candidate_requires_review",
     }
 
