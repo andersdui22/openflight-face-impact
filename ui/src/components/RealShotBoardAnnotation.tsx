@@ -49,6 +49,8 @@ type Suggestions = {
 
 const ids = ['A', 'B', 'C', 'D', 'E'] as const;
 
+export type FaceLandmarkChoice = { id: string; label: string };
+
 export function RealShotBoardAnnotation({
   recordingId,
   frameIndex,
@@ -60,6 +62,7 @@ export function RealShotBoardAnnotation({
   onAssisted,
   onChange,
   disabled,
+  faceLandmarks,
 }: {
   recordingId: string;
   frameIndex: number;
@@ -71,11 +74,17 @@ export function RealShotBoardAnnotation({
   onAssisted: (hashes: string[]) => void;
   onChange: (views: AnnotationSplit) => void;
   disabled: boolean;
+  faceLandmarks?: readonly FaceLandmarkChoice[];
 }) {
+  const faceMode = !!faceLandmarks;
+  const choices = faceLandmarks ?? ids.map((id) => ({ id, label: id }));
+  const firstMarker = choices[0].id;
+  const pointName = faceMode ? 'landmark' : 'marker';
+  const heading = faceMode ? 'Mark face landmarks in saved frames' : 'Annotate saved calibration frames';
   const [preview, setPreview] = useState<{ detection: Detected; url: string } | null>(null);
   const [orientation, setOrientation] = useState('');
   const [confirmed, setConfirmed] = useState(false);
-  const [marker, setMarker] = useState<string>('A');
+  const [marker, setMarker] = useState(firstMarker);
   const [points, setPoints] = useState<Record<string, Point>>({});
   const [split, setSplit] = useState<keyof AnnotationSplit>('fit_views');
   const [busy, setBusy] = useState(false);
@@ -92,7 +101,7 @@ export function RealShotBoardAnnotation({
     preview &&
     roles.find((role) => plan?.[role].some((frame) => frame.frame_sha256 === preview.detection.frame_sha256));
   const reservedCheck = plannedRole === 'validation_views';
-  const reviewByHand = !!plan;
+  const reviewByHand = !!plan || faceMode;
   const assisted = !!preview && assistedHashes.has(preview.detection.frame_sha256);
   const mounted = useRef(false);
   useEffect(() => {
@@ -176,7 +185,7 @@ export function RealShotBoardAnnotation({
     setError('');
     setOrientation('');
     setConfirmed(false);
-    setMarker('A');
+    setMarker(firstMarker);
     setPoints({});
     setBusy(true);
     try {
@@ -275,12 +284,14 @@ export function RealShotBoardAnnotation({
   }
 
   return (
-    <details aria-label="Annotate saved calibration frames">
-      <summary>Annotate saved calibration frames</summary>
+    <details aria-label={heading}>
+      <summary>{heading}</summary>
       <p>
         Use the replay timeline to select a frame, then load it here. Confirm the same physical board origin and
-        positive axes in every view. Click only dots you can see, and keep each letter assigned to the same physical
-        dot.
+        positive axes in every view.{' '}
+        {faceMode
+          ? 'Click only a face landmark you can identify in the original image. Leave it unmarked if uncertain.'
+          : 'Click only dots you can see, and keep each letter assigned to the same physical dot.'}
       </p>
       <button
         type="button"
@@ -301,7 +312,11 @@ export function RealShotBoardAnnotation({
       {plan && (
         <fieldset aria-label="Guided calibration frames" disabled={disabled || busy}>
           <legend>Guided calibration frames</legend>
-          <p>These are board views, not confirmed dot observations. Review the board axes and dots in each.</p>
+          <p>
+            {faceMode
+              ? 'These are board views, not confirmed face landmarks. Review the board axes and visible landmarks in each.'
+              : 'These are board views, not confirmed dot observations. Review the board axes and dots in each.'}
+          </p>
           {roles.map((role) => (
             <p key={role}>
               {role === 'fit_views' ? 'Fitting ' : 'Independent check '}
@@ -363,10 +378,10 @@ export function RealShotBoardAnnotation({
               I confirm the physical board origin and both axes
             </label>
             <label>
-              Marker to annotate
+              {faceMode ? 'Face landmark to mark' : 'Marker to annotate'}
               <select value={marker} disabled={disabled} onChange={(e) => setMarker(e.target.value)}>
-                {ids.map((label) => (
-                  <option key={label} value={label}>
+                {choices.map(({ id, label }) => (
+                  <option key={id} value={id}>
                     {label}
                   </option>
                 ))}
@@ -387,7 +402,10 @@ export function RealShotBoardAnnotation({
             </label>
           </div>
           {reservedCheck && (
-            <p>Independent check frame: confirm the board and mark the visible dots without suggestions.</p>
+            <p>
+              Independent check frame: confirm the board and mark the visible {faceMode ? 'landmarks' : 'dots'} without
+              suggestions.
+            </p>
           )}
           {seedMarkerIds && !duplicate && !reviewByHand && (
             <div className="impact-controls__fields">
@@ -443,7 +461,7 @@ export function RealShotBoardAnnotation({
           )}
           <div style={{ position: 'relative', width: '100%', maxWidth: '36rem' }}>
             <img
-              alt="Raw saved frame for marker annotation"
+              alt={faceMode ? 'Raw saved frame for face landmark annotation' : 'Raw saved frame for marker annotation'}
               src={preview.url}
               style={{ display: 'block', width: '100%' }}
               onClick={(event) => {
@@ -533,7 +551,7 @@ export function RealShotBoardAnnotation({
               {choice.positive_y_corner_px.map(Math.round).join(', ')}).
             </p>
           )}
-          <ul aria-label="Clicked marker coordinates">
+          <ul aria-label={`Clicked ${pointName} coordinates`}>
             {Object.entries(points).map(([label, point]) => (
               <li key={label}>
                 {label}: {point.map((n) => n.toFixed(1)).join(', ')} px{' '}
@@ -544,7 +562,7 @@ export function RealShotBoardAnnotation({
                     setPoints((old) => Object.fromEntries(Object.entries(old).filter(([id]) => id !== label)))
                   }
                 >
-                  Remove marker {label}
+                  Remove {pointName} {label}
                 </button>
               </li>
             ))}

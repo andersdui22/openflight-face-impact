@@ -214,4 +214,67 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   if (process.env.OPENFLIGHT_GUIDED_SCREENSHOT) {
     await plan.screenshot({ path: process.env.OPENFLIGHT_GUIDED_SCREENSHOT, type: 'jpeg' });
   }
+  await page.route('**/api/face-impact/camera-setup/multiview-face-landmarks', (route) => {
+    const payload = route.request().postDataJSON();
+    expect(payload.id).toBe(same);
+    expect(payload.visible_face_landmarks_confirmed).toBe(true);
+    expect(payload.landmark_ids).toEqual(['toe']);
+    expect(payload.annotations.fit_views.map((row: { index: number }) => row.index)).toEqual([0, 1, 2]);
+    expect(payload.annotations.validation_views.map((row: { index: number }) => row.index)).toEqual([3, 4]);
+    return route.fulfill({
+      json: {
+        schema: 'openflight-recorded-face-landmarks-review-v1',
+        recording_id: same,
+        face_origin_known: false,
+        metric_impact_ready: false,
+        physically_validated: false,
+        landmarks: [{ label: 'toe', xyz_board_mm: [80, 5, 6], evidence: { held_out_max_error_px: 0.1 } }],
+      },
+    });
+  });
+  const face = multi.getByLabel('Review visible face landmarks', { exact: true });
+  await face.getByText('Review visible face landmarks', { exact: true }).click();
+  await face.getByText('Mark face landmarks in saved frames', { exact: true }).click();
+  const review = face.getByRole('button', { name: 'Review only the supported face landmarks' });
+  await expect(review).toBeDisabled();
+  await face.getByRole('button', { name: 'Suggest three fitting and two independent check frames' }).click();
+  const facePlan = face.getByRole('group', { name: 'Guided calibration frames', exact: true });
+  for (const [index, role] of [
+    [0, 'Fit'],
+    [1, 'Fit'],
+    [2, 'Fit'],
+    [3, 'Check'],
+    [4, 'Check'],
+  ] as const) {
+    await facePlan.getByRole('button', { name: `${role} frame ${index}`, exact: true }).click();
+    await face.getByLabel('Board orientation').selectOption('0');
+    await face.getByLabel('I confirm the physical board origin and both axes').check();
+    await face.getByLabel('Face landmark to mark').selectOption('toe');
+    const photo = face.getByRole('img', { name: 'Raw saved frame for face landmark annotation' });
+    await photo.click({ position: { x: 120, y: 120 } });
+    await face.getByRole('button', { name: 'Add annotated frame' }).click();
+    await expect(facePlan.getByRole('button', { name: `${role} frame ${index} (reviewed)` })).toBeDisabled();
+  }
+  await expect(face.getByLabel('Face landmark evidence')).toContainText(
+    'Toe reference: 3/3 fit, 2/2 check. Ready to review.'
+  );
+  await expect(face.getByLabel('Face landmark evidence')).toContainText(
+    'Identifiable face reference centre: 0/3 fit, 0/2 check. Withheld'
+  );
+  await expect(review).toBeDisabled();
+  await face.getByLabel('I marked the same physical landmarks in the fitting and check frames').check();
+  await review.click();
+  const result = face.getByLabel('Face landmark review result');
+  await expect(result).toContainText('Toe reference: maximum held-out error 0.10 px.');
+  await expect(result).toContainText('No club profile changed');
+  await expect(result).not.toContainText('centre');
+  if (process.env.OPENFLIGHT_FACE_LANDMARK_SCREENSHOT) {
+    await face.getByLabel('Face landmark evidence').screenshot({
+      path: process.env.OPENFLIGHT_FACE_LANDMARK_SCREENSHOT,
+      type: 'jpeg',
+    });
+  }
+  await face.getByRole('button', { name: 'Remove frame 4', exact: true }).click();
+  await expect(result).toHaveCount(0);
+  await expect(review).toBeDisabled();
 });
