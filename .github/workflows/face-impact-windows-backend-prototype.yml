@@ -10,6 +10,8 @@ on:
       - scripts/face-impact-windows-backend-requirements.txt
       - scripts/build-face-impact-windows.ps1
       - scripts/face-impact-backend-entry.py
+      - scripts/calibration-export/**
+      - tests/windows_calibration_export_smoke.ps1
       - src/openflight/camera/offline_capture_recording.py
       - src/openflight/camera/continuous_recording*.py
       - src/openflight/camera/recording_observations.py

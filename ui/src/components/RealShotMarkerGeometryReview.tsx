@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import type { SavedMarkerReviewStatus } from '../hooks/useSavedMarkerReviewStatus';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { ClubMarkerProfile } from './RealShotClubProfiles';
 
@@ -49,6 +50,7 @@ export function RealShotMarkerGeometryReview({
   clubId,
   profile,
   stored,
+  savedStatus,
   sessionCandidate,
   disabled,
   onSave,
@@ -57,34 +59,16 @@ export function RealShotMarkerGeometryReview({
   clubId: string;
   profile: ClubMarkerProfile;
   stored?: MarkerGeometrySidecar;
+  savedStatus: SavedMarkerReviewStatus;
   sessionCandidate?: string | null;
   disabled: boolean;
   onSave: (sidecar: MarkerGeometrySidecar | undefined) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [labels, setLabels] = useState<string[]>([]);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [checked, setChecked] = useState<{ scope: string; state: 'matches' | 'stale' | 'unavailable' }>();
-  const scope = JSON.stringify({ player_id: playerId, club_id: clubId, profile, sidecar: stored });
-
-  useEffect(() => {
-    if (!expanded || !stored) return;
-    const request = new AbortController();
-    setupRequest(reviewAction + '-status', JSON.parse(scope), request.signal)
-      .then((response) => response.json())
-      .then((result) => {
-        if (!request.signal.aborted)
-          setChecked({ scope, state: result.matches_profile === true ? 'matches' : 'stale' });
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setChecked({ scope, state: 'unavailable' });
-      });
-    return () => request.abort();
-  }, [expanded, scope, stored]);
-
   function chooseCandidate(raw: string) {
     const parsed = readCandidate(raw);
     if (parsed.ids.length !== profile.reference_px.length)
@@ -133,9 +117,8 @@ export function RealShotMarkerGeometryReview({
     }
   }
 
-  const status = checked?.scope === scope ? checked.state : 'checking';
   return (
-    <details aria-label="Club marker geometry review" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details aria-label="Club marker geometry review">
       <summary>Club marker geometry review (optional)</summary>
       <p>
         Save a board-local candidate for review only. The existing calibration, tracking and impact calculation are
@@ -144,15 +127,15 @@ export function RealShotMarkerGeometryReview({
       {stored && (
         <>
           <p role="status">
-            {status === 'matches'
+            {savedStatus === 'matches'
               ? 'Saved candidate matches the current profile; not a physical calibration.'
-              : status === 'stale'
+              : savedStatus === 'stale'
                 ? 'Saved candidate is stale for this profile. Check the reference and optics before replacing it.'
-                : status === 'unavailable'
+                : savedStatus === 'unavailable'
                   ? 'Saved candidate compatibility could not be checked.'
                   : 'Checking the saved candidate…'}
           </p>
-          {status === 'matches' && isReviewOnly(stored, playerId, clubId) && (
+          {savedStatus === 'matches' && isReviewOnly(stored, playerId, clubId) && (
             <ul aria-label="Saved reference marker assignments">
               {stored.markers_by_reference_index.map((marker, index) => (
                 <li key={marker.marker_id}>
