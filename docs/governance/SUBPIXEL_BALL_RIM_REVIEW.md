@@ -63,3 +63,18 @@ golf shot. A separate generated 42.70 mm sphere case exercises the calibrated
 cone solver on both sets of positions. The saved review draws a separate cyan
 overlay and never passes interpolated positions as observed pixels, copies
 them into the contact review, or changes the live metric acceptance policy.
+
+### Curved wood and driver geometry
+
+When independent evidence includes a previously prepared curved face and
+sphere pose, depth ordering checks the measured bulge/roll sag, not the
+tangent plane at face center. Along each calibrated ray the solver brackets
+the root within a conservative sag slab and the inset measured face outline.
+It refuses intervals that do not establish a unique front-facing crossing
+and treats near-equal depths as unresolved at the supplied margin.
+
+This is conditional evidence: it must intersect separately observed
+foreground pixels before affecting partial-rim review. It does not derive
+an occlusion mask from shape alone, assign ball identity, or replace a missing
+optical contour in live or saved metrics. Missing or unusable curvature
+withholds the curved comparison rather than silently substituting a plane.

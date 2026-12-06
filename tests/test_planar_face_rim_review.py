@@ -119,3 +119,17 @@ def test_synthetic_sphere_depth_comparison_uses_visible_arc_without_promoting_it
     assert abs(interpolated.center_camera_mm[2] - true_depth) < .3
     assert abs(interpolated.center_camera_mm[2] - true_depth) < abs(raw.center_camera_mm[2] - true_depth)
     assert result.physically_validated is False
+
+
+def test_curved_surface_can_corroborate_only_a_separately_observed_partial_rim():
+    from openflight.camera.planar_face_rim_review import review_club_face_partial_rim
+
+    image, inputs = _scene(curved=True)
+    mask = inputs["independently_observed_mask"]
+    candidate = review_club_face_partial_rim(image, **inputs)
+    assert 20 <= len(candidate.candidate.samples_xy_px)
+    assert all(not mask[y, x] for x, y in candidate.candidate.samples_xy_px)
+    assert candidate.physically_validated is False
+    inputs["independently_observed_mask"] = np.zeros_like(mask)
+    with pytest.raises(ValueError, match="known-occlusion"):
+        review_club_face_partial_rim(image, **inputs)
