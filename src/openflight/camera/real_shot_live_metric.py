@@ -1,6 +1,6 @@
 """Conditional contact estimate from two original live frames and prepared geometry."""
 
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 
 import cv2 as cv
 import numpy as np
@@ -212,8 +212,19 @@ def _native_contact_sequences(frames, bracket):
     return sequences
 
 
-def estimate_live_metric(profile, observations, report, shot, *, native_media_foundation=False):
-    """Use only the distinct adjacent departure images retained by the worker."""
+@dataclass(frozen=True)
+class _PreparedLiveContact:
+    bracket: tuple
+    images: tuple
+    geometries: tuple
+    fits: tuple
+    native_sequences: dict
+    sources: list
+    address_frames: list
+
+
+def _prepare_live_contact(profile, observations, report, shot, *, native_media_foundation):
+    """Qualify the original endpoints before applying any contact trajectory model."""
     before, after = bracket = shot["departure_bracket_indexes"]
     if after != before + 1:
         raise ValueError("Departure endpoints must be adjacent distinct frames")
@@ -245,30 +256,47 @@ def estimate_live_metric(profile, observations, report, shot, *, native_media_fo
         raise ValueError("The geometric marker reacquisition does not establish a continuous contact pose")
     native_sequences = _native_contact_sequences(frames, bracket) if native_media_foundation else {}
     sources = [tracks[index]["ball_source"] for index in bracket]
-    dim_localization = "dim_ir" in sources
     address_frames = []
     try:
         radius = shot["ball_lock_radius_px"]
-        if dim_localization:
+        if "dim_ir" in sources:
             # Fallback detection localizes search only; it is not raw contour evidence.
             radius, address_frames = _live_search_radius(images, tracks, lock, bracket, radius)
         endpoints = [
             _endpoint(profile, images[index], tracks[index]["ball"], radius, markers[index])
             for index in bracket
         ]
-        geometries, fits = zip(*endpoints, strict=True)
-        outcome = solve_live_contact_bracket(profile, *geometries)
+    except (cv.error, np.linalg.LinAlgError) as error:
+        raise ValueError("Optical or face geometry could not be resolved") from error
+    geometries, fits = zip(*endpoints, strict=True)
+    return _PreparedLiveContact(
+        tuple(bracket), tuple(images[index] for index in bracket),
+        geometries, fits, native_sequences, sources, address_frames,
+    )
+
+
+def estimate_live_metric(profile, observations, report, shot, *, native_media_foundation=False):
+    """Use only the distinct adjacent departure images retained by the worker."""
+    prepared = _prepare_live_contact(
+        profile, observations, report, shot, native_media_foundation=native_media_foundation,
+    )
+    try:
+        outcome = solve_live_contact_bracket(profile, *prepared.geometries)
     except (cv.error, np.linalg.LinAlgError) as error:
         raise ValueError("Optical or face geometry could not be resolved") from error
     if outcome is None:
         raise ValueError("The estimated contact leaves the outline or sensitivity limits")
+    address_support = (
+        {"address_rim_support_frame_indexes": prepared.address_frames}
+        if len(prepared.address_frames) > 1 else {}
+    )
     return {
         "status": "calibrated_input_estimate",
         "hypothesis_method": "automatic_optical_rim_and_approach_crossing",
         "optical_evidence": "automatically_corroborated_contour_candidate",
         "physically_validated": False,
         "sensor_contact_time_known": False,
-        "departure_bracket_indexes": list(bracket),
+        "departure_bracket_indexes": list(prepared.bracket),
         "outline_xy_mm": [list(point) for point in profile.outline_xy_mm],
         "club_model_id": profile.face.model_id,
         "geometry_revision": profile.revision,
@@ -278,20 +306,20 @@ def estimate_live_metric(profile, observations, report, shot, *, native_media_fo
             "endpoints": [
                 {
                     "frame_index": index, **fit,
-                    **({"native_delivery_sequence": native_sequences[index]}
-                       if native_sequences else {}),
+                    **({"native_delivery_sequence": prepared.native_sequences[index]}
+                       if prepared.native_sequences else {}),
                 }
-                for index, fit in zip(bracket, fits, strict=True)
+                for index, fit in zip(prepared.bracket, prepared.fits, strict=True)
             ],
-            **({"address_rim_support_frame_indexes": address_frames} if len(address_frames) > 1 else {}),
+            **address_support,
         },
         **(
             {
-                "address_rim_frame_index": address_frames[-1],
-                "ball_localization_sources": sources,
-                **({"address_rim_support_frame_indexes": address_frames} if len(address_frames) > 1 else {}),
+                "address_rim_frame_index": prepared.address_frames[-1],
+                "ball_localization_sources": prepared.sources,
+                **address_support,
             }
-            if dim_localization
+            if "dim_ir" in prepared.sources
             else {}
         ),
     }
