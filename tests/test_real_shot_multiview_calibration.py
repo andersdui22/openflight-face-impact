@@ -254,3 +254,75 @@ def test_original_receipt_distinguishes_a_consistent_reversed_checkerboard():
         original["geometry"]["marker_xyz_board_mm"], reversed_board["geometry"]["marker_xyz_board_mm"],
     )
     assert not original["physically_validated"] and not reversed_board["physically_validated"]
+
+
+@pytest.mark.parametrize("count", (4, 5))
+def test_fit_reprojection_refinement_recovers_exact_geometry(count):
+    points, fit, held = _case(count, count == 5)
+    result = _solve(fit, held, max_reprojection_shift_mm=.5)
+    assert np.allclose(points, result.marker_xyz_board_mm, atol=1e-7)
+    assert not result.physically_validated
+
+
+def _mixed_depth_case():
+    depths = (320., 410., 910., 1350., 440., 625., 750.)
+    poses = tuple((rot, (*translation[:2], depth))
+                  for (rot, translation), depth in zip(POSES, depths, strict=True))
+    return _case(poses=poses)
+
+
+def test_refinement_reduces_mixed_depth_position_error_in_fixed_noise_suite():
+    expected, fit, held = _mixed_depth_case()
+    rng = np.random.default_rng(20261206)
+    before, after = [], []
+    for _ in range(24):
+        noisy = [
+            replace(view, marker_pixels_px={
+                key: tuple(pixel + rng.normal(0, .13, 2)) for key, pixel in view.marker_pixels_px.items()
+            }) for view in fit
+        ]
+        baseline = _solve(noisy, held, max_marker_error_px=.8)
+        updated = _solve(noisy, held, max_marker_error_px=.8, max_reprojection_shift_mm=4.)
+        before.extend(np.linalg.norm(np.asarray(baseline.marker_xyz_board_mm) - expected, axis=1))
+        after.extend(np.linalg.norm(np.asarray(updated.marker_xyz_board_mm) - expected, axis=1))
+        assert not updated.physically_validated
+    assert np.median(after) < .85 * np.median(before)
+
+
+def test_refined_fit_never_uses_held_out_marker_pixels_and_still_rejects_bad_holdout():
+    _, fit, held = _mixed_depth_case()
+    fit[0] = _corrupt(fit[0], "dot-4", .18)
+    original = _solve(fit, held, max_reprojection_shift_mm=2.)
+    held[0] = _corrupt(held[0], "dot-4", .08)
+    shifted = _solve(fit, held, max_reprojection_shift_mm=2.)
+    assert shifted.marker_xyz_board_mm == original.marker_xyz_board_mm
+    held.reverse()
+    assert _solve(fit, held, max_reprojection_shift_mm=2.).marker_xyz_board_mm == original.marker_xyz_board_mm
+    held[0] = _corrupt(held[0], "dot-4", 2.)
+    with pytest.raises(ValueError, match="dot-4.*held-out marker projection"):
+        _solve(fit, held, max_reprojection_shift_mm=2.)
+
+
+def test_refinement_does_not_drop_outlier_or_override_small_shift_budget():
+    _, fit, held = _mixed_depth_case()
+    fit[0] = _corrupt(fit[0], "dot-4", .22)
+    with pytest.raises(ValueError, match="dot-4.*refinement shift"):
+        _solve(fit, held, max_reprojection_shift_mm=.0001)
+    fit[0] = _corrupt(fit[0], "dot-4", 7.)
+    with pytest.raises(ValueError, match="dot-4.*fit marker projection"):
+        _solve(fit, held, max_reprojection_shift_mm=2.)
+
+
+def test_refinement_does_not_impute_missing_marker_observations():
+    _, fit, held = _mixed_depth_case()
+    fit[0] = _omit(fit[0], "dot-4")
+    fit[1] = _omit(fit[1], "dot-4")
+    with pytest.raises(ValueError, match="dot-4.*needs three fit"):
+        _solve(fit, held, max_reprojection_shift_mm=2.)
+
+
+@pytest.mark.parametrize("limit", [0., -1., float("inf"), True, "2"])
+def test_refinement_requires_explicit_positive_finite_bound(limit):
+    _, fit, held = _case()
+    with pytest.raises(ValueError, match="reprojection shift"):
+        _solve(fit, held, max_reprojection_shift_mm=limit)
