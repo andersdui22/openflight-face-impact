@@ -75,6 +75,16 @@ def review_recorded_club_surface(stream, manifest, data):
     evidence = _surface_evidence(data, raw["recording_id"], points, fitting_cameras)
     _check_data(evidence, raw)
     surface, outline = review_board_face_surface(evidence)
+    transform = surface.model_to_face_after_scaling
+    groups = {
+        "outline_xy": evidence.perimeter, "fit_xy": evidence.fit, "check_xy": evidence.held_out,
+    }
+    preview = {}
+    for key, group in groups.items():
+        xy = transform.apply(group)[:, :2]
+        if evidence.axes.face_handedness == "right":
+            xy[:, 0] *= -1
+        preview[key] = xy.tolist()
     return {
         "schema": "openflight-recorded-club-surface-review-v1",
         "recording_id": raw["recording_id"],
@@ -91,6 +101,7 @@ def review_recorded_club_surface(stream, manifest, data):
         "surface_fit_rms_mm": surface.fit_rms_mm,
         "independent_surface_check_max_error_mm": surface.held_out_max_error_mm,
         "outline_review": outline,
+        "review_preview": preview,
         "bulge_radius_mm": surface.bulge_radius_mm,
         "roll_radius_mm": surface.roll_radius_mm,
         "physical_fit_point_ids": list(FIT_IDS),

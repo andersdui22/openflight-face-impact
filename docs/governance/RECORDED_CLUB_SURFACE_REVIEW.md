@@ -44,3 +44,12 @@ not import those picks. Reopening a draft restores the preparation only:
 strike-side and independent-scale confirmations must be made again, and
 any earlier numerical review is discarded. This does not save or replace
 any club profile, apply a calibration, or copy camera content off the PC.
+
+## See which physical points were reviewed
+
+The result plots the four perimeter observations joined in their marked
+order, the eight physical fitting points and the four independent check
+points in the fitted face's anatomical coordinates. This is a sampled
+outline, not the true face contour, a photographic overlay or a measurement
+of a sweet spot. It does not change the saved draft, club geometry or live
+Face Impact.
