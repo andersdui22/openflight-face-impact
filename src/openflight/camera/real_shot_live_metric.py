@@ -83,7 +83,7 @@ def solve_live_contact_bracket(profile, left, right):
     return outcome
 
 
-def _endpoint(profile, image, ball, stationary_radius, matched):
+def _strong_marker_inputs(profile, matched):
     evidence = matched.get("marker_evidence", [])
     observed = matched.get("observed", [])
     tracked = matched.get("positions_px", [])
@@ -93,14 +93,24 @@ def _endpoint(profile, image, ball, stationary_radius, matched):
     indexes = [i for i in range(n) if observed[i] is True and evidence[i] == "observed"]
     if len(indexes) < 4:
         raise ValueError("At least four distinct strong observed dots are needed at each endpoint")
-    pose = solve_bound_landmark_pose(
-        profile.calibration,
-        canonical_face_coordinates([profile.marker_xyz_mm[i] for i in indexes], profile.face_handedness),
-        [tracked[i] for i in indexes],
+    model = canonical_face_coordinates(
+        [profile.marker_xyz_mm[i] for i in indexes], profile.face_handedness,
+    )
+    return model, [tracked[i] for i in indexes]
+
+
+def _fit_marker_pose(profile, model, positions):
+    return solve_bound_landmark_pose(
+        profile.calibration, model, positions,
         image_size=profile.calibration.image_size,
         max_rms_px=1.5,
         min_margin_px=0.1,
     )
+
+
+def _endpoint(profile, image, ball, stationary_radius, matched):
+    model, positions = _strong_marker_inputs(profile, matched)
+    pose = _fit_marker_pose(profile, model, positions)
     rim = live_optical_rim(image, ball, stationary_radius)
     sphere = estimate_bound_ball_position(
         profile.calibration,
@@ -110,7 +120,7 @@ def _endpoint(profile, image, ball, stationary_radius, matched):
         max_residual_rad=0.003,
     )
     fit = {
-        "strong_observed_dots": len(indexes),
+        "strong_observed_dots": len(positions),
         "pose_method": pose.method,
         "pose_rms_px": pose.rms_px,
         "optical_rim_samples": len(rim.samples_xy_px),
@@ -221,6 +231,7 @@ class _PreparedLiveContact:
     native_sequences: dict
     sources: list
     address_frames: list
+    marker_views: tuple
 
 
 def _prepare_live_contact(profile, observations, report, shot, *, native_media_foundation):
@@ -272,6 +283,7 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
     return _PreparedLiveContact(
         tuple(bracket), tuple(images[index] for index in bracket),
         geometries, fits, native_sequences, sources, address_frames,
+        tuple(markers[index] for index in bracket),
     )
 
 
