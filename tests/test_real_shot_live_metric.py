@@ -440,3 +440,13 @@ def test_distinct_native_delivery_indexes_cannot_make_reused_endpoint_pixels_a_c
     report["frames"][1]["ball"] = report["frames"][0]["ball"].copy()
     with pytest.raises(ValueError, match="Departure endpoint luminance is byte-identical"):
         estimate_live_metric(profile, observations, report, shot, native_media_foundation=True)
+
+
+def test_alternate_radius_cannot_reuse_first_departed_pixels_as_stationary_support():
+    profile, observations, report, shot = _native_alternate_address_scene("valid")
+    # Earlier frames 6 and 7 differ, but the latter raw raster reoccurs at
+    # the purported departure endpoint. Distinct indices are not proof.
+    observations[-1][1].image = observations[2][1].image.copy()
+    report["frames"][-1]["ball"] = report["frames"][2]["ball"].copy()
+    with pytest.raises(ValueError, match="contrast"):
+        estimate_live_metric(profile, observations, report, shot, native_media_foundation=True)
