@@ -60,7 +60,7 @@ test('automatically reviews distinct preview frames and applies suggestions only
                 ? { status: 'size_not_consistently_supported', tested: 0 }
                 : { status: 'tested', tested: 4, supported: 3, failure_reasons: [] },
             marker_candidate_counts: [null, 4, 4, 5],
-            near_ceiling_marker_candidate_counts: [null, 0, 2, 1],
+            near_ceiling_marker_candidate_counts: calls < 3 ? [null, 0, 2, 1] : [null, 0, 1, 0],
             marker_candidate_luma_ceiling: 250,
             marker_local_contrast_median: 64,
             face_outline_candidate_frames: 3,
@@ -121,6 +121,11 @@ test('automatically reviews distinct preview frames and applies suggestions only
   await expect(comparison).toContainText('These reviews share raw luminance images');
   await review.getByRole('button', { name: 'Review current image quality' }).click();
   await expect(comparison.getByRole('row', { name: 'Supported optical rims Not tested 3 / 4' })).toBeVisible();
+  const ceiling = comparison.getByRole('row', { name: /Near-ceiling marker candidates/ });
+  await expect(ceiling.getByRole('cell')).toHaveText([
+    '3 / 13 candidates across 3 images (raw luma ≥ 250)',
+    '1 / 13 candidates across 3 images (raw luma ≥ 250)',
+  ]);
   await expect(comparison).toContainText('not a measurement of ball identity, exposure, or contact precision');
   if (process.env.OPENFLIGHT_CAMERA_COMPARISON_SCREENSHOT) {
     await comparison.screenshot({ path: process.env.OPENFLIGHT_CAMERA_COMPARISON_SCREENSHOT, type: 'jpeg' });

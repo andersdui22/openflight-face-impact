@@ -98,6 +98,42 @@ function comparisonStatus(reference: PreviewSnapshot, current?: PreviewSnapshot)
   return null;
 }
 
+function nearCeilingCandidateSummary(signal: Sequence) {
+  const { marker_candidate_counts: totals, near_ceiling_marker_candidate_counts: peaks } = signal;
+  const level = signal.marker_candidate_luma_ceiling;
+  if (
+    !Number.isInteger(level) ||
+    level === undefined ||
+    level < 1 ||
+    level > 255 ||
+    totals?.length !== signal.unique_frames ||
+    peaks?.length !== signal.unique_frames
+  )
+    return 'Not enough evidence';
+
+  let total = 0;
+  let nearCeiling = 0;
+  let assessed = 0;
+  totals.forEach((count, index) => {
+    const near = peaks[index];
+    if (
+      count === null ||
+      near === null ||
+      !Number.isInteger(count) ||
+      !Number.isInteger(near) ||
+      near < 0 ||
+      near > count
+    )
+      return;
+    assessed += 1;
+    total += count;
+    nearCeiling += near;
+  });
+  return total > 0
+    ? `${nearCeiling} / ${total} candidates across ${assessed} images (raw luma ≥ ${level})`
+    : 'Not enough evidence';
+}
+
 function qualityRows(review: PreviewSnapshot) {
   const signal = review.data.sequence;
   const tested = signal.optical_rim_precheck;
@@ -106,6 +142,7 @@ function qualityRows(review: PreviewSnapshot) {
     tested?.status === 'tested' ? `${tested.supported} / ${tested.tested}` : 'Not tested',
     metric(signal.stationary_round_candidate_size?.median_radius_px, 'px'),
     metric(signal.marker_local_contrast_median, 'luma levels'),
+    nearCeilingCandidateSummary(signal),
     metric(review.data.host_delivery_fps, 'host FPS'),
   ];
 }
@@ -231,6 +268,7 @@ export function CameraPreviewQualityReview({
                         'Supported optical rims',
                         'Round candidate radius',
                         'Marker contrast',
+                        'Near-ceiling marker candidates',
                         'Delivered preview rate',
                       ].map((label, index) => (
                         <tr key={label}>
