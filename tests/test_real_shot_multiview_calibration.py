@@ -326,3 +326,60 @@ def test_refinement_requires_explicit_positive_finite_bound(limit):
     _, fit, held = _case()
     with pytest.raises(ValueError, match="reprojection shift"):
         _solve(fit, held, max_reprojection_shift_mm=limit)
+
+
+def test_board_depth_sensitivity_distinguishes_shallow_and_diverse_fit_views():
+    narrow = (
+        ((0., 0., 0.), (-80, -55, 460)),
+        ((0., 0., 0.), (-60, -55, 460)),
+        ((0., 0., 0.), (-40, -55, 460)),
+        ((0., 0., 0.), (-20, -55, 460)),
+        *POSES[4:],
+    )
+    _, narrow_fit, narrow_test = _case(poses=narrow)
+    _, wide_fit, wide_test = _case()
+    shallow = _solve(narrow_fit, narrow_test)
+    diverse = _solve(wide_fit, wide_test)
+    assert shallow.marker_quality[0].fit_max_error_px < 1e-7
+    assert diverse.marker_quality[0].fit_max_error_px < 1e-7
+    assert (
+        shallow.marker_quality[0].board_depth_response_mm_per_px
+        > diverse.marker_quality[0].board_depth_response_mm_per_px > 0
+    )
+
+
+def test_board_depth_sensitivity_is_derived_from_fit_views_only():
+    _, fit, heldout = _case()
+    original = _solve(fit, heldout)
+    heldout[0] = _corrupt(heldout[0], "dot-4", .3)
+    shifted = _solve(fit, heldout)
+    assert shifted.marker_quality[-1].held_out_max_error_px == pytest.approx(.3)
+    assert (
+        shifted.marker_quality[-1].board_depth_response_mm_per_px
+        == original.marker_quality[-1].board_depth_response_mm_per_px
+    )
+
+
+def test_board_depth_sensitivity_matches_independent_finite_difference_projection():
+    xyz, fit, heldout = _case()
+    point = xyz[0]
+    step = 1e-3
+
+    def project(p):
+        return np.concatenate([
+            cv.projectPoints(
+                p.reshape(1, 3), np.array(rotation), np.array(translation, dtype=float),
+                CAMERA.camera_matrix, CAMERA.distortion,
+            )[0].ravel()
+            for rotation, translation in POSES[:4]
+        ])
+
+    directions = np.eye(3) * step
+    jac = np.column_stack([
+        (project(point + offset) - project(point - offset)) / (2 * step)
+        for offset in directions
+    ])
+    expected = np.linalg.norm(np.linalg.pinv(jac)[2])
+    assert _solve(fit, heldout).marker_quality[0].board_depth_response_mm_per_px == pytest.approx(
+        expected, rel=1e-6,
+    )

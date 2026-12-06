@@ -27,7 +27,12 @@ test('multi-view calibration requires attached-board confirmation and labels out
             [46, 8, 4],
             [46, 28, 3],
           ],
-          marker_quality: ids.map((marker_id) => ({ marker_id, held_out_max_error_px: 0.42, max_ray_angle_deg: 16 })),
+          marker_quality: ids.map((marker_id, index) => ({
+            marker_id,
+            held_out_max_error_px: 0.42,
+            max_ray_angle_deg: 16,
+            ...(index === 0 && { board_depth_response_mm_per_px: 2.85 }),
+          })),
         },
       },
     });
@@ -59,6 +64,9 @@ test('multi-view calibration requires attached-board confirmation and labels out
   await fit.click();
   await expect(panel.getByRole('status')).toContainText('No face origin, surface');
   await expect(panel.getByText(/heel-top: 12.00/)).toContainText('held-out error at most 0.42 px');
+  await expect(panel.getByText(/heel-top: 12.00/)).toContainText('board-depth sensitivity 2.85 mm/px');
+  await expect(panel.getByText(/heel-low: 12.00/)).not.toContainText('board-depth sensitivity');
+  await expect(panel.getByText(/not measure physical accuracy/)).toBeVisible();
   if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
     await panel.screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });
   }

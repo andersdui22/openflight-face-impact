@@ -29,3 +29,11 @@ The synthetic NV12 regression locks check frames 7 and 21. The weaker fit
 check frame 21 even though that view has greater geometric translation.
 Changing bytes in the selected spare is rejected. A clipped spare, existing
 adequate fit or incompatible image dimensions cannot trigger replacement.
+
+After fitting, the marker candidate also reports a fixed-optics, fixed-board-
+pose depth sensitivity for each point (mm per one-pixel Euclidean norm across
+the stacked fitting observations). It comes from the board-Z row norm of the
+pixel projection Jacobian's pseudoinverse. It does not use or alter the
+held-out observations, change the fitted coordinates, or enter any readiness
+gate. Prefer more diverse views if depth is sensitive; this is a local
+conditioning indicator, not a physical uncertainty bound.

@@ -44,6 +44,7 @@ class MarkerCalibrationQuality:
     fit_view_ids: tuple[str, ...]
     held_out_view_ids: tuple[str, ...]
     max_ray_angle_deg: float
+    board_depth_response_mm_per_px: float | None = None
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,27 @@ def _refine_fit_reprojection(cv, marker_id, point, fit, evidence):
     return point + result.x
 
 
+def _board_depth_response(cv, point, fit, calibration) -> float | None:
+    """Fixed-pose linearized board Z response to unit stacked pixel error."""
+    zero = np.zeros(3)
+    blocks = []
+    try:
+        for view in fit:
+            pose = view.camera_from_board
+            _, jacobian = cv.projectPoints(
+                pose.apply(point.reshape(1, 3)), zero, zero,
+                calibration.camera_matrix, calibration.distortion,
+            )
+            blocks.append(jacobian[:, 3:6] @ pose.rotation)
+        design = np.vstack(blocks)
+        if not np.isfinite(design).all() or np.linalg.matrix_rank(design) != 3:
+            return None
+        response = float(np.linalg.norm(np.linalg.pinv(design)[2]))
+        return response if math.isfinite(response) else None
+    except (cv.error, np.linalg.LinAlgError):
+        return None
+
+
 def _fit_marker(cv, marker_id, fit, held_out, evidence):
     fit = [view for view in fit if marker_id in view.marker_pixels_px]
     held_out = [view for view in held_out if marker_id in view.marker_pixels_px]
@@ -247,6 +269,7 @@ def _fit_marker(cv, marker_id, fit, held_out, evidence):
     quality = MarkerCalibrationQuality(
         marker_id, fit_error, test_error, tuple(view.view_id for view in fit),
         tuple(view.view_id for view in held_out), angle,
+        _board_depth_response(cv, point, fit, evidence.calibration),
     )
     return point, quality
 
