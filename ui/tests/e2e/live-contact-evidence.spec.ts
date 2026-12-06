@@ -59,6 +59,7 @@ test('reviews saved departure frame evidence without treating estimates as obser
         ],
       },
       metric_profile_ready: true,
+      stationary_address_optical_review: { status: 'withheld', reason: 'Departure endpoints must be adjacent' },
     },
   };
   await page.route('**/api/face-impact/camera-setup/continuous-outcome-history', (route) =>
@@ -120,6 +121,7 @@ test('reviews saved departure frame evidence without treating estimates as obser
     'Original ball rim not corroborated: Insufficient independent ball-to-background contrast.'
   );
   await expect(evidence).toContainText('Detector patch radius: 38 px (stationary detector radius: 22 px)');
+  await expect(evidence).toContainText('Stationary ball rim not corroborated: Departure endpoints must be adjacent.');
   await expect(evidence).toContainText('Unavailable frame evidence does not prove a missing exposure.');
   await expect(evidence).toContainText('A calibration profile was loaded for this attempt.');
   await expect(evidence).toContainText('not a verified ball contour, exposure time or physical contact measurement');

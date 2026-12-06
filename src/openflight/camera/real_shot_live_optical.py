@@ -21,6 +21,28 @@ def live_optical_rim(image, tracked_ball, stationary_radius_px):
 
 def _qualified_live_optical_rim(image, tracked_ball, stationary_radius_px, exclusion_mask=None):
     """Reuse the same entrance gates and retain the actual middle luminance level."""
+    raster, (x, y), radius, roi, thresholds, clip = _rim_search(
+        image, tracked_ball, stationary_radius_px,
+    )
+    result = propose_optical_rim_candidate(
+        raster,
+        roi=roi,
+        thresholds=thresholds,
+        radius_range_px=(0.8 * radius, 1.2 * radius),
+        clip_level=clip,
+        exclusion_mask=exclusion_mask,
+    )
+    if (
+        np.hypot(result.fitted_center_xy_px[0] - x, result.fitted_center_xy_px[1] - y)
+        > radius * 0.2
+    ):
+        raise ValueError("Optical contour does not corroborate the observed ball track")
+    return result, thresholds[1], clip
+
+
+
+def _rim_search(image, tracked_ball, stationary_radius_px):
+    """Validate original luma and derive the ordinary live contrast levels."""
     raster = np.asarray(image)
     if raster.ndim != 2 or raster.dtype != np.uint8 or not isinstance(tracked_ball, dict):
         raise ValueError("No compatible original luminance and observed ball track")
@@ -49,17 +71,4 @@ def _qualified_live_optical_rim(image, tracked_ball, stationary_radius_px, exclu
     clip = 250
     if thresholds[-1] >= clip:
         raise ValueError("Brightness leaves no room to identify an unclipped boundary")
-    result = propose_optical_rim_candidate(
-        raster,
-        roi=(x0, y0, x1, y1),
-        thresholds=thresholds,
-        radius_range_px=(0.8 * radius, 1.2 * radius),
-        clip_level=clip,
-        exclusion_mask=exclusion_mask,
-    )
-    if (
-        np.hypot(result.fitted_center_xy_px[0] - x, result.fitted_center_xy_px[1] - y)
-        > radius * 0.2
-    ):
-        raise ValueError("Optical contour does not corroborate the observed ball track")
-    return result, thresholds[1], clip
+    return raster, (x, y), radius, (x0, y0, x1, y1), thresholds, clip

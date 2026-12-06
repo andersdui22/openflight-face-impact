@@ -6,6 +6,7 @@ from math import hypot, isfinite
 
 from .multiframe_optical_rim import StationaryRimReview, review_stationary_rim
 from .real_shot_live_metric import _native_delivery_sequence
+from .real_shot_live_optical import _rim_search
 
 # pylint: disable=protected-access
 
@@ -58,7 +59,9 @@ def _check_address_tracks(report, window, center, radius):
         raise ValueError("All address images need one directly localized ball")
 
 
-def review_native_stationary_address(observations, report, shot, *, thresholds, clip_level):
+def review_native_stationary_address(
+    observations, report, shot, *, thresholds=None, clip_level=250,
+):
     """Review repeatable address evidence without substituting a departure rim.
 
     Uses the three consecutive originals before the earlier departure
@@ -78,9 +81,24 @@ def review_native_stationary_address(observations, report, shot, *, thresholds, 
         raise ValueError("Invalid stationary lock geometry")
     images, sequences = _window_frames(observations, window, before)
     _check_address_tracks(report, window, center, radius)
+    if thresholds is None:
+        thresholds = _stable_live_levels(images, center, radius, clip_level)
     rim = review_stationary_rim(
         images, center_xy_px=center, radius_px=radius,
         thresholds=thresholds, clip_level=clip_level,
     )
     hashes = tuple(sha256(image.tobytes()).hexdigest() for image in images)
     return NativeStationaryAddressReview(window, sequences, hashes, rim)
+
+
+
+def _stable_live_levels(images, center, radius, clip):
+    # Use common levels lying inside all three independently qualified
+    # contrast bands, rather than normalizing/filling any pixels.
+    ball = dict(zip(("x", "y"), center, strict=True))
+    levels = [_rim_search(image, ball, radius)[-2] for image in images]
+    low = max(row[0] for row in levels)
+    high = min(row[2] for row in levels)
+    if high - low < 2 or high >= clip:
+        raise ValueError("Stationary originals do not share reliable optical contrast levels")
+    return low, (low + high) // 2, high

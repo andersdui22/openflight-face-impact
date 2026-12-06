@@ -43,3 +43,23 @@ it('shows gap evidence without calling an ambiguous or duplicate image a missing
   expect(html).toContain('Original ball rim not corroborated: No unambiguous original rim.');
   expect(html).toMatch(/Detector patch radius: 43.*stationary detector radius: 24/);
 });
+
+it('separates stationary support from departure observations and suppresses mismatched receipts', () => {
+  const evidence: SavedContactEvidence = {
+    schema: 'openflight-live-contact-evidence-v1',
+    metric_profile_ready: false,
+    endpoints: [endpoint, { ...endpoint, frame_index: 11 }],
+    stationary_address_optical_review: {
+      status: 'stationary_candidate_requires_review',
+      frame_indexes: [7, 8, 9],
+      supported_sectors: 58,
+    },
+  };
+  const render = () => renderToStaticMarkup(<SavedLiveContactEvidence evidence={evidence} bracket={[10, 11]} />);
+  expect(render()).toContain('58 repeatable edge sectors in frames 7, 8, 9.');
+  expect(render()).toContain('not a substitute for either departure frame');
+  evidence.stationary_address_optical_review!.frame_indexes = [8, 9, 10];
+  expect(render()).not.toContain('repeatable edge sectors');
+  evidence.stationary_address_optical_review = { status: 'withheld', reason: 'insufficient shared contrast' };
+  expect(render()).toContain('Stationary ball rim not corroborated: insufficient shared contrast.');
+});
