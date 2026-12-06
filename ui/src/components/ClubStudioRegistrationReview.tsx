@@ -26,6 +26,7 @@ function toPoint(axes: PointForm['axes']): MeshPoint | null {
 }
 
 export default function ClubStudioRegistrationReview({ sourceSha256, labels, points, scale, renderSoleReview }: Props) {
+  const [hand, setHand] = useState<'' | 'left' | 'right'>('');
   const [picked, setPicked] = useState<Partial<Record<string, PointForm>>>({});
   const [evidence, setEvidence] = useState({ frame: '', scale: '', fit: '', held: '', limit: '' });
   const [confirmed, setConfirmed] = useState('');
@@ -69,6 +70,7 @@ export default function ClubStudioRegistrationReview({ sourceSha256, labels, poi
             fit_evidence_id: sources[1],
             held_out_evidence_id: sources[2],
             max_error_mm: limit,
+            ...(hand && { face_handedness: hand }),
           },
           confirmed_pairs: true,
         }
@@ -88,7 +90,8 @@ export default function ClubStudioRegistrationReview({ sourceSha256, labels, poi
     try {
       const response = await setupRequest('club-studio-registration-review', input);
       const result: unknown = await response.json();
-      if (!isRegistrationReview(result, sourceSha256)) throw new Error('Review did not identify the current mesh.');
+      if (!isRegistrationReview(result, sourceSha256) || (hand && result.face_handedness !== hand))
+        throw new Error('Review did not identify the current mesh and selected face axes.');
       setOutcome({ key, result });
     } catch (error) {
       setOutcome({ key, error: error instanceof Error ? error.message : 'Registration review unavailable.' });
@@ -101,14 +104,31 @@ export default function ClubStudioRegistrationReview({ sourceSha256, labels, poi
     <details aria-label="Measured landmark registration" className="club-studio-scale-review">
       <summary className="club-studio-title">Review measured landmark registration (optional)</summary>
       <p className="club-studio-note">
-        Pick landmarks on the current mesh and independently measure the same points in millimetres. Use one
-        right-handed face frame: X toward the toe, Y toward the crown, Z outward. At least four fit points must span
-        three dimensions; reserve three different held-out points, not used for scale.
+        Pick landmarks on the current mesh and independently measure the same points in millimetres. Use one measured
+        face frame for both groups. If you measured X toward the toe, Y toward the crown, and Z outward, choose the
+        physical club hand below. Otherwise use your independently established right-handed frame. At least four fit
+        points must span three dimensions; reserve three different held-out points, not used for scale.
       </p>
       {!scale ? (
         <p>Complete the separate model scale review for the current span picks first.</p>
       ) : (
         <form onSubmit={(event) => void submit(event)}>
+          <label className="club-studio-label">
+            Measured face axes
+            <select
+              value={hand}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setHand(value === 'left' || value === 'right' ? value : '');
+                setConfirmed('');
+                setOutcome(null);
+              }}
+            >
+              <option value="">Independent right-handed frame</option>
+              <option value="right">Toe-positive anatomical axes · right-handed club</option>
+              <option value="left">Toe-positive anatomical axes · left-handed club</option>
+            </select>
+          </label>
           {labels.map((label) => {
             const item = picked[label] ?? DEFAULT_POINT;
             return (

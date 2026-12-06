@@ -23,6 +23,11 @@ geometry supplied in that same measured face frame. Reflecting only the dots
 would move an asymmetric sole to the wrong side of the fitted pose. Ground
 camera positions, the calibrated plane and target line are not reflected.
 The replay result remains conditional modeled geometry, not observed contact.
+Studio registration can explicitly receive toe/top/outward anatomical inputs.
+The reported mesh transform remains a proper rotation into the solver frame;
+its registered sole points are mapped back to the declared anatomical frame
+before export to Ground Replay. Generic proper-frame registrations remain
+available but cannot implicitly substitute an anatomical right-club sole.
 
 A synthetic reference with known camera optics and physical correspondence
 reproduced the reported reprojection rejection for both planar and curved

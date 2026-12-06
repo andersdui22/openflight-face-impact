@@ -163,3 +163,11 @@ def test_replay_can_use_independently_reviewed_sole_without_a_scan(reviewed):
     assert result.sole_measurement_evidence_ids == ("one", "two")
     assert result.result.analysis.first_contact.ball_relative_mm == pytest.approx(-10, abs=1.5)
     assert result.result.analysis.low_point.ball_relative_mm == pytest.approx(5, abs=1.5)
+
+
+def test_registered_sole_and_marker_axes_cannot_use_different_handedness_conventions(reviewed):
+    stream, manifest, inputs, annotations = reviewed
+    mismatched = replace(inputs, sole=replace(inputs.sole, face_handedness="right"))
+    with pytest.raises(ValueError, match="same measured handedness frame"):
+        review_calibrated_ground_replay(stream, manifest, (0, 3), inputs=mismatched,
+                                       annotations=annotations)

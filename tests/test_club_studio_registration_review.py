@@ -78,3 +78,19 @@ def test_failed_review_does_not_return_transform_or_mm(client, change):
         response = client.post(URL, json=data, headers=HEADERS)
         assert response.status_code == 422
     assert set(response.json) == {"error"}
+
+
+def test_explicit_right_club_accepts_anatomical_axis_parity_but_preserves_a_proper_transform(client):
+    data = _payload()
+    data["evidence"]["face_handedness"] = "right"
+    for pair in (*data["fit"], *data["held_out"]):
+        x, y, z = pair["face_xyz_mm"]
+        pair["face_xyz_mm"] = [-x, y, z]
+    response = client.post(URL, json=data, headers=HEADERS)
+    assert response.status_code == 200, response.json
+    result = response.json
+    assert result["face_handedness"] == "right"
+    assert result["mesh_to_face_after_scaling"]["translation_mm"] == pytest.approx([4, -13, 22])
+    assert not result["metric_impact_ready"] and not result["physically_validated"]
+    data["evidence"]["face_handedness"] = "left"
+    assert client.post(URL, json=data, headers=HEADERS).status_code == 422

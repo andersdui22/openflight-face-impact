@@ -139,3 +139,14 @@ def test_fit_and_independent_held_out_check_enforce_pointwise_budget():
     incorrect = replace(CHECK[0], face_xyz_mm=tuple(np.array(CHECK[0].face_xyz_mm) + [0, -1, 0]))
     with pytest.raises(ValueError, match="Held-out geometry disagrees"):
         _fit(held_out=(incorrect, *CHECK[1:]))
+
+
+def test_right_anatomical_registration_returns_requested_coordinate_basis_to_sole_consumers():
+    def anatomical(pairs):
+        return tuple(replace(p, face_xyz_mm=(-p.face_xyz_mm[0], *p.face_xyz_mm[1:]))
+                     for p in pairs)
+    measured = LandmarkReviewEvidence("right-face", "fit", "check", .1, face_handedness="right")
+    result = _fit(anatomical(FIT), anatomical(CHECK), evidence=measured)
+    assert np.linalg.det(result.mesh_to_face_after_scaling.rotation) == pytest.approx(1.0)
+    np.testing.assert_allclose(result.apply_to_source(np.array([[2, 8, 5]])), [[16, -8, 34.5]])
+    assert result.held_out_max_error_mm < 1e-12

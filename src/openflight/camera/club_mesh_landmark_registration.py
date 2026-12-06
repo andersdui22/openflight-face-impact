@@ -7,6 +7,7 @@ from math import isfinite
 import numpy as np
 
 from .club_mesh_face_geometry import MeasuredMeshSpan, check_measured_mesh_scale
+from .real_shot_live_metric_profile import canonical_face_coordinates
 from .rigid_frame import RigidFrameTransform
 
 
@@ -38,6 +39,7 @@ class LandmarkReviewEvidence:
     fit_evidence_id: str
     held_out_evidence_id: str
     max_error_mm: float
+    face_handedness: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,15 +61,17 @@ class MeshLandmarkRegistration:
     held_out_max_error_mm: float
     max_registration_error_mm: float
     mesh_to_face_after_scaling: RigidFrameTransform
+    face_handedness: str | None = None
 
     physically_validated: bool = field(init=False, default=False)
     metric_impact_ready: bool = field(init=False, default=False)
 
     def apply_to_source(self, points: np.ndarray) -> np.ndarray:
         """Map source XYZ points, applying the fixed reviewed scale exactly once."""
-        return self.mesh_to_face_after_scaling.apply(
+        canonical = self.mesh_to_face_after_scaling.apply(
             _coordinates(points, "Mesh vertices") * self.mm_per_source_unit
         )
+        return canonical_face_coordinates(canonical, self.face_handedness)
 
 
 def _identifier(value):
@@ -142,7 +146,7 @@ def register_club_mesh_landmarks(
     """Fit proper rotation/translation with fixed reviewed scale and check unused pairs.
 
     The caller must compute the mesh digest and establish actual physical
-    correspondences in one right-handed face frame. This routine cannot verify
+    correspondences in one declared measured face frame. This routine cannot verify
     that user-supplied labels or measurement provenance are truthful.
     """
     if not isinstance(mesh_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", mesh_sha256):
@@ -152,6 +156,8 @@ def register_club_mesh_landmarks(
     if not isinstance(evidence, LandmarkReviewEvidence):
         raise ValueError("An explicit landmark evidence review is required")
     _identifier(evidence.measurement_frame_id)
+    if evidence.face_handedness not in (None, "left", "right"):
+        raise ValueError("Choose left or right anatomical club handedness")
     evidence_ids = {
         _identifier(value)
         for value in (scale.evidence_id, evidence.fit_evidence_id, evidence.held_out_evidence_id)
@@ -177,6 +183,7 @@ def register_club_mesh_landmarks(
 
     count = len(fit)
     ids, source, scaled, face = _landmark_arrays(fit, held_out, factor)
+    face = canonical_face_coordinates(face, evidence.face_handedness)
     if any(tuple(point) in scale_points for point in source[count:]):
         raise ValueError("Held-out landmarks cannot also establish or check the scale")
     source_center, source_fit = _centered(scaled[:count], 3, budget, "Mesh fit geometry")
@@ -212,4 +219,5 @@ def register_club_mesh_landmarks(
         check_max,
         float(budget),
         transform,
+        evidence.face_handedness,
     )
