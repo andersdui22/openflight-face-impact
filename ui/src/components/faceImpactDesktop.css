@@ -859,3 +859,22 @@
 .live-stage__identity select[aria-label='Live training player'] {
   max-width: min(18ch, 14vw);
 }
+
+.club-calibration-progress dl {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.club-calibration-progress dd {
+  margin-inline-start: 0;
+  padding-inline-start: var(--space-sm);
+  border-inline-start: 0.18rem solid var(--color-warning);
+}
+
+.club-calibration-progress dd[data-calibration-tone='ready'] {
+  border-inline-start-color: var(--color-success);
+}
+
+.club-calibration-progress dd[data-calibration-tone='missing'] {
+  border-inline-start-color: var(--color-error);
+}

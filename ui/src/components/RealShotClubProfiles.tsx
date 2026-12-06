@@ -6,7 +6,8 @@ import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './Real
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
 import { clubTypeChoices, parseClubCatalogDetails, type ClubCatalogDetails } from '../utils/clubCatalogDetails';
 import { ClubCalibrationPreview } from './ClubCalibrationPreview';
-import { RecordedClubSurfaceReceipt } from './RecordedClubSurfaceReceipt';
+import { ClubCalibrationProgress } from './ClubCalibrationProgress';
+import { useSavedMarkerReviewStatus } from '../hooks/useSavedMarkerReviewStatus';
 import { LiveClubQuickPicker } from './LiveClubQuickPicker';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -241,6 +242,13 @@ export function RealShotClubProfiles({
   const clubsHidden = desktop && page !== 'clubs';
   const reviewProfile = current ? replayProfile(current) : null;
   const scanCandidate = current ? currentScanCandidate(current) : undefined;
+  const savedMarkerStatus = useSavedMarkerReviewStatus(
+    catalogSelection?.playerId,
+    catalogSelection?.id,
+    catalogSelection ? replayProfile(catalogSelection) : undefined,
+    catalogSelection?.marker_geometry_review,
+    !guest && (page === 'clubs' || page === undefined)
+  );
   const selectionRevision = draftRevision.current;
   let draftReference: Point[] | undefined;
   if (current) {
@@ -692,28 +700,17 @@ export function RealShotClubProfiles({
           )}
         </div>
       )}
-      {page === 'clubs' && (
-        <section aria-label="Club calibration progress">
-          <h3>Club calibration progress</h3>
-          <ol>
-            <li>Marker reference: {current ? `${current.reference_px.length} saved 2D points` : 'Not saved'}</li>
-            <li>Camera optics: {current?.calibration_json ? 'Candidate attached' : 'Not linked to this club'}</li>
-            <li>
-              Face geometry and live setup:{' '}
-              {current?.live_metric_setup
-                ? 'Candidate saved'
-                : current?.retained_live_measurements
-                  ? 'Measurements retained; verify marker identities'
-                  : 'Not ready'}
-            </li>
-            <li>Physical accuracy: Not established by this guide</li>
-          </ol>
-          {onOpenCalibration && (
-            <button type="button" disabled={locked} onClick={onOpenCalibration}>
-              Open camera calibration guide
-            </button>
-          )}
-        </section>
+      {(page === 'clubs' || (page === undefined && catalogSelection)) && (
+        <ClubCalibrationProgress
+          club={catalogSelection}
+          activeIdentity={cameraIdentity}
+          activeMode={mode}
+          allClubs={entries}
+          marker={savedMarkerStatus}
+          unsaved={reviewDraftChanged}
+          onOpenCalibration={onOpenCalibration}
+          locked={locked}
+        />
       )}
       {page === 'clubs' && mode && cameraIdentity && liveMarkerThreshold !== undefined && (
         <ClubCalibrationPreview
@@ -809,7 +806,6 @@ export function RealShotClubProfiles({
       </button>
       <FaceImpactDesktopArea page={page} area="clubs">
         {scanCandidate && <p>Saved 3D scan review: candidate only. Not used for live measurements.</p>}
-        {!guest && current?.recorded_surface_reviews && <RecordedClubSurfaceReceipt club={current} />}
         {!guest && current && reviewProfile && (
           <RealShotMarkerGeometryReview
             key={`${current.playerId}/${current.id}`}
@@ -817,6 +813,7 @@ export function RealShotClubProfiles({
             clubId={current.id}
             profile={reviewProfile}
             stored={current.marker_geometry_review}
+            savedStatus={savedMarkerStatus}
             sessionCandidate={sessionMarkerGeometry}
             disabled={locked || reviewDraftChanged}
             onSave={(sidecar) => persistReview(current, sidecar)}

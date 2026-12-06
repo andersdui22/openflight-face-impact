@@ -140,3 +140,13 @@ stale sketch and explains that it no longer matches if the marker or
 optics binding changed. The private calibration-preservation export
 includes the saved snapshots. This is not a way to restore deleted raw
 recordings or a certificate of physical accuracy.
+
+### Club Library progress
+
+The Club Library reports optics, marker geometry and surface review
+separately. A green optics label means the saved fit matches the current
+device and exact mode; it is not a physical strike measurement. Marker
+and surface review remain review-only. Choosing a different device or
+mode does not undo attached data; the guide directs the operator to the
+compatible setup. A stale marker reference or unsaved edit receives
+a separate next action without asking the operator to refit valid optics.
