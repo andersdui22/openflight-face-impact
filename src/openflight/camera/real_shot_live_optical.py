@@ -15,6 +15,12 @@ def live_optical_rim(image, tracked_ball, stationary_radius_px):
     only. This conservative bright-foreground model abstains if no clean
     optical boundary can be recovered. It is not physical validation.
     """
+    candidate, _, _ = _qualified_live_optical_rim(image, tracked_ball, stationary_radius_px)
+    return candidate
+
+
+def _qualified_live_optical_rim(image, tracked_ball, stationary_radius_px, exclusion_mask=None):
+    """Reuse the same entrance gates and retain the actual middle luminance level."""
     raster = np.asarray(image)
     if raster.ndim != 2 or raster.dtype != np.uint8 or not isinstance(tracked_ball, dict):
         raise ValueError("No compatible original luminance and observed ball track")
@@ -49,10 +55,11 @@ def live_optical_rim(image, tracked_ball, stationary_radius_px):
         thresholds=thresholds,
         radius_range_px=(0.8 * radius, 1.2 * radius),
         clip_level=clip,
+        exclusion_mask=exclusion_mask,
     )
     if (
         np.hypot(result.fitted_center_xy_px[0] - x, result.fitted_center_xy_px[1] - y)
         > radius * 0.2
     ):
         raise ValueError("Optical contour does not corroborate the observed ball track")
-    return result
+    return result, thresholds[1], clip
