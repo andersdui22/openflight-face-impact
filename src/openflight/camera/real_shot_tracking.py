@@ -136,6 +136,8 @@ class RealShotTracker:
         )
         if len(self.frames) > 1 and self.frames[-2]["index"] != index - 1:
             self.pending = None
+            if self.phase == "seeking":
+                self.samples.clear()
         if not duplicate:
             self._observe_ball(ball, index)
             self._previous_distinct_index = index
@@ -160,7 +162,9 @@ class RealShotTracker:
             return
         if ball is None:
             self.missing += 1
-            if self.missing > 5 and self.phase != "seeking":
+            if self.phase == "seeking":
+                self.samples.clear()
+            elif self.missing > 5:
                 self._reset_lock()
             return
         self.missing = 0

@@ -468,3 +468,30 @@ def test_profiled_match_preserves_five_observed_identities_despite_weak_clutter(
         assert frame["status"] == "matched_full"
         assert frame["observed"] == [True] * 5
         np.testing.assert_allclose(frame["positions_px"], reference + shift, atol=0.1)
+
+
+@pytest.mark.parametrize("interruption", ["unobserved_ball", "missing_frame"])
+def test_address_lock_does_not_accumulate_stale_samples_across_a_gap(interruption):
+    frames = synthetic_two_shot_sequence()["frames"]
+    tracker = RealShotTracker()
+    for index in (0, 1):
+        tracker.observe_image(frames[index], index, detect_clubhead=False)
+    assert tracker.phase == "seeking"
+    if interruption == "unobserved_ball":
+        tracker.observe_image(np.zeros_like(frames[2]), 2, detect_clubhead=False)
+    for index in (3, 4):
+        tracker.observe_image(frames[index], index, detect_clubhead=False)
+        assert tracker.phase == "seeking"
+    tracker.observe_image(frames[5], 5, detect_clubhead=False)
+    assert tracker.phase == "locked"
+
+
+def test_repeated_delivery_does_not_reset_or_count_towards_an_address_lock():
+    frames = synthetic_two_shot_sequence()["frames"]
+    tracker = RealShotTracker()
+    for index in (0, 1):
+        tracker.observe_image(frames[index], index, detect_clubhead=False)
+    tracker.observe_image(frames[1], 2, duplicate=True, detect_clubhead=False)
+    assert tracker.phase == "seeking"
+    tracker.observe_image(frames[3], 3, detect_clubhead=False)
+    assert tracker.phase == "locked"
