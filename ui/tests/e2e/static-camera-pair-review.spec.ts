@@ -9,12 +9,12 @@ test('desktop pairs two independently fitted views without starting a camera or 
       value: { workspace: 'desktop', backendAvailable: true, quit() {} },
     })
   );
-  const [aCal, bCal, aClip, bClip] = ['a', 'b', 'c', 'd'].map((x) => x.repeat(32));
+  const [aCal, bCal, aClip, bClip, aBall, bBall] = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => x.repeat(32));
   const cameras = [
     { camera_identity: 'fixture-elp', mode: { width: 640, height: 480, pixel_format: 'NV12' } },
     { camera_identity: 'fixture-overhead', mode: { width: 960, height: 720, pixel_format: 'MJPG' } },
   ];
-  const side = (id: string) => (id === aCal || id === aClip ? 0 : 1);
+  const side = (id: string) => (id === aCal || id === aClip || id === aBall ? 0 : 1);
   const frameHash = (s: number, index: number) => `${s + 1}${index}`.repeat(32);
   const digest = (s: number) => `${s + 8}`.repeat(64);
   const effects: string[] = [];
@@ -29,7 +29,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
     route.fulfill({ json: { state: 'disabled', enabled: false } })
   );
   await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
-    route.fulfill({ json: { recordings: [aCal, bCal, aClip, bClip] } })
+    route.fulfill({ json: { recordings: [aCal, bCal, aClip, bClip, aBall, bBall] } })
   );
   await page.route('**/api/face-impact/camera-setup/continuous-open', (route) => {
     const { id } = route.request().postDataJSON();
@@ -39,7 +39,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
         mode: cameras[side(id)].mode,
         identity: { opened: cameras[side(id)].camera_identity },
         state: 'complete',
-        capture_purpose: 'optics_checkerboard',
+        capture_purpose: [aBall, bBall].includes(id) ? null : 'optics_checkerboard',
         frames: Array.from({ length: 5 }, (_, index) => ({
           index,
           host_timestamp_ns: index * 1e6,
@@ -80,6 +80,17 @@ test('desktop pairs two independently fitted views without starting a camera or 
     posted = route.request().postDataJSON();
     return route.fulfill({
       json: {
+        ...(posted?.stationary_ball_check
+          ? {
+              stationary_ball_check: {
+                parallax_deg: 7.83,
+                max_center_delta_mm: 3.24,
+                physically_validated: false,
+                eligible_for_live_impact: false,
+                exposure_sync_verified: false,
+              },
+            }
+          : {}),
         held_out: [
           { primary_rms_px: 0.17, secondary_rms_px: 0.18 },
           { primary_rms_px: 0.14, secondary_rms_px: 0.21 },
@@ -106,8 +117,24 @@ test('desktop pairs two independently fitted views without starting a camera or 
       }
     return canvas.toDataURL('image/png').split(',')[1];
   });
+  const ballPng = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#222';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#ccc';
+    context.beginPath();
+    context.arc(246, 322, 59, 0, 2 * Math.PI);
+    context.fill();
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
   await page.route('**/api/face-impact/camera-setup/continuous-frame', (route) =>
-    route.fulfill({ contentType: 'image/png', body: Buffer.from(boardPng, 'base64') })
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from([aBall, bBall].includes(route.request().postDataJSON().id) ? ballPng : boardPng, 'base64'),
+    })
   );
   await page
     .getByRole('navigation', { name: 'Face Impact navigation' })
@@ -175,9 +202,41 @@ test('desktop pairs two independently fitted views without starting a camera or 
       secondary: { recording_id: bClip, frame_sha256: frameHash(1, index), index, orientation_choice: 0 },
     })),
   });
+  const stationary = panel.getByLabel('Stationary ball depth cross-check');
+  await stationary.getByText('Cross-check stationary ball depth', { exact: true }).click();
+  const checkButton = stationary.getByRole('button', { name: 'Review stationary ball depth' });
+  await expect(checkButton).toBeDisabled();
+  for (const [label, id] of [
+    ['Primary ball', aBall],
+    ['Overhead ball', bBall],
+  ]) {
+    await stationary.getByLabel(label + ' recording').selectOption(id);
+    await stationary.getByRole('button', { name: 'Open ' + label.toLowerCase() + ' frame' }).click();
+    const image = stationary.getByRole('img', { name: label + ' original' });
+    await image.click({ position: { x: 130, y: 170 } });
+    await image.click({ position: { x: 164, y: 170 } });
+  }
+  await stationary.getByLabel('Measured ball radius').fill('21.35');
+  await expect(checkButton).toBeDisabled();
+  await stationary.getByLabel('Same ball stayed still').check();
+  await checkButton.click();
+  await expect(stationary.getByRole('status')).toContainText('Depth proposals differed by at most 3.2 mm');
+  expect(posted?.stationary_ball_check).toMatchObject({
+    measured_ball_radius_mm: 21.35,
+    same_unmoved_ball_confirmed: true,
+    primary: { recording_id: aBall, frame_sha256: frameHash(0, 0), index: 0 },
+    secondary: { recording_id: bBall, frame_sha256: frameHash(1, 0), index: 0 },
+  });
+  if (process.env.OPENFLIGHT_STATIC_BALL_SCREENSHOT) {
+    await stationary.getByRole('status').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_STATIC_BALL_SCREENSHOT, type: 'jpeg', quality: 76 });
+  }
+  await stationary.getByLabel('Measured ball radius').fill('');
+  await expect(checkButton).toBeDisabled();
+  await expect(stationary.getByRole('status')).toHaveCount(0);
   expect(effects).toEqual([]);
   if (process.env.OPENFLIGHT_STATIC_REVIEW_SCREENSHOT) {
-    await panel.getByRole('status').scrollIntoViewIfNeeded();
+    await panel.getByRole('status').first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.OPENFLIGHT_STATIC_REVIEW_SCREENSHOT, type: 'jpeg', quality: 82 });
   }
 });
