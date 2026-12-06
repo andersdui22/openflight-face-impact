@@ -43,6 +43,25 @@ def _supported_departure(report, observations):
     return before, after
 
 
+def ground_ball_departure_sources(stream, manifest, origins):
+    """Return original receipts for an independently corroborated ball departure."""
+    if len(origins) < 5 or _window_issue(origins) is not None:
+        return None
+    tracker = RealShotTracker()
+    observations = []
+    for origin in origins:
+        i = origin.frame_index
+        entry = manifest["frames"][i]
+        image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
+        tracker.observe_image(image, i, detect_clubhead=False)
+        observations.append((i, SimpleNamespace(image=image), False))
+    bracket = _supported_departure(tracker.report(), observations)
+    if bracket is None:
+        return None
+    by_index = {origin.frame_index: origin for origin in origins}
+    return tuple(by_index[i] for i in bracket)
+
+
 def review_ground_departure_order(stream, manifest, origins, first_contact):
     """Only compare separately corroborated trajectory and modeled crossing sources.
 
@@ -55,19 +74,10 @@ def review_ground_departure_order(stream, manifest, origins, first_contact):
         tuple(by_index[i] for i in crossing)
         if crossing and all(i in by_index for i in crossing) else None
     )
-    departure_sources = None
-    if first_contact.status == "estimated" and _window_issue(origins) is None:
-        tracker = RealShotTracker()
-        observations = []
-        for origin in origins:
-            i = origin.frame_index
-            entry = manifest["frames"][i]
-            image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
-            tracker.observe_image(image, i, detect_clubhead=False)
-            observations.append((i, SimpleNamespace(image=image), False))
-        bracket = _supported_departure(tracker.report(), observations)
-        if bracket is not None:
-            departure_sources = tuple(by_index[i] for i in bracket)
+    departure_sources = (
+        ground_ball_departure_sources(stream, manifest, origins)
+        if first_contact.status == "estimated" else None
+    )
     return compare_ground_to_ball_departure(
         first_contact, verified_window=origins, crossing_sources=crossing_sources,
         observed_departure_sources=departure_sources,
