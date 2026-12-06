@@ -159,8 +159,9 @@ def _address_rim(images, tracks, lock, bracket, radius):
     return live_optical_rim(image, address["ball"], radius)
 
 
-def _independent_address_pair(images, tracks, before, radius):
+def _independent_address_pair(images, tracks, bracket, radius):
     """Corroborate radius with two adjacent stationary originals, not endpoint substitutes."""
+    before, after = bracket
     stable = tracks[before]["ball"]
     previous = None
     for index in range(before - 1, max(-1, before - 6), -1):
@@ -171,7 +172,7 @@ def _independent_address_pair(images, tracks, before, radius):
         if (
             np.hypot(ball["x"] - stable["x"], ball["y"] - stable["y"]) > max(1.0, min(3.0, radius * 0.15))
             or not 0.85 <= ball["radius"] / radius <= 1.15
-            or np.array_equal(image, images[before])
+            or np.array_equal(image, images[before]) or np.array_equal(image, images[after])
         ):
             break
         try:
@@ -201,7 +202,7 @@ def _live_search_radius(images, tracks, lock, bracket, radius):
         if not np.isfinite(radius) or radius <= 0:
             raise
         try:
-            return _independent_address_pair(images, tracks, bracket[0], radius)
+            return _independent_address_pair(images, tracks, bracket, radius)
         except ValueError:
             raise initial_error from None
 
