@@ -819,3 +819,16 @@ Use original assets; no copying third-party appearance assets, altered
 numbers, capture, benchmark or physical-test changes. Follow-on
 orthogonal heatmap and synthetic ground/low-point work remains subject
 to separate recorded evidence and stacked draft scopes. No merge or release.
+
+## Owner-authorized calibration continuation: static two-camera review
+
+The owner's calibration brief requests an optional overhead view for static
+geometry without changing the ELP's role in golf tracking. Base: draft #239
+at `c94045e39c8378ab910553e0aa805e162e81eb62`. This step adds only an offline
+checkerboard review service, its local portable route, tests and a usage note.
+Each camera uses independently reviewed optics from an exact matching mode.
+The pair fit needs varied stationary board orientations and independent checks;
+the saved frame payloads are hash-verified and no result is persisted. New
+inputs must be distinct, use the same measured pitch and confirm the same
+marked start corner and axes. No camera switching or acquisition changes,
+live fusion, timing claims, physical test, benchmark change, merge or release.

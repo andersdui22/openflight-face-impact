@@ -1,0 +1,139 @@
+"""Produce a read-only static camera candidate from two saved checkerboard clips."""
+
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+from json import dumps
+from typing import BinaryIO
+
+import numpy as np
+
+from .continuous_recording import CHECKERBOARD_PURPOSE
+from .real_shot_board_annotation import assist_recording_board_annotation
+from .real_shot_multiview_calibration import _recording_candidate
+from .static_camera_pair_review import (
+    StaticBoardImage,
+    StaticBoardPair,
+    StaticCameraOptics,
+    review_static_camera_pair,
+)
+
+
+@dataclass(frozen=True)
+class _Source:
+    stream: BinaryIO
+    manifest: dict
+    optics_json: str
+    camera: StaticCameraOptics
+
+    def observed_board(self, selection):
+        """Redetect the reviewed ordering from the verified original payload."""
+        if not isinstance(selection, dict) or set(selection) != {
+            "index", "frame_sha256", "orientation_choice",
+        }:
+            raise ValueError("Choose a frame, its expected SHA-256 and the reviewed corner order")
+        observed = assist_recording_board_annotation(self.stream, self.manifest, {
+            "index": selection["index"], "optics_candidate_json": self.optics_json,
+        })
+        if selection["frame_sha256"] != observed["frame_sha256"]:
+            raise ValueError("Selected frame hash does not match the saved checkerboard payload")
+        choice = selection["orientation_choice"]
+        options = observed["board_choices"]
+        if (not isinstance(choice, int) or isinstance(choice, bool)
+                or not 0 <= choice < len(options)):
+            raise ValueError("Select the ordering that starts from the same labelled board corner")
+        return StaticBoardImage(
+            self.camera.camera_id, self.camera.mode_id, self.camera.calibration_revision,
+            tuple(observed["image_size"]), observed["frame_sha256"],
+            np.asarray(options[choice]["board_pixels_px"]),
+        )
+
+
+def _source(stream, manifest, optics_json):
+    allowed_sources = {"native_camera_diagnostic", "synthetic_camera_setup_fixture"}
+    if (manifest.get("state") != "complete"
+            or manifest.get("capture_purpose") != CHECKERBOARD_PURPOSE
+            or manifest.get("source") not in allowed_sources):
+        raise ValueError("Use a finalized local checkerboard recording for each camera")
+    board, optics = _recording_candidate(optics_json, manifest)
+    if max(board.rows, board.columns) > 24:
+        raise ValueError("at most 24 inner corners per axis are supported in this review")
+    revision = sha256(optics_json.encode()).hexdigest()
+    mode_id = sha256(dumps(manifest["mode"], sort_keys=True).encode()).hexdigest()
+    return _Source(stream, manifest, optics_json, StaticCameraOptics(
+        manifest["identity"]["opened"], mode_id, revision, optics,
+    )), board
+
+
+def _observation(selection, default, board, load):
+    if not isinstance(selection, dict):
+        raise ValueError("Choose a recorded checkerboard frame")
+    recording_id = selection.get("recording_id", default.manifest["id"])
+    if recording_id == default.manifest["id"]:
+        source = default
+    else:
+        source, actual_board = _source(*load(recording_id), default.optics_json)
+        if actual_board != board or source.camera.camera_id != default.camera.camera_id:
+            raise ValueError("An alternate clip must match the camera and checkerboard for its side")
+    frame = source.observed_board({key: value for key, value in selection.items()
+                                   if key != "recording_id"})
+    return frame, {"recording_id": recording_id, "index": selection["index"]}
+
+
+def _pairs(raw, sources, board, load):
+    for index, pair in enumerate(raw):
+        if not isinstance(pair, dict) or set(pair) != {
+            "primary", "secondary", "same_static_board_and_order_confirmed",
+        }:
+            raise ValueError("Each pair requires a reviewed view from both cameras")
+        if pair["same_static_board_and_order_confirmed"] is not True:
+            raise ValueError("Confirm that the board stayed still and its corner order matches")
+        primary, primary_source = _observation(pair["primary"], sources[0], board, load)
+        secondary, secondary_source = _observation(pair["secondary"], sources[1], board, load)
+        yield (StaticBoardPair(f"static-pair-{index + 1}", primary, secondary, True),
+               {"primary_source": primary_source, "secondary_source": secondary_source})
+
+
+def review_static_recording_pair(primary, secondary, data, *, load):
+    """Solve using only selected, checksum-verified frames and explicit board order."""
+    sources, boards = zip(
+        _source(*primary, data.get("primary_optics_candidate_json")),
+        _source(*secondary, data.get("secondary_optics_candidate_json")), strict=True,
+    )
+    if boards[0] != boards[1]:
+        raise ValueError("Both optics candidates must describe the same measured checkerboard")
+    if sources[0].camera.camera_id == sources[1].camera.camera_id:
+        raise ValueError("Use recordings from two distinct camera identities")
+    if data.get("measured_pitch_confirmed") is not True:
+        raise ValueError("Confirm board pitch was measured at current print or display scale")
+    fit, held = data.get("fit_pairs"), data.get("held_out_pairs")
+    if (not isinstance(fit, list) or not isinstance(held, list)
+            or len(fit) < 3 or len(held) < 2 or len(fit) + len(held) > 16):
+        raise ValueError("Use at least three fit and two distinct review pairs, up to 16 total")
+    records = tuple(_pairs((*fit, *held), sources, boards[0], load))
+    pairs, provenance = zip(*records, strict=True)
+    review = review_static_camera_pair(
+        sources[0].camera, sources[1].camera, boards[0], pairs[:len(fit)], pairs[len(fit):],
+        measured_pitch_confirmed=True,
+    )
+    transform = review.secondary_from_primary
+    return {
+        "schema": "openflight-static-camera-pair-review-v1",
+        "coordinate_system": "secondary_optical_from_primary_optical_mm",
+        "primary_recording_id": sources[0].manifest["id"],
+        "secondary_recording_id": sources[1].manifest["id"],
+        "primary_binding": review.primary_binding,
+        "secondary_binding": review.secondary_binding,
+        "primary_mode": sources[0].manifest["mode"],
+        "secondary_mode": sources[1].manifest["mode"],
+        "board": asdict(review.board),
+        "rotation": transform.rotation.tolist(),
+        "translation_mm": transform.translation_mm.tolist(),
+        "fit": [asdict(score) | binding for score, binding in
+                zip(review.fit, provenance[:len(fit)], strict=True)],
+        "held_out": [asdict(score) | binding for score, binding in
+                     zip(review.held_out, provenance[len(fit):], strict=True)],
+        "evidence_class": "operator_reviewed_static_board_candidate",
+        "physically_validated": review.physically_validated,
+        "exposure_sync_verified": review.exposure_sync_verified,
+        "eligible_for_live_impact": review.eligible_for_live_impact,
+    }

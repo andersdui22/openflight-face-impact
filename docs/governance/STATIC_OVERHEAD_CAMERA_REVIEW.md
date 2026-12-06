@@ -1,0 +1,46 @@
+# Review the relative geometry of two fixed cameras
+
+This developer endpoint reviews two saved local checkerboard clips. It does
+not open either device, replace the primary camera, save a calibration, or
+calculate a golf result. It presently has no desktop user interface. The ELP
+continues to own the live shot path.
+
+1. Calibrate each lens independently in the **actual** camera mode used for its
+   clip. Measure the checkerboard pitch across several squares after print or
+   at the current display zoom. Mark the physical origin and axis directions
+   outside the inner-corner field; a plain checkerboard is not an oriented
+   target by itself.
+2. Keep the two cameras fixed. For each pose, hold the board still and record it
+   from both positions. A pair does not need clock synchronization for this
+   static review, but it does need the same stationary physical board. Use
+   three or more distinct fit poses with changes in tilt and at least two
+   different held-out poses. Both cameras must see all inner corners. You can
+   use one short clip per camera per pose: without moving the board, capture
+   the primary and secondary in turn, then adjust the board for the next pair.
+3. For each chosen frame request the existing `multiview-board-annotation`
+   action. Select the zero-based `board_choices` entry matching the marked
+   origin and axes. Do not select the same ordinal blindly across cameras.
+4. Call `POST /api/face-impact/camera-setup/static-camera-pair-review` through
+   the same loopback/authorization path as the portable desktop app. The JSON
+   keys are `id`, `secondary_id`, `primary_optics_candidate_json`,
+   `secondary_optics_candidate_json` (the two serialized optics candidates),
+   `measured_pitch_confirmed` (true), `fit_pairs`, and `held_out_pairs`. Each
+   pair has `primary`, `secondary` and
+   `same_static_board_and_order_confirmed` (true). The two selections each have
+   `index`, `frame_sha256` and `orientation_choice`. Optionally add
+   `recording_id` to a selection to use a short clip for that pose; it must
+   match its camera's bound optics and mode.
+5. Check every held-out cross-camera projection, not just the fit residual.
+   The JSON is a review candidate only: the transform maps primary optical
+   XYZ to secondary optical XYZ, in the supplied board's unit scale. It records
+   the two reference recording IDs, optical revisions and native modes, plus
+   both source recording IDs, selected indexes and hashes per pair. There is no motion timing result, clubface zero or verified accuracy.
+
+The fit uses fixed intrinsics and a robust joint reprojection refinement;
+independent board poses in both directions score the held-out views. The
+implementation refuses reused frames/corners, mismatched optics, ambiguous
+or out-of-view boards, insufficient diversity and a cross-camera RMS above
+0.75 pixels. It does not infer a physically qualified result from a small
+residual. Restaging the setup, changing focus or changing the native mode
+requires a new review. A marked reference board cannot define the shape,
+centre or sweet spot of a curved driver face.

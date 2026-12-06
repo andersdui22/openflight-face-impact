@@ -37,7 +37,7 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
             "continuous-ground-replay-review", "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-marker-calibration", "multiview-marker-correspondence",
-            "multiview-marker-bootstrap", "continuous-metric-history",
+            "multiview-marker-bootstrap", "static-camera-pair-review", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
             "live-metric-profile-review", "continuous-live-start", "continuous-live-status",
             "continuous-live-stop", "continuous-live-next-club")
@@ -331,6 +331,32 @@ def _ground_recordings_review(root, action, data, *, physical_authorized, sole_m
         _analysis_lock.release()
 
 
+def _static_camera_recordings_review(root, data):
+    from .static_camera_recording_review import review_static_recording_pair
+
+    if not _analysis_lock.acquire(blocking=False):
+        return {"error": "A recording analysis is already running"}, 409
+    try:
+        ids = data.get("id"), data.get("secondary_id")
+        if ids[0] == ids[1]:
+            raise ValueError("Select two distinct checkerboard recordings")
+        with ExitStack() as stack:
+            sources = {}
+
+            def load(recording_id):
+                path = _select(root, recording_id)
+                if path not in sources:
+                    sources[path] = (stack.enter_context((path / "frames.bin").open("rb")),
+                                     _load_index(path))
+                return sources[path]
+
+            primary, secondary = (load(recording_id) for recording_id in ids)
+            return (review_static_recording_pair(primary, secondary, data, load=load),
+                    200, {"Cache-Control": "no-store"})
+    finally:
+        _analysis_lock.release()
+
+
 def recording_action(action, camera, data, *, physical_authorized, sole_mesh_source=None):
     global _job  # pylint: disable=global-statement
     root = _root()
@@ -451,6 +477,10 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         return _ground_recordings_review(
             root, action, data, physical_authorized=physical_authorized, sole_mesh_source=sole_mesh_source,
         )
+    if action == "static-camera-pair-review":
+        if not physical_authorized:
+            return {"error": "Native static camera review requires the portable desktop app"}, 403
+        return _static_camera_recordings_review(root, data)
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] in ("native_camera_diagnostic", IMPORTED_RECORDING_SOURCE) and not physical_authorized:
