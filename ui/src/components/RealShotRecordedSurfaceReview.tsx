@@ -5,6 +5,7 @@ import { RealShotBoardAnnotation, type AnnotationSplit, type FaceLandmarkChoice 
 import { readSurfaceDraft, surfaceDraftKey, surfaceDraftStorage, writeSurfaceDraft } from '../utils/surfaceReviewDraft';
 import type { FramePlan } from './RealShotBoardAnnotation';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { saveRecordedSurfaceReview } from '../utils/recordedClubSurfaceReceipts';
 import { guestId, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 
 const sequence = (count: number, stem: string, label: string): FaceLandmarkChoice[] =>
@@ -45,6 +46,7 @@ type DraftInputs = {
 type Result = {
   schema: 'openflight-recorded-club-surface-review-v1';
   recording_id: string;
+  surface: 'planar' | 'curved';
   physically_validated: false;
   metric_impact_ready: false;
   surface_fit_rms_mm: number;
@@ -55,6 +57,8 @@ type Result = {
   named_club_face_review?: {
     player_id: string;
     club_id: string;
+    shared_fit_indexes: number[];
+    shared_check_indexes: number[];
     anatomical_marker_positions: { marker_id: string; xyz_face_mm: number[] }[];
     physically_validated: false;
     metric_impact_ready: false;
@@ -84,6 +88,7 @@ export function RealShotRecordedSurfaceReview({
   });
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const [savedNotice, setSavedNotice] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const pending = useRef<AbortController | null>(null);
   const [bag, setBag] = useState(readClubBag);
@@ -213,6 +218,7 @@ export function RealShotRecordedSurfaceReview({
     const controller = new AbortController();
     pending.current = controller;
     setError('');
+    setSavedNotice('');
     setResult(null);
     setWorking(true);
     try {
@@ -268,6 +274,33 @@ export function RealShotRecordedSurfaceReview({
         setError(failure instanceof Error ? failure.message : 'Face surface review failed.');
     } finally {
       if (!controller.signal.aborted) setWorking(false);
+    }
+  }
+
+  async function saveReview() {
+    const checked = result?.named_club_face_review;
+    const hand = configuration.hand;
+    if (!selected || !result || !checked || !sameClub || working || disabled || (hand !== 'left' && hand !== 'right'))
+      return;
+    setError('');
+    setSavedNotice('');
+    setWorking(true);
+    try {
+      await saveRecordedSurfaceReview(selected, {
+        recordingId,
+        fitIndexes: checked.shared_fit_indexes,
+        checkIndexes: checked.shared_check_indexes,
+        surface: result.surface,
+        handedness: hand,
+        preview: result.review_preview,
+        independentSurfaceErrorMm: result.independent_surface_check_max_error_mm,
+        independentScaleErrorMm: result.scale_check_error_mm,
+      });
+      setSavedNotice(`Saved a review for ${selected.club}. Live calibration is unchanged.`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save this review.');
+    } finally {
+      setWorking(false);
     }
   }
 
@@ -421,6 +454,7 @@ export function RealShotRecordedSurfaceReview({
         {working ? 'Checking surface evidence…' : 'Review the measured surface'}
       </button>
       {error && <p role="alert">{error}</p>}
+      {savedNotice && <p role="status">{savedNotice}</p>}
       {result && (
         <section aria-label="Measured surface review result">
           <p role="status">Review candidate only. No club profile changed and no impact measurement was produced.</p>
@@ -430,6 +464,11 @@ export function RealShotRecordedSurfaceReview({
               {selected.club}: compared {result.named_club_face_review.anatomical_marker_positions.length} saved markers
               using matching original views and checkerboard orientation. Review only; no live settings changed.
             </p>
+          )}
+          {result.named_club_face_review && selected && sameClub && (
+            <button type="button" disabled={disabled || working} onClick={() => void saveReview()}>
+              Save surface review for this club
+            </button>
           )}
           <dl>
             <dt>Physical scale check error</dt>

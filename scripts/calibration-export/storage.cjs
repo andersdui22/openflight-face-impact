@@ -15,7 +15,7 @@ const own = (value, fields) => Object.fromEntries(fields.filter((key) => Object.
   .map((key) => [key, value[key]]));
 const clubFields = ['id', 'playerId', 'club', 'reference_px', 'camera_identity', 'mode',
   'club_details', 'calibration_json', 'live_metric_setup', 'retained_live_measurements',
-  'marker_geometry_review', 'studio_registration_candidate'];
+  'marker_geometry_review', 'studio_registration_candidate', 'recorded_surface_reviews'];
 
 function allowedKey(key) {
   return keys.has(key) || key.startsWith(cameraKey + '.settings.') ||

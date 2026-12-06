@@ -310,6 +310,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     return route.fulfill({
       json: {
         schema: 'openflight-recorded-club-surface-review-v1',
+        surface: 'curved',
         review_preview: {
           outline_xy: [
             [-40, -25],
@@ -345,6 +346,8 @@ test('fits optics with automatic frame selection and reuses it with a matching r
           named_club_face_review: {
             player_id: 'sample-player',
             club_id: 'sample-driver',
+            shared_fit_indexes: [0, 1, 2],
+            shared_check_indexes: [3, 4],
             physically_validated: false,
             metric_impact_ready: false,
             anatomical_marker_positions: Array.from({ length: 4 }, (_, i) => ({
@@ -489,6 +492,19 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   if (process.env.OPENFLIGHT_NAMED_SURFACE_SCREENSHOT) {
     await surfaceResult.screenshot({ path: process.env.OPENFLIGHT_NAMED_SURFACE_SCREENSHOT, type: 'jpeg' });
   }
+  await surfaceResult.getByRole('button', { name: 'Save surface review for this club' }).click();
+  const savedNotice = surface.getByText('Saved a review for Synthetic driver. Live calibration is unchanged.');
+  await expect(savedNotice).toBeVisible();
+  if (process.env.OPENFLIGHT_SAVED_SURFACE_SCREENSHOT) {
+    await savedNotice.screenshot({ path: process.env.OPENFLIGHT_SAVED_SURFACE_SCREENSHOT, type: 'jpeg' });
+  }
+  const savedBag = await page.evaluate(() => localStorage.getItem('openflight.face-impact.player-club-profiles.v2')!);
+  const { recorded_surface_reviews: savedReviews, ...untouched } = JSON.parse(savedBag).profiles[0];
+  expect(untouched).toEqual(JSON.parse(clubBag).profiles[0]);
+  expect(savedReviews).toMatchObject([{ recordingId: same, physicallyValidated: false, metricImpactReady: false }]);
+  await surface.getByLabel('I confirm this is the same physical club', { exact: false }).check();
+  await surfaceReview.click();
+  await expect(surfaceResult).toContainText('Synthetic driver: compared 4 saved markers');
   await page.evaluate((raw) => {
     localStorage.setItem(
       'openflight.face-impact.player-club-profiles.v2',
@@ -503,7 +519,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await page.evaluate((raw) => {
     localStorage.setItem('openflight.face-impact.player-club-profiles.v2', raw);
     window.dispatchEvent(new Event('openflight:named-club-bag-changed'));
-  }, clubBag);
+  }, savedBag);
   await surface.getByLabel('Independently measured span (mm)').fill('34');
   await expect(surfaceResult).toHaveCount(0);
   await expect(surface.getByLabel('I measured that separate physical span')).not.toBeChecked();

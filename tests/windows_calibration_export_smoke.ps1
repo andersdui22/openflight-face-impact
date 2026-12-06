@@ -42,6 +42,11 @@ app.whenReady().then(async () => {
           fit_images:[{index:0,sha256:'039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81'}],
           validation_images:[{index:1,sha256:'787c798e39a5bc1910355bae6d0cd87a36b2e10fd0202a83e3bb6b005da83472'}]}),
         retained_live_measurements:{ball_radius_mm:20.25},
+        recorded_surface_reviews:[{schema:'openflight-saved-recorded-surface-review-v1',
+          recordingId:'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', profileBindingSha256:'c'.repeat(64),
+          surface:'curved',handedness:'right',fitIndexes:[0,1,2],checkIndexes:[3,4],
+          independentSurfaceErrorMm:0.1,independentScaleErrorMm:0.2,
+          physicallyValidated:false,metricImpactReady:false}],
       }]}));
   `);
   window.webContents.session.flushStorageData();
@@ -80,6 +85,11 @@ app.whenReady().then(async () => {
   if ($raw.Contains('must-not-export') -or $fit.optics.camera_matrix[0][0] -ne 840 -or
       $club.retained_live_measurements.ball_radius_mm -ne 20.25 -or $saved.metric_impact_admitted) {
     throw 'Wrong scope or missing recovered optics'
+  }
+  $surface = $club.recorded_surface_reviews[0]
+  if ($surface.recordingId -ne 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' -or
+      $surface.physicallyValidated -cne $false -or $surface.metricImpactReady -cne $false) {
+    throw 'Saved surface review was not preserved as review-only'
   }
   $report = Get-Content -LiteralPath (Join-Path $extracted 'profile-1/export-result.json') -Raw | ConvertFrom-Json
   if ($report.evidence[0].packaged_frames -ne 2) { throw 'Exact selected frame evidence was not exported' }

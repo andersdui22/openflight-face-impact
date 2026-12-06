@@ -6,6 +6,7 @@ import { RealShotMarkerGeometryReview, type MarkerGeometrySidecar } from './Real
 import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
 import { clubTypeChoices, parseClubCatalogDetails, type ClubCatalogDetails } from '../utils/clubCatalogDetails';
 import { ClubCalibrationPreview } from './ClubCalibrationPreview';
+import { RecordedClubSurfaceReceipt } from './RecordedClubSurfaceReceipt';
 import { LiveClubQuickPicker } from './LiveClubQuickPicker';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
 import type { MetricProfile } from '../utils/realShotMetricHistory';
@@ -414,6 +415,7 @@ export function RealShotClubProfiles({
         mode,
         calibration_json: calibration,
         marker_geometry_review: current?.marker_geometry_review,
+        recorded_surface_reviews: current?.recorded_surface_reviews,
         studio_registration_candidate: reviewDraftChanged ? undefined : current?.studio_registration_candidate,
         ...liveSetupAfterProfileEdit(current, reviewDraftChanged),
       };
@@ -807,6 +809,7 @@ export function RealShotClubProfiles({
       </button>
       <FaceImpactDesktopArea page={page} area="clubs">
         {scanCandidate && <p>Saved 3D scan review: candidate only. Not used for live measurements.</p>}
+        {!guest && current?.recorded_surface_reviews && <RecordedClubSurfaceReceipt club={current} />}
         {!guest && current && reviewProfile && (
           <RealShotMarkerGeometryReview
             key={`${current.playerId}/${current.id}`}
