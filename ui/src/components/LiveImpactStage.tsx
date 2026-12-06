@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
+import { useId, useMemo, type ReactNode } from 'react';
 import { impactClubAsset, type ImpactClubArtFamily } from '../utils/impactClubArt';
 import type { LiveImpact } from './RealShotLiveImpact';
 import type { MetricPoint as Point } from '../utils/realShotMetricHistory';
@@ -129,6 +129,8 @@ export function LiveImpactStage({
   selectedStrikeIndex = -1,
   shotCount,
   supportedImpactCount,
+  reviewEstimates = false,
+  setReviewEstimates,
 }: {
   family?: string;
   clubLabel: string;
@@ -148,32 +150,12 @@ export function LiveImpactStage({
   selectedStrikeIndex?: number;
   shotCount: number;
   supportedImpactCount?: number;
+  reviewEstimates?: boolean;
+  setReviewEstimates?: (enabled: boolean) => void;
 }) {
-  const surface = useRef<HTMLElement>(null);
-  const toolbar = useRef<HTMLDivElement>(null);
-  const caption = useRef<HTMLElement>(null);
-  const metrics = useRef<HTMLDListElement>(null);
-  useEffect(() => {
-    const stage = surface.current;
-    const container = stage?.closest('.impact-desktop__content');
-    const parts = [toolbar.current, caption.current, metrics.current];
-    if (!stage || !container || !parts.every((part) => part !== null) || !window.ResizeObserver) return;
-    const size = () => {
-      if (!stage.getClientRects().length) return;
-      const available =
-        container.getBoundingClientRect().bottom - stage.getBoundingClientRect().top - container.scrollTop;
-      const controls = parts.reduce((total, part) => total + (part?.getBoundingClientRect().height ?? 0), 2);
-      stage.style.setProperty('--live-stage-art-height', `${Math.max(0, Math.floor(available - controls))}px`);
-    };
-    const observer = new ResizeObserver(size);
-    observer.observe(container);
-    for (const part of parts) if (part) observer.observe(part);
-    size();
-    return () => observer.disconnect();
-  }, []);
   const asset = impactClubAsset(family);
-  const clip = useId();
-  const valid = validStageImpact(latest) ? latest : undefined;
+  const plotId = useId();
+  const valid = reviewEstimates && validStageImpact(latest) ? latest : undefined;
   const impact = valid?.impact;
   const radiusRange =
     impact && validInterval(impact.radial_bounds_mm, impact.radial_mm) && impact.radial_bounds_mm[0] >= 0
@@ -193,7 +175,7 @@ export function LiveImpactStage({
   const bounds = impact
     ? [project([impact.x_bounds_mm[0], impact.y_bounds_mm[1]]), project([impact.x_bounds_mm[1], impact.y_bounds_mm[0]])]
     : undefined;
-  const counts = view === 'heatmap' ? cohort?.heatmap.counts_low_to_high_y : undefined;
+  const counts = reviewEstimates ? cohort?.heatmap.counts_low_to_high_y : undefined;
   const raster = useMemo(() => (counts ? heatRaster(counts) : ''), [counts]);
   const heatOrigin = cohort?.heatmap.origin_xy_mm;
   const heatCell = cohort?.heatmap.cell_size_xy_mm;
@@ -204,122 +186,233 @@ export function LiveImpactStage({
   const metric = (n: number | undefined) => (n === undefined ? '—' : `${Math.abs(n).toFixed(1)} mm`);
   const ticks = (extent: number) =>
     Array.from({ length: 11 }, (_, i) => 10 * (i - 5)).filter((v) => v && Math.abs(v) <= extent);
+  function renderSurface(overview: boolean) {
+    const clip = `${plotId}-${overview ? 'session' : 'latest'}`;
+    return (
+      <svg
+        className="live-stage__surface"
+        viewBox="63 103 751 370"
+        role="img"
+        aria-label={overview ? 'Session impact map' : 'Clubface impact display'}
+        data-club-art-family={asset.kind}
+        data-artwork-side={handedness}
+      >
+        <image
+          href={asset.url}
+          width="864"
+          height="576"
+          transform={leftHand ? `translate(${MIRROR}) scale(-1 1)` : undefined}
+        />
+        {boundary && (
+          <defs>
+            <clipPath id={clip}>
+              <polygon points={boundary} />
+            </clipPath>
+          </defs>
+        )}
+        {overview && boundary && raster && heatTop && heatCell && counts && (
+          <g clipPath={`url(#${clip})`} data-testid="live-density">
+            <image
+              href={raster}
+              x={heatTop[0] * direction}
+              y={heatTop[1]}
+              width={heatCell[0] * counts[0].length * unit}
+              height={heatCell[1] * counts.length * unit}
+              preserveAspectRatio="none"
+              transform={`scale(${direction} 1)`}
+            />
+          </g>
+        )}
+        <g className="live-stage__grid">
+          <line x1={centerX - maxWidth / 2 - 18} y1={centerY} x2={centerX + maxWidth / 2 + 18} y2={centerY} />
+          <line x1={centerX} y1={centerY - maxHeight / 2 - 24} x2={centerX} y2={centerY + maxHeight / 2 + 24} />
+        </g>
+        {boundary && (
+          <>
+            <polygon className="live-stage__outline" points={boundary} />
+            <g className="live-stage__ticks">
+              {ticks(maxX).map((tick) => (
+                <text key={tick} x={project([tick, 0])[0]} y={centerY + 13} textAnchor="middle">
+                  {tick}
+                </text>
+              ))}
+              {ticks(maxY).map((tick) => (
+                <text key={tick} x={centerX + 8} y={project([0, tick])[1] + 4}>
+                  {tick}
+                </text>
+              ))}
+            </g>
+          </>
+        )}
+        <circle className="live-stage__origin" cx={centerX} cy={centerY} r="3" />
+        {!overview && boundary && view === 'points' && (
+          <g clipPath={`url(#${clip})`} data-testid="live-strike-cloud">
+            {cohort?.points.map((point, index) => {
+              const [x, y] = project(point);
+              return (
+                <circle
+                  className="live-stage__point"
+                  key={index}
+                  cx={x}
+                  cy={y}
+                  data-selected-strike={index === selectedStrikeIndex ? 'true' : undefined}
+                  r={index === selectedStrikeIndex ? 7 : 4.3}
+                />
+              );
+            })}
+          </g>
+        )}
+        {!overview && boundary && view === 'latest' && bounds && (
+          <g clipPath={`url(#${clip})`} data-testid="live-latest-spot">
+            <rect
+              className="live-stage__sensitivity"
+              x={Math.min(bounds[0][0], bounds[1][0])}
+              y={bounds[0][1]}
+              width={Math.abs(bounds[0][0] - bounds[1][0])}
+              height={bounds[1][1] - bounds[0][1]}
+            />
+            <circle className="live-stage__point" cx={spotX} cy={spotY} r="6" />
+          </g>
+        )}
+        {overview && boundary && raster && cohort?.points[0] && (
+          <circle
+            className="live-stage__latest-ring"
+            cx={project(cohort.points[0])[0]}
+            cy={project(cohort.points[0])[1]}
+            r="8"
+          />
+        )}
+      </svg>
+    );
+  }
   return (
-    <section ref={surface} className="live-stage" aria-label="Latest Face Impact">
-      <div ref={toolbar} className="live-stage__toolbar">
+    <section className="live-stage" aria-label="Latest Face Impact">
+      <div className="live-stage__toolbar">
         <div className="live-stage__identity">
           <span>{clubLabel}</span>
           {playerControl}
           <span aria-label="Registered shots">{shotCount} saved</span>
-          {supportedImpactCount !== undefined && (
+          {reviewEstimates && supportedImpactCount !== undefined && (
             <span aria-label="Supported impact estimates">{supportedImpactCount} impact estimates</span>
           )}
         </div>
         {controls}
         <div className="live-stage__tabs" role="group" aria-label="Strike display">
-          {settings.map(({ id, label }) => (
-            <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>
-              {label}
+          {setReviewEstimates && (
+            <button type="button" aria-pressed={reviewEstimates} onClick={() => setReviewEstimates(!reviewEstimates)}>
+              Review estimates
             </button>
-          ))}
+          )}
+          {reviewEstimates &&
+            settings.map(({ id, label }) => (
+              <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>
+                {label}
+              </button>
+            ))}
         </div>
       </div>
-      <figure className="live-stage__figure">
-        <svg
-          className="live-stage__surface"
-          viewBox="63 103 751 370"
-          role="img"
-          aria-label="Clubface impact display"
-          data-club-art-family={asset.kind}
-          data-artwork-side={handedness}
-        >
-          <image
-            href={asset.url}
-            width="864"
-            height="576"
-            transform={leftHand ? `translate(${MIRROR}) scale(-1 1)` : undefined}
-          />
-          {boundary && (
-            <defs>
-              <clipPath id={clip}>
-                <polygon points={boundary} />
-              </clipPath>
-            </defs>
+      <div className="live-stage__dashboard">
+        <section className="live-stage__panel" aria-label="Face Impact">
+          <h2>Face Impact</h2>
+          <figure className="live-stage__figure">{renderSurface(false)}</figure>
+          <dl className="live-stage__metrics" aria-label="Latest strike offsets">
+            <div>
+              <dt>{!impact || !impact.x_mm ? 'Impact offset' : impact.x_mm > 0 ? 'Offset · toe' : 'Offset · heel'}</dt>
+              <dd>{metric(impact?.x_mm)}</dd>
+            </div>
+            <div>
+              <dt>
+                {!impact || !impact.y_mm
+                  ? 'Impact height'
+                  : impact.y_mm > 0
+                    ? 'Height · above center'
+                    : 'Height · below center'}
+              </dt>
+              <dd>{metric(impact?.y_mm)}</dd>
+            </div>
+            <div>
+              <dt>From center</dt>
+              <dd>{metric(impact?.radial_mm)}</dd>
+            </div>
+          </dl>
+          <p className="live-stage__evidence" aria-live="polite">
+            {valid
+              ? 'Estimate review · Not physically validated.'
+              : hasSavedShot
+                ? latest
+                  ? 'Shot saved. No physically validated impact point.'
+                  : 'Shot saved without a supported impact point.'
+                : 'No measured impacts yet.'}
+          </p>
+        </section>
+        <section className="live-stage__panel live-stage__classification" aria-label="Swing Path">
+          <h2>Swing Path</h2>
+          <svg viewBox="0 0 280 100" aria-hidden="true">
+            <rect x="17" y="12" width="246" height="76" rx="14" className="live-stage__diagram-area" />
+            <path d="M37 50 H243" className="live-stage__diagram-reference" />
+            <circle cx="140" cy="50" r="9" className="live-stage__diagram-ball" />
+            <path d="M236 44 L244 50 L236 56" className="live-stage__diagram-edge" />
+          </svg>
+          <strong aria-live="polite">{hasSavedShot ? 'Inconclusive' : '—'}</strong>
+          <p>Target-line illustration. No measured path.</p>
+        </section>
+        <section className="live-stage__panel live-stage__classification" aria-label="Ground Contact">
+          <h2>Ground Contact</h2>
+          <svg viewBox="0 0 280 100" aria-hidden="true">
+            <path d="M28 66 Q30 61 39 61 H241 Q251 61 253 66 V78 H28 Z" className="live-stage__diagram-area" />
+            <path d="M28 78 H253 M32 66 H249" className="live-stage__diagram-edge" />
+            <circle cx="140" cy="51" r="14" className="live-stage__diagram-ball" />
+            <path d="M122 89 H158" className="live-stage__diagram-reference" />
+          </svg>
+          <strong aria-live="polite">{hasSavedShot ? 'Inconclusive' : '—'}</strong>
+          <p>Ball and mat illustration. No verified contact sequence.</p>
+        </section>
+        <section className="live-stage__panel" aria-label="Session Heatmap">
+          <h2>Session Heatmap</h2>
+          {reviewEstimates && view === 'heatmap' && raster ? (
+            <figure className="live-stage__figure">{renderSurface(true)}</figure>
+          ) : (
+            <div className="live-stage__heatmap-empty">
+              <svg viewBox="0 0 120 68" aria-hidden="true">
+                <path
+                  d="M18 45 Q12 34 21 24 Q50 17 95 19 Q105 23 107 31 L103 49 Q104 53 96 54 L29 56 Q22 55 18 45 Z"
+                  className="live-stage__diagram-area"
+                />
+                <path d="M25 37 H99 M61 22 V52" className="live-stage__diagram-reference" />
+              </svg>
+              <p>{reviewEstimates && view === 'heatmap' ? cohortStatus : 'No validated strike locations to plot.'}</p>
+            </div>
           )}
-          {boundary && raster && heatTop && heatCell && counts && (
-            <g clipPath={`url(#${clip})`} data-testid="live-density">
-              <image
-                href={raster}
-                x={heatTop[0] * direction}
-                y={heatTop[1]}
-                width={heatCell[0] * counts[0].length * unit}
-                height={heatCell[1] * counts.length * unit}
-                preserveAspectRatio="none"
-                transform={`scale(${direction} 1)`}
-              />
-            </g>
-          )}
-          <g className="live-stage__grid">
-            <line x1={centerX - maxWidth / 2 - 18} y1={centerY} x2={centerX + maxWidth / 2 + 18} y2={centerY} />
-            <line x1={centerX} y1={centerY - maxHeight / 2 - 24} x2={centerX} y2={centerY + maxHeight / 2 + 24} />
-          </g>
-          {boundary && (
-            <>
-              <polygon className="live-stage__outline" points={boundary} />
-              <g className="live-stage__ticks">
-                {ticks(maxX).map((tick) => (
-                  <text key={tick} x={project([tick, 0])[0]} y={centerY + 13} textAnchor="middle">
-                    {tick}
-                  </text>
-                ))}
-                {ticks(maxY).map((tick) => (
-                  <text key={tick} x={centerX + 8} y={project([0, tick])[1] + 4}>
-                    {tick}
-                  </text>
-                ))}
-              </g>
-            </>
-          )}
-          <circle className="live-stage__origin" cx={centerX} cy={centerY} r="3" />
-          {boundary && view === 'points' && (
-            <g clipPath={`url(#${clip})`} data-testid="live-strike-cloud">
-              {cohort?.points.map((point, index) => {
-                const [x, y] = project(point);
-                return (
-                  <circle
-                    className="live-stage__point"
-                    key={index}
-                    cx={x}
-                    cy={y}
-                    data-selected-strike={index === selectedStrikeIndex ? 'true' : undefined}
-                    r={index === selectedStrikeIndex ? 7 : 4.3}
-                  />
-                );
-              })}
-            </g>
-          )}
-          {boundary && view === 'latest' && bounds && (
-            <g clipPath={`url(#${clip})`} data-testid="live-latest-spot">
-              <rect
-                className="live-stage__sensitivity"
-                x={Math.min(bounds[0][0], bounds[1][0])}
-                y={bounds[0][1]}
-                width={Math.abs(bounds[0][0] - bounds[1][0])}
-                height={bounds[1][1] - bounds[0][1]}
-              />
-              <circle className="live-stage__point" cx={spotX} cy={spotY} r="6" />
-            </g>
-          )}
-        </svg>
-        <figcaption ref={caption} className="live-stage__caption">
+          <dl className="live-stage__metrics" aria-label="Session shot counts">
+            <div>
+              <dt>Saved shots</dt>
+              <dd>{shotCount}</dd>
+            </div>
+            <div>
+              <dt>Validated impact</dt>
+              <dd>—</dd>
+            </div>
+            <div>
+              <dt>Contact / path</dt>
+              <dd>—</dd>
+            </div>
+          </dl>
+          <p className="live-stage__evidence">
+            {reviewEstimates && view === 'heatmap' && raster ? (
+              <span className="live-stage__legend">Fixed scale · estimates, not physical measurements</span>
+            ) : (
+              'No validated session distribution available.'
+            )}
+          </p>
+        </section>
+      </div>
+      {(runReadiness || reviewEstimates || latestWithheldReason) && (
+        <div className="live-stage__caption">
           {runReadiness}
           {strikeControl}
-          {valid
-            ? 'Calibrated-input estimate in face-plane coordinates. Not physically validated.'
-            : hasSavedShot
-              ? 'Shot saved without a supported impact point. Club illustration only.'
-              : 'No measured impacts yet. Club illustration only.'}
-          {earlierImpact && <span>Showing the previous eligible impact, not the latest registered shot.</span>}
+          {reviewEstimates && earlierImpact && (
+            <span>Showing the previous eligible impact, not the latest registered shot.</span>
+          )}
           {latestWithheldReason && (
             <span aria-label="Latest shot withholding reason">Latest shot: {latestWithheldReason}</span>
           )}
@@ -329,31 +422,14 @@ export function LiveImpactStage({
               {radiusRange && ` · From center ${rangeText(radiusRange, false)}`}. Not a physical uncertainty bound.
             </span>
           )}
-          {view === 'heatmap' && raster && (
-            <span className="live-stage__legend">Fixed scale · lower to higher share of the session</span>
-          )}
-          {view !== 'latest' && !cohort && cohortStatus && <span>{cohortStatus}</span>}
+          {reviewEstimates && view === 'points' && !cohort && cohortStatus && <span>{cohortStatus}</span>}
           {view === 'points' && cohort?.truncated && (
             <span>
               Showing {cohort.points.length} newest estimates of {cohort.count}.
             </span>
           )}
-        </figcaption>
-      </figure>
-      <dl ref={metrics} className="live-stage__metrics" aria-label="Latest strike offsets">
-        <div>
-          <dt>{!impact || !impact.x_mm ? 'Heel / toe' : impact.x_mm > 0 ? 'Toward toe' : 'Toward heel'}</dt>
-          <dd>{metric(impact?.x_mm)}</dd>
         </div>
-        <div>
-          <dt>{!impact || !impact.y_mm ? 'Above / below' : impact.y_mm > 0 ? 'Above center' : 'Below center'}</dt>
-          <dd>{metric(impact?.y_mm)}</dd>
-        </div>
-        <div>
-          <dt>From center</dt>
-          <dd>{metric(impact?.radial_mm)}</dd>
-        </div>
-      </dl>
+      )}
     </section>
   );
 }

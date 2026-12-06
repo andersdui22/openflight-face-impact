@@ -51,7 +51,8 @@ test('desktop has six primary groups, thirteen distinct pages, and accessible fo
   await expect(graph.locator('image')).toHaveAttribute('href', /iron/);
   const graphicBounds = await graph.boundingBox();
   expect(graphicBounds).not.toBeNull();
-  expect(graphicBounds!.height).toBeGreaterThan(180);
+  expect(graphicBounds!.height).toBeGreaterThan(100);
+  expect(graphicBounds!.height).toBeLessThan(800 * 0.26);
   expect(graphicBounds!.y + graphicBounds!.height).toBeLessThanOrEqual(800);
   await expect(page.getByRole('button', { name: 'Enable automatic shots' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Scan Windows cameras' })).not.toBeVisible();

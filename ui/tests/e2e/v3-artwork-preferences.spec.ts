@@ -79,6 +79,8 @@ test('attributes the illustration and saved result to the captured club, not the
     'data-club-art-family',
     'driver'
   );
+  await expect(latest).not.toContainText('6.0 mm');
+  await latest.getByRole('button', { name: 'Review estimates' }).click();
   await expect(latest).toContainText('6.0 mm');
   await expect(page.getByText('Automatic registration is using Fitted wedge.')).toBeVisible();
   await expect(page.getByText('No compatible training club selected.', { exact: true })).toBeVisible();

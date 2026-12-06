@@ -162,6 +162,7 @@ export function FaceImpactAutomaticShots({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<LivePlotView>('latest');
+  const [reviewEstimates, setReviewEstimates] = useState(false);
   const [selectedStrike, setSelectedStrike] = useState('');
   const [clubNotice, setClubNotice] = useState('');
   const [exportingClip, setExportingClip] = useState(false);
@@ -207,7 +208,7 @@ export function FaceImpactAutomaticShots({
     group,
     pending: cohortPending,
     error: cohortError,
-  } = useLiveImpactCohort(visible ? (view === 'points' ? 'shots' : view) : 'latest', impactShot);
+  } = useLiveImpactCohort(visible && reviewEstimates ? (view === 'points' ? 'shots' : view) : 'latest', impactShot);
   const cohort =
     group && group.plotted_estimates
       ? {
@@ -436,6 +437,8 @@ export function FaceImpactAutomaticShots({
           hasSavedShot={!!displayedShot}
           view={view}
           setView={setView}
+          reviewEstimates={reviewEstimates}
+          setReviewEstimates={setReviewEstimates}
           playerControl={<div ref={onQuickPlayerTarget} />}
           controls={
             <div className="live-stage__setup">
