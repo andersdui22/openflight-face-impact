@@ -1,17 +1,18 @@
-"""Cross-check independently identified occlusion against calibrated depth ordering."""
+"""Cross-check observed occlusion against a calibrated club surface and ball."""
 
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
 
+from .club_face_model import FaceSurface
 from .partial_optical_rim_candidate import (
     PartialOpticalRimCandidate,
     _sample_partial_rim,
     _search_rays,
     _validated_inputs,
 )
-from .planar_face_occlusion_review import review_planar_face_depth
+from .planar_face_occlusion_review import review_club_face_depth
 from .real_shot_live_metric_profile import LiveMetricProfile
 
 # Share the exact raster rays and optical criteria of the existing review.
@@ -33,6 +34,22 @@ def review_planar_face_partial_rim(  # pylint: disable=too-many-arguments,too-ma
     center_xy_px, radius_px, independently_observed_mask, thresholds, clip_level,
     depth_margin_mm, outline_margin_mm,
 ):
+    """Keep the original planar-only contract for existing callers."""
+    return review_club_face_partial_rim(
+        image, profile=profile, camera_from_face=camera_from_face,
+        independent_ball_center_mm=independent_ball_center_mm,
+        center_xy_px=center_xy_px, radius_px=radius_px,
+        independently_observed_mask=independently_observed_mask, thresholds=thresholds,
+        clip_level=clip_level, depth_margin_mm=depth_margin_mm, outline_margin_mm=outline_margin_mm,
+        _planar_only=True,
+    )
+
+
+def review_club_face_partial_rim(  # pylint: disable=too-many-arguments,too-many-locals
+    image, *, profile, camera_from_face, independent_ball_center_mm,
+    center_xy_px, radius_px, independently_observed_mask, thresholds, clip_level,
+    depth_margin_mm, outline_margin_mm, _planar_only=False,
+):
     """Use only the intersection of manually supported pixels and near face rays.
 
     Use original full-size luma; a positive model result alone cannot mark any
@@ -45,12 +62,14 @@ def review_planar_face_partial_rim(  # pylint: disable=too-many-arguments,too-ma
     if (not isinstance(profile, LiveMetricProfile)
             or raster.shape[::-1] != profile.calibration.image_size):
         raise ValueError("original luminance dimensions must match calibrated optics")
+    if _planar_only and profile.face.surface is not FaceSurface.PLANAR:
+        raise ValueError("A measured planar face outline is required")
     rays = _search_rays(raster.shape, center, radius_px)
     xy = np.unique(np.concatenate(rays), axis=0)
     xy = xy[observed[xy[:, 1], xy[:, 0]]]
     if not xy.size:
         raise ValueError("observed mask does not intersect the search annulus")
-    depth = review_planar_face_depth(
+    depth = review_club_face_depth(
         profile, camera_from_face, independent_ball_center_mm, xy,
         depth_margin_mm=depth_margin_mm, outline_margin_mm=outline_margin_mm,
     )
