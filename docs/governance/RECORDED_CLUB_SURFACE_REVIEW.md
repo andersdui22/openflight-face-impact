@@ -89,3 +89,16 @@ two check frames with ordered-board receipts. It transfers only indexes and
 hashes, never a clicked point or physical confirmation. Switching the club
 during selection cancels the pending proposal. The normal suggestion and
 manual workflows remain available for other recordings and old reviews.
+
+### Image-backed fit point suggestions (software foundation)
+
+A protected recorded-fit comparison can propose one integer-pixel position
+for an explicitly marked sample point in another original fitting frame.
+The server recomputes the named club's verified frame plan and requires raw
+frame receipts for both images. It does not propose centre, edges, scale or
+any independent physical or camera check observations. The local raw
+luminance texture must be two-dimensional and support a strong, distinct
+normalized correlation peak in a bounded nearby search and a reverse
+match. Flat, repeated, blurred, hidden or out-of-range evidence can be
+withheld. The response is a suggestion, not a saved observation, and has no
+measurement or live effect. No UI automatically inserts these coordinates.
