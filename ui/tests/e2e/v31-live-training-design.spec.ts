@@ -60,7 +60,7 @@ function syntheticShot(club_label: string, club_id: string, shot_id: string) {
 }
 
 for (const [width, height] of sizes) {
-  test(`V3.1 live training visual cases ${width}×${height}`, async ({ page }, info) => {
+  test(`Compact live training visual cases ${width}×${height}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
     await page.addInitScript(
       ({ identity, mode }) => {
@@ -251,8 +251,21 @@ for (const [width, height] of sizes) {
     const sensitivity = stage.getByLabel('Model sensitivity range');
     await expect(sensitivity).toHaveCount(0);
     const hero = (await face.boundingBox())!;
-    expect(hero.width).toBeGreaterThan(width * 0.62);
-    expect(hero.height).toBeGreaterThan(height * 0.48);
+    expect(hero.width).toBeLessThan(width * 0.5);
+    expect(hero.height).toBeLessThan(height * 0.26);
+    expect(hero.height).toBeGreaterThan(90);
+    const panels = await Promise.all(
+      ['Face Impact', 'Swing Path', 'Ground Contact', 'Session Heatmap'].map((name) =>
+        stage.getByRole('region', { name, exact: true }).boundingBox()
+      )
+    );
+    for (const panel of panels) {
+      expect(panel).not.toBeNull();
+      expect(panel!.y + panel!.height).toBeLessThanOrEqual(height);
+      expect(Math.abs(panel!.width - panels[0]!.width)).toBeLessThan(2);
+      expect(Math.abs(panel!.height - panels[0]!.height)).toBeLessThan(2);
+    }
+    await expect(stage.getByTestId('live-density')).toHaveCount(0);
     const metrics = (await stage.getByLabel('Latest strike offsets').boundingBox())!;
     expect(metrics.y + metrics.height).toBeLessThanOrEqual(height);
     const start = (await stage.getByRole('button', { name: 'Enable automatic shots' }).boundingBox())!;
@@ -263,6 +276,16 @@ for (const [width, height] of sizes) {
     await page.screenshot({ path: info.outputPath('01-iron-empty.png') });
 
     latest = syntheticShot('7 iron', 'iron', 'one');
+    const review = stage.getByRole('button', { name: 'Review estimates' });
+    await expect(stage.getByRole('region', { name: 'Face Impact', exact: true })).toContainText(
+      'No physically validated impact point.'
+    );
+    await expect(stage.getByRole('region', { name: 'Swing Path' })).toContainText('Inconclusive');
+    await expect(stage.getByRole('region', { name: 'Ground Contact' })).toContainText('Inconclusive');
+    await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['—', '—', '—']);
+    await expect(stage.getByTestId('live-latest-spot')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('02a-iron-saved-validated-only.png') });
+    await review.click();
     await expect(stage.getByTestId('live-latest-spot')).toBeVisible();
     await expect(stage.getByLabel('Latest strike offsets').locator('dd')).toHaveText(['6.0 mm', '8.0 mm', '10.0 mm']);
     await expect(sensitivity).toContainText('X +5.0 to +7.0 mm · Y +7.0 to +9.0 mm · From center 9.3 to 10.7 mm');
@@ -276,6 +299,10 @@ for (const [width, height] of sizes) {
     latest = syntheticShot('Driver', 'driver', 'two');
     await expect(face).toHaveAttribute('data-club-art-family', 'driver');
     await page.screenshot({ path: info.outputPath('03-driver-shot.png') });
+    await review.click();
+    await expect(stage.getByTestId('live-latest-spot')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('03a-driver-saved-validated-only.png') });
+    await review.click();
     expect(aggregateRequests).toBe(0);
     await stage.getByRole('button', { name: 'Heatmap', exact: true }).click();
     await expect(stage.getByTestId('live-density')).toBeVisible();

@@ -394,6 +394,8 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await nav.getByRole('button', { name: 'Live training', exact: true }).click();
     await expect(live.getByRole('status')).toContainText('2 saved');
     await expect(toolbar.getByLabel('Registered shots')).toHaveText('2 saved');
+    await expect(toolbar.getByLabel('Supported impact estimates')).toHaveCount(0);
+    await toolbar.getByRole('button', { name: 'Review estimates' }).click();
     await expect(toolbar.getByLabel('Supported impact estimates')).toHaveText('0 impact estimates');
     await expect(live.getByRole('button', { name: 'Stop automatic shots' })).toBeEnabled();
     const data = live.getByLabel('Export latest shot');

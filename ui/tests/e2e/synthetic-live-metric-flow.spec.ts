@@ -237,6 +237,8 @@ test('desktop replay reloads the exact club calibration and rejects a later edit
   await expect(live.getByRole('status')).toContainText('Ball locked');
   expect((await fixture('play')).ok()).toBeTruthy();
   await expect(live.getByRole('status')).toContainText('1 saved', { timeout: 15_000 });
+  await expect(live.getByLabel('Supported impact estimates')).toHaveCount(0);
+  await live.getByRole('button', { name: 'Review estimates' }).click();
   await expect(live.getByLabel('Supported impact estimates')).toHaveText('1 impact estimates');
   await live.getByRole('button', { name: 'Stop automatic shots' }).click();
   await live.getByRole('button', { name: 'Replay latest original clip' }).click();

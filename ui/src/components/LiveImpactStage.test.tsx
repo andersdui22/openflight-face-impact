@@ -23,12 +23,13 @@ const latest: LiveImpact = {
   },
 };
 
-function render(result?: LiveImpact) {
+function render(result?: LiveImpact, reviewEstimates = true) {
   return renderToStaticMarkup(
     <LiveImpactStage
       clubLabel="Synthetic iron"
       latest={result}
       view="latest"
+      reviewEstimates={reviewEstimates}
       setView={() => {}}
       shotCount={1}
       hasSavedShot
@@ -41,6 +42,17 @@ describe('Live Training sensitivity', () => {
     const html = render(latest);
     expect(html).toContain('X -0.3 to -0.2 mm · Y +1.1 to +1.2 mm · From center 1.1 to 1.2 mm');
     expect(html).toContain('Not a physical uncertainty bound.');
+  });
+
+  it('keeps conditional results, physical values, and classifications off the default dashboard', () => {
+    const html = render(latest, false);
+    expect(html).toContain('No physically validated impact point.');
+    expect(html).toContain('aria-label="Swing Path"');
+    expect(html).toContain('aria-label="Ground Contact"');
+    expect(html).toContain('aria-label="Session Heatmap"');
+    expect(html.match(/Inconclusive/g)).toHaveLength(2);
+    expect(html).not.toContain('live-latest-spot');
+    expect(html).not.toContain('Model sensitivity range');
   });
 
   it('does not make up a radial interval or reuse values from the previous shot', () => {
