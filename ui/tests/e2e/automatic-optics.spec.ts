@@ -344,4 +344,28 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await expect(surfaceResult).toHaveCount(0);
   await expect(surface.getByLabel('I measured that separate physical span')).not.toBeChecked();
   await expect(surfaceReview).toBeDisabled();
+  await expect(surface.getByText('Added views are saved locally as a review draft.', { exact: false })).toBeVisible();
+  await page.reload();
+  if (await close.isVisible()) await close.click();
+  await page.getByRole('button', { name: 'Open Face Impact dashboard' }).click();
+  if (!(await summary.evaluate((element) => (element.parentElement as HTMLDetailsElement).open))) await summary.click();
+  await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  await open(same);
+  await multi.getByText('Review multi-view marker geometry').click();
+  await multi.getByRole('button', { name: 'Use matching camera optics' }).click();
+  await multi.getByLabel('The board was rigidly fixed').check();
+  await surface.getByText('Review measured club surface', { exact: true }).click();
+  await expect(surface.getByLabel('Physical surface evidence progress')).toContainText('Physical fitting points: 8/8');
+  await expect(surface.getByLabel('Independently measured span (mm)')).toHaveValue('34');
+  await expect(surface.getByLabel('I measured that separate physical span')).not.toBeChecked();
+  await expect(surface.getByLabel('I marked the same physical points', { exact: false })).not.toBeChecked();
+  await expect(surfaceResult).toHaveCount(0);
+  await surface.getByText('Mark physical surface points in saved frames', { exact: true }).click();
+  await expect(surfaceFrames.getByRole('button', { name: 'Check frame 4 (reviewed)' })).toBeDisabled();
+  if (process.env.OPENFLIGHT_FACE_DRAFT_SCREENSHOT) {
+    await surface.getByLabel('Physical surface evidence progress').screenshot({
+      path: process.env.OPENFLIGHT_FACE_DRAFT_SCREENSHOT,
+      type: 'jpeg',
+    });
+  }
 });

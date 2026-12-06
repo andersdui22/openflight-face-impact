@@ -34,3 +34,13 @@ separately. The 0.75 mm geometric review limit is a software candidate
 threshold, not an accuracy claim. A new measured length or changed point
 invalidates the previous result. It never writes a club profile, starts
 recording, promotes a centre to sweet spot, or admits live measurements.
+
+## Resume an unfinished review
+
+Added frame annotations, the suggested frame split, and the surface/hand/span
+choices are saved as a local draft keyed to the exact original recording and
+the SHA-256 of the saved optics file. Reopening with different optics will
+not import those picks. Reopening a draft restores the preparation only:
+strike-side and independent-scale confirmations must be made again, and
+any earlier numerical review is discarded. This does not save or replace
+any club profile, apply a calibration, or copy camera content off the PC.

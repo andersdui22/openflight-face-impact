@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RealShotBoardAnnotation, type AnnotationSplit, type FaceLandmarkChoice } from './RealShotBoardAnnotation';
+import { readSurfaceDraft, surfaceDraftKey, surfaceDraftStorage, writeSurfaceDraft } from '../utils/surfaceReviewDraft';
+import type { FramePlan } from './RealShotBoardAnnotation';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 const sequence = (count: number, stem: string, label: string): FaceLandmarkChoice[] =>
@@ -27,6 +29,7 @@ const groups = [
 ];
 const roles = groups.flatMap(({ points }) => points);
 const noAssistance = new Set<string>();
+const roleIds = new Set(roles.map(({ id }) => id));
 
 type Result = {
   schema: 'openflight-recorded-club-surface-review-v1';
@@ -65,6 +68,49 @@ export function RealShotRecordedSurfaceReview({
   const [result, setResult] = useState<Result | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
+
+  const [draftKey, setDraftKey] = useState<string | null | undefined>();
+  const [draftPlan, setDraftPlan] = useState<FramePlan | null>(null);
+  const [draftSaved, setDraftSaved] = useState(false);
+  useEffect(() => {
+    if (!optics) return;
+    let active = true;
+    void surfaceDraftKey(recordingId, optics).then((key) => {
+      if (!active) return;
+      const storage = surfaceDraftStorage();
+      const previous = key && storage ? readSurfaceDraft(storage, key, roleIds) : null;
+      if (previous) {
+        setPicked(previous.observations);
+        setDraftPlan(previous.plan);
+        setConfiguration({
+          surface: previous.surface,
+          hand: previous.hand,
+          span: previous.span,
+          confirmedFace: false,
+          scaleIndependent: false,
+        });
+      }
+      setDraftKey(key);
+    });
+    return () => {
+      active = false;
+    };
+  }, [recordingId, optics]);
+  useEffect(() => {
+    if (!draftKey || !(picked.fit_views.length || picked.validation_views.length || draftPlan)) return;
+    const storage = surfaceDraftStorage();
+    setDraftSaved(
+      !!storage &&
+        writeSurfaceDraft(storage, draftKey, {
+          version: 1,
+          observations: picked,
+          plan: draftPlan,
+          surface: configuration.surface,
+          hand: configuration.hand,
+          span: configuration.span,
+        })
+    );
+  }, [draftKey, draftPlan, picked, configuration.surface, configuration.hand, configuration.span]);
 
   const available = roles.filter(
     ({ id }) =>
@@ -157,7 +203,12 @@ export function RealShotRecordedSurfaceReview({
         Spread surface points across both directions. Pick four identifiable edge points in perimeter order. Do not fill
         a hidden edge or centre. If a point cannot be checked, no face candidate is produced.
       </p>
+      {optics && draftKey === undefined && <p>Opening the recorded surface draft…</p>}
+      {draftSaved && <p>Added views are saved locally as a review draft. This does not save a club profile.</p>}
       <RealShotBoardAnnotation
+        key={draftKey ?? 'no-draft-key'}
+        initialPlan={draftPlan}
+        onPlan={setDraftPlan}
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
@@ -169,7 +220,7 @@ export function RealShotRecordedSurfaceReview({
         faceLandmarks={roles}
         annotationHeading="Mark physical surface points in saved frames"
         advanceOnClick
-        disabled={disabled || working || !rigid}
+        disabled={disabled || working || !rigid || (!!optics && draftKey === undefined)}
         onChange={(next) => {
           setPicked(next);
           setConfiguration((current) => ({ ...current, confirmedFace: false, scaleIndependent: false }));
