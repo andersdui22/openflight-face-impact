@@ -88,11 +88,16 @@ test('keeps first-fit and later marker suggestions separate from clicked and hel
         evidence_class: 'bootstrap_fit_suggestion_requires_review',
         target_frames: [
           { index: 1, frame_sha256: '2'.repeat(64), candidate_pixels_px: [[321, 264]] },
-          { index: 2, frame_sha256: '3'.repeat(64), candidate_pixels_px: [[321, 264]] },
+          {
+            index: 2,
+            frame_sha256: '3'.repeat(64),
+            candidate_pixels_px: [[321.37, 264.42]],
+            localization_basis: ['original_luma_subpixel_candidate'],
+          },
         ],
         suggested_observations: [
           { marker_id: 'A', view_id: '1', candidate_index: 0, pixel_xy: [321, 264] },
-          { marker_id: 'A', view_id: '2', candidate_index: 0, pixel_xy: [321, 264] },
+          { marker_id: 'A', view_id: '2', candidate_index: 0, pixel_xy: [321.37, 264.42] },
         ],
         abstentions: [['B', 'ambiguous']],
       },
@@ -207,11 +212,21 @@ test('keeps first-fit and later marker suggestions separate from clicked and hel
     await expect(editor.getByLabel('Clicked marker coordinates').locator('li')).toHaveCount(0);
     await expect(add).toBeDisabled();
     await expect(fit).toBeDisabled();
+    const proposal = editor.getByRole('button', { name: 'Confirm suggested A (subpixel candidate)' });
+    await proposal.click();
+    await expect(editor.getByLabel('Clicked marker coordinates')).toContainText('A: 321.4, 264.4 px');
+    await expect(proposal).toBeDisabled();
+    await expect(editor.getByRole('option', { name: 'Held-out validation' })).toHaveAttribute('disabled', '');
     if (process.env.OPENFLIGHT_FIRST_FIT_SCREENSHOT) {
       await page.setViewportSize({ width: 1024, height: 900 });
-      await raw.locator('..').screenshot({ path: process.env.OPENFLIGHT_FIRST_FIT_SCREENSHOT, type: 'jpeg' });
+      await editor.getByLabel('Confirm visible first-fit suggestions').screenshot({
+        path: process.env.OPENFLIGHT_FIRST_FIT_SCREENSHOT,
+        type: 'jpeg',
+      });
       await page.setViewportSize({ width: 800, height: 480 });
     }
+    await editor.getByRole('button', { name: 'Remove marker A' }).click();
+    await expect(editor.getByLabel('Clicked marker coordinates').locator('li')).toHaveCount(0);
     // The same payload may not be reclassified by importing annotations during this review.
     await panel.getByLabel('View annotations JSON').setInputFiles({
       name: 'recording-review.json',
