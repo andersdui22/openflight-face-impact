@@ -7,7 +7,10 @@ from types import SimpleNamespace
 import numpy as np
 
 from .continuous_recording import read_payload
-from .native_partial_contact_rim import review_native_partial_contact_rim
+from .native_partial_contact_rim import (
+    review_native_partial_contact_rim,
+    suggest_native_partial_contact_foreground,
+)
 from .real_shot_live_metric_profile import check_replay_calibration, prepare_live_metric_profile
 from .real_shot_marker_profile import marker_profile
 from .real_shot_tracking import RealShotTracker
@@ -16,6 +19,10 @@ from .recording_observations import decode_recorded_luma
 _MAX_REVIEW_BYTES = 64 * 1024**2
 _MAX_REVIEW_FRAMES = 160
 _LIMITS = {"threshold": (0, 254), "minimum_area": (25, 100_000), "marker_threshold": (0, 254)}
+
+
+def _integer(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _target(manifest, data):
@@ -32,7 +39,7 @@ def _target(manifest, data):
     event = manifest["automatic_shot"]
     bracket = event.get("replay_departure_bracket_indexes")
     index = data.get("target_frame_index")
-    if (type(index) is not int or not isinstance(bracket, list)
+    if (not _integer(index) or not isinstance(bracket, list)
             or bracket != [index, index + 1] or not 3 <= index < len(frames) - 2
             or event.get("replay_confirmation_frame_index") != index + 2):
         raise ValueError("Choose the stored last stationary frame from this automatic shot")
@@ -46,7 +53,7 @@ def _observed_mask(data, dimensions):
     if data.get("confirmed_visible_occluder") is not True:
         raise ValueError("Confirm independently visible foreground in this original frame")
     coords = data.get("observed_occlusion_xyxy")
-    if not isinstance(coords, list) or len(coords) != 4 or any(type(value) is not int for value in coords):
+    if not isinstance(coords, list) or len(coords) != 4 or not all(map(_integer, coords)):
         raise ValueError("Choose an integer foreground rectangle in the original raster")
     x0, y0, x1, y1 = coords
     width, height = dimensions
@@ -60,13 +67,14 @@ def _observed_mask(data, dimensions):
 def _tracker(event, club, dimensions):
     settings = event.get("detection_settings")
     if not isinstance(settings, dict) or any(
-        type(settings.get(key)) is not int or not low <= settings[key] <= high
+        not _integer(settings.get(key)) or not low <= settings[key] <= high
         for key, (low, high) in _LIMITS.items()
     ):
         raise ValueError("The original automatic shot detection settings are unavailable")
     return RealShotTracker(
         ball_threshold=settings["threshold"], ball_minimum_area=settings["minimum_area"],
-        marker_threshold=settings["marker_threshold"], club_profile=marker_profile(club, dimensions),
+        marker_threshold=settings["marker_threshold"],
+        club_profile=marker_profile(club, dimensions),
     )
 
 
@@ -77,7 +85,9 @@ def _read_originals(stream, manifest, tracker):
             raise ValueError("The saved native clip has a frame index gap")
         raw = read_payload(stream, entry)
         receipt = entry.get("driver_sample")
-        if not isinstance(receipt, dict) or receipt.get("python_received_sha256") != entry["sha256"]:
+        if (
+            not isinstance(receipt, dict) or receipt.get("python_received_sha256") != entry["sha256"]
+        ):
             raise ValueError("The original frame is missing its native payload receipt")
         image = decode_recorded_luma(raw, manifest["mode"])
         digest = sha256(image.tobytes()).hexdigest()
@@ -92,11 +102,14 @@ def review_recorded_native_partial_rim(stream, manifest, data):
     """Review original pixels against the old saved calibration, without saving."""
     if data.get("id") != manifest["id"]:
         raise ValueError("Choose the open original recording")
+    operation = data.get("operation", "review")
+    if operation not in ("review", "suggest_foreground"):
+        raise ValueError("Choose an optical review or a foreground suggestion")
     index = _target(manifest, data)
     club = data.get("club_profile")
     check_replay_calibration(manifest, data.get("club_id"), club)
     prepared = prepare_live_metric_profile(manifest, club, club["live_metric_setup"])
-    mask = _observed_mask(data, prepared.calibration.image_size)
+    mask = _observed_mask(data, prepared.calibration.image_size) if operation == "review" else None
     event = manifest["automatic_shot"]
     tracker = _tracker(event, club, prepared.calibration.image_size)
     rows = _read_originals(stream, manifest, tracker)
@@ -105,14 +118,27 @@ def review_recorded_native_partial_rim(stream, manifest, data):
     if (len(shots) != 1 or shots[0]["departure_bracket_indexes"] != [index, index + 1]
             or shots[0]["departure_confirmed_index"] != index + 2):
         raise ValueError("Replay does not corroborate the stored departure bracket")
-    result = review_native_partial_contact_rim(
-        prepared, rows, report, shots[0], target_frame_index=index,
-        target_luma_sha256=sha256(rows[index][1].image.tobytes()).hexdigest(),
-        independently_observed_mask=mask,
-        max_address_center_spread_mm=4., depth_margin_mm=2., outline_margin_mm=.5,
-    )
-    return {
-        **asdict(result), "status": "conditional_visible_rim_review",
-        "recording_id": manifest["id"], "target_payload_sha256": manifest["frames"][index]["sha256"],
+    scope = {
+        "recording_id": manifest["id"],
+        "target_frame_index": index,
+        "target_payload_sha256": manifest["frames"][index]["sha256"],
+        "profile_revision": prepared.revision,
         "archived": False,
     }
+    options = {
+        "target_frame_index": index,
+        "target_luma_sha256": sha256(rows[index][1].image.tobytes()).hexdigest(),
+        "max_address_center_spread_mm": 4., "depth_margin_mm": 2., "outline_margin_mm": .5,
+    }
+    if operation == "suggest_foreground":
+        suggestion = suggest_native_partial_contact_foreground(
+            prepared, rows, report, shots[0], **options,
+        )
+        return {
+            **scope, "status": "foreground_suggestion_only", "physically_validated": False,
+            "suggestion": asdict(suggestion) if suggestion is not None else None,
+        }
+    result = review_native_partial_contact_rim(
+        prepared, rows, report, shots[0], independently_observed_mask=mask, **options,
+    )
+    return {**asdict(result), **scope, "status": "conditional_visible_rim_review"}
