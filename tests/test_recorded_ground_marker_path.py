@@ -121,3 +121,32 @@ def test_does_not_drop_a_strong_fifth_marker_to_resolve_an_ambiguous_full_fit():
     assert report.pose_frames[1].strong_observation_count == 5
     assert report.analysis.first_contact.reason == "missing_or_unqualified_replay_pose"
     assert report.analysis.low_point.reason == "missing_or_unqualified_replay_pose"
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_right_handed_ground_replay_uses_same_face_axes_for_marker_pose_and_asymmetric_sole(curved):
+    from test_real_shot_live_metric_profile import _handed_setup
+
+    stream, manifest, geometry, annotations = _scene(curved, True)
+    baseline = review_recorded_ground_marker_path(
+        stream, manifest, (0, 3), geometry=geometry, annotations=annotations
+    )
+    _, right_club, right_setup = _handed_setup(curved, "right")
+    # Same independently drawn scene. Express the physical sole in the
+    # right club's toe-positive face frame, just like its physical dots.
+    right = replace(geometry, club_profile=right_club, metric_setup=right_setup,
+                    sole_xyz_face_mm=geometry.sole_xyz_face_mm * [-1, 1, 1])
+    compared = review_recorded_ground_marker_path(
+        stream, manifest, (0, 3), geometry=right, annotations=annotations
+    )
+    assert all(row.status == "supported_model_pose" for row in compared.pose_frames)
+    assert compared.analysis.first_contact.status == "estimated"
+    assert compared.analysis.first_contact.ball_relative_mm == pytest.approx(
+        baseline.analysis.first_contact.ball_relative_mm, abs=1e-4
+    )
+    assert compared.analysis.low_point.ball_relative_mm == pytest.approx(
+        baseline.analysis.low_point.ball_relative_mm, abs=1e-4
+    )
+    assert [row.clearance_mm for row in compared.analysis.clearance_samples] == pytest.approx(
+        [row.clearance_mm for row in baseline.analysis.clearance_samples], abs=1e-4
+    )

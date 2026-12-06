@@ -18,6 +18,12 @@ values. Physical depth, camera-space point and radial distance are not mirrored.
 Handedness is part of the existing profile revision, not a graphics setting.
 Old profiles and old recordings are not silently reinterpreted.
 
+Ground Replay uses the same boundary for both the landmarks and the sole
+geometry supplied in that same measured face frame. Reflecting only the dots
+would move an asymmetric sole to the wrong side of the fitted pose. Ground
+camera positions, the calibrated plane and target line are not reflected.
+The replay result remains conditional modeled geometry, not observed contact.
+
 A synthetic reference with known camera optics and physical correspondence
 reproduced the reported reprojection rejection for both planar and curved
 geometry. With the explicit convention, the front-facing pose survives and
