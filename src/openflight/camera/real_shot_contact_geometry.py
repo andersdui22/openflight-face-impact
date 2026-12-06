@@ -58,21 +58,23 @@ def _endpoint(calibration, document, item):
     return pose.camera_from_face, ball.center_camera_mm
 
 
-def _interpolate(left, right, fractions):
-    first, a = left
-    second, b = right
+def _interpolated_rigid(first, second, fractions):
     relative, _ = cv.Rodrigues(first.rotation.T @ second.rotation)
     if np.linalg.norm(relative) >= np.pi - 0.001:
         raise ValueError("Endpoint rotation does not support a unique interpolation")
     for fraction in fractions:
         rotation_step, _ = cv.Rodrigues(relative * fraction)
-        yield ContactHypothesis(
-            RigidFrameTransform(
-                first.rotation @ rotation_step,
-                first.translation_mm + fraction * (second.translation_mm - first.translation_mm),
-            ),
-            a + fraction * (b - a),
+        yield fraction, RigidFrameTransform(
+            first.rotation @ rotation_step,
+            first.translation_mm + fraction * (second.translation_mm - first.translation_mm),
         )
+
+
+def _interpolate(left, right, fractions):
+    first, a = left
+    second, b = right
+    for fraction, pose in _interpolated_rigid(first, second, fractions):
+        yield ContactHypothesis(pose, a + fraction * (b - a))
 
 
 def bound_image_contact_hypotheses(manifest, document):
