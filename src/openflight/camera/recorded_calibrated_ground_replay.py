@@ -52,6 +52,14 @@ def _check_sources(manifest, bracket, inputs):
         raise ValueError("Use the reviewed ground and address ball and calibrated sole")
     if inputs.marker_measurement_frame_id != inputs.sole.measurement_frame_id:
         raise ValueError("The reviewed sole and club markers do not share the measured face frame")
+    if isinstance(inputs.sole, ClubMeshSoleReview):
+        hand = inputs.metric_setup.get("face_handedness")
+        sole_hand = inputs.sole.face_handedness
+        if (sole_hand is not None and sole_hand != hand) or (
+            hand == "right" and sole_hand != "right"
+        ):
+            raise ValueError("Review the registered sole in the same measured handedness frame "
+                             "as the club markers")
     optics = inputs.club_profile.get("calibration_json")
     if (not isinstance(optics, str)
             or sha256(optics.encode()).hexdigest() != inputs.address.optics_candidate_file_sha256):

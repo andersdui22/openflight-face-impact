@@ -22,6 +22,7 @@ class ClubMeshSoleReview:
     vertices_face_mm: tuple[tuple[float, float, float], ...]
     registration_max_check_mm: float
     physically_validated: bool = False
+    face_handedness: str | None = None
 
 
 def _selected_surface(triangles, vertices, indexes):
@@ -82,6 +83,7 @@ def review_registered_mesh_sole(
     return ClubMeshSoleReview(
         mesh.source_sha256, measurement_frame_id, indexes,
         tuple(tuple(map(float, row)) for row in transformed), registration.held_out_max_error_mm,
+        face_handedness=registration.face_handedness,
     )
 
 

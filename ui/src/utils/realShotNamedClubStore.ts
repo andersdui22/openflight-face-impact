@@ -10,6 +10,7 @@ export type RegistrationReview = {
   fit_max_error_mm: number;
   held_out_rms_mm: number;
   held_out_max_error_mm: number;
+  face_handedness?: 'left' | 'right' | null;
   physically_validated: false;
   metric_impact_ready: false;
 };
@@ -116,6 +117,7 @@ export function isRegistrationReview(result: unknown, digest: string): result is
     value.mesh_sha256 === digest &&
     value.physically_validated === false &&
     value.metric_impact_ready === false &&
+    [undefined, null, 'left', 'right'].includes(value.face_handedness) &&
     [value.fit_rms_mm, value.fit_max_error_mm, value.held_out_rms_mm, value.held_out_max_error_mm].every(
       (number) => typeof number === 'number' && Number.isFinite(number) && number >= 0
     )

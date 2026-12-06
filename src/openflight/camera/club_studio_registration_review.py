@@ -46,7 +46,7 @@ def compute_club_studio_registration(data):
         scale["review"]["max_error_mm"],
     )
     evidence = data["evidence"]
-    if not isinstance(evidence, dict) or set(evidence) != {
+    if not isinstance(evidence, dict) or set(evidence) - {"face_handedness"} != {
         "measurement_frame_id",
         "fit_evidence_id",
         "held_out_evidence_id",
@@ -68,6 +68,7 @@ def review_club_studio_registration(data):
     """Check current supplied evidence without storing a profile or claiming measurements."""
     result = compute_club_studio_registration(data)
     reply = asdict(result)
+    reply["transform_coordinate_basis"] = "proper_solver_face_frame"
     reply["mesh_to_face_after_scaling"] = {
         "rotation": result.mesh_to_face_after_scaling.rotation.tolist(),
         "translation_mm": result.mesh_to_face_after_scaling.translation_mm.tolist(),

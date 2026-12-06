@@ -136,12 +136,13 @@ test('checks current mesh picks against separately measured fit and reserved lan
   await scale.getByLabel(/I entered two independent readings/).check();
   await scale.getByRole('button', { name: 'Check entered scale' }).click();
   await expect(scale.getByText(/Candidate only:/)).toBeVisible();
+  await review.getByLabel('Measured face axes').selectOption('right');
   for (const [index, point] of landmarks.entries()) {
     await review.getByLabel(`${point.label} review group`).selectOption(index < 4 ? 'fit' : 'held_out');
     const x = 2 * (90 * point.triangle + 80 * point.u);
     const y = 2 * (80 * point.v);
     const z = 2 * (25 * point.triangle);
-    await review.getByLabel(`${point.label} measured X (mm)`).fill(String(4 - y));
+    await review.getByLabel(`${point.label} measured X (mm)`).fill(String(y - 4));
     await review.getByLabel(`${point.label} measured Y (mm)`).fill(String(-13 + x));
     await review.getByLabel(`${point.label} measured Z (mm)`).fill(String(22 + z));
   }
@@ -156,6 +157,10 @@ test('checks current mesh picks against separately measured fit and reserved lan
   await confirmation.check();
   await submit.click();
   await expect(review.locator('form').getByRole('status')).toContainText('Conditional registration:');
+  if (process.env.OPENFLIGHT_STUDIO_AXES_SCREENSHOT) {
+    await review.getByLabel('Measured face axes').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_STUDIO_AXES_SCREENSHOT, type: 'jpeg' });
+  }
   const sole = review.getByLabel('Registered mesh sole review');
   await sole.getByText('Review the club sole for Ground Impact (optional)', { exact: true }).click();
   const pickSole = sole.getByRole('button', { name: 'Select sole triangles on mesh' });
