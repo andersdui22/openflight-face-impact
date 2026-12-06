@@ -1,0 +1,86 @@
+"""Provenance and abstention for stationary address reviews."""
+
+from hashlib import sha256
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from test_multiframe_optical_rim import CENTER, RADIUS, X, Y
+from test_real_shot_live_metric import _native_sample
+
+from openflight.camera.live_stationary_rim_review import review_native_stationary_address
+
+# pylint: disable=protected-access
+
+
+def _window():
+    frames, tracks = [], []
+    for index in range(5, 10):
+        disk = np.hypot(X - CENTER[0], Y - CENTER[1]) <= RADIUS
+        image = np.where(disk, 162 + index, 28).astype(np.uint8)
+        frames.append((index, SimpleNamespace(
+            image=image, driver_sample=_native_sample(index + 200),
+        ), False))
+        tracks.append({
+            "index": index, "ball": {"x": CENTER[0], "y": CENTER[1], "radius": RADIUS},
+            "duplicate": False, "ball_source": "configured",
+        })
+    shot = {
+        "departure_bracket_indexes": [8, 9], "lock_frame_index": 5,
+        "ball_lock_px": list(CENTER), "ball_lock_radius_px": RADIUS,
+    }
+    return frames, {"frames": tracks}, shot
+
+
+def _review(*window):
+    return review_native_stationary_address(*window, thresholds=(75, 110, 142), clip_level=250)
+
+
+def test_review_binds_pixels_to_original_frames_strictly_before_contact_endpoints():
+    window = _window()
+    result = _review(*window)
+    assert result.frame_indexes == (5, 6, 7)
+    assert result.delivery_sequences == (205, 206, 207)
+    assert result.original_luma_sha256 == tuple(
+        sha256(frame.image.tobytes()).hexdigest() for _, frame, _ in window[0][:3]
+    )
+    assert result.rim.fitted_center_xy_px == pytest.approx(CENTER, abs=1)
+    assert result.rim.fitted_radius_px == pytest.approx(RADIUS, abs=1)
+    assert result.rim.physically_validated is False
+    for _, frame, _ in window[0][3:]:
+        frame.image.fill(0)
+    assert _review(*window) == result
+
+
+@pytest.mark.parametrize("problem,reason", [
+    ("gap", "consecutive"),
+    ("discontinuity", "uninterrupted"),
+    ("repeat", "distinct"),
+    ("equal_crop", "identical"),
+    ("moving_track", "stationary"),
+    ("missing_edge", "gap"),
+    ("recent_lock", "three"),
+    ("missing_track", "localized"),
+])
+def test_review_abstains_instead_of_skipping_or_filling_input(problem, reason):
+    frames, report, shot = _window()
+    if problem == "gap":
+        frames[1][1].driver_sample = _native_sample(210)
+    elif problem == "discontinuity":
+        frames[1][1].driver_sample = _native_sample(206, discontinuity=True)
+    elif problem == "repeat":
+        index, frame, _ = frames[1]
+        frames[1] = (index, frame, True)
+    elif problem == "equal_crop":
+        frames[1][1].image = frames[0][1].image.copy()
+        frames[1][1].image[0, 0] = 50
+    elif problem == "moving_track":
+        report["frames"][1]["ball"]["x"] += 4
+    elif problem == "missing_edge":
+        frames[1][1].image[:, :CENTER[0]] = 28
+    elif problem == "recent_lock":
+        shot["lock_frame_index"] = 6
+    elif problem == "missing_track":
+        report["frames"].pop(1)
+    with pytest.raises(ValueError, match=reason):
+        _review(frames, report, shot)
