@@ -160,6 +160,9 @@ jobs:
             }
           }
           Write-Host 'Staged backend preserved all six exact native modes without opening a camera.'
+      - name: Verify read-only calibration export on Windows
+        shell: pwsh
+        run: ./tests/windows_calibration_export_smoke.ps1
       - name: Verify packaged connection, shutdown, backend loss and archive recovery
         shell: pwsh
         run: ./tests/windows_packaged_smoke.ps1 -WithBackend -EvidenceDirectory "$env:RUNNER_TEMP/packaged-backend"

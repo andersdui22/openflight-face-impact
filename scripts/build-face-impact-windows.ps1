@@ -50,6 +50,9 @@ if ($backendSource) {
   Copy-Item -LiteralPath $dependencies -Destination $backendDir -Recurse
   Get-Content (Join-Path $PSScriptRoot 'Record-with-ELP-camera.cmd') |
     Set-Content (Join-Path $output 'Record with ELP camera.cmd') -Encoding ascii
+  $kit = Join-Path $output 'Calibration export'
+  New-Item -ItemType Directory -Path $kit | Out-Null
+  Copy-Item (Join-Path $PSScriptRoot 'calibration-export/*') -Destination $kit
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'electron') | Out-Null
