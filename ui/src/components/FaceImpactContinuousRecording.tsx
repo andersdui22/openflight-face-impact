@@ -1001,20 +1001,24 @@ export function FaceImpactContinuousRecording({
         />
       )}
       <FaceImpactDesktopArea page={page} area="calibration">
-        {page === 'calibration' && typeof window !== 'undefined' && window.openFlightDesktop?.preferredCameraStartup && onOpenSetup && (
-          <CalibrationBackupPreview
-            key={rescueCameraKey}
-            camera={rescueCamera}
-            disabled={busy || active || liveShotsRunning}
-            onClear={() => setBackupOptics(null)}
-            onUse={(candidate) => {
-              if (!rescueCameraKey || !sameOpticsCamera(candidate, rescueCamera?.identity, rescueCamera?.mode)) return;
-              setBackupOptics({ candidate, cameraKey: rescueCameraKey });
-              setUseLiveClubCapture(true);
-              onOpenSetup('clubs');
-            }}
-          />
-        )}
+        {page === 'calibration' &&
+          typeof window !== 'undefined' &&
+          window.openFlightDesktop?.preferredCameraStartup &&
+          onOpenSetup && (
+            <CalibrationBackupPreview
+              key={rescueCameraKey}
+              camera={rescueCamera}
+              disabled={busy || active || liveShotsRunning}
+              onClear={() => setBackupOptics(null)}
+              onUse={(candidate) => {
+                if (!rescueCameraKey || !sameOpticsCamera(candidate, rescueCamera?.identity, rescueCamera?.mode))
+                  return;
+                setBackupOptics({ candidate, cameraKey: rescueCameraKey });
+                setUseLiveClubCapture(true);
+                onOpenSetup('clubs');
+              }}
+            />
+          )}
         {desktop && (
           <section aria-label="Capture checkerboard views" className="impact-controls">
             <h2>Capture checkerboard views</h2>
