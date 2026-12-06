@@ -1,5 +1,6 @@
 import type { ClubCatalogDetails } from './clubCatalogDetails';
 import type { ClubMarkerProfile } from '../components/RealShotClubProfiles';
+import type { LiveMetricMeasurements } from '../components/RealShotLiveMetricSetup';
 import type { MarkerGeometrySidecar } from '../components/RealShotMarkerGeometryReview';
 
 export type RegistrationReview = {
@@ -23,8 +24,30 @@ export type NamedClub = ClubMarkerProfile & {
   id: string;
   playerId: string;
   marker_geometry_review?: MarkerGeometrySidecar;
+  retained_live_measurements?: LiveMetricMeasurements;
   studio_registration_candidate?: ScanCandidate;
 };
+export function sameOrderedMarkerReference(a: ClubMarkerProfile['reference_px'], b: ClubMarkerProfile['reference_px']) {
+  return a.length === b.length && a.every(([x, y], i) => x === b[i][0] && y === b[i][1]);
+}
+
+export function liveSetupAfterProfileEdit(current: NamedClub | undefined, reviewChanged: boolean) {
+  const prior = current?.live_metric_setup;
+  const retained = current?.retained_live_measurements;
+  if (!reviewChanged || !prior) return { live_metric_setup: prior, retained_live_measurements: retained };
+  const { face_reference, face_handedness, ball_radius_mm, ball_radius_source } = prior;
+  // Measurements describe the physical club; the binding describes one particular image reference.
+  return {
+    live_metric_setup: undefined,
+    retained_live_measurements: {
+      face_reference,
+      ...(face_handedness && { face_handedness }),
+      ball_radius_mm,
+      ball_radius_source,
+    },
+  };
+}
+
 export type Player = { id: string; name: string };
 export type TrainingClub = { id: string; playerId: string; club: string; club_details?: ClubCatalogDetails };
 export type NamedClubBag = { players: Player[]; profiles: NamedClub[]; uncalibrated?: TrainingClub[] };

@@ -4,7 +4,12 @@ async function openDetails(summary: Locator) {
   if (!(await summary.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await summary.click();
 }
 
-async function checkMeasuredProfile(page: Page, request: APIRequestContext, family: 'wood' | 'hybrid-curved') {
+async function checkMeasuredProfile(
+  page: Page,
+  request: APIRequestContext,
+  family: 'wood' | 'hybrid-curved',
+  checkReferenceEdit = false
+) {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 800, height: 480 });
   const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
@@ -53,6 +58,9 @@ async function checkMeasuredProfile(page: Page, request: APIRequestContext, fami
   const ready = page.getByLabel('Live Face Impact setup');
   await openDetails(ready.getByText('Live Face Impact setup for this club', { exact: true }));
   await ready.getByLabel('Live face type').selectOption(family);
+  const handedness = ready.getByLabel('Physical club handedness');
+  await expect(handedness).toHaveValue('');
+  if (checkReferenceEdit) await handedness.selectOption('left');
   const labels = ['A', 'B', 'C', 'D', 'E'];
   const { face_reference: face } = setup;
   const inputs = {
@@ -72,8 +80,15 @@ async function checkMeasuredProfile(page: Page, request: APIRequestContext, fami
   const orderedLabels = setup.reference_marker_ids.map(
     (id: string) => labels[setup.marker_ids_in_face_order.indexOf(id)]
   );
-  for (const [index, label] of orderedLabels.entries()) {
-    await ready.getByLabel(`Marker for saved slot ${index + 1}`).selectOption(label);
+  if (checkReferenceEdit) {
+    await ready.getByRole('button', { name: 'Suggest marker identities' }).click();
+    await expect(ready.getByRole('status')).toContainText('Suggested marker identities');
+    await expect(ready.getByRole('checkbox')).not.toBeChecked();
+    await expect(saveSetup).toBeDisabled();
+  } else {
+    for (const [index, label] of orderedLabels.entries()) {
+      await ready.getByLabel(`Marker for saved slot ${index + 1}`).selectOption(label);
+    }
   }
   await expect(ready.getByLabel('Physical labels in saved pixel order')).toHaveValue(orderedLabels.join(', '));
   await ready.getByRole('checkbox').check();
@@ -94,6 +109,38 @@ async function checkMeasuredProfile(page: Page, request: APIRequestContext, fami
   }
   await saveSetup.click();
   await expect(ready.getByRole('status')).toContainText('Saved live reference');
+
+  if (checkReferenceEdit) {
+    // Whitespace is not a new ordered reference; changing a slot is.
+    const pixels = profiles.getByLabel('Reference pixels');
+    const saveClub = profiles.getByRole('button', { name: 'Save changes to this club' });
+    const reference = club.reference_px as number[][];
+    await pixels.fill(reference.map((point) => point.join(', ')).join('\n'));
+    await saveClub.click();
+    await openDetails(ready.getByText('Live Face Impact setup for this club', { exact: true }));
+    await expect(ready.getByLabel('Physical labels in saved pixel order')).toHaveValue(orderedLabels.join(', '));
+    await pixels.fill(
+      [...reference]
+        .reverse()
+        .map((point) => point.join(' '))
+        .join('\n')
+    );
+    await saveClub.click();
+    await openDetails(ready.getByText('Live Face Impact setup for this club', { exact: true }));
+    await expect(ready.getByText(/Physical measurements were retained/)).toBeVisible();
+    await expect(ready.getByLabel('Physical labels in saved pixel order')).toHaveValue('');
+    await expect(handedness).toHaveValue('left');
+    await expect(ready.getByLabel('Live measured markers')).toHaveValue(inputs['Live measured markers']);
+    await expect(saveSetup).toBeDisabled();
+    if (process.env.OPENFLIGHT_RETENTION_SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await ready
+        .getByText(/Physical measurements were retained/)
+        .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: process.env.OPENFLIGHT_RETENTION_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    return;
+  }
 
   const live = page.getByLabel('Automatic shot registration');
   await live.getByRole('button', { name: 'Enable automatic shots' }).click();
@@ -130,6 +177,13 @@ async function checkMeasuredProfile(page: Page, request: APIRequestContext, fami
     await page.screenshot({ path: process.env.OPENFLIGHT_LIVE_METRIC_SCREENSHOT });
   }
 }
+
+test('suggests marker labels and retains unbound measured geometry after changing the reference', async ({
+  page,
+  request,
+}) => {
+  await checkMeasuredProfile(page, request, 'wood', true);
+});
 
 test('saves and shows a conditional live wood result and includes it in archive heatmaps', async ({
   page,

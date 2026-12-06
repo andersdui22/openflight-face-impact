@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+from itertools import permutations
 
 import numpy as np
 
@@ -31,6 +32,21 @@ class LiveMetricProfile:
     marker_binding_source: str
     revision: str
     reference_fit_rms_px: float
+    face_handedness: str | None = None
+
+
+def canonical_face_coordinates(points, handedness):
+    """Adapt anatomical toe/top/outward coordinates to a proper rigid solver frame.
+
+    Viewed from the striking side, a right-handed club's toe is screen-left.
+    In optical right/down/forward, toe × top therefore points into the face.
+    Flip only the anatomical X at this boundary, so solver +Z remains outward.
+    The same reflection maps canonical X back to toe-positive output.
+    """
+    axes = (-1., 1.) if handedness == "right" else (1., 1.)
+    coordinates = np.asarray(points, dtype=float)
+    signs = (*axes, 1.) if coordinates.shape[-1] == 3 else axes
+    return coordinates * signs
 
 
 def _digest(document):
@@ -38,8 +54,7 @@ def _digest(document):
     return sha256(raw.encode()).hexdigest()
 
 
-def prepare_live_metric_profile(manifest, club, setup):
-    """Check a one-time explicit marker correspondence against saved optics and pixels."""
+def _geometry_inputs(manifest, club, setup):
     if not isinstance(club, dict) or not isinstance(setup, dict):
         raise ValueError("Select a saved club and its reviewed live measurement setup")
     allowed = {
@@ -52,10 +67,11 @@ def prepare_live_metric_profile(manifest, club, setup):
         "ball_radius_mm",
         "ball_radius_source",
     }
-    if set(setup) != allowed or setup["schema"] != "openflight-live-metric-setup-v1":
+    if set(setup) - {"face_handedness"} != allowed or setup["schema"] != "openflight-live-metric-setup-v1":
         raise ValueError("Use the reviewed live measurement setup")
-    if setup["reference_confirmed"] is not True:
-        raise ValueError("Confirm the visible reference identities before using measured geometry")
+    handedness = setup.get("face_handedness")
+    if "face_handedness" in setup and handedness not in ("left", "right"):
+        raise ValueError("Choose left or right club handedness for the measured face axes")
     mode = manifest["mode"]
     opened = manifest.get("identity", {}).get("opened")
     if not opened or club.get("camera_identity") != opened or club.get("mode") != mode:
@@ -67,6 +83,47 @@ def prepare_live_metric_profile(manifest, club, setup):
         raw, {**manifest, "id": manifest.get("id", manifest.get("camera_session_id", ""))}
     )
     model, outline, points = _face_reference(setup)
+    return calibration, reference, model, outline, points, handedness
+
+
+def _reference_pose(calibration, pixels, marker_xyz, handedness, *, max_rms=1.5):
+    return solve_bound_landmark_pose(
+        calibration, canonical_face_coordinates(marker_xyz, handedness), pixels,
+        image_size=calibration.image_size, max_rms_px=max_rms, min_margin_px=0.1,
+    )
+
+
+def suggest_live_reference_binding(manifest, club, setup):
+    """Offer one unambiguous fit-derived ordering, not a confirmed physical identity."""
+    calibration, reference, _, _, points, handedness = _geometry_inputs(manifest, club, setup)
+    if handedness is None:
+        raise ValueError("Choose club handedness before suggesting marker identities")
+    if len(points) != len(reference):
+        raise ValueError("Measured points must match the saved reference count")
+    ranked = []
+    for order in permutations(points):
+        try:
+            fit = _reference_pose(calibration, reference, [points[name] for name in order], handedness)
+        except ValueError as error:
+            if "ambiguous" in str(error):
+                raise ValueError("Marker identities are ambiguous. Verify the assignment visually.") from error
+            continue
+        ranked.append((fit.rms_px, order))
+    ranked.sort()
+    if (not ranked or ranked[0][0] > 1.0 or
+            (len(ranked) > 1 and ranked[1][0] - ranked[0][0] < 0.35)):
+        raise ValueError("No unique marker assignment. Verify the measured labels and reference image.")
+    rms, order = ranked[0]
+    return {
+        "reference_marker_ids": list(order), "reference_fit_rms_px": rms, "physically_validated": False,
+    }
+
+
+def prepare_live_metric_profile(manifest, club, setup):
+    """Check a one-time explicit marker correspondence against saved optics and pixels."""
+    if not isinstance(setup, dict) or setup.get("reference_confirmed") is not True:
+        raise ValueError("Confirm the visible reference identities before using measured geometry")
+    calibration, reference, model, outline, points, handedness = _geometry_inputs(manifest, club, setup)
     order = setup["reference_marker_ids"]
     if (
         not isinstance(order, list)
@@ -77,14 +134,7 @@ def prepare_live_metric_profile(manifest, club, setup):
     ):
         raise ValueError("Bind each reference pixel to a distinct measured marker identity")
     landmarks = [points[name] for name in order]
-    pose = solve_bound_landmark_pose(
-        calibration,
-        landmarks,
-        reference,
-        image_size=image_size,
-        max_rms_px=1.5,
-        min_margin_px=0.1,
-    )
+    pose = _reference_pose(calibration, reference, landmarks, handedness)
     ball_radius = _positive(setup, "ball_radius_mm")
     ball_radius_source = _text(setup, "ball_radius_source")
     marker_binding_source = _text(setup, "marker_binding_source")
@@ -92,7 +142,8 @@ def prepare_live_metric_profile(manifest, club, setup):
         **{**model, "family": ClubFamily(model["family"]), "surface": FaceSurface(model["surface"])}
     )
     revision = _digest(
-        [opened, mode, club["club"], sha256(raw.encode()).hexdigest(), reference, setup]
+        [manifest["identity"]["opened"], manifest["mode"], club["club"],
+         sha256(club["calibration_json"].encode()).hexdigest(), reference, setup]
     )
     return LiveMetricProfile(
         calibration=calibration,
@@ -106,6 +157,7 @@ def prepare_live_metric_profile(manifest, club, setup):
         marker_binding_source=marker_binding_source,
         revision=revision,
         reference_fit_rms_px=pose.rms_px,
+        face_handedness=handedness,
     )
 
 
@@ -130,6 +182,7 @@ def calibration_receipt(profile):
     """Serialize only reviewed numerical inputs, never the source images."""
     return {
         "revision": profile.revision,
+        **({"face_handedness": profile.face_handedness} if profile.face_handedness else {}),
         "image_size_px": profile.calibration.image_size,
         "camera_matrix": profile.calibration.camera_matrix.tolist(),
         "distortion": profile.calibration.distortion.tolist(),

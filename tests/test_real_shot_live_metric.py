@@ -325,3 +325,22 @@ def test_low_light_branch_does_not_promote_weak_or_repeated_optical_evidence(bad
         report["frames"][-1]["ball_source"] = "ambiguous"
     with pytest.raises(ValueError, match=reason):
         estimate_live_metric(profile, observations, report, shot)
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_right_club_keeps_toe_positive_in_live_archive_and_sensitivity_bounds(curved):
+    from test_real_shot_live_metric_profile import _handed_setup
+
+    legacy, observations, report, shot = _scene(curved)
+    expected = estimate_live_metric(legacy, observations, report, shot)
+    right = prepare_live_metric_profile(*_handed_setup(curved, "right"))
+    result = estimate_live_metric(right, observations, report, shot)
+    assert result["impact"]["x_mm"] == pytest.approx(-expected["impact"]["x_mm"])
+    assert result["impact"]["x_mm"] < 0
+    assert result["impact"]["x_bounds_mm"] == pytest.approx(
+        [-value for value in reversed(expected["impact"]["x_bounds_mm"])]
+    )
+    for key in ("y_mm", "radial_mm", "xyz_camera_mm"):
+        assert result["impact"][key] == pytest.approx(expected["impact"][key])
+    assert result["outline_xy_mm"] == [[-x, y] for x, y in expected["outline_xy_mm"]]
+    assert not result["physically_validated"]

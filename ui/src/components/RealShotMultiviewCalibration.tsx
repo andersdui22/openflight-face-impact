@@ -91,6 +91,19 @@ export function RealShotMultiviewCalibration({
   return (
     <details aria-label="Multi-view marker calibration">
       <summary>Review multi-view marker geometry</summary>
+      <section aria-label="Automatic Club Calibration">
+        <h3>Automatic Club Calibration</h3>
+        <p>
+          Fit the camera optics first. Take several views with the board fixed to the club, then use those optics below
+          to measure the marker positions without importing files. One labelled view can help suggest the same dots in
+          later views. Keep separate views for an independent check.
+        </p>
+        <p aria-label="Club calibration evidence progress">
+          {collected.fit_views.length} fit views · {collected.validation_views.length} independent check views. Each dot
+          needs observations in at least 3 fit views and 2 check views.
+        </p>
+        <p>Marker positions alone do not measure the face centre, outline, or curvature.</p>
+      </section>
       <p>
         Use a separate optics candidate fitted in the same camera mode. Record the club and a rigidly attached
         checkerboard together from several angles, with different viewpoints relative to the board. A board behind a
@@ -152,6 +165,7 @@ export function RealShotMultiviewCalibration({
           onClick={() => {
             setCandidate(null);
             setOptics(new File([JSON.stringify(sessionOptics)], 'session-optics.json', { type: 'application/json' }));
+            setSource('collected');
             setOpticsRevision((rev) => rev + 1);
             setCollected({ fit_views: [], validation_views: [] });
           }}

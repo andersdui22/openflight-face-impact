@@ -128,3 +128,78 @@ def test_calibration_receipt_serializes_exact_numeric_inputs_without_an_accuracy
     assert receipt["ball_radius_mm"] == profile.ball_radius_mm
     assert len(receipt["reference_markers"]) == 5
     assert receipt["physically_validated"] is False
+
+
+def _handed_setup(curved, side):
+    manifest, club, setup = _setup(curved)
+    geometry = setup["face_reference"]
+    marker_field = "marker_xyz_mm" if curved else "marker_xy_mm"
+    if side == "right":
+        # Identical image observations in the solver's proper frame. A right-
+        # handed club reports anatomical toe-positive X in the opposite direction.
+        for name in (marker_field, "face_outline_xy_mm"):
+            geometry[name] = [[-x, *rest] for x, *rest in geometry[name]]
+    return manifest, club, {**setup, "face_handedness": side}
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_right_club_semantic_axes_can_trigger_legacy_normal_rejection(curved):
+    manifest, club, setup = _handed_setup(curved, "right")
+    setup.pop("face_handedness")
+    with pytest.raises(ValueError, match="satisfies the reprojection limit"):
+        prepare_live_metric_profile(manifest, club, setup)
+
+
+@pytest.mark.parametrize("side", ("left", "right"))
+@pytest.mark.parametrize("curved", (False, True))
+def test_explicit_handedness_can_fit_outward_normal_without_relaxing_pixel_limit(curved, side):
+    from openflight.camera.real_shot_live_metric_profile import calibration_receipt
+
+    manifest, club, setup = _handed_setup(curved, side)
+    profile = prepare_live_metric_profile(manifest, club, setup)
+    assert profile.reference_fit_rms_px < 0.001
+    assert calibration_receipt(profile)["face_handedness"] == side
+    assert calibration_receipt(profile)["physically_validated"] is False
+    other = "left" if side == "right" else "right"
+    with pytest.raises(ValueError, match="pose"):
+        prepare_live_metric_profile(manifest, club, {**setup, "face_handedness": other})
+    with pytest.raises(ValueError, match="handedness"):
+        prepare_live_metric_profile(manifest, club, {**setup, "face_handedness": "auto"})
+
+
+@pytest.mark.parametrize("curved", (False, True))
+def test_reference_suggestion_recovers_shuffled_slots_without_confirmation(curved):
+    from openflight.camera.real_shot_live_metric_profile import suggest_live_reference_binding
+
+    manifest, club, setup = _handed_setup(curved, "right")
+    cyclic = [*range(1, len(club["reference_px"])), 0]
+    club["reference_px"] = [club["reference_px"][index] for index in cyclic]
+    expected = [setup["reference_marker_ids"][index] for index in cyclic]
+    draft = {**setup, "reference_marker_ids": [], "reference_confirmed": False}
+    result = suggest_live_reference_binding(manifest, club, draft)
+    assert result["reference_marker_ids"] == expected
+    assert result["reference_fit_rms_px"] < 0.001
+    assert result["physically_validated"] is False
+    assert draft["reference_marker_ids"] == []
+    with pytest.raises(ValueError, match="Confirm the visible"):
+        prepare_live_metric_profile(manifest, club, draft)
+
+
+def test_reference_suggestion_abstains_for_symmetric_pattern():
+    import cv2 as cv
+    import numpy as np
+    from test_real_shot_pose_3d import ROTATION, TRANSLATION
+
+    from openflight.camera.real_shot_live_metric_profile import suggest_live_reference_binding
+
+    manifest, club, setup = _handed_setup(False, "left")
+    square = [[-18, -18], [18, -18], [18, 18], [-18, 18]]
+    setup["face_reference"]["marker_xy_mm"] = square
+    optics = json.loads(club["calibration_json"])["optics"]
+    club["reference_px"] = cv.projectPoints(  # pylint: disable=no-member
+        np.column_stack([square, np.zeros(4)]).astype(float),
+        cv.Rodrigues(ROTATION)[0], TRANSLATION,  # pylint: disable=no-member
+        np.asarray(optics["camera_matrix"]), np.asarray(optics["distortion"]),
+    )[0].reshape(-1, 2).tolist()
+    with pytest.raises(ValueError, match="unique|ambiguous"):
+        suggest_live_reference_binding(manifest, club, setup)

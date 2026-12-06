@@ -1,11 +1,12 @@
 """Conditional contact estimate from two original live frames and prepared geometry."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import cv2 as cv
 import numpy as np
 
 from .real_shot_contact_geometry import _interpolate
+from .real_shot_live_metric_profile import canonical_face_coordinates
 from .real_shot_live_optical import live_optical_rim
 from .real_shot_marker_profile import GEOMETRIC_REACQUISITION
 from .real_shot_metric import _curved_point, _radii, estimate_face_impact
@@ -48,7 +49,7 @@ def _for_gap(left, right, radii, ball_radius, target):
 
 def solve_live_contact_bracket(profile, left, right):
     """Estimate only a supported approach crossing, never a measured exposure time."""
-    outline = np.asarray(profile.outline_xy_mm)
+    outline = canonical_face_coordinates(profile.outline_xy_mm, profile.face_handedness)
     radii = _radii(profile.face, outline)
     ball_radius = profile.ball_radius_mm
     gaps = [
@@ -65,7 +66,7 @@ def solve_live_contact_bracket(profile, left, right):
         _for_gap(left, right, radii, ball_radius, gap)
         for gap in (0.0, _TANGENCY_BAND_MM, -_TANGENCY_BAND_MM)
     ]
-    return estimate_face_impact(
+    outcome = estimate_face_impact(
         profile.face,
         outline,
         ball_radius,
@@ -74,6 +75,12 @@ def solve_live_contact_bracket(profile, left, right):
         tangency_tolerance_mm=0.51,
         max_spread_mm=2.0,
     )
+    if outcome is not None and profile.face_handedness == "right":
+        outcome = replace(
+            outcome, x_mm=-outcome.x_mm,
+            x_bounds_mm=(-outcome.x_bounds_mm[1], -outcome.x_bounds_mm[0]),
+        )
+    return outcome
 
 
 def _endpoint(profile, image, ball, stationary_radius, matched):
@@ -88,7 +95,7 @@ def _endpoint(profile, image, ball, stationary_radius, matched):
         raise ValueError("At least four distinct strong observed dots are needed at each endpoint")
     pose = solve_bound_landmark_pose(
         profile.calibration,
-        [profile.marker_xyz_mm[i] for i in indexes],
+        canonical_face_coordinates([profile.marker_xyz_mm[i] for i in indexes], profile.face_handedness),
         [tracked[i] for i in indexes],
         image_size=profile.calibration.image_size,
         max_rms_px=1.5,
