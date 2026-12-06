@@ -43,6 +43,13 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
         result: {
           physically_validated: false,
           sensor_timing_verified: false,
+          ...(includeSamples && {
+            departure_order: {
+              order: withholdCrossing ? 'inconclusive' : 'modeled_crossing_before_departure',
+              physically_validated: false,
+              sensor_timing_verified: false,
+            },
+          }),
           analysis: {
             first_contact: withholdCrossing
               ? { status: 'withheld', ball_relative_mm: null, reason: 'pose_original_frame_mismatch' }
@@ -102,6 +109,9 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   await expect(ground).toContainText('between frames 40–41');
   await expect(low).toContainText('5.0 mm after');
   await expect(low).toContainText('at frame 42');
+  const order = review.getByRole('region', { name: 'Ground model and ball departure' });
+  await expect(order).toContainText('modeled sole crossing precedes the detected ball departure');
+  await expect(order).toContainText('does not identify which physical contact occurred first');
   const plot = review.getByRole('img', { name: 'Sampled sole height around the stationary ball reference' });
   await expect(plot).toContainText('Estimated first crossing');
   await expect(plot).toContainText('Lowest sampled position');
@@ -120,11 +130,13 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   await run.click();
   await expect(ground).toContainText('The club observations did not match');
   await expect(ground).not.toContainText('mm');
+  await expect(order).toContainText('Inconclusive');
   await expect(plot).not.toContainText('Estimated first crossing');
   await expect(low).toContainText('5.0 mm after');
   includeSamples = false;
   await run.click();
   await expect(plot).toHaveCount(0);
+  await expect(order).toHaveCount(0);
   await expect(review.getByRole('img', { name: 'Modeled positions relative to the ball reference' })).toContainText(
     'Low point'
   );

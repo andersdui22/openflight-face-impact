@@ -5,10 +5,12 @@ from dataclasses import dataclass
 import cv2 as cv
 import numpy as np
 
+from .ground_departure_order import GroundDepartureOrder
 from .ground_impact import GroundAnalysis, GroundReference
 from .ground_replay_evidence import GroundFrameOrigin, GroundReplayPose, analyze_ground_replay
 from .real_shot_live_metric_profile import prepare_live_metric_profile
 from .real_shot_pose_3d import solve_bound_landmark_pose
+from .recorded_ground_departure import review_ground_departure_order
 from .recorded_ground_window import read_ground_original_window
 
 
@@ -59,6 +61,7 @@ class GroundMarkerPathReport:
     calibration_revision: str
     physically_validated: bool = False
     sensor_timing_verified: bool = False
+    departure_order: GroundDepartureOrder | None = None
 
 
 def _fit_allowed_pose(profile, observed):
@@ -116,4 +119,5 @@ def review_recorded_ground_marker_path(stream, manifest, bracket, *, geometry, a
     analysis = analyze_ground_replay(
         geometry.reference, geometry.sole_xyz_face_mm, origins, tuple(poses)
     )
-    return GroundMarkerPathReport(analysis, tuple(reviews), profile.revision)
+    order = review_ground_departure_order(stream, manifest, origins, analysis.first_contact)
+    return GroundMarkerPathReport(analysis, tuple(reviews), profile.revision, departure_order=order)

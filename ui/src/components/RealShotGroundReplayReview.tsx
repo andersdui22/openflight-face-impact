@@ -25,6 +25,7 @@ type GroundReplay = {
   result: {
     physically_validated: false;
     sensor_timing_verified: false;
+    departure_order?: unknown;
     analysis: { first_contact: Observation; low_point: Observation; clearance_samples?: unknown };
   };
 };
@@ -66,6 +67,28 @@ function validReview(value: unknown, recordingId: string): value is GroundReplay
     reply.result.sensor_timing_verified === false &&
     observation(reply.result.analysis?.first_contact, 'crossing') &&
     observation(reply.result.analysis?.low_point, 'low-point')
+  );
+}
+
+function GroundDepartureNotice({ value, crossing }: { value: unknown; crossing: Observation }) {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (row.physically_validated !== false || row.sensor_timing_verified !== false) return null;
+  const separate = crossing.status === 'estimated';
+  let text = 'Inconclusive. The original frames did not establish separate intervals.';
+  if (row.order === 'modeled_crossing_before_departure' && separate) {
+    text = 'The modeled sole crossing precedes the detected ball departure in these frames.';
+  } else if (row.order === 'departure_before_modeled_crossing' && separate) {
+    text = 'The detected ball departure precedes the modeled sole crossing in these frames.';
+  } else if (row.order !== 'inconclusive') {
+    return null;
+  }
+  return (
+    <section aria-label="Ground model and ball departure">
+      <h4>Ground model and ball departure</h4>
+      <p>{text}</p>
+      <p>This does not identify which physical contact occurred first.</p>
+    </section>
   );
 }
 
@@ -275,6 +298,10 @@ export function RealShotGroundReplayReview({
             <GroundReplayPlot crossing={result.result.analysis.first_contact} low={result.result.analysis.low_point} />
           )}
           <GroundOutcome name="Ground Impact" row={result.result.analysis.first_contact} />
+          <GroundDepartureNotice
+            value={result.result.departure_order}
+            crossing={result.result.analysis.first_contact}
+          />
           <GroundOutcome name="Low Point" row={result.result.analysis.low_point} />
         </div>
       )}

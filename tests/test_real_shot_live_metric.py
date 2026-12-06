@@ -136,7 +136,8 @@ def test_independent_marker_reacquisition_alone_does_not_support_metric_interpol
 
 @pytest.mark.parametrize("curved", (False, True))
 @pytest.mark.parametrize("dim", (False, True))
-def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_path, curved, dim):
+@pytest.mark.parametrize("source", ("fixture", "native", "native_missing"))
+def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_path, curved, dim, source):
     profile, frames, _, _ = _scene(curved, fast=True)
     pre, post = (item[1].image for item in frames)
     if dim:
@@ -148,7 +149,8 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
             "requested_fps": 30,
             "mode": {"width": 640, "height": 480},
             "camera_session_id": "generated-session",
-            "source": "synthetic_camera_setup_fixture",
+            "source": "synthetic_camera_setup_fixture" if source == "fixture" else "native_camera_diagnostic",
+            "identity": {"backend": "fixture" if source == "fixture" else "media_foundation"},
             "app_sha": "synthetic",
             "player_id": "generated-player",
             "club_id": "generated-club",
@@ -171,7 +173,8 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
         for index in range(15):
             raster = pre.copy() if index <= 8 else np.roll(post, 20 * (index - 9), axis=1)
             raster[0, 0] = 4 + index
-            recorder._observe(index, SimpleNamespace(image=raster, driver_sample=None))
+            sample = _native_sample(index + 201) if source == "native" else None
+            recorder._observe(index, SimpleNamespace(image=raster, driver_sample=sample))
         recorder.stop()
         assert recorder.finished.wait(2)
         assert recorder.confirmed_count == 1
@@ -184,7 +187,19 @@ def test_production_worker_detects_and_archives_a_conditional_live_result(tmp_pa
         contact_evidence = result["contact_evidence"]
         [history] = recent_live_outcomes(archive, 0)["shots"]
         assert history["contact_evidence"] == contact_evidence
+        if source == "native_missing":
+            assert result["measurement_status"] == "withheld"
+            assert "uninterrupted Media Foundation delivery evidence" in result["failure_reason"]
+            assert result["measurement_blockers"] == ["unsupported_live_contact_evidence"]
+            assert result["x_mm"] is None
+            assert "live_metric" not in result
+            return
         assert history["live_metric"]["fit_diagnostics"] == result["live_metric"]["fit_diagnostics"]
+        endpoints = result["live_metric"]["fit_diagnostics"]["endpoints"]
+        if source == "native":
+            assert [row["native_delivery_sequence"] for row in endpoints] == [209, 210]
+        else:
+            assert all("native_delivery_sequence" not in row for row in endpoints)
         assert contact_evidence["metric_profile_ready"]
         for index, row in zip((8, 9), contact_evidence["endpoints"], strict=True):
             assert row["frame_index"] == index
@@ -344,3 +359,41 @@ def test_right_club_keeps_toe_positive_in_live_archive_and_sensitivity_bounds(cu
         assert result["impact"][key] == pytest.approx(expected["impact"][key])
     assert result["outline_xy_mm"] == [[-x, y] for x, y in expected["outline_xy_mm"]]
     assert not result["physically_validated"]
+
+
+def _native_sample(sequence, **updates):
+    return {
+        "provenance": "media_foundation_stream_sample", "delivery_sequence": sequence,
+        "discontinuity": False, **updates,
+    }
+
+
+@pytest.mark.parametrize(("left", "right", "error"), [
+    (_native_sample(101), _native_sample(103), "consecutive"),
+    (_native_sample(101), _native_sample(101), "consecutive"),
+    (_native_sample(101), _native_sample(100), "consecutive"),
+    (None, None, "uninterrupted"),
+    (None, _native_sample(102), "uninterrupted"),
+    (_native_sample(101), _native_sample(102, discontinuity=True), "uninterrupted"),
+    (_native_sample(101), _native_sample(102, discontinuity=None), "uninterrupted"),
+    (_native_sample(101), _native_sample(102, provenance="fixture"), "uninterrupted"),
+    (_native_sample(101), _native_sample(True), "known"),
+    (_native_sample(101), _native_sample(None, sample_time_100ns=102), "known"),
+])
+def test_native_metric_withholds_when_an_endpoint_lacks_adjacent_delivery(left, right, error):
+    profile, observations, report, shot = _scene(False)
+    samples = dict(zip(shot["departure_bracket_indexes"], (left, right), strict=True))
+    for index, frame, _ in observations:
+        frame.driver_sample = samples.get(index)
+    with pytest.raises(ValueError, match=error):
+        estimate_live_metric(profile, observations, report, shot, native_media_foundation=True)
+
+
+def test_native_metric_retains_delivery_only_even_without_timestamps():
+    profile, observations, report, shot = _scene(False)
+    for index, frame, _ in observations:
+        frame.driver_sample = _native_sample(index + 201)
+    result = estimate_live_metric(profile, observations, report, shot, native_media_foundation=True)
+    assert [row["native_delivery_sequence"] for row in result["fit_diagnostics"]["endpoints"]] == [209, 210]
+    assert result["sensor_contact_time_known"] is False
+    assert result["physically_validated"] is False

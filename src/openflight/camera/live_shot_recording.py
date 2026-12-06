@@ -613,7 +613,12 @@ class LiveShotRecording:
 
             provenance["calibration_inputs"] = calibration_receipt(selection.metric_profile)
             if shot is not None:
-                _attach_live_estimate(evidence, provenance, selection.metric_profile, (observations, report, shot))
+                _attach_live_estimate(
+                    evidence, provenance, selection.metric_profile, (observations, report, shot),
+                    native_media_foundation=(
+                        self.metadata.get("identity", {}).get("backend") == "media_foundation"
+                    ),
+                )
         if evidence["measurement_status"] == "withheld":
             add_withheld_optical_review(evidence["contact_evidence"], observations, report, shot)
         if self._retain_window is not None:
@@ -776,12 +781,14 @@ class LiveShotRecording:
             self._observer_finished.set()
 
 
-def _attach_live_estimate(evidence, provenance, profile, window):
+def _attach_live_estimate(evidence, provenance, profile, window, *, native_media_foundation=False):
     from .real_shot_live_metric import estimate_live_metric
 
     observations = window[0]
     try:
-        metric = estimate_live_metric(profile, *window)
+        metric = estimate_live_metric(
+            profile, *window, native_media_foundation=native_media_foundation,
+        )
     except ValueError as error:
         evidence.update(
             failure_reason=str(error), measurement_blockers=["unsupported_live_contact_evidence"],

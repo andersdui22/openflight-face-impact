@@ -188,7 +188,31 @@ def _live_search_radius(images, tracks, lock, bracket, radius):
             raise initial_error from None
 
 
-def estimate_live_metric(profile, observations, report, shot):
+def _native_delivery_sequence(frame):
+    """Use native delivery evidence only, never host or source-reader timestamps."""
+    sample = getattr(frame, "driver_sample", None)
+    if (not isinstance(sample, dict)
+            or sample.get("provenance") != "media_foundation_stream_sample"
+            or sample.get("discontinuity") is not False):
+        raise ValueError(
+            "Both original frames need uninterrupted Media Foundation delivery evidence"
+        )
+    sequence = sample.get("delivery_sequence")
+    if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence <= 0:
+        raise ValueError("Both original frames need a known Media Foundation delivery sequence")
+    return sequence
+
+
+def _native_contact_sequences(frames, bracket):
+    sequences = {index: _native_delivery_sequence(frames[index]) for index in bracket}
+    if sequences[bracket[1]] != sequences[bracket[0]] + 1:
+        raise ValueError(
+            "Departure frames need consecutive Media Foundation delivery sequence numbers"
+        )
+    return sequences
+
+
+def estimate_live_metric(profile, observations, report, shot, *, native_media_foundation=False):
     """Use only the distinct adjacent departure images retained by the worker."""
     before, after = bracket = shot["departure_bracket_indexes"]
     if after != before + 1:
@@ -197,11 +221,11 @@ def estimate_live_metric(profile, observations, report, shot):
     if lock is None or lock >= before:
         raise ValueError("A prior stationary ball lock is required")
     indices = {*bracket, lock, *range(max(0, before - 5), before)}
-    images = {
-        index: frame.image
-        for index, frame, duplicate in observations
+    frames = {
+        index: frame for index, frame, duplicate in observations
         if not duplicate and index in indices
     }
+    images = {index: frame.image for index, frame in frames.items()}
     tracks = {
         row["index"]: row
         for row in report["frames"]
@@ -219,6 +243,7 @@ def estimate_live_metric(profile, observations, report, shot):
         )
     if any(markers[index].get("candidate_policy") == GEOMETRIC_REACQUISITION for index in bracket):
         raise ValueError("The geometric marker reacquisition does not establish a continuous contact pose")
+    native_sequences = _native_contact_sequences(frames, bracket) if native_media_foundation else {}
     sources = [tracks[index]["ball_source"] for index in bracket]
     dim_localization = "dim_ir" in sources
     address_frames = []
@@ -251,7 +276,12 @@ def estimate_live_metric(profile, observations, report, shot):
         "fit_diagnostics": {
             "schema": "openflight-live-face-fit-diagnostics-v1",
             "endpoints": [
-                {"frame_index": index, **fit} for index, fit in zip(bracket, fits, strict=True)
+                {
+                    "frame_index": index, **fit,
+                    **({"native_delivery_sequence": native_sequences[index]}
+                       if native_sequences else {}),
+                }
+                for index, fit in zip(bracket, fits, strict=True)
             ],
             **({"address_rim_support_frame_indexes": address_frames} if len(address_frames) > 1 else {}),
         },
