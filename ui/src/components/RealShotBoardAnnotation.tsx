@@ -820,6 +820,40 @@ export function RealShotBoardAnnotation({
                 ` Unresolved IDs: ${visibleSuggestions.abstentions.map(([id]) => id).join(', ')}.`}
             </p>
           )}
+          {initialOverlay && !duplicate && (
+            <div aria-label="Confirm visible first-fit suggestions">
+              <p>Verify each dot in the original before accepting its proposed center, or mark it manually.</p>
+              {initialOverlay.matches.map(({ marker_id, pixel_xy: [x, y], localizationBasis }) => {
+                const [width, height] = preview.detection.image_size;
+                return (
+                  <button
+                    key={marker_id}
+                    type="button"
+                    disabled={
+                      disabled ||
+                      busy ||
+                      !confirmed ||
+                      !assisted ||
+                      split !== 'fit_views' ||
+                      !choices.some(({ id }) => id === marker_id) ||
+                      marker_id in points ||
+                      !Number.isFinite(x) ||
+                      !Number.isFinite(y) ||
+                      x < 0 ||
+                      y < 0 ||
+                      x >= width ||
+                      y >= height ||
+                      Object.values(points).some(([px, py]) => Math.hypot(x - px, y - py) < 2)
+                    }
+                    onClick={() => setPoints((old) => (marker_id in old ? old : { ...old, [marker_id]: [x, y] }))}
+                  >
+                    Confirm suggested {marker_id}
+                    {localizationBasis === 'original_luma_subpixel_candidate' && ' (subpixel candidate)'}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div style={{ position: 'relative', width: '100%', maxWidth: '36rem' }}>
             <img
               alt={faceMode ? 'Raw saved frame for face landmark annotation' : 'Raw saved frame for marker annotation'}

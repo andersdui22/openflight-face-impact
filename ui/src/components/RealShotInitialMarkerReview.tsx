@@ -3,7 +3,8 @@ import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { AnnotationSplit, BoardView } from './RealShotBoardAnnotation';
 
 export type IndexedBoard = Omit<BoardView, 'marker_pixels_px'>;
-type Match = { marker_id: string; pixel_xy: [number, number] };
+type LocalizationBasis = 'original_luma_subpixel_candidate' | 'component_weighted_centroid';
+type Match = { marker_id: string; pixel_xy: [number, number]; localizationBasis?: LocalizationBasis };
 export type InitialMarkerReview = {
   anchor: BoardView;
   targets: IndexedBoard[];
@@ -17,7 +18,10 @@ type Reply = {
   evidence_class: 'bootstrap_fit_suggestion_requires_review';
   independent_held_out_required: true;
   physically_validated: false;
-  target_frames: (Pick<IndexedBoard, 'index' | 'frame_sha256'> & { candidate_pixels_px: Match['pixel_xy'][] })[];
+  target_frames: (Pick<IndexedBoard, 'index' | 'frame_sha256'> & {
+    candidate_pixels_px: Match['pixel_xy'][];
+    localization_basis?: LocalizationBasis[];
+  })[];
   suggested_observations: (Match & { candidate_index: number; view_id: string })[];
   abstentions: [string, string][];
 };
@@ -39,6 +43,15 @@ function bindReview(anchor: BoardView, targets: IndexedBoard[], result: Reply): 
       ({ index, frame_sha256 }) => index === target.index && frame_sha256 === target.frame_sha256
     );
     if (!frame) throw new Error('A suggested frame did not match its selected recording payload.');
+    if (
+      frame.localization_basis !== undefined &&
+      (!Array.isArray(frame.localization_basis) ||
+        frame.localization_basis.length !== frame.candidate_pixels_px.length ||
+        frame.localization_basis.some(
+          (basis) => basis !== 'original_luma_subpixel_candidate' && basis !== 'component_weighted_centroid'
+        ))
+    )
+      throw new Error('Marker localization evidence did not match the detected pixels.');
     matches[target.frame_sha256] = [];
     for (const observation of result.suggested_observations.filter(({ view_id }) => view_id === String(frame.index))) {
       const candidate = frame.candidate_pixels_px[observation.candidate_index];
@@ -51,7 +64,11 @@ function bindReview(anchor: BoardView, targets: IndexedBoard[], result: Reply): 
       ) {
         throw new Error('A suggestion was not a detected pixel for the anchor labels.');
       }
-      matches[target.frame_sha256].push({ marker_id, pixel_xy });
+      matches[target.frame_sha256].push({
+        marker_id,
+        pixel_xy,
+        localizationBasis: frame.localization_basis?.[observation.candidate_index],
+      });
     }
   }
   return { anchor, targets, matches, abstentions: result.abstentions };
