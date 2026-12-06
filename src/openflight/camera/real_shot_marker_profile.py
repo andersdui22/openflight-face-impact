@@ -115,6 +115,7 @@ def contact_marker_window(bracket):
 
 
 GEOMETRIC_REACQUISITION = "club_profile_geometric_reacquisition"
+CONFLICTING_CONTINUITY = "conflicting_continuity"
 
 
 def _match_with_continuity(reference, frame, hint, independent):
@@ -189,6 +190,7 @@ def match_profile_window(frames, bracket, profile):
             index = frame["index"]
             if anchor is not None and direction * (index - anchor) < 0:
                 continue
+            detail = {}
             if frame.get("duplicate"):
                 fit, status = None, "duplicate"
             else:
@@ -201,10 +203,12 @@ def match_profile_window(frames, bracket, profile):
                     and _contradicts_other_side(reference, frame, fit, independent, direction)
                 ):
                     fit, status = None, "ambiguous"
+                    detail["marker_assignment_reason"] = CONFLICTING_CONTINUITY
             if fit is not None:
                 angle, last_match = fit["angle_relative_to_anchor_deg"], index
             result[index] = {
                 "index": index,
+                **detail,
                 **(fit if fit is not None else {
                     "status": status, "positions_px": [], "observed": [],
                     "image_plane_center_px": None, "angle_relative_to_anchor_deg": None,

@@ -40,3 +40,32 @@ def test_same_assignments_or_unavailable_second_anchor_keep_existing_partial_cov
         assert result[11]["status"] == "matched_partial"
         assert result[11]["observed"] == [True, True, True, True, False]
         assert result[11]["marker_evidence"][-1] == "estimated"
+
+
+def test_conflict_reason_survives_contact_summary_and_export_for_distinct_frames_only():
+    from types import SimpleNamespace
+
+    from openflight.camera.live_contact_evidence_summary import (
+        saved_tracking_trace,
+        summarize_contact_evidence,
+    )
+    from openflight.camera.real_shot_marker_profile import CONFLICTING_CONTINUITY
+
+    result = _result(90)
+    matched = result[11]
+    assert matched["marker_assignment_reason"] == CONFLICTING_CONTINUITY
+    assert "marker_assignment_reason" not in result[10]
+    sample = SimpleNamespace(driver_sample={})
+    report = {"frames": [
+        {"index": i, "duplicate": False, "ball_source": "configured"} for i in result
+    ]}
+    shot = {"local_clubhead": {"marker_count": 5, "frames": list(result.values())}}
+    for duplicate in (False, True):
+        inputs = [(10, sample, False), (11, sample, duplicate)]
+        summary = summarize_contact_evidence(inputs, report, shot, [10, 11], metric_profile_ready=True)
+        endpoint = summary["endpoints"][1]
+        trace = saved_tracking_trace(inputs, report, shot)["frames"][1]
+        for row in (endpoint, trace):
+            assert row.get("marker_assignment_reason") == (None if duplicate else CONFLICTING_CONTINUITY)
+        assert endpoint["marker_evidence"] is None
+        assert not trace["marker_observations"] and not trace["estimated_markers"]

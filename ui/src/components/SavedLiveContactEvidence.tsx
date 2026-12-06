@@ -26,6 +26,7 @@ type FrameEvidence = {
   frame_state: keyof typeof frameLabels;
   ball_localization: keyof typeof ballLabels;
   marker_evidence: MarkerCounts | null;
+  marker_assignment_reason?: 'conflicting_continuity';
   optical_review?: OpticalReview;
 };
 type StationaryAddressReview = {
@@ -45,6 +46,10 @@ export type SavedContactEvidence = {
 
 function FrameDetails({ row }: { row: FrameEvidence }) {
   const counts = row.frame_state === 'distinct_original' ? row.marker_evidence : null;
+  const disputed =
+    row.frame_state === 'distinct_original' &&
+    counts === null &&
+    row.marker_assignment_reason === 'conflicting_continuity';
   const optical = row.frame_state === 'distinct_original' ? row.optical_review : undefined;
   return (
     <div>
@@ -55,7 +60,9 @@ function FrameDetails({ row }: { row: FrameEvidence }) {
       <dd>
         {counts
           ? `${counts.strong_observed} strong observed · ${counts.weak_observed} weak observed · ${counts.estimated} estimated`
-          : 'No marker evidence available'}
+          : disputed
+            ? 'Marker identities withheld: neighboring tracking evidence assigns the same reflection to different markers.'
+            : 'No marker evidence available'}
       </dd>
       {optical && (
         <dd>
