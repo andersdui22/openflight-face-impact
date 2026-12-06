@@ -28,14 +28,14 @@ def _wait(read, accept, message):
     raise RuntimeError(message)
 
 
-def _requests(origin):
+def _requests(origin, token="synthetic-training-authorization"):
     def get(path):
         with urlopen(origin + path, timeout=5) as response:
             return response.read()
 
     def post(path, value):
         headers = {"Content-Type": "application/json", "X-OpenFlight-Smoke": "usb-fixture",
-                   "X-OpenFlight-Camera-Setup": "1", "X-OpenFlight-Physical-Camera": "synthetic-training-authorization"}
+                   "X-OpenFlight-Camera-Setup": "1", "X-OpenFlight-Physical-Camera": token}
         request = Request(origin + path, data=json.dumps(value).encode(), headers=headers)
         with urlopen(request, timeout=5) as response:
             return json.load(response)
@@ -93,6 +93,26 @@ def _check_packaged_calibration_routes(call):
     assert result["physically_validated"] is False
 
 
+
+def _check_packaged_face_landmarks(origin, post):
+    fixture = post("/api/test/usb-training/prepare-face-landmarks", {})
+    _, unauthorized_post = _requests(origin, token="")
+    endpoint = "/api/face-impact/camera-setup/multiview-face-landmarks"
+    try:
+        unauthorized_post(endpoint, fixture["request"])
+    except HTTPError as error:
+        assert error.code == 403
+    else:
+        raise AssertionError("A missing portable authorization must not access the face review")
+    checked = post(endpoint, fixture["request"])
+    assert not checked["metric_impact_ready"] and not checked["face_origin_known"]
+    assert not checked["physically_validated"]
+    assert len(checked["fit_images"]) == 3 and len(checked["validation_images"]) == 2
+    for point in checked["landmarks"]:
+        truth = fixture["known_xyz_board_mm"][point["label"]]
+        assert max(abs(value - expected) for value, expected in zip(point["xyz_board_mm"], truth)) < 1
+
+
 def _exercise(origin):
     get, post = _requests(origin)
 
@@ -127,7 +147,9 @@ def _exercise(origin):
     assert call("continuous-live-stop")["live"]["state"] == "stopped"
     _check_packaged_calibration_routes(call)
     ticket = call("continuous-live-diagnostic-bundle", {"run_id": run, "include_originals": True, "include_session_results": True})["download"]
-    return _check_archive(get(ticket), run)
+    verified = _check_archive(get(ticket), run)
+    _check_packaged_face_landmarks(origin, post)
+    return verified
 
 
 def main():

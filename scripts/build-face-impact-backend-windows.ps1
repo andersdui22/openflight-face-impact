@@ -34,8 +34,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Media Foundation bridge configuration failed' 
 if ($LASTEXITCODE -ne 0) { throw 'Media Foundation bridge build failed' }
 $nativeDll = Join-Path $nativeBuild 'Release/face_impact_mf.dll'
 if (!(Test-Path -LiteralPath $nativeDll -PathType Leaf)) { throw 'Missing Media Foundation bridge' }
+# Keep fixture support discoverable only in the synthetic backend.
+$fixtureImports = @()
+if ($UsbFixture) {
+  $fixtureImports = @('--paths', (Join-Path $root 'tests'), '--hidden-import', 'synthetic_face_landmark_recording')
+}
 # A one-directory backend runs directly as the process owned by Electron.
-& $python -m PyInstaller --noconfirm --clean --onedir --name OpenFlightFaceImpactBackend --paths (Join-Path $root 'src') --add-binary "$nativeDll;." --add-data "$sourceFile;." --hidden-import engineio.async_drivers.threading --distpath $dist --workpath $work --specpath $work (Join-Path $root $entry)
+& $python -m PyInstaller --noconfirm --clean --onedir --name OpenFlightFaceImpactBackend --paths (Join-Path $root 'src') @fixtureImports --add-binary "$nativeDll;." --add-data "$sourceFile;." --hidden-import engineio.async_drivers.threading --distpath $dist --workpath $work --specpath $work (Join-Path $root $entry)
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller backend build failed' }
 $exe = Join-Path $dist 'OpenFlightFaceImpactBackend/OpenFlightFaceImpactBackend.exe'
 if (!(Test-Path $exe -PathType Leaf)) { throw 'Missing backend EXE' }

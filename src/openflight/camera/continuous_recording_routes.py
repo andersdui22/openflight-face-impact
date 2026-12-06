@@ -37,6 +37,7 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
             "continuous-ground-replay-review", "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-suggest-views",
+            "multiview-face-landmarks",
             "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "static-camera-pair-review", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
@@ -482,6 +483,8 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if not physical_authorized:
             return {"error": "Native static camera review requires the portable desktop app"}, 403
         return _static_camera_recordings_review(root, data)
+    if action == "multiview-face-landmarks" and not physical_authorized:
+        return {"error": "Face landmark review requires the portable desktop app"}, 403
     path = _select(root, data.get("id"))
     manifest = _load_index(path)
     if manifest["source"] in ("native_camera_diagnostic", IMPORTED_RECORDING_SOURCE) and not physical_authorized:
@@ -546,6 +549,18 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
 
         with (path / "frames.bin").open("rb") as stream:
             return assist_recording_board_annotation(stream, manifest, data)
+    if action == "multiview-face-landmarks":
+        from .recorded_face_datum_landmarks import review_recording_face_datum_landmarks
+
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return review_recording_face_datum_landmarks(stream, manifest, data), 200, {
+                    "Cache-Control": "no-store",
+                }
+        finally:
+            _analysis_lock.release()
     if action == "multiview-marker-calibration":
         from .real_shot_multiview_calibration import fit_recording_multiview_markers
 
