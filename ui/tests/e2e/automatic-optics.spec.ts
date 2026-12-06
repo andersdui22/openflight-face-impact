@@ -177,7 +177,18 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     }
     const frames = [0, 1, 2, 3, 4].map((index) => ({ index, frame_sha256: String(index).repeat(64) }));
     return route.fulfill({
-      json: { fit_views: frames.slice(0, 3), validation_views: frames.slice(3), physically_validated: false },
+      json: {
+        fit_views: frames.slice(0, 3),
+        validation_views: frames.slice(3),
+        physically_validated: false,
+        ...(!payload.named_club_review && {
+          board_direction_precheck: {
+            basis: 'unconfirmed_board_center_only',
+            status: 'more_sideways_separation_needed',
+            physically_validated: false,
+          },
+        }),
+      },
     });
   });
   await page.route('**/api/face-impact/camera-setup/multiview-board-annotation', (route) => {
@@ -215,6 +226,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await multi.getByText('Annotate saved calibration frames', { exact: true }).click();
   await multi.getByRole('button', { name: 'Suggest three fitting and two independent check frames' }).click();
   const plan = multi.getByRole('group', { name: 'Guided calibration frames', exact: true });
+  await expect(plan.getByRole('status')).toContainText('move the club and attached board sideways together');
   await expect(plan.getByRole('button', { name: /Fit frame/ })).toHaveCount(3);
   await expect(plan.getByRole('button', { name: /Check frame/ })).toHaveCount(2);
   await plan.getByRole('button', { name: 'Check frame 3', exact: true }).click();

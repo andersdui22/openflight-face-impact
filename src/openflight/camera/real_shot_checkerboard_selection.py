@@ -1,8 +1,8 @@
 """Suggest independent checkerboard splits from a bounded recording sample.
 
-The selection measures image-space coverage and perspective proxies only;
-the existing calibration fitter must still validate pose diversity and
-held-out residuals. Selection does not establish physical precision.
+The split uses image-space coverage and perspective proxies only. A compatible
+lens fit can add a board-center direction hint without changing selection.
+The calibration fitter still validates poses and independent marker evidence.
 """
 
 from __future__ import annotations
@@ -18,15 +18,17 @@ from .checkerboard_calibration import (
     MIN_FIT_VIEWS,
     MIN_VALIDATION_VIEWS,
     Checkerboard,
+    CheckerboardCalibration,
 )
 from .continuous_recording import read_payload
 from .recording_observations import decode_recorded_luma
 
 # OpenCV members are supplied by the native extension.
-# pylint: disable=no-member
+# pylint: disable=no-member,protected-access
 
 _MIN_VIEWS = MIN_FIT_VIEWS + MIN_VALIDATION_VIEWS
 _MIN_GRID_SHIFT = 0.015
+_BOARD_DIRECTION_ADVICE_DEG = 5.
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class _View:
     centre: np.ndarray
     scale: float
     perspective: np.ndarray
+    board_pixels_px: np.ndarray
 
     @property
     def features(self) -> np.ndarray:
@@ -80,7 +83,7 @@ def _projection(index, points, board, image_size) -> _View | None:
     sides = np.linalg.norm(np.roll(quad, -1, axis=0) - quad, axis=1)
     # Unsigned opposite-edge foreshortening, independent of corner order.
     opposing = np.sort(np.abs(np.log(sides[:2] / sides[2:])))
-    return _View(index, quad, quad.mean(axis=0), scale, opposing)
+    return _View(index, quad, quad.mean(axis=0), scale, opposing, points)
 
 
 def _near_projection(left: _View, right: _View) -> bool:
@@ -204,8 +207,47 @@ def suggest_recording_checkerboard_views(
     )
 
 
-def suggest_club_annotation_views(stream, manifest, board):
-    """Propose three fit and two disjoint review frames before reading any dots."""
+def _board_direction_precheck(views, board, calibration):
+    # The marker fitter itself imports the image-only checkerboard selector.
+    from .real_shot_multiview_calibration import (  # pylint: disable=import-outside-toplevel
+        _board_pose,
+        _Evidence,
+    )
+
+    report = {"basis": "unconfirmed_board_center_only", "physically_validated": False}
+    objects = np.ascontiguousarray(board.object_points(), dtype=np.float64)
+    center = objects.mean(axis=0)
+    evidence = _Evidence(calibration, board, 1., 2., _BOARD_DIRECTION_ADVICE_DEG)
+    folded = []
+    try:
+        for view in views:
+            pose, _ = _board_pose(
+                cv, objects, np.ascontiguousarray(view.board_pixels_px, dtype=np.float64), evidence,
+            )
+            direction = pose.inverse().translation_mm - center
+            length = np.linalg.norm(direction)
+            if not np.isfinite(length) or length <= 0:
+                return {**report, "status": "unavailable"}
+            # Unconfirmed axes permit sign flips, and square boards also
+            # permit swapping X and Y. Folding gives a conservative angle.
+            unit = np.abs(direction / length)
+            if board.columns == board.rows:
+                unit[:2] = np.sort(unit[:2])
+            folded.append(unit)
+    except (ValueError, cv.error, np.linalg.LinAlgError):
+        return {**report, "status": "unavailable"}
+    rays = np.asarray(folded)
+    strongest_cosine = float(np.clip(np.min(rays @ rays.T), 0, 1))
+    seen = strongest_cosine <= math.cos(math.radians(_BOARD_DIRECTION_ADVICE_DEG))
+    return {**report, "status": "board_direction_separation_seen" if seen
+            else "more_sideways_separation_needed"}
+
+
+def suggest_club_annotation_views(stream, manifest, board, *, calibration=None):
+    """Propose three fit and two disjoint review frames before reading any dots.
+
+    The optional board-only advice does not reorder or approve a frame.
+    """
     if manifest.get("state") != "complete":
         raise ValueError("Finish the original club-and-checkerboard recording first")
     projections, rasters, complete, count = _verified_projections(stream, manifest, board, 36, 5)
@@ -218,6 +260,14 @@ def suggest_club_annotation_views(stream, manifest, board):
     ranked = _rank_candidates(projections, 5)
     frames = {entry["index"]: entry["sha256"] for entry in manifest["frames"]}
     groups = ((0, 1, 3), (2, 4))
+    mode = manifest["mode"]
+    advisory = {}
+    if isinstance(calibration, CheckerboardCalibration) and calibration.image_size == (
+        mode["width"], mode["height"],
+    ):
+        advisory["board_direction_precheck"] = _board_direction_precheck(
+            [ranked[i] for i in groups[0]], board, calibration,
+        )
     return {
         **{
             role: [
@@ -226,6 +276,7 @@ def suggest_club_annotation_views(stream, manifest, board):
             ]
             for role, indices in zip(("fit_views", "validation_views"), groups, strict=True)
         },
+        **advisory,
         "sampled_frame_count": count,
         "distinct_raster_count": rasters,
         "complete_board_count": complete,
