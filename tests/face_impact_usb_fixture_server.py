@@ -1,6 +1,5 @@
 """Loopback-only backend entry point for hardware-free browser and Windows smoke tests."""
 
-import json
 import os
 import sys
 from hashlib import sha256
@@ -125,24 +124,27 @@ class MetricTrainingDevice(TrainingDevice):
     _width = 640
     _height = 480
 
-    def __init__(self, curved):
-        from test_real_shot_live_metric import _scene
-        from test_real_shot_live_metric_profile import _setup
+    def __init__(self, *, with_native_receipts):
+        from synthetic_live_metric_scene import synthetic_curved_contact
 
         super().__init__()
-        manifest, self.club, self.metric_setup = _setup(curved)
-        self.opened_identity = manifest["identity"]["opened"]
-        calibration = json.loads(self.club["calibration_json"])
-        self.club["mode"] = calibration["mode"] = self.mode_diagnostics()
-        self.club["calibration_json"] = json.dumps(calibration)
-        _, frames, _, _ = _scene(curved, fast=True)
-        self.setup, post = (item[1].image for item in frames)
+        self.with_native_receipts = with_native_receipts
+        self.club, self.metric_setup, frames = synthetic_curved_contact(self.mode_diagnostics())
+        self.opened_identity = self.club["camera_identity"]
+        self.setup, post = frames
         self.scene = iter([self.setup] * 4 + [np.roll(post, n * 20, axis=1) for n in range(6)])
 
     def read(self):
         sleep(1 / self._fps)
         image = next(self.scene, np.full_like(self.setup, 12)) if self.play.is_set() else self.setup
-        return self._publish(image.copy())
+        result = self._publish(image.copy())
+        if self.with_native_receipts:
+            self.sample_metadata.update(
+                provenance="media_foundation_stream_sample", discontinuity=False,
+            )
+        else:
+            self.sample_metadata.pop("delivery_sequence")
+        return result
 
 
 def install_fixture(directory):
@@ -192,14 +194,16 @@ def install_fixture(directory):
         ) != "usb-fixture":
             return {"error": "fixture control unavailable"}, 404
         with lifecycle:
-            if action in ("connect", "connect-metric"):
+            if action in ("connect", "connect-metric", "connect-metric-missing-receipts"):
                 current = server.windows_usb_runtime
                 if current is not None:
                     current.stop()
                     recording = current.continuous_recording
                     if recording is not None and not recording.finished.wait(2):
                         return {"error": "previous training observer still active"}, 409
-                training = MetricTrainingDevice(True) if action == "connect-metric" else TrainingDevice()
+                training = (TrainingDevice() if action == "connect" else MetricTrainingDevice(
+                    with_native_receipts=action == "connect-metric",
+                ))
                 mode = training.mode_diagnostics()
                 os.environ["OPENFLIGHT_PHYSICAL_CAMERA_TOKEN"] = "synthetic-training-authorization"
                 archive = directory / f"training-{uuid4().hex}.sqlite3"
