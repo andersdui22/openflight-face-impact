@@ -1,8 +1,8 @@
 """Suggest independent checkerboard splits from a bounded recording sample.
 
-The split uses image-space coverage and perspective proxies only. A compatible
-lens fit can add a board-center direction hint without changing selection.
-The calibration fitter still validates poses and independent marker evidence.
+Image-space coverage and perspective determine the initial split. Matching
+optics can improve one weak club fitting view before any marker annotation.
+The original check split and the calibration fitter remain independent.
 """
 
 from __future__ import annotations
@@ -207,46 +207,80 @@ def suggest_recording_checkerboard_views(
     )
 
 
-def _board_direction_precheck(views, board, calibration):
+def _folded_board_rays(views, board, calibration):
     # The marker fitter itself imports the image-only checkerboard selector.
     from .real_shot_multiview_calibration import (  # pylint: disable=import-outside-toplevel
         _board_pose,
         _Evidence,
     )
 
-    report = {"basis": "unconfirmed_board_center_only", "physically_validated": False}
     objects = np.ascontiguousarray(board.object_points(), dtype=np.float64)
     center = objects.mean(axis=0)
     evidence = _Evidence(calibration, board, 1., 2., _BOARD_DIRECTION_ADVICE_DEG)
-    folded = []
-    try:
-        for view in views:
+    folded = {}
+    for view in views:
+        try:
             pose, _ = _board_pose(
                 cv, objects, np.ascontiguousarray(view.board_pixels_px, dtype=np.float64), evidence,
             )
-            direction = pose.inverse().translation_mm - center
-            length = np.linalg.norm(direction)
-            if not np.isfinite(length) or length <= 0:
-                return {**report, "status": "unavailable"}
-            # Unconfirmed axes permit sign flips, and square boards also
-            # permit swapping X and Y. Folding gives a conservative angle.
-            unit = np.abs(direction / length)
-            if board.columns == board.rows:
-                unit[:2] = np.sort(unit[:2])
-            folded.append(unit)
-    except (ValueError, cv.error, np.linalg.LinAlgError):
-        return {**report, "status": "unavailable"}
-    rays = np.asarray(folded)
-    strongest_cosine = float(np.clip(np.min(rays @ rays.T), 0, 1))
-    seen = strongest_cosine <= math.cos(math.radians(_BOARD_DIRECTION_ADVICE_DEG))
-    return {**report, "status": "board_direction_separation_seen" if seen
-            else "more_sideways_separation_needed"}
+        except (ValueError, cv.error, np.linalg.LinAlgError):
+            continue
+        direction = pose.inverse().translation_mm - center
+        length = np.linalg.norm(direction)
+        if not np.isfinite(length) or length <= 0:
+            continue
+        # Unconfirmed axes permit sign flips, and square boards also
+        # permit swapping X and Y. Folding gives a conservative angle.
+        unit = np.abs(direction / length)
+        if board.columns == board.rows:
+            unit[:2] = np.sort(unit[:2])
+        folded[view.index] = unit
+    return folded
+
+
+def _separation_deg(rays):
+    cosine = float(np.clip(np.min(rays @ rays.T), 0, 1))
+    return math.degrees(math.acos(cosine))
+
+
+def _board_report(status):
+    return {
+        "basis": "unconfirmed_board_center_only", "physically_validated": False, "status": status,
+    }
+
+
+def _board_direction_precheck(views, board, calibration, *, spares=()):
+    folded = _folded_board_rays(views, board, calibration)
+    if len(folded) != len(views):
+        return _board_report("unavailable")
+    fit_rays = np.asarray([folded[view.index] for view in views])
+    separation = _separation_deg(fit_rays)
+    if separation >= _BOARD_DIRECTION_ADVICE_DEG:
+        return _board_report("board_direction_separation_seen")
+    if spares:
+        alternatives = _folded_board_rays(spares, board, calibration)
+        improvement = [
+            (_separation_deg(np.vstack((fit_rays[:2], direction))), index)
+            for index, direction in alternatives.items()
+        ]
+        if improvement:
+            score, index = min(improvement, key=lambda row: (-row[0], row[1]))
+            # Avoid a swap based on a marginal difference in the pose proxy.
+            if score >= max(_BOARD_DIRECTION_ADVICE_DEG, separation + 1.):
+                return {
+                    **_board_report("board_direction_separation_seen"),
+                    "fit_frame_reselected": True,
+                    "alternate_fitting_index": index,
+                }
+    return _board_report("more_sideways_separation_needed")
+
 
 
 def suggest_club_annotation_views(stream, manifest, board, *, calibration=None):
     """Propose three fit and two disjoint review frames before reading any dots.
 
-    The optional board-only advice does not reorder or approve a frame.
+    Compatible optics can improve one weak fitting view before annotation.
+    The two independent check receipts are fixed before that refinement.
     """
     if manifest.get("state") != "complete":
         raise ValueError("Finish the original club-and-checkerboard recording first")
@@ -259,22 +293,26 @@ def suggest_club_annotation_views(stream, manifest, board, *, calibration=None):
         )
     ranked = _rank_candidates(projections, 5)
     frames = {entry["index"]: entry["sha256"] for entry in manifest["frames"]}
-    groups = ((0, 1, 3), (2, 4))
+    fit = [ranked[i] for i in (0, 1, 3)]
+    held_out = [ranked[i] for i in (2, 4)]
     mode = manifest["mode"]
     advisory = {}
     if isinstance(calibration, CheckerboardCalibration) and calibration.image_size == (
         mode["width"], mode["height"],
     ):
-        advisory["board_direction_precheck"] = _board_direction_precheck(
-            [ranked[i] for i in groups[0]], board, calibration,
-        )
+        reserved = {view.index for view in ranked}
+        spare = {view.index: view for view in projections if view.index not in reserved}
+        report = _board_direction_precheck(fit, board, calibration, spares=tuple(spare.values()))
+        replacement = report.get("alternate_fitting_index")
+        if replacement is not None:
+            fit[-1] = spare[replacement]
+        advisory["board_direction_precheck"] = report
     return {
         **{
             role: [
-                {"index": ranked[i].index, "frame_sha256": frames[ranked[i].index]}
-                for i in indices
+                {"index": view.index, "frame_sha256": frames[view.index]} for view in group
             ]
-            for role, indices in zip(("fit_views", "validation_views"), groups, strict=True)
+            for role, group in zip(("fit_views", "validation_views"), (fit, held_out), strict=True)
         },
         **advisory,
         "sampled_frame_count": count,
