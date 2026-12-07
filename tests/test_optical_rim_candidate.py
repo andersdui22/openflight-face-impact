@@ -102,3 +102,20 @@ def test_pixel_identical_round_distraction_cannot_be_qualified_by_shape():
     # The API deliberately returns only a candidate instead of claiming an observed rim.
     apparent_disk = _scene()
     assert _propose(apparent_disk).status == "candidate_requires_optical_review"
+
+
+@pytest.mark.parametrize("outward", (True, False))
+def test_local_threshold_drift_cannot_hide_in_agreeing_global_ellipses(outward):
+    yy, xx = np.ogrid[:140, :170]
+    dx, dy = xx - 81, yy - 67
+    radius = np.hypot(dx, dy)
+    sector = np.abs(np.arctan2(dy, dx) - .60) < .12
+    image = np.where(radius <= 27, 164, 30).astype(np.uint8)
+    settings = dict(roi=(29, 17, 133, 117), thresholds=(65, 100, 132), radius_range_px=(22., 32.))
+    assert _propose(image, **settings).max_threshold_shift_px == 0.
+    # A thin band in a short arc shares the bright component at lower levels.
+    # Ellipse centre/radius drift is under 0.7 pixels, though the edge moves 4 pixels.
+    band = (27 < radius) & (radius <= 31) if outward else (23 < radius) & (radius <= 27)
+    image[sector & band] = 113
+    with pytest.raises(ValueError, match="local optical boundary moves"):
+        _propose(image, **settings)

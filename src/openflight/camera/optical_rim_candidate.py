@@ -66,6 +66,30 @@ def _settings(image, roi, thresholds, radius_range, clip_level):
     return image[y0:y1, x0:x1], (x0, y0)
 
 
+def _boundary_distance(contour, shape):
+    seeds = np.ones(shape, dtype=np.uint8)
+    seeds[contour[:, 1], contour[:, 0]] = 0
+    return cv.distanceTransform(seeds, cv.DIST_L2, cv.DIST_MASK_PRECISE)
+
+
+def _has_local_drift(contours, shape, limit):
+    contours = tuple(edge.astype(np.intp) for edge in contours)
+    middle = contours[1]
+    others = [edge for edge in (contours[0], contours[2]) if not np.array_equal(edge, middle)]
+    if not others:
+        return False
+
+    def sustained_difference(gap, edge):
+        unsupported = gap[edge[:, 1], edge[:, 0]] > limit
+        # The contour is cyclic. A single raster corner is not a drifting arc.
+        return bool(np.any(unsupported & np.roll(unsupported, 1) & np.roll(unsupported, -1)))
+
+    reference = _boundary_distance(middle, shape)
+    return any(sustained_difference(reference, edge)
+               or sustained_difference(_boundary_distance(edge, shape), middle)
+               for edge in others)
+
+
 def propose_optical_rim_candidate(image, *, roi, thresholds, radius_range_px, clip_level,  # pylint: disable=too-many-arguments
                                   exclusion_mask=None):
     """Propose a contour, or reject clipped, conflicting or unstable image evidence.
@@ -87,8 +111,11 @@ def propose_optical_rim_candidate(image, *, roi, thresholds, radius_range_px, cl
     fits = [_contour_fit(contour, radius_range_px) for contour in contours]
     center, radius = fits[1]
     change = float(max(np.linalg.norm(point - center) + abs(size - radius) for point, size in fits))
-    if change > max(1.5, .06 * radius):
+    tolerance = max(1.5, .06 * radius)
+    if change > tolerance:
         raise ValueError("contour moves across luminance levels; optical boundary is uncertain")
+    if _has_local_drift(contours, crop.shape, tolerance):
+        raise ValueError("local optical boundary moves across luminance levels")
 
     contour = contours[1]
     interior = np.zeros(crop.shape, np.uint8)
