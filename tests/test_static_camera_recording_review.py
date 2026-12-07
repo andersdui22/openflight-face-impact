@@ -449,3 +449,37 @@ def test_static_board_hint_prefers_a_new_pose_to_a_brightened_repeat(archives, t
     assert result["index"] == 2 and result["frame_sha256"] == rows[2]["sha256"]
     with pytest.raises(ValueError, match="different checkerboard pose"):
         suggest_static_board_frame(replay, {**manifest, "frames": rows[:2]}, request)
+
+
+@pytest.mark.parametrize("archives", [True], indirect=True)
+def test_static_fit_and_check_cannot_share_the_same_nv12_luminance(archives, tmp_path):
+    from openflight.camera.continuous_recording import open_recording
+
+    data, _ = archives
+    for side, recording_id in (("primary", data["id"]), ("secondary", data["secondary_id"])):
+        directory = tmp_path / recording_id
+        manifest = open_recording(directory)
+        rows = manifest["frames"]
+        reference = data["fit_pairs"][0][side]
+        held = data["held_out_pairs"][0][side]
+        first, reused = rows[reference["index"]], rows[held["index"]]
+        luma_bytes = manifest["mode"]["width"] * manifest["mode"]["height"]
+        with (directory / "frames.bin").open("r+b") as stream:
+            stream.seek(first["offset"])
+            y = stream.read(luma_bytes)
+            altered = y + bytes([129]) * (luma_bytes // 2)
+            stream.seek(reused["offset"])
+            stream.write(altered)
+        reused["sha256"] = sha256(altered).hexdigest()
+        assert reused["sha256"] != first["sha256"]
+        held.update(frame_sha256=reused["sha256"],
+                    orientation_choice=reference["orientation_choice"] ^ 3)
+        (directory / "frames.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8",
+        )
+    client = server.app.test_client()
+    result = client.post("/api/face-impact/camera-setup/static-camera-pair-review", json=data, headers={
+        "X-OpenFlight-Camera-Setup": "1", "X-OpenFlight-Physical-Camera": "test-token",
+    })
+    assert result.status_code == 422, result.json
+    assert "reused" in result.json["error"]

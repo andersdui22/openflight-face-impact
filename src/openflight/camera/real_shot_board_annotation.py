@@ -5,6 +5,8 @@ Return all consistent orderings and require the operator to identify the
 same physical origin and axis in every view. No marker identities are inferred.
 """
 
+from hashlib import sha256
+
 import cv2 as cv
 import numpy as np
 
@@ -66,6 +68,7 @@ def assist_recording_board_annotation(stream, manifest, data):
     return {
         "index": index,
         "frame_sha256": frame["sha256"],
+        "original_luma_sha256": sha256(grayscale.tobytes()).hexdigest(),
         "image_size": [width, height],
         "board_choices": _orientation_choices(points, board.columns, board.rows),
         "requires_orientation_confirmation": True,

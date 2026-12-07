@@ -44,6 +44,7 @@ class StaticBoardImage:
     image_size: tuple[int, int]
     frame_sha256: str
     ordered_corners_px: np.ndarray
+    original_luma_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -136,10 +137,18 @@ def _image(cv, board, objects, source, camera, *, seen):  # pylint: disable=too-
         raise ValueError("view requires all distinct, consistently ordered board corners")
     calibrated_pixel_rays(camera.optics, pixels, image_size=source.image_size)
     pixels = np.ascontiguousarray(pixels, dtype=np.float64)
-    key = (source.camera_id, pixels.tobytes())
-    if source.frame_sha256 in seen or key in seen:
+    # Corner order defines the board axes, not a new optical observation.
+    order = np.lexsort((pixels[:, 1], pixels[:, 0]))
+    corner_key = (source.camera_id, (pixels[order] + 0.).tobytes())
+    keys = [digest, corner_key]
+    luma = source.original_luma_sha256
+    if luma is not None:
+        if not isinstance(luma, str) or not fullmatch(r"[a-f0-9]{64}", luma):
+            raise ValueError("view requires a valid original luminance SHA-256")
+        keys.append((source.camera_id, "luma", luma))
+    if any(key in seen for key in keys):
         raise ValueError("frame or corner evidence is reused across pairs")
-    seen.update((source.frame_sha256, key))
+    seen.update(keys)
     evidence = _Evidence(camera.optics, board, _MAX_BOARD_RMS_PX, _MAX_CROSS_CAMERA_RMS_PX, 5.)
     return _View(pixels, _board_pose(cv, objects, pixels, evidence)[0])
 
