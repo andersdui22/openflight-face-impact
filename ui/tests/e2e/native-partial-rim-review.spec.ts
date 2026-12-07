@@ -67,6 +67,7 @@ test('desktop reuses the saved native calibration with an independently marked f
     route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') })
   );
   let queries = 0;
+  let subpixelQueries = 0;
   await page.route('**/api/face-impact/camera-setup/continuous-native-partial-rim-review', (route) => {
     if (route.request().postDataJSON().operation === 'compare_pose_paths') {
       expect(route.request().postDataJSON()).toEqual({
@@ -93,6 +94,7 @@ test('desktop reuses the saved native calibration with an independently marked f
       });
     }
     if (route.request().postDataJSON().operation === 'compare_subpixel') {
+      subpixelQueries++;
       expect(route.request().postDataJSON()).toEqual({
         id,
         club_id: namedClub.id,
@@ -100,6 +102,7 @@ test('desktop reuses the saved native calibration with an independently marked f
         target_frame_index: target,
         target_payload_sha256: targetHash,
         operation: 'compare_subpixel',
+        ...(subpixelQueries === 2 && { review_clipped_marker_wings: true }),
       });
       return route.fulfill({
         json: {
@@ -113,6 +116,14 @@ test('desktop reuses the saved native calibration with an independently marked f
           archived: false,
           frame_indexes: [6, 7],
           comparison: {
+            ...(subpixelQueries === 2 && {
+              clipped_marker_pose: {
+                baseline: { x_mm: 2, y_mm: 1 },
+                alternative: { x_mm: 2.23, y_mm: 1 },
+                withheld_reason: null,
+                clipped_lobes_supported: 1,
+              },
+            }),
             marker_pose: { baseline: { x_mm: 2, y_mm: 1 }, alternative: { x_mm: 2.4, y_mm: 1 }, withheld_reason: null },
             ball_rim: {
               baseline: { x_mm: 2, y_mm: 1 },
@@ -214,6 +225,13 @@ test('desktop reuses the saved native calibration with an independently marked f
     'Ball rim interpolation: Withheld. Original ball edge was unclear.'
   );
   await expect(subpixel.getByRole('status')).toContainText('not measured error');
+  await expect(subpixel.getByRole('status')).not.toContainText('Marker fit from unsaturated edges');
+  await subpixel.getByLabel('Compare unsaturated edges of clipped markers').check();
+  await expect(subpixel.getByRole('status')).toHaveCount(0);
+  await subpixel.getByRole('button', { name: 'Compare subpixel models' }).click();
+  await expect(subpixel.getByRole('status')).toContainText(
+    'Marker fit from unsaturated edges: Conditional model change 0.23 mm'
+  );
   if (process.env.OPENFLIGHT_NATIVE_SUBPIXEL_SCREENSHOT)
     await subpixel.screenshot({ path: process.env.OPENFLIGHT_NATIVE_SUBPIXEL_SCREENSHOT, type: 'jpeg' });
   await subpixel.getByText('Compare subpixel marker and ball models').click();
