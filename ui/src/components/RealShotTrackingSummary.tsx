@@ -26,6 +26,7 @@ export type RealShotSummary = {
     club_calibration_candidate?: { has_measured_geometry: boolean } | null;
   };
   contact_pose_2d?: {
+    withheld_reason?: string;
     estimate: {
       center_px: [number, number];
       angle_relative_to_anchor_deg: number;
@@ -156,6 +157,9 @@ export function RealShotTrackingSummary({ report }: { report: RealShotReport }) 
               ` · u ${shot.face_u.toFixed(2)} · v ${shot.face_v.toFixed(2)}`}
           </p>
           {markerSummary(shot)}
+          {shot.contact_pose_2d?.withheld_reason === 'nonconsecutive_native_deliveries' && (
+            <p>The camera delivery sequence does not establish adjacent images. No contact pose was interpolated.</p>
+          )}
           {shot.contact_pose_2d?.estimate && (
             <p>
               Estimated clubhead pose within the departure interval: center{' '}

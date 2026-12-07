@@ -187,3 +187,7 @@ def test_recorded_contact_pose_is_not_interpolated_across_a_native_delivery_gap(
     assert (pose["estimate"] is None) is withheld
     assert pose.get("withheld_reason") == ("nonconsecutive_native_deliveries" if withheld else None)
     assert pose["sensor_contact_time_known"] is False
+    assert (shot["contact_frame_estimate"] is None) is withheld
+    assert shot["timing_basis"] == (
+        "image_plane_departure_bracket" if withheld else "image_plane_departure_interpolation"
+    )

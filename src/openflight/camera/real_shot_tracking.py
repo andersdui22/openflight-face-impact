@@ -635,10 +635,12 @@ def _with_contact_pose(frames, shot, club_profile, delivery_sequences):
     deliveries = (
         tuple(delivery_sequences.get(index) for index in bracket) if delivery_sequences else None
     )
-    return {
-        **shot, "local_clubhead": local,
-        "contact_pose_2d": _contact_pose(shot, local, deliveries=deliveries),
-    }
+    contact_pose = _contact_pose(shot, local, deliveries=deliveries)
+    if contact_pose.get("withheld_reason") == "nonconsecutive_native_deliveries":
+        shot = {
+            **shot, "timing_basis": "image_plane_departure_bracket", "contact_frame_estimate": None,
+        }
+    return {**shot, "local_clubhead": local, "contact_pose_2d": contact_pose}
 
 
 def _reliable_observations(frame):
