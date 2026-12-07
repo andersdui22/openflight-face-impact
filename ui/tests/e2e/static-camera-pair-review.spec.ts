@@ -31,6 +31,13 @@ test('desktop pairs two independently fitted views without starting a camera or 
   await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
     route.fulfill({ json: { recordings: [aCal, bCal, aClip, bClip, aBall, bBall] } })
   );
+  const catalogues: string[] = [];
+  await page.route('**/api/face-impact/camera-setup/static-camera-board-clips', (route) => {
+    const { optics_candidate_json: candidate } = route.request().postDataJSON();
+    const id = JSON.parse(candidate).camera_identity;
+    catalogues.push(id);
+    return route.fulfill({ json: { recordings: id === cameras[0].camera_identity ? [aClip] : [bClip] } });
+  });
   await page.route('**/api/face-impact/camera-setup/continuous-open', (route) => {
     const { id } = route.request().postDataJSON();
     return route.fulfill({
@@ -191,6 +198,18 @@ test('desktop pairs two independently fitted views without starting a camera or 
   await panel.getByText('Review two fixed cameras', { exact: true }).click();
   await panel.getByLabel('Primary optics').selectOption(digest(0));
   await panel.getByLabel('Overhead optics').selectOption(digest(1));
+  await expect(panel.getByLabel('Primary recording').locator('option')).toHaveText([
+    'Select a saved checkerboard clip',
+    aClip,
+  ]);
+  await expect(panel.getByLabel('Overhead recording').locator('option')).toHaveText([
+    'Select a saved checkerboard clip',
+    bClip,
+  ]);
+  const countPrimaryCatalogues = () => catalogues.filter((id) => id === cameras[0].camera_identity).length;
+  const beforeRefresh = countPrimaryCatalogues();
+  await panel.getByRole('button', { name: 'Refresh primary clips' }).click();
+  await expect.poll(countPrimaryCatalogues).toBe(beforeRefresh + 1);
   await panel.getByLabel('Primary recording').selectOption(aClip);
   await panel.getByLabel('Overhead recording').selectOption(bClip);
   const run = panel.getByRole('button', { name: 'Review static camera geometry' });

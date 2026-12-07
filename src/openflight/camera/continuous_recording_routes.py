@@ -41,7 +41,7 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "multiview-face-landmarks", "multiview-face-surface", "multiview-face-fit-proposal",
             "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "static-camera-pair-review",
-            "static-camera-board-frame", "continuous-metric-history",
+            "static-camera-board-frame", "static-camera-board-clips", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
             "live-metric-profile-review", "continuous-live-start", "continuous-live-status",
             "continuous-live-stop", "continuous-live-next-club")
@@ -486,6 +486,12 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         return _ground_recordings_review(
             root, action, data, physical_authorized=physical_authorized, sole_mesh_source=sole_mesh_source,
         )
+    if action == "static-camera-board-clips":
+        from .static_camera_recording_review import list_static_board_clips
+
+        if not physical_authorized:
+            return {"error": "Native static camera review requires the portable desktop app"}, 403
+        return list_static_board_clips(root, data), 200, {"Cache-Control": "no-store"}
     if action == "static-camera-pair-review":
         if not physical_authorized:
             return {"error": "Native static camera review requires the portable desktop app"}, 403

@@ -2,12 +2,13 @@
 
 from dataclasses import asdict, dataclass
 from hashlib import sha256
-from json import dumps
+from json import dumps, loads
+from re import fullmatch
 from typing import BinaryIO
 
 import numpy as np
 
-from .continuous_recording import CHECKERBOARD_PURPOSE, read_payload
+from .continuous_recording import CHECKERBOARD_PURPOSE, open_recording, read_payload
 from .real_shot_board_annotation import assist_recording_board_annotation
 from .real_shot_live_optical import live_optical_rim
 from .real_shot_multiview_calibration import _recording_candidate
@@ -69,6 +70,53 @@ def _source(stream, manifest, optics_json):
     return _Source(stream, manifest, optics_json, StaticCameraOptics(
         manifest["identity"]["opened"], mode_id, revision, optics,
     )), board
+
+
+def list_static_board_clips(root, data):
+    """List recent finalized candidates for one exact optical binding, without reading pixels."""
+    raw = data.get("optics_candidate_json")
+    if (set(data) != {"optics_candidate_json"} or not isinstance(raw, str)
+            or not 1 <= len(raw) <= 65536):
+        raise ValueError("Choose the saved optics candidate for this camera")
+    candidate = loads(raw)
+    if not isinstance(candidate, dict):
+        raise ValueError("Choose the saved optics candidate for this camera")
+    mode, identity = candidate.get("mode"), candidate.get("camera_identity")
+    if (not isinstance(identity, str) or not identity
+            or not isinstance(candidate.get("recording_id"), str)
+            or not isinstance(mode, dict) or not {"width", "height"} <= mode.keys()):
+        raise ValueError("Choose the saved optics candidate for this camera")
+    # Validate the selected calibration even when no saved recordings match it.
+    _recording_candidate(raw, {
+        "id": None, "mode": mode, "identity": {"opened": identity},
+    })
+    found = []
+    paths = []
+    for path in root.glob("*/recording.json"):
+        try:
+            if fullmatch(r"[a-f0-9]{32}", path.parent.name):
+                stat = path.stat()
+                if stat.st_size <= 65536:
+                    paths.append((stat.st_mtime_ns, path))
+        except OSError:
+            continue
+    for _, path in sorted(paths, reverse=True)[:100]:
+        try:
+            metadata = loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(metadata, dict) or metadata.get("id") != path.parent.name
+                    or metadata.get("capture_purpose") != CHECKERBOARD_PURPOSE
+                    or metadata.get("source") not in (
+                        "native_camera_diagnostic", "synthetic_camera_setup_fixture",
+                    )):
+                continue
+            _recording_candidate(raw, metadata)
+            manifest = open_recording(path.parent)
+            _source(None, manifest, raw)
+            if manifest["frames"]:
+                found.append(manifest["id"])
+        except (ValueError, KeyError, TypeError, OSError):
+            continue
+    return {"recordings": found}
 
 
 def suggest_static_board_frame(stream, manifest, data):

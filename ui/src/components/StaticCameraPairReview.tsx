@@ -21,14 +21,12 @@ const errorText = (failure: unknown) =>
 function BoardView({
   label,
   optics,
-  recordings,
   disabled,
   used,
   onChoice,
 }: {
   label: string;
   optics: OpticsCandidate;
-  recordings: readonly string[];
   disabled: boolean;
   used: readonly Selection[];
   onChoice: (selection: Selection | null) => void;
@@ -47,12 +45,39 @@ function BoardView({
     },
     [panel]
   );
+  const [recordings, setRecordings] = useState<string[]>();
+  const [catalogueError, setCatalogueError] = useState('');
+  const [catalogueRevision, setCatalogueRevision] = useState(0);
+  const opticsCandidateJson = JSON.stringify(optics);
+  useEffect(() => {
+    const request = new AbortController();
+    setupRequest('static-camera-board-clips', { optics_candidate_json: opticsCandidateJson }, request.signal)
+      .then((response) => response.json())
+      .then((result) => {
+        if (request.signal.aborted) return;
+        if (
+          !Array.isArray(result.recordings) ||
+          !result.recordings.every(
+            (id: unknown) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) && id !== optics.recording_id
+          )
+        )
+          throw new Error('The saved checkerboard clip list is unreadable.');
+        setRecordings(result.recordings);
+      })
+      .catch((failure) => {
+        if (!request.signal.aborted) setCatalogueError(errorText(failure));
+      });
+    return () => request.abort();
+  }, [opticsCandidateJson, optics.recording_id, catalogueRevision]);
   const ordered = choice === '' ? undefined : panel?.view.board_choices[Number(choice)];
   const canLoad =
-    recordingId !== '' && frame.trim() !== '' && Number.isSafeInteger(Number(frame)) && Number(frame) >= 0;
+    recordings?.includes(recordingId) &&
+    frame.trim() !== '' &&
+    Number.isSafeInteger(Number(frame)) &&
+    Number(frame) >= 0;
 
   async function load(find = false) {
-    if (!recordingId || (!find && !canLoad)) return;
+    if (!recordings?.includes(recordingId) || (!find && !canLoad)) return;
     clear();
     setError('');
     setWorking(true);
@@ -122,6 +147,7 @@ function BoardView({
       <label>
         {label} recording{' '}
         <select
+          disabled={!recordings?.length}
           value={recordingId}
           onChange={(event) => {
             setRecordingId(event.target.value);
@@ -129,15 +155,30 @@ function BoardView({
           }}
         >
           <option value="">Select a saved checkerboard clip</option>
-          {recordings
-            .filter((id) => id !== optics.recording_id)
-            .map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
+          {recordings?.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
         </select>
       </label>
+      {catalogueError && <p role="alert">{catalogueError}</p>}
+      {!recordings && !catalogueError && <p role="status">Finding compatible saved clips…</p>}
+      {recordings?.length === 0 && <p>No separate checkerboard clip matches this camera and mode.</p>}
+      {(catalogueError || recordings) && (
+        <button
+          type="button"
+          onClick={() => {
+            clear();
+            setRecordingId('');
+            setRecordings(undefined);
+            setCatalogueError('');
+            setCatalogueRevision((value) => value + 1);
+          }}
+        >
+          Refresh {label.toLowerCase()} clips
+        </button>
+      )}
       <label>
         {label} frame{' '}
         <input
@@ -151,7 +192,7 @@ function BoardView({
           }}
         />
       </label>
-      <button type="button" onClick={() => void load(true)} disabled={!recordingId}>
+      <button type="button" onClick={() => void load(true)} disabled={!recordings?.includes(recordingId)}>
         Find unused {label.toLowerCase()} board frame
       </button>
       <button type="button" onClick={() => void load()} disabled={!canLoad}>
@@ -371,7 +412,6 @@ export function StaticCameraPairReview({
                 label="Primary"
                 used={allPairs.map((pair) => pair.primary)}
                 optics={primaryOptics}
-                recordings={recordings}
                 disabled={disabled || busy}
                 onChoice={(value) => {
                   setPrimary(value);
@@ -382,7 +422,6 @@ export function StaticCameraPairReview({
                 label="Overhead"
                 used={allPairs.map((pair) => pair.secondary)}
                 optics={secondaryOptics}
-                recordings={recordings}
                 disabled={disabled || busy}
                 onChoice={(value) => {
                   setSecondary(value);
