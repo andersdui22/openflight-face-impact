@@ -144,6 +144,11 @@ test('desktop pairs two independently fitted views without starting a camera or 
             max_secondary_center_delta_mm: 0.86,
             max_relative_rotation_delta_deg: 0.074,
           },
+          holdout_sensitivity: {
+            checked_subsets: 4,
+            passing_subsets: 3,
+            failing_omission_ids: ['static-pair-3'],
+          },
         }),
         held_out: [
           { primary_rms_px: 0.17, secondary_rms_px: 0.18 },
@@ -311,6 +316,8 @@ test('desktop pairs two independently fitted views without starting a camera or 
   await expect(sensitivityResult).toContainText('4 of 4 subsets');
   await expect(sensitivityResult).toContainText('0.86 mm');
   await expect(sensitivityResult).toContainText('not physical uncertainty or timing');
+  await expect(sensitivityResult).toContainText('3 of 4 fitted alternatives passed the same independent board checks');
+  await expect(sensitivityResult).toContainText('Independent checks failed when omitting: fit pair 3');
   expect(posted?.held_out_pairs).toEqual(independentPairs);
   expect(posted?.include_fit_sensitivity).toBe(true);
   if (process.env.OPENFLIGHT_STATIC_FIT_SENSITIVITY_SCREENSHOT) {
