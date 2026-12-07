@@ -1045,3 +1045,55 @@ def test_live_status_names_apparent_ball_size_change_until_a_fresh_stable_lock()
     finally:
         live.stop()
         assert live.finished.wait(2)
+
+
+@pytest.mark.parametrize("unknown_index", (9, 10, 11, 12))
+def test_mixed_delivery_receipts_do_not_create_a_shot_across_unknown_frame(unknown_index):
+    saved = []
+    live = _live(lambda shot, _: saved.append(shot) or shot)
+    try:
+        # Keep payloads, pixels and local indexes identical. Only one native
+        # counter becomes unavailable around departure or pending capture.
+        for index, image in enumerate(synthetic_two_shot_sequence()["frames"]):
+            frame = _frame(index, image, content_index=index)
+            if index == unknown_index:
+                frame.driver_sample["delivery_sequence"] = None
+            live.offer(frame)
+        _wait_for(lambda: live._last_frame == index)
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    assert [shot["departure_bracket_indexes"] for shot in saved] == [[36, 37]]
+    if unknown_index == 12:
+        assert live.status()["input_diagnostics"]["interrupted_windows"] == 1
+
+
+def test_fully_unnumbered_legacy_shot_registration_is_unchanged():
+    saved = []
+    live = _live(lambda shot, _: saved.append(shot) or shot)
+    try:
+        for index, image in enumerate(synthetic_two_shot_sequence()["frames"]):
+            frame = _frame(index, image, content_index=index)
+            frame.driver_sample.pop("delivery_sequence")
+            live.offer(frame)
+        _wait_for(lambda: live._last_frame == index)
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    assert [shot["departure_bracket_indexes"] for shot in saved] == [[9, 10], [36, 37]]
+
+
+def test_sustained_unknown_receipts_do_not_become_a_legacy_shot_after_native_start():
+    saved = []
+    live = _live(lambda shot, _: saved.append(shot) or shot)
+    try:
+        for index, image in enumerate(synthetic_two_shot_sequence()["frames"]):
+            frame = _frame(index, image, content_index=index)
+            if 1 <= index < 19:
+                frame.driver_sample.pop("delivery_sequence")
+            live.offer(frame)
+        _wait_for(lambda: live._last_frame == index)
+    finally:
+        live.stop()
+        assert live.finished.wait(2)
+    assert [shot["departure_bracket_indexes"] for shot in saved] == [[36, 37]]

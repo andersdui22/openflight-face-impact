@@ -297,6 +297,7 @@ class LiveShotRecording:
         self._observer_finished = Event()
         self.analysis_backlog_rejections = 0
         self._delivery_audit = _DeliveryAudit()
+        self._numbered_input_seen = False
         self._run_diagnostics = LiveRunDiagnostics()
         self._processing = LiveProcessingDiagnostics()
         self._observed = 0
@@ -489,7 +490,15 @@ class LiveShotRecording:
         sequence = _delivery_number(sample)
         sequence_gap = (sequence is not None and prior_sequence is not None
                         and sequence != prior_sequence + 1)
-        if index != self._last_frame + 1 or sample.get("discontinuity") or sequence_gap:
+        # Native counters lost mid-session cannot bridge the old lock into a
+        # new window. Entirely unnumbered legacy streams remain image-only.
+        unknown_in_native_run = self._numbered_input_seen and sequence is None
+        new_numbered_run = bool(self._history) and sequence is not None and prior_sequence is None
+        self._numbered_input_seen |= sequence is not None
+        if (
+            index != self._last_frame + 1 or sample.get("discontinuity") or sequence_gap
+            or unknown_in_native_run or new_numbered_run
+        ):
             self._tracker = _BallOnlyTracker(**self._ball_options)
             if self._pending is not None:
                 observations, bracket, confirmed, _ = self._pending
