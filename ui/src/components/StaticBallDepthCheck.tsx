@@ -22,6 +22,7 @@ export type StaticBallPacket = {
 export type StaticBallResult = {
   parallax_deg: number;
   max_center_delta_mm: number;
+  shared_center_rim?: { supported_by_both: boolean };
   physically_validated: false;
   eligible_for_live_impact: false;
   exposure_sync_verified: false;
@@ -301,10 +302,19 @@ export function StaticBallDepthCheck({
       </fieldset>
       {error && <p role="alert">{error}</p>}
       {result && (
-        <p role="status">
-          Static review only. Depth proposals differed by at most {result.max_center_delta_mm.toFixed(1)} mm, with{' '}
-          {result.parallax_deg.toFixed(1)}° parallax. No timing or physical precision has been verified.
-        </p>
+        <div role="status">
+          <p>
+            Static review only. Depth proposals differed by at most {result.max_center_delta_mm.toFixed(1)} mm, with{' '}
+            {result.parallax_deg.toFixed(1)}° parallax. No timing or physical precision has been verified.
+          </p>
+          {typeof result.shared_center_rim?.supported_by_both === 'boolean' && (
+            <p>
+              {result.shared_center_rim.supported_by_both
+                ? 'Both original contours support the same proposed centre within the review limit.'
+                : 'The proposed common centre is not supported by both original contours.'}
+            </p>
+          )}
+        </div>
       )}
     </details>
   );

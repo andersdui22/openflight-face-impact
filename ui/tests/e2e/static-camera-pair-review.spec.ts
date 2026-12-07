@@ -128,6 +128,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
               stationary_ball_check: {
                 parallax_deg: 7.83,
                 max_center_delta_mm: 3.24,
+                shared_center_rim: { supported_by_both: false },
                 physically_validated: false,
                 eligible_for_live_impact: false,
                 exposure_sync_verified: false,
@@ -340,6 +341,14 @@ test('desktop pairs two independently fitted views without starting a camera or 
   await stationary.getByLabel('Same ball stayed still').check();
   await checkButton.click();
   await expect(stationary.getByRole('status')).toContainText('Depth proposals differed by at most 3.2 mm');
+  await expect(stationary.getByRole('status')).toContainText(
+    'The proposed common centre is not supported by both original contours.'
+  );
+  if (process.env.OPENFLIGHT_STATIC_SHARED_RIM_SCREENSHOT)
+    await stationary.getByRole('status').screenshot({
+      path: process.env.OPENFLIGHT_STATIC_SHARED_RIM_SCREENSHOT,
+      type: 'jpeg',
+    });
   expect(posted?.stationary_ball_check).toMatchObject({
     measured_ball_radius_mm: 21.35,
     same_unmoved_ball_confirmed: true,

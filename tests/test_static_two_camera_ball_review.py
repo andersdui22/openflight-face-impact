@@ -95,3 +95,18 @@ def test_requires_independent_cameras_originals_and_confirmed_static_scene(camer
         _solve(replace(pair, held_out=()), a, b)
     with pytest.raises(ValueError, match="separate from"):
         _solve(pair, a, replace(b, original_sha256=pair.held_out[0].secondary_frame_sha256))
+
+
+def test_common_center_support_is_distinct_from_center_and_ray_agreement(camera_pair_scene):
+    agreeing = _solve(*_inputs(camera_pair_scene))
+    conflicting = _solve(*_inputs(camera_pair_scene, secondary_offset=(0., .35, 0.)))
+    assert conflicting.max_center_delta_mm < LIMITS.max_same_center_delta_mm
+    assert conflicting.ray_separation_mm < LIMITS.max_ray_separation_mm
+    assert agreeing.shared_center_rim.supported_by_both
+    assert not conflicting.shared_center_rim.supported_by_both
+    for result in (agreeing, conflicting):
+        compatibility = result.shared_center_rim
+        assert compatibility.limit_rad == LIMITS.max_rim_residual_rad
+        assert all(np.isfinite(value) and value >= 0 for value in compatibility.max_residual_rad)
+        assert not result.physically_validated and not result.eligible_for_live_impact
+    assert min(conflicting.shared_center_rim.max_residual_rad) > LIMITS.max_rim_residual_rad
