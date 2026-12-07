@@ -12,8 +12,8 @@ from .real_shot_multiview_calibration import (
     MarkerCalibrationQuality,
     MultiviewMarkerGeometry,
     RegisteredMarkerView,
+    _club_recording_candidate,
     _fit_recording_multiview_candidate,
-    _recording_candidate,
 )
 from .recording_observations import decode_recorded_luma
 from .subpixel_marker import refine_observed_marker
@@ -171,7 +171,7 @@ def suggest_recording_marker_correspondence(stream, manifest, data):
         for frame in seed["fit_images"] + seed["validation_images"]
     ):
         raise ValueError("Target must have a different payload from all fit and held-out views")
-    board, calibration = _recording_candidate(data.get("optics_candidate_json"), manifest)
+    board, calibration = _club_recording_candidate(data, manifest)
     image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
     if sha256(image.tobytes()).digest() in checked_luminance:
         raise ValueError("Choose a target with different luminance from all fit and held-out views")
@@ -195,4 +195,41 @@ def suggest_recording_marker_correspondence(stream, manifest, data):
         "localization_basis": basis,
         "marker_threshold": threshold,
         "evidence_class": "suggested_correspondence_requires_review",
+    }
+
+
+def suggest_nearby_recorded_dot_centres(stream, manifest, data):
+    """Review raw pixels near operator-selected dots, without a model or another view."""
+    from .subpixel_marker import refine_calibration_dot  # pylint: disable=import-outside-toplevel
+
+    receipt = data.get("frame")
+    if not isinstance(receipt, dict) or set(receipt) != {"index", "frame_sha256"}:
+        raise ValueError("Select the original frame and payload hash")
+    index = receipt["index"]
+    entry = next((frame for frame in manifest["frames"] if frame["index"] == index), None)
+    if not _int_exact(index) or entry is None or entry["sha256"] != receipt["frame_sha256"]:
+        raise ValueError("Dot centres require the original frame payload hash")
+    mode = manifest["mode"]
+    size = mode["width"], mode["height"]
+    points = data.get("marker_pixels_px")
+    if not isinstance(points, dict) or not 1 <= len(points) <= 5 or any(
+        key not in ("A", "B", "C", "D", "E") or not isinstance(point, list) or len(point) != 2
+        or any(type(value) not in (int, float) or not 0 <= value < axis
+               for value, axis in zip(point, size, strict=True))
+        for key, point in points.items()
+    ):
+        raise ValueError("Choose one to five visible dot marks inside the camera image")
+    image = decode_recorded_luma(read_payload(stream, entry), mode)
+    result = {}
+    for key, point in points.items():
+        refined = refine_observed_marker(image, point, allow_censored_core=True)
+        if refined is None:
+            refined = refine_calibration_dot(image, point)
+        if refined is not None and all(
+            np.linalg.norm(np.asarray(refined) - other) >= 3 for label, other in points.items() if label != key
+        ):
+            result[key] = refined
+    return {
+        "index": index, "frame_sha256": entry["sha256"], "suggested_centres_px": result,
+        "evidence_class": "local_original_luma_requires_review",
     }

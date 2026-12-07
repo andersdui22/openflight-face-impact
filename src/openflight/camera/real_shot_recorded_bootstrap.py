@@ -8,7 +8,7 @@ import numpy as np
 from .continuous_recording import read_payload
 from .real_shot_marker_bootstrap import bootstrap_registered_marker_prefill
 from .real_shot_marker_correspondence import UnlabelledMarkerView
-from .real_shot_multiview_calibration import RegisteredMarkerView, _recording_candidate
+from .real_shot_multiview_calibration import RegisteredMarkerView, _club_recording_candidate
 from .real_shot_recorded_correspondence import _int_exact, _review_candidate_pixels, _target_frame
 from .recording_observations import decode_recorded_luma
 
@@ -53,7 +53,7 @@ def suggest_recording_marker_bootstrap(stream, manifest, data):
     if "validation_views" in data or "annotations" in data:
         raise ValueError("Do not submit independent validation frames to the bootstrap")
     raw_anchor, targets = _selected_annotations(data)
-    board, calibration = _recording_candidate(data.get("optics_candidate_json"), manifest)
+    board, calibration = _club_recording_candidate(data, manifest)
     width, height = calibration.image_size
     if not 80 <= width <= 1920 or not 80 <= height <= 1200:
         raise ValueError("Bootstrap requires frames between 80×80 and 1920×1200")

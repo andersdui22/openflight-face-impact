@@ -597,3 +597,12 @@ def test_recheck_keeps_good_fit_and_check_annotations_and_replaces_bad_roles(ren
     with pytest.raises(ValueError, match="Frame 21: checkerboard pose is ambiguous"):
         calibrate_multiview_markers(camera, board, valid[:3], [valid[3], invalid],
                                     max_board_rms_px=1.0, max_marker_error_px=2.0, min_ray_angle_deg=5.0)
+    replacement = suggest_club_annotation_views(
+        stream, manifest, board, calibration=camera, repair=old, replace_index=11,
+    )
+    assert replacement["retained"] == {"fit_views": [7, 9], "validation_views": []}
+    assert all(row["index"] != 11 for row in replacement["fit_views"] + replacement["validation_views"])
+    assert any(row["index"] == 11 and "Operator requested" in row["reason"]
+               for row in replacement["pose_precheck"]["rejected_views"])
+    with pytest.raises(ValueError, match="existing annotated frame"):
+        suggest_club_annotation_views(stream, manifest, board, calibration=camera, repair=old, replace_index=100)

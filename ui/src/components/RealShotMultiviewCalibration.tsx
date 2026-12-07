@@ -71,12 +71,16 @@ export function RealShotMultiviewCalibration({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
+  const [clubSquareSize, setClubSquareSize] = useState('');
+  const squareMm = clubSquareSize === '' ? undefined : Number(clubSquareSize);
+  const validSquareMm = squareMm === undefined || (Number.isFinite(squareMm) && squareMm >= 0.1 && squareMm <= 250);
+
   const [pickedArchive, setPickedArchive] = useState('');
   const chosenArchive = standaloneGuideOptics?.find((row) => row.candidate_sha256 === pickedArchive);
   const guideOptics = pickedArchive ? chosenArchive : guidedStartOptics;
 
   async function fit() {
-    if (!optics || !ready || !rigid) return;
+    if (!optics || !ready || !rigid || !validSquareMm) return;
     setFitAttempted(true);
     setCandidate(null);
     setError('');
@@ -98,6 +102,7 @@ export function RealShotMultiviewCalibration({
         id: recordingId,
         rigid_board_attachment_confirmed: rigid,
         optics_candidate_json: await optics.text(),
+        ...(squareMm !== undefined && { club_board_square_size_mm: squareMm }),
         annotations,
       };
       if (new Blob([JSON.stringify(payload)]).size > 120 * 1024) {
@@ -106,7 +111,7 @@ export function RealShotMultiviewCalibration({
       const response = await setupRequest('multiview-marker-calibration', payload);
       const raw = await response.text();
       setCandidate(JSON.parse(raw));
-      onMarkerCandidate?.(raw);
+      if (squareMm === undefined) onMarkerCandidate?.(raw);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Multi-view candidate could not be calculated.');
     } finally {
@@ -121,6 +126,7 @@ export function RealShotMultiviewCalibration({
     try {
       await downloadRecordingZip(recordingId, undefined, {
         optics_candidate_json: await optics.text(),
+        ...(squareMm !== undefined && { club_board_square_size_mm: squareMm }),
         annotations: source === 'import' && observations ? JSON.parse(await observations.text()) : collected,
         frame_plan: framePlan,
         before_repair: beforeRepair,
@@ -255,7 +261,27 @@ export function RealShotMultiviewCalibration({
           </select>
         </label>
       )}
+      <label>
+        Measured square size in this club recording (mm)
+        <input
+          type="number"
+          min="0.1"
+          max="250"
+          step="any"
+          value={clubSquareSize}
+          placeholder="Use the saved optics board size"
+          disabled={disabled || busy}
+          onChange={(event) => {
+            setClubSquareSize(event.target.value);
+            setCandidate(null);
+            setError('');
+          }}
+        />
+      </label>
+      <p>Measure across several squares on the displayed board. This changes only the club recording scale.</p>
+      {!validSquareMm && <p role="alert">Enter a measured square size from 0.1 to 250 mm.</p>}
       <RealShotBoardAnnotation
+        clubBoardSquareSizeMm={validSquareMm ? squareMm : undefined}
         key={opticsRevision}
         recordingId={recordingId}
         frameIndex={frameIndex}
@@ -278,7 +304,7 @@ export function RealShotMultiviewCalibration({
         assistedHashes={assistedHashes}
         onAssisted={(hashes) => setAssistedHashes((current) => new Set([...current, ...hashes]))}
         seedMarkerIds={source === 'collected' && rigid && candidate ? candidate.geometry.marker_ids : null}
-        disabled={disabled || busy}
+        disabled={disabled || busy || !validSquareMm}
         onChange={(views) => {
           setCollected(views);
           setError('');
@@ -295,13 +321,19 @@ export function RealShotMultiviewCalibration({
           {exportError && <p role="alert">{exportError}</p>}
         </>
       )}
+      {squareMm !== undefined && (
+        <p>
+          With a separate board scale, marker results are for review only. Do not combine them with face landmarks
+          measured at the saved optics board size.
+        </p>
+      )}
       <RealShotFaceLandmarkReview
         key={`face-${opticsRevision}-${rigid}`}
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
         rigid={rigid}
-        disabled={disabled || busy}
+        disabled={disabled || busy || squareMm !== undefined}
       />
       <RealShotRecordedSurfaceReview
         key={`surface-${opticsRevision}-${rigid}`}
@@ -309,7 +341,7 @@ export function RealShotMultiviewCalibration({
         frameIndex={frameIndex}
         optics={optics}
         rigid={rigid}
-        disabled={disabled || busy}
+        disabled={disabled || busy || squareMm !== undefined}
       />
       <label>
         Evidence source
@@ -353,7 +385,7 @@ export function RealShotMultiviewCalibration({
           )}
         </section>
       )}
-      <button disabled={disabled || busy || !optics || !ready || !rigid} onClick={() => void fit()}>
+      <button disabled={disabled || busy || !optics || !ready || !rigid || !validSquareMm} onClick={() => void fit()}>
         {busy ? 'Fitting marker views…' : 'Fit and check multi-view marker candidate'}
       </button>
       {error && <p role="alert">{error}</p>}

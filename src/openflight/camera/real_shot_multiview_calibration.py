@@ -272,6 +272,10 @@ def _board_depth_response(cv, point, fit, calibration) -> float | None:
         return None
 
 
+class _HeldOutProjectionError(ValueError):
+    """The fit was retained, but at least one check frame exceeded tolerance."""
+
+
 def _fit_marker(cv, marker_id, fit, held_out, evidence):
     fit = [view for view in fit if marker_id in view.marker_pixels_px]
     held_out = [view for view in held_out if marker_id in view.marker_pixels_px]
@@ -286,9 +290,20 @@ def _fit_marker(cv, marker_id, fit, held_out, evidence):
         fit_error = _max_reprojection(cv, marker_id, point, fit, evidence.calibration)
         if fit_error > evidence.max_marker_error_px:
             raise ValueError(f"{marker_id}: refined fit marker projection exceeds its error limit")
-    test_error = _max_reprojection(cv, marker_id, point, held_out, evidence.calibration)
+    check_errors = np.linalg.norm(
+        _pixel_residuals(cv, marker_id, point, held_out, evidence.calibration), axis=1,
+    )
+    test_error = float(check_errors.max())
     if test_error > evidence.max_marker_error_px:
-        raise ValueError(f"{marker_id}: held-out marker projection exceeds its error limit")
+        failures = ", ".join(
+            f"frame {view.view_id}: {error:.3f} px"
+            for view, error in zip(held_out, check_errors, strict=True)
+            if error > evidence.max_marker_error_px
+        )
+        raise _HeldOutProjectionError(
+            f"{marker_id}: held-out marker projection exceeds its error limit "
+            f"({failures}; limit {evidence.max_marker_error_px:.3f} px)"
+        )
     quality = MarkerCalibrationQuality(
         marker_id, fit_error, test_error, tuple(view.view_id for view in fit),
         tuple(view.view_id for view in held_out), angle,
@@ -340,9 +355,15 @@ def calibrate_multiview_markers(  # pylint: disable=too-many-arguments
         marker_ids = tuple(sorted({label for view in views for label in view.marker_pixels_px}))
         if len(marker_ids) not in (4, 5):
             raise ValueError("calibration requires exactly four or five distinct marker IDs")
-        points, quality = zip(*(
-            _fit_marker(cv, label, fit, test, evidence) for label in marker_ids
-        ))
+        fit_results, check_failures = [], []
+        for label in marker_ids:
+            try:
+                fit_results.append(_fit_marker(cv, label, fit, test, evidence))
+            except _HeldOutProjectionError as error:
+                check_failures.append(str(error))
+        if check_failures:
+            raise ValueError("; ".join(check_failures))
+        points, quality = zip(*fit_results)
         xyz = np.asarray(points)
         centred = xyz - xyz.mean(axis=0)
         _, scales, axes = np.linalg.svd(centred, full_matrices=False)
@@ -392,6 +413,16 @@ def _recording_candidate(raw, manifest):
         (mode["width"], mode["height"]), np.asarray(optics.get("camera_matrix")),
         np.asarray(optics.get("distortion")), float(fit_rms), tuple(held_out),
     )
+    return board, calibration
+
+
+def _club_recording_candidate(data, manifest):
+    board, calibration = _recording_candidate(data.get("optics_candidate_json"), manifest)
+    if "club_board_square_size_mm" in data:
+        board = _board({
+            "columns": board.columns, "rows": board.rows,
+            "square_size_mm": data["club_board_square_size_mm"],
+        })
     return board, calibration
 
 
@@ -458,7 +489,7 @@ def _fit_recording_multiview_candidate(stream, manifest, data):
     if not isinstance(annotations, dict) or set(annotations) != {"fit_views", "validation_views"}:
         raise ValueError("Provide separate fit_views and validation_views arrays")
     raw_optics = data.get("optics_candidate_json")
-    board, calibration = _recording_candidate(raw_optics, manifest)
+    board, calibration = _club_recording_candidate(data, manifest)
     frames = {entry["index"]: entry for entry in manifest["frames"]}
     evidence, seen = (calibration.image_size, frames), set()
     fit, fit_provenance = _annotation_group(
@@ -482,6 +513,7 @@ def _fit_recording_multiview_candidate(stream, manifest, data):
         "camera_identity": manifest["identity"]["opened"],
         "mode": manifest["mode"],
         "optics_candidate_file_sha256": sha256(raw_optics.encode()).hexdigest(),
+        "club_board": asdict(board),
         "fit_images": fit_provenance,
         "validation_images": validation_provenance,
         "geometry": asdict(geometry),

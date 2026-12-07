@@ -406,7 +406,7 @@ def _club_pose_preflight(board, calibration):
     return qualify, verify
 
 
-def _repair_club_views(stream, manifest, repair, verify):
+def _repair_club_views(stream, manifest, repair, verify, replace_index):
     from .real_shot_multiview_calibration import _annotation_group  # pylint: disable=import-outside-toplevel
 
     if not isinstance(repair, dict) or set(repair) != {"fit_views", "validation_views"}:
@@ -421,6 +421,10 @@ def _repair_club_views(stream, manifest, repair, verify):
         retained[role] = []
         for view, receipt in zip(views, provenance, strict=True):
             index = receipt["index"]
+            if index == replace_index:
+                excluded.append(frames[index])
+                rejected.append({"index": index, "role": role, "reason": "Operator requested a different original frame"})
+                continue
             try:
                 verify(index, (view.board_pixels_px,))
             except ValueError as error:
@@ -428,14 +432,18 @@ def _repair_club_views(stream, manifest, repair, verify):
             else:
                 retained[role].append(index)
                 excluded.append(frames[index])
+    if replace_index is not None and not any(
+        item["index"] == replace_index for item in rejected
+    ):
+        raise ValueError("Select an existing annotated frame to replace")
     return retained, rejected, excluded
 
 
-def _pose_reviewed_projections(stream, manifest, board, calibration, repair, *, assisted_hashes):
+def _pose_reviewed_projections(stream, manifest, board, calibration, repair, *, assisted_hashes, replace_index):
     from .real_shot_multiview_calibration import RECORDED_MAX_BOARD_RMS_PX  # pylint: disable=import-outside-toplevel
     qualify, verify = _club_pose_preflight(board, calibration)
     retained, rejected, excluded = _repair_club_views(
-        stream, manifest, repair, verify,
+        stream, manifest, repair, verify, replace_index,
     ) if repair is not None else ({"fit_views": [], "validation_views": []}, [], [])
     if (not isinstance(assisted_hashes, (tuple, list)) or len(assisted_hashes) > 48
             or any(not isinstance(digest, str) or len(digest) != 64 for digest in assisted_hashes)):
@@ -510,7 +518,7 @@ def _repair_club_plan(projections, retained, frames, report):
 
 def suggest_club_annotation_views(
     stream, manifest, board, *, calibration=None, prefer_visible_marker_anchor=False,
-    repair=None, assisted_hashes=(),
+    repair=None, assisted_hashes=(), replace_index=None,
 ):
     """Propose three fit and two disjoint review frames before reading any dots.
 
@@ -519,6 +527,8 @@ def suggest_club_annotation_views(
     """
     if manifest.get("state") != "complete":
         raise ValueError("Finish the original club-and-checkerboard recording first")
+    if replace_index is not None and (type(replace_index) is not int or repair is None):
+        raise ValueError("Frame replacement requires an existing annotation review")
     mode = manifest["mode"]
     frames = {entry["index"]: entry["sha256"] for entry in manifest["frames"]}
     advisory = {}
@@ -526,7 +536,8 @@ def suggest_club_annotation_views(
         mode["width"], mode["height"],
     ):
         (projections, rasters, complete, count), retained, report = _pose_reviewed_projections(
-            stream, manifest, board, calibration, repair, assisted_hashes=assisted_hashes,
+            stream, manifest, board, calibration, repair,
+            assisted_hashes=assisted_hashes, replace_index=replace_index,
         )
         if repair is not None or len(projections) < 5:
             return _repair_club_plan(projections, retained, frames, report)

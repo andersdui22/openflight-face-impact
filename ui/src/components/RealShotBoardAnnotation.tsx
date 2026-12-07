@@ -121,6 +121,7 @@ export function RealShotBoardAnnotation({
   allowSupplementalFit = false,
   onPoseError,
   onBeforeRepair,
+  clubBoardSquareSizeMm,
 }: {
   recordingId: string;
   frameIndex: number;
@@ -144,6 +145,7 @@ export function RealShotBoardAnnotation({
   allowSupplementalFit?: boolean;
   onPoseError?: (error: string) => void;
   onBeforeRepair?: (annotations: AnnotationSplit) => void;
+  clubBoardSquareSizeMm?: number;
 }) {
   const faceMode = !!faceLandmarks;
   const choices = faceLandmarks ?? ids.map((id) => ({ id, label: id }));
@@ -177,6 +179,9 @@ export function RealShotBoardAnnotation({
     points: Point[];
     basis?: LocalizationBasis[];
   } | null>(null);
+  const [localDotReview, setLocalDotReview] = useState<{ scope: string; centres: Record<string, Point> } | null>(null);
+  const localDotScope = JSON.stringify([preview?.detection.frame_sha256, points]);
+  const shownCentres = localDotReview?.scope === localDotScope ? localDotReview.centres : null;
   const anchorRequest = useRef<AbortController | null>(null);
   const thresholdValue = Number(threshold);
   const validThreshold = Number.isInteger(thresholdValue) && thresholdValue >= 1 && thresholdValue <= 254;
@@ -300,8 +305,9 @@ export function RealShotBoardAnnotation({
     };
   }, [preview]);
 
-  async function suggestPlan(kind: 'current' | 'named' | 'saved' | 'repair' = 'current') {
+  async function suggestPlan(kind: 'current' | 'named' | 'saved' | 'repair' = 'current', replaceIndex?: number) {
     const repair = kind === 'repair';
+    const scale = clubBoardSquareSizeMm === undefined ? {} : { club_board_square_size_mm: clubBoardSquareSizeMm };
     if (busy || disabled || !rigid) return;
     if (!repair && (assistedHashes.size || annotations.fit_views.length || annotations.validation_views.length)) return;
     if (kind === 'named' && !namedViewReview) return;
@@ -323,14 +329,22 @@ export function RealShotBoardAnnotation({
           id: recordingId,
           rigid_board_attachment_confirmed: true,
           optics_candidate_json: await source.text(),
+          ...scale,
           ...(kind === 'named' && { named_club_review: namedViewReview }),
           ...(kind !== 'named' && !repair && guidedNavigation && !faceMode && { prefer_visible_marker_anchor: true }),
           ...(repair && { recheck_annotations: annotations, assisted_frame_hashes: [...assistedHashes] }),
+          ...(replaceIndex !== undefined && { replace_annotation_index: replaceIndex }),
         },
         controller.signal
       ).then((response) => response.json() as Promise<FramePlan>);
       if (!validPlan(result) || (repair && !result.retained))
         throw new Error('The saved recording did not return a valid set of frame receipts.');
+      if (replaceIndex !== undefined) {
+        const role = roles.find((key) => annotations[key].some((row) => row.index === replaceIndex));
+        if (!role || !result[role].some((row) => !result.retained?.[role].includes(row.index))) {
+          throw new Error('No distinct suitable replacement was found. The original marks were kept.');
+        }
+      }
       if (mounted.current && !controller.signal.aborted) {
         const kept = result.retained
           ? {
@@ -396,6 +410,7 @@ export function RealShotBoardAnnotation({
             id: recordingId,
             index,
             optics_candidate_json: await source.text(),
+            ...(clubBoardSquareSizeMm !== undefined && { club_board_square_size_mm: clubBoardSquareSizeMm }),
             ...(!faceMode && { require_marker_board_pose: true }),
           },
           controller.signal
@@ -457,6 +472,7 @@ export function RealShotBoardAnnotation({
       const response = await setupRequest('multiview-marker-correspondence', {
         id: recordingId,
         optics_candidate_json: await optics.text(),
+        ...(clubBoardSquareSizeMm !== undefined && { club_board_square_size_mm: clubBoardSquareSizeMm }),
         rigid_board_attachment_confirmed: true,
         annotations,
         anchor_index: chosen.index,
@@ -534,6 +550,42 @@ export function RealShotBoardAnnotation({
         setError(failure instanceof Error ? failure.message : 'Reflection candidates could not be found.');
     } finally {
       if (mounted.current && anchorRequest.current === controller) setBusy(false);
+    }
+  }
+
+  async function requestLocalDotCentres() {
+    if (!preview || !confirmed || faceMode || !Object.keys(points).length || busy || disabled) return;
+    const { index, frame_sha256, image_size } = preview.detection;
+    setBusy(true);
+    setError('');
+    setLocalDotReview(null);
+    try {
+      const response = await setupRequest('multiview-local-dot-centres', {
+        id: recordingId,
+        frame: { index, frame_sha256 },
+        marker_pixels_px: points,
+      });
+      const result = await response.json();
+      const centres = result?.suggested_centres_px as Record<string, Point> | undefined;
+      if (
+        result?.index !== index ||
+        result.frame_sha256 !== frame_sha256 ||
+        result.evidence_class !== 'local_original_luma_requires_review' ||
+        !centres ||
+        !Object.entries(centres).every(
+          ([id, point]) =>
+            Object.hasOwn(points, id) &&
+            Array.isArray(point) &&
+            point.length === 2 &&
+            point.every((x, axis) => Number.isFinite(x) && x >= 0 && x < image_size[axis])
+        )
+      )
+        throw new Error('Dot centres did not match this original frame.');
+      if (mounted.current) setLocalDotReview({ scope: localDotScope, centres });
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : 'Dot centres could not be reviewed.');
+    } finally {
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -693,7 +745,7 @@ export function RealShotBoardAnnotation({
             <>
               <p>
                 Board for this run: {plan.pose_precheck.board.columns} × {plan.pose_precheck.board.rows} inner corners,{' '}
-                {plan.pose_precheck.board.square_size_mm} mm per square from the selected optics. Check this against the
+                {clubBoardSquareSizeMm ?? plan.pose_precheck.board.square_size_mm} mm per square. Check this against the
                 physical board. The camera cannot verify its scale from an image alone.
               </p>
               {plan.pose_precheck.additional_views_needed > 0 && (
@@ -1041,6 +1093,37 @@ export function RealShotBoardAnnotation({
               })}
             </div>
           )}
+          {!faceMode && confirmed && Object.keys(points).length > 0 && (
+            <div aria-label="Local dot centre review">
+              <button type="button" disabled={disabled || busy} onClick={() => void requestLocalDotCentres()}>
+                Review subpixel dot centres
+              </button>
+              {shownCentres && (
+                <>
+                  <p role="status">
+                    {Object.keys(shownCentres).length} isolated dots refined from this image only. No fitted model was
+                    used.
+                    {Object.keys(points).some((label) => !(label in shownCentres)) &&
+                      ` No proposal for ${Object.keys(points)
+                        .filter((label) => !(label in shownCentres))
+                        .join(', ')}.`}
+                  </p>
+                  {Object.keys(shownCentres).length > 0 && (
+                    <button
+                      type="button"
+                      disabled={disabled || busy}
+                      onClick={() => {
+                        setPoints({ ...points, ...shownCentres });
+                        setLocalDotReview(null);
+                      }}
+                    >
+                      Accept visible cyan dot centres
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           <div style={{ position: 'relative', width: '100%', maxWidth: '36rem' }}>
             <img
               alt={faceMode ? 'Raw saved frame for face landmark annotation' : 'Raw saved frame for marker annotation'}
@@ -1068,6 +1151,10 @@ export function RealShotBoardAnnotation({
               viewBox={`0 0 ${preview.detection.image_size.join(' ')}`}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
             >
+              {shownCentres &&
+                Object.entries(shownCentres).map(([id, [x, y]]) => (
+                  <circle key={id} cx={x} cy={y} r={7} stroke="#49eaff" strokeWidth={2} fill="none" />
+                ))}
               {choice && (
                 <>
                   <line
@@ -1252,6 +1339,15 @@ export function RealShotBoardAnnotation({
                   onClick={() => void load(row.index, plan, { role: group, view: row })}
                 >
                   Edit frame {row.index}
+                </button>
+              )}
+              {!faceMode && optics && guidedNavigation && (
+                <button
+                  type="button"
+                  disabled={disabled || busy || !!correction || !rigid}
+                  onClick={() => void suggestPlan('repair', row.index)}
+                >
+                  Suggest alternative to frame {row.index}
                 </button>
               )}
               <button
