@@ -27,6 +27,7 @@ export function replayProfileObservation(report: RealShotReport | undefined, ind
     )
   )
     return null;
+  const observedCount = states.filter((state) => state === 'observed').length;
   const center = frame.image_plane_center_px;
   const angle = frame.angle_relative_to_anchor_deg;
   return {
@@ -38,12 +39,10 @@ export function replayProfileObservation(report: RealShotReport | undefined, ind
       typeof angle === 'number' &&
       Number.isFinite(angle) &&
       Math.abs(angle) <= 180 &&
-      states.filter((state) => state === 'observed').length >= 3
+      observedCount >= 3
         ? { center, angle }
         : null,
-    reacquired:
-      frame.status === 'matched_full' &&
-      states.every((state) => state === 'observed') &&
-      frame.candidate_policy === 'club_profile_geometric_reacquisition',
+    reacquiredObservedCount:
+      frame.candidate_policy === 'club_profile_geometric_reacquisition' && observedCount >= 4 ? observedCount : null,
   };
 }
