@@ -133,3 +133,18 @@ def test_curved_surface_can_corroborate_only_a_separately_observed_partial_rim()
     inputs["independently_observed_mask"] = np.zeros_like(mask)
     with pytest.raises(ValueError, match="known-occlusion"):
         review_club_face_partial_rim(image, **inputs)
+
+
+def test_dark_support_pixels_cannot_come_from_uncorroborated_foreground():
+    image, inputs = _scene()
+    yy, xx = np.indices(image.shape)
+    cx, cy = inputs["center_xy_px"]
+    camera = inputs["profile"].calibration.camera_matrix
+    distance = np.hypot(xx - cx, (yy - cy) * camera[0, 0] / camera[1, 1])
+    # On the opposite side of the projected clubface, independently identified
+    # foreground covers the second dark pixel of several otherwise clean rays.
+    # A contour center or two-pixel interpolation check alone misses this.
+    foreground = (xx < cx - 8) & (26.4 < distance) & (distance < 28.5)
+    inputs["independently_observed_mask"] |= foreground
+    with pytest.raises(ValueError, match="not enough stable|unexplained gap"):
+        review_planar_face_partial_rim(image, **inputs)

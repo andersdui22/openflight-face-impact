@@ -81,6 +81,7 @@ def review_club_face_partial_rim(  # pylint: disable=too-many-arguments,too-many
     # Deliberately do not dilate: adjacent pixels have not passed both checks.
     candidate = _sample_partial_rim(
         raster, center, radius_px, rays, blocked, thresholds=thresholds, clip_level=clip_level,
+        excluded_support=observed,
     )
     if any(observed[y, x] for x, y in candidate.samples_xy_px):
         raise ValueError("a proposed rim pixel conflicts with the independent occluder observation")

@@ -70,7 +70,7 @@ def _validated_inputs(image, mask, proposal, levels, clip):
     return raster, occluded, center
 
 
-def _stable_edge_index(values, points, levels, clip):
+def _stable_edge_index(values, points, levels, clip, *, excluded_support=None):
     """Locate the original bright-side index of exactly one stable falling edge."""
     transitions = [
         np.flatnonzero((values[:-1] >= level) & (values[1:] < level)) for level in levels
@@ -87,6 +87,10 @@ def _stable_edge_index(values, points, levels, clip):
         or np.any(values[high - 1 : high + 1] < levels[2])
         or np.any(values[low + 1 : low + 3] >= levels[0])
     ):
+        return None
+    # Require the entire two-sided brightness witness, not just the two
+    # centers that bracket the interpolated edge, to be outside foreground.
+    if excluded_support is not None and np.any(excluded_support[high - 1:low + 3]):
         return None
     return middle
 
@@ -183,7 +187,7 @@ def _search_rays(shape, center, radius):
 
 
 def _sample_partial_rim(  # pylint: disable=too-many-arguments
-    raster, center, radius_px, rays, blocked, *, thresholds, clip_level,
+    raster, center, radius_px, rays, blocked, *, thresholds, clip_level, excluded_support=None,
 ):
     # No edge is manufactured by filling masked pixels or drawing an estimated circle.
     samples = {}
@@ -197,7 +201,10 @@ def _sample_partial_rim(  # pylint: disable=too-many-arguments
             continue
         open_rays += 1
         values = raster[yy, xx]
-        index = _stable_edge_index(values, points, thresholds, clip_level)
+        excluded_ray = None if excluded_support is None else excluded_support[yy, xx]
+        index = _stable_edge_index(
+            values, points, thresholds, clip_level, excluded_support=excluded_ray,
+        )
         missing.append(index is None)
         if index is not None:
             support += 1
