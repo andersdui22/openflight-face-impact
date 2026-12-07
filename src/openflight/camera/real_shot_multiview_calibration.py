@@ -144,7 +144,8 @@ def _register_views(cv, views, evidence) -> tuple[_RegisteredView, ...]:
             raise ValueError("view needs distinct and completely ordered checkerboard corners")
         calibrated_pixel_rays(evidence.calibration, corners, image_size=view.image_size)
         corners = np.ascontiguousarray(corners, dtype=np.float64)
-        key = corners.tobytes()
+        order = np.lexsort((corners[:, 1], corners[:, 0]))
+        key = (corners[order] + 0.).tobytes()
         if key in corner_keys:
             raise ValueError("duplicate checkerboard view across fit or held-out splits")
         corner_keys.add(key)
