@@ -94,7 +94,9 @@ def _read_originals(stream, manifest, tracker):
         digest = sha256(image.tobytes()).hexdigest()
         duplicate = digest in seen or entry.get("same_recent_luminance") is True
         seen.add(digest)
-        tracker.observe_image(image, i, duplicate=duplicate)
+        tracker.observe_image(
+            image, i, duplicate=duplicate, delivery_sequence=receipt.get("delivery_sequence"),
+        )
         observations.append((i, SimpleNamespace(image=image, driver_sample=receipt), duplicate))
     return observations
 

@@ -1,6 +1,7 @@
 """Controlled observations. No physical timing or impact claim."""
 import cv2 as cv
 import numpy as np
+import pytest
 
 from openflight.camera.recording_observations import BallContinuity, ball_observation
 
@@ -138,3 +139,51 @@ def test_optional_real_shot_replay_treats_nv12_chroma_only_changes_as_repeated_l
     }
     assert not replay["sensor_exposure_known"]
     assert not replay["shots"]
+
+
+@pytest.mark.parametrize(("sequences", "withheld"), [
+    ((1, 2, 3, 4, 5, 6, 7), False),
+    ((1, 2, 3, 4, 8, 9, 10), True),
+    ((1, 2, 3, 4, None, 6, 7), True),
+    ((1, 2, 3, None, None, 6, 7), True),
+    ((1, 2, 3, 4, 4, 5, 6), True),
+    ((None,) * 7, False),
+])
+def test_recorded_contact_pose_is_not_interpolated_across_a_native_delivery_gap(sequences, withheld):
+    from hashlib import sha256
+    from io import BytesIO
+
+    from openflight.camera.recording_observations import analyze_recording
+
+    reference = [(18, 30), (65, 30), (17, 47), (65, 51), (42, 20)]
+    data = BytesIO()
+    entries = []
+    for i, (ball_x, sequence) in enumerate(zip((20, 20, 20, 20, 32, 46, 61), sequences)):
+        frame = np.zeros((160, 180), np.uint8)
+        frame[0, 0] = i
+        cv.circle(frame, (ball_x, 115), 9, 180, -1)
+        if i >= 2:
+            for n, (x, y) in enumerate(reference):
+                if n != (2 if i < 4 else 3):
+                    cv.circle(frame, (x + 3 * i, y + 3 * i), 2, 255, -1)
+        payload = frame.tobytes() + bytes([128]) * (frame.size // 2)
+        entries.append({
+            "index": i, "offset": data.tell(), "size": len(payload),
+            "sha256": sha256(payload).hexdigest(), "host_timestamp_ns": i * 1_000_000,
+            "driver_sample": {"delivery_sequence": sequence} if sequence is not None else None,
+        })
+        data.write(payload)
+    report = analyze_recording(data, {
+        "id": "test", "state": "complete", "app_sha": "synthetic",
+        "mode": {"width": 180, "height": 160, "pixel_format": "NV12",
+                 "numerator": 210, "denominator": 1, "format": 2},
+        "frames": entries, "result": {},
+    }, 140, 80, 5, include_real_shot_tracking=True,
+        club_profile={"club": "fixture driver", "reference_px": reference})
+    shot, = report["real_shot_tracking"]["shots"]
+    assert shot["departure_bracket_indexes"] == [3, 4]
+    pose = shot["contact_pose_2d"]
+    assert all(endpoint is not None for endpoint in pose["endpoints"])
+    assert (pose["estimate"] is None) is withheld
+    assert pose.get("withheld_reason") == ("nonconsecutive_native_deliveries" if withheld else None)
+    assert pose["sensor_contact_time_known"] is False

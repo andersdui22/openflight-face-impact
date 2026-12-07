@@ -86,13 +86,19 @@ class RealShotTracker:
         self.last_stable = None
         self.missing = 0
         self.frames = []
+        self._delivery_sequences = {}
         self.shots = []
         self._open = None
         self.address_size_unstable = False
         self._previous_distinct_index = None
 
-    def observe_image(self, image, index, *, duplicate=False, localized_ball=None, detect_clubhead=True):
-        """Update pose; live replay may reuse the same detector's original result."""
+    def observe_image(  # pylint: disable=too-many-arguments
+        self, image, index, *, duplicate=False, localized_ball=None,
+        detect_clubhead=True, delivery_sequence=None,
+    ):
+        """Update pose; native sequence corroborates adjacency, never exposure time."""
+        if delivery_sequence is not None:
+            self._delivery_sequences[index] = delivery_sequence
         if duplicate:
             ball, ball_source, exclusion, points, strong = None, "duplicate", None, None, None
         else:
@@ -329,7 +335,8 @@ class RealShotTracker:
             "sensor_exposure_known": False,
             "benchmark_v11_unchanged": True,
             "shots": [
-                _with_contact_pose(self.frames, shot, self.club_profile) for shot in self.shots
+                _with_contact_pose(self.frames, shot, self.club_profile, self._delivery_sequences)
+                for shot in self.shots
             ],
             "frames": self.frames,
         }
@@ -619,13 +626,19 @@ def _local_clubhead(frames, bracket):
 
 
 
-def _with_contact_pose(frames, shot, club_profile):
+def _with_contact_pose(frames, shot, club_profile, delivery_sequences):
     bracket = shot["departure_bracket_indexes"]
     local = (
         _local_clubhead(frames, bracket) if club_profile is None
         else match_profile_window(frames, bracket, club_profile)
     )
-    return {**shot, "local_clubhead": local, "contact_pose_2d": _contact_pose(shot, local)}
+    deliveries = (
+        tuple(delivery_sequences.get(index) for index in bracket) if delivery_sequences else None
+    )
+    return {
+        **shot, "local_clubhead": local,
+        "contact_pose_2d": _contact_pose(shot, local, deliveries=deliveries),
+    }
 
 
 def _reliable_observations(frame):
@@ -633,7 +646,7 @@ def _reliable_observations(frame):
     return frame["observed"] if evidence is None else [value == "observed" for value in evidence]
 
 
-def _contact_pose(shot, local):
+def _contact_pose(shot, local, *, deliveries=None):
     before, after = shot["departure_bracket_indexes"]
     endpoints = {f["index"]: f for f in local["frames"] if f["index"] in (before, after)}
     result = {
@@ -643,6 +656,14 @@ def _contact_pose(shot, local):
         "estimate": None,
         "sensor_contact_time_known": False,
     }
+    if deliveries is not None and not (
+        all(
+            isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            for value in deliveries
+        )
+        and deliveries[1] == deliveries[0] + 1
+    ):
+        return {**result, "withheld_reason": "nonconsecutive_native_deliveries"}
     fraction_frame = shot["contact_frame_estimate"]
     if after != before + 1 or fraction_frame is None or not before < fraction_frame < after:
         return result

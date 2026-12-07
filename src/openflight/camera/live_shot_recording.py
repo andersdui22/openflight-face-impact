@@ -576,6 +576,7 @@ class LiveShotRecording:
             tracker.observe_image(
                 frame.image, index, duplicate=duplicate, localized_ball=localization,
                 detect_clubhead=markers_needed,
+                delivery_sequence=(frame.driver_sample or {}).get("delivery_sequence"),
             )
             observations.append((index, frame, duplicate))
         report = tracker.report()
