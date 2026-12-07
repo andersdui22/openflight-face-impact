@@ -59,3 +59,20 @@ segments do not agree. A rapidly rising club may therefore be unresolved
 even when an otherwise identical level trajectory is classifiable. This
 is conditional geometric review only, not a measured angle, a Live Training
 output, a timing source or physical validation.
+
+## Repeatability at fixed setup
+
+The Ground Plane Setup can now compare its reviewed board axes with two
+nearby original images in the same complete recording. Confirm that the
+camera, board and physical target did not move. The second and third
+observations must have distinct luminance within the board itself. The
+originally confirmed axis assignment is carried forward only when a
+unique corner ordering matches in image space; recognizable board drift
+withholds the check. Each comparison pose separately uses the existing
+fit/held-out corner split.
+
+The result gives the largest change from the original fitted normal and
+target direction and plane offset at the original board reference point.
+These are conditional repeatability figures with shared optics and a
+shared board, **not** independent physical error bounds. They are not fed
+into Swing Path classification and no ground-reference revision changes.

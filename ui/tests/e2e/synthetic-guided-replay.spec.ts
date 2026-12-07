@@ -64,6 +64,24 @@ async function exerciseGroundBoard(page: Page, fixture: GeneratedReplay) {
     board_surface_offset_mm: 4,
   });
   await expect(panel.getByRole('status')).toContainText('No ground contact or low point was calculated');
+  const repeatability = panel.getByLabel('Ground reference repeatability');
+  await repeatability.getByText('Check the same board axes on other originals').click();
+  const check = repeatability.getByRole('button', { name: 'Check ground reference repeatability' });
+  await expect(check).toBeDisabled();
+  await repeatability.getByRole('checkbox').check();
+  const inspectedResult = page.waitForResponse('**/api/face-impact/camera-setup/continuous-ground-board-plane');
+  await check.click();
+  const inspected = await inspectedResult;
+  expect(inspected.ok(), await inspected.text()).toBeTruthy();
+  expect(await inspected.json()).toMatchObject({
+    frame_indexes: [0, 1, 2],
+    archived: false,
+    physically_validated: false,
+  });
+  await expect(repeatability.getByRole('status')).toContainText('Repeatability is not a physical accuracy bound');
+  if (process.env.OPENFLIGHT_GROUND_REPEATABILITY_SCREENSHOT) {
+    await repeatability.screenshot({ path: process.env.OPENFLIGHT_GROUND_REPEATABILITY_SCREENSHOT, type: 'jpeg' });
+  }
   if (process.env.OPENFLIGHT_GROUND_BOARD_SCREENSHOT) {
     const originalViewport = page.viewportSize()!;
     await page.setViewportSize({ width: 1440, height: 1080 });

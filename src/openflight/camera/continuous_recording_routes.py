@@ -664,12 +664,24 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         finally:
             _analysis_lock.release()
     if action == "continuous-ground-board-plane":
-        from .recorded_ground_board_plane import review_recorded_ground_board_plane
+        from .recorded_ground_board_plane import (
+            review_ground_board_repeatability,
+            review_recorded_ground_board_plane,
+        )
 
+        operation = data.get("operation", "plane")
+        if operation not in ("plane", "repeatability"):
+            raise ValueError("Choose a ground-plane review or repeatability check")
         if not _analysis_lock.acquire(blocking=False):
             return {"error": "A recording analysis is already running"}, 409
         try:
             with (path / "frames.bin").open("rb") as stream:
+                if operation == "repeatability":
+                    return {
+                        **asdict(review_ground_board_repeatability(stream, manifest, data)),
+                        "schema": "openflight-ground-board-repeatability-v1",
+                        "archived": False,
+                    }, 200, {"Cache-Control": "no-store"}
                 return {
                     **asdict(review_recorded_ground_board_plane(stream, manifest, data)),
                     "schema": "openflight-ground-board-plane-review-v1",

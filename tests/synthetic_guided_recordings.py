@@ -79,7 +79,12 @@ def make_guided_recordings(archive, family):
     render_board = checkerboard_renderer()
     _write_recording(root, BOARD_ID, checkerboard_views(render_board))
     ground_rotation, ground_translation = (-.28, .40, -.10), (-89., -83., 425.)
-    _write_recording(root, GROUND_BOARD_ID, [render_board(ground_rotation, ground_translation)])
+    ground_board = render_board(ground_rotation, ground_translation)
+    ground_images = [
+        np.clip(ground_board.astype(np.int16) + delta, 0, 255).astype(np.uint8)
+        for delta in (0, 3, 6)
+    ]
+    _write_recording(root, GROUND_BOARD_ID, ground_images)
     address_center = tuple(map(int, MATRIX[:2, 2]))
     address_radius = 37
     address = []

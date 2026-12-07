@@ -128,3 +128,79 @@ def test_route_uses_authorized_local_original_and_does_not_save(original, tmp_pa
     assert not result["archived"] and not result["physically_validated"]
     assert {file.name for file in path.iterdir()} == {"frames.bin"}
     assert (path / "frames.bin").read_bytes() == raw
+
+
+def _repeatability_inputs(original, *, duplicate_board=False, moved=False):
+    raw, manifest, data, _, _ = original
+    pixels = np.frombuffer(raw, np.uint8)[:SIZE[0] * SIZE[1]].reshape(SIZE[1], SIZE[0])
+    payloads = [raw]
+    frames = list(manifest["frames"])
+    for step in (1, 2):
+        image = pixels.copy()
+        if duplicate_board:
+            image[0, 0] = 45 + step
+        elif moved and step == 1:
+            image = checkerboard_renderer()(_RVEC, _TVEC + [8., 0., 0.])
+        else:
+            image = np.clip(image.astype(np.int16) + step * 3, 0, 255).astype(np.uint8)
+        payload = image.tobytes() + bytes([128]) * (image.size // 2)
+        frames.append({
+            "index": 5 + step, "offset": sum(map(len, payloads)), "size": len(payload),
+            "sha256": sha256(payload).hexdigest(),
+        })
+        payloads.append(payload)
+    return BytesIO(b"".join(payloads)), {**manifest, "frames": frames}, {
+        **data, "reference_unchanged_confirmed": True,
+    }
+
+
+def test_ground_reference_reuses_board_axes_on_two_distinct_originals(original):
+    from openflight.camera.recorded_ground_board_plane import review_ground_board_repeatability
+
+    stream, manifest, data = _repeatability_inputs(original)
+    result = review_ground_board_repeatability(stream, manifest, data)
+    assert result.frame_indexes == (5, 6, 7)
+    assert result.payload_sha256 == tuple(frame["sha256"] for frame in manifest["frames"])
+    assert result.max_target_change_deg < .3
+    assert result.max_normal_change_deg < .3
+    assert result.max_plane_shift_mm < 1.
+    assert result.physically_validated is False
+
+
+@pytest.mark.parametrize(("problem", "reason"), (
+    ("duplicate_board", "two independent"),
+    ("moved", "board reference moved"),
+    ("unconfirmed", "unchanged"),
+))
+def test_reference_repeatability_never_assumes_aliased_or_changed_originals(original, problem, reason):
+    from openflight.camera.recorded_ground_board_plane import review_ground_board_repeatability
+
+    stream, manifest, data = _repeatability_inputs(
+        original, duplicate_board=problem == "duplicate_board", moved=problem == "moved",
+    )
+    if problem == "unconfirmed":
+        data["reference_unchanged_confirmed"] = False
+    with pytest.raises(ValueError, match=reason):
+        review_ground_board_repeatability(stream, manifest, data)
+
+
+def test_repeatability_route_retains_originals_and_does_not_save(original, tmp_path, monkeypatch):
+    from openflight.camera import continuous_recording_routes as routes
+
+    stream, manifest, data = _repeatability_inputs(original)
+    raw = stream.getvalue()
+    (tmp_path / "frames.bin").write_bytes(raw)
+    manifest["source"] = "native_camera_diagnostic"
+    monkeypatch.setattr(routes, "_root", lambda: tmp_path)
+    monkeypatch.setattr(routes, "_select", lambda _, __: tmp_path)
+    monkeypatch.setattr(routes, "_load_index", lambda _: manifest)
+    inputs = {**data, "id": manifest["id"], "operation": "repeatability"}
+    action = "continuous-ground-board-plane"
+    assert routes.recording_action(action, None, inputs, physical_authorized=False)[1] == 403
+    result, status, headers = routes.recording_action(action, None, inputs, physical_authorized=True)
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert result["schema"] == "openflight-ground-board-repeatability-v1"
+    assert result["frame_indexes"] == (5, 6, 7)
+    assert result["archived"] is result["physically_validated"] is False
+    assert {file.name for file in tmp_path.iterdir()} == {"frames.bin"}
+    assert (tmp_path / "frames.bin").read_bytes() == raw
