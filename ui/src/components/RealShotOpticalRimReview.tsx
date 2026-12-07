@@ -497,6 +497,18 @@ type NativeComparison = NativeScope & {
   };
 };
 
+type NativePartialMarkers = NativeScope & {
+  status: 'conditional_partial_marker_review';
+  sensor_contact_time_known: false;
+  frame_indexes: [number, number, number];
+  delivery_sequences: [number, number, number];
+  original_luma_sha256: [string, string, string];
+  conditional_marker_ids: [string, string, string];
+  observed_pixels_px: [Point, Point, Point];
+  phase_sample_span: [number, number];
+  independent_holdout_errors_px: [number, number, number];
+};
+
 type PoseImpact = { x_mm: number; y_mm: number };
 type NativePoseComparison = NativeScope & {
   status: 'conditional_pose_path_comparison';
@@ -569,6 +581,8 @@ export function NativeReplayPartialRim({
   const [confirmed, setConfirmed] = useState(false);
   const [suggestionNote, setSuggestionNote] = useState('');
   const [result, setResult] = useState<NativeComparison>();
+  const [partialMarkers, setPartialMarkers] = useState<NativePartialMarkers>();
+  const [partialError, setPartialError] = useState('');
   const [poseComparison, setPoseComparison] = useState<NativePoseComparison>();
   const [poseError, setPoseError] = useState('');
   const [subpixel, setSubpixel] = useState<NativeSubpixelComparison>();
@@ -715,6 +729,61 @@ export function NativeReplayPartialRim({
     }
   }
 
+  async function reviewPartialMarkers() {
+    setBusy(true);
+    setPartialMarkers(undefined);
+    setPartialError('');
+    try {
+      const reply: NativePartialMarkers = await (
+        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'review_partial_markers' })
+      ).json();
+      const bounds = reply.phase_sample_span;
+      if (
+        !matchesOriginal(reply) ||
+        reply.status !== 'conditional_partial_marker_review' ||
+        reply.sensor_contact_time_known !== false ||
+        !Array.isArray(reply.frame_indexes) ||
+        reply.frame_indexes.length !== 3 ||
+        !reply.frame_indexes.every((frame, offset) => frame === original.index + offset - 1) ||
+        !Array.isArray(reply.delivery_sequences) ||
+        reply.delivery_sequences.length !== 3 ||
+        !reply.delivery_sequences.every(
+          (sequence, offset) =>
+            Number.isSafeInteger(sequence) && sequence >= 0 && sequence === reply.delivery_sequences[0] + offset
+        ) ||
+        !Array.isArray(reply.original_luma_sha256) ||
+        new Set(reply.original_luma_sha256).size !== 3 ||
+        reply.original_luma_sha256.length !== 3 ||
+        !reply.original_luma_sha256.every((digest) => typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) ||
+        !Array.isArray(reply.conditional_marker_ids) ||
+        new Set(reply.conditional_marker_ids).size !== 3 ||
+        reply.conditional_marker_ids.length !== 3 ||
+        !reply.conditional_marker_ids.every((id) => typeof id === 'string' && id.trim().length > 0) ||
+        !Array.isArray(reply.observed_pixels_px) ||
+        reply.observed_pixels_px.length !== 3 ||
+        !reply.observed_pixels_px.every(
+          (point) =>
+            Array.isArray(point) &&
+            point.length === 2 &&
+            point.every((value, axis) => Number.isFinite(value) && value >= 0 && value < [width, height][axis])
+        ) ||
+        !Array.isArray(bounds) ||
+        bounds.length !== 2 ||
+        !bounds.every(Number.isFinite) ||
+        !(0 < bounds[0] && bounds[0] <= bounds[1] && bounds[1] < 1) ||
+        !Array.isArray(reply.independent_holdout_errors_px) ||
+        reply.independent_holdout_errors_px.length !== 3 ||
+        !reply.independent_holdout_errors_px.every((error) => Number.isFinite(error) && error >= 0)
+      )
+        throw new Error('Marker review does not match the saved originals and calibration.');
+      setPartialMarkers(reply);
+    } catch (failure) {
+      setPartialError(failure instanceof Error ? failure.message : 'Conditional marker review unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function comparePosePaths() {
     setBusy(true);
     setPoseError('');
@@ -810,6 +879,37 @@ export function NativeReplayPartialRim({
         Uses the saved last stationary frame and three independent earlier address images. Drag a box over foreground
         you actually see. This does not save a measurement, fill a hidden contour, or change the shot result.
       </p>
+      <details aria-label="Three-marker Replay review">
+        <summary>Check three visible club markers</summary>
+        <p>
+          Checks whether three strong pixel observations agree with poses fitted independently in both adjacent
+          originals.
+        </p>
+        <button type="button" disabled={busy} onClick={() => void reviewPartialMarkers()}>
+          Check the last stationary frame
+        </button>
+        {partialError && <p role="alert">{partialError}</p>}
+        {partialMarkers && (
+          <div role="status">
+            <p>Original frames {partialMarkers.frame_indexes.join(', ')}. Detected pixels with conditional labels:</p>
+            <ul>
+              {partialMarkers.observed_pixels_px.map(([x, y], i) => (
+                <li key={partialMarkers.conditional_marker_ids[i]}>
+                  {partialMarkers.conditional_marker_ids[i]}: ({x.toFixed(1)}, {y.toFixed(1)}) px
+                </li>
+              ))}
+            </ul>
+            <p>
+              Largest held-out dot discrepancy: {Math.max(...partialMarkers.independent_holdout_errors_px).toFixed(2)}{' '}
+              px.
+            </p>
+            <p>
+              No missing dot or physical impact is inferred. This model does not provide sensor timing or change the
+              shot.
+            </p>
+          </div>
+        )}
+      </details>
       <details aria-label="Contact pose model comparison">
         <summary>Compare two and three observed club poses</summary>
         <p>

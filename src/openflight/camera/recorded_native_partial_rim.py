@@ -16,8 +16,9 @@ from .native_partial_contact_rim import (
     review_native_partial_contact_rim,
     suggest_native_partial_contact_foreground,
 )
+from .native_perspective_marker_review import review_unlabelled_middle_markers
 from .real_shot_live_metric_profile import check_replay_calibration, prepare_live_metric_profile
-from .real_shot_marker_profile import marker_profile
+from .real_shot_marker_profile import _fit_profile, marker_profile
 from .real_shot_tracking import RealShotTracker
 from .recording_observations import decode_recorded_luma
 
@@ -146,12 +147,34 @@ def _subpixel_variants(profile, rows, report, shot, *, clipped_wings=False):
     return comparison
 
 
+def _original_partial_markers(profile, reference, rows, report, index):
+    # Refit each original without an angle hint or a previous assignment.
+    # Neither a weakened detection nor the previous frame may supply a dot.
+    sets = [
+        frame["marker_strong_candidates_px"] or ()
+        for frame in report["frames"][index - 1:index + 2]
+    ]
+    first, middle, last = (
+        _fit_profile(reference, candidates, None, candidates)[0] for candidates in sets
+    )
+    if middle and sum(middle["observed"]) >= 4:
+        raise ValueError("This original already has four or more independently bound strong dots")
+    if any(fit is None or sum(fit["observed"]) < 4 for fit in (first, last)):
+        raise ValueError("Both neighboring originals need at least four independently bound strong dots")
+    endpoints = ({**first, "index": index - 1}, {**last, "index": index + 1})
+    return review_unlabelled_middle_markers(
+        profile, rows[index - 1:index + 2], endpoints, sets[1],
+    )
+
+
 def review_recorded_native_partial_rim(stream, manifest, data):
     """Review original pixels against the old saved calibration, without saving."""
     if data.get("id") != manifest["id"]:
         raise ValueError("Choose the open original recording")
     operation = data.get("operation", "review")
-    if operation not in ("review", "suggest_foreground", "compare_pose_paths", "compare_subpixel"):
+    if operation not in (
+        "review", "suggest_foreground", "compare_pose_paths", "compare_subpixel", "review_partial_markers",
+    ):
         raise ValueError("Choose a supported native Replay review")
     allow_earlier = data.get("allow_earlier_address", False)
     if not isinstance(allow_earlier, bool) or (
@@ -181,6 +204,9 @@ def review_recorded_native_partial_rim(stream, manifest, data):
         "profile_revision": prepared.revision,
         "archived": False,
     }
+    if operation == "review_partial_markers":
+        compared = _original_partial_markers(prepared, club["reference_px"], rows, report, index)
+        return {**asdict(compared), **scope, "status": "conditional_partial_marker_review"}
     if operation == "compare_subpixel":
         return {
             **scope, "status": "conditional_subpixel_comparison",

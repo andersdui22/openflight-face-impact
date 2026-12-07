@@ -68,7 +68,42 @@ test('desktop reuses the saved native calibration with an independently marked f
   );
   let queries = 0;
   let subpixelQueries = 0;
+  let markerQueries = 0;
   await page.route('**/api/face-impact/camera-setup/continuous-native-partial-rim-review', (route) => {
+    if (route.request().postDataJSON().operation === 'review_partial_markers') {
+      markerQueries++;
+      expect(route.request().postDataJSON()).toEqual({
+        id,
+        club_id: namedClub.id,
+        club_profile: namedClub,
+        target_frame_index: target,
+        target_payload_sha256: targetHash,
+        operation: 'review_partial_markers',
+      });
+      return route.fulfill({
+        json: {
+          status: 'conditional_partial_marker_review',
+          recording_id: id,
+          target_frame_index: target,
+          target_payload_sha256: targetHash,
+          profile_revision: markerQueries === 1 ? 'stale' : revision,
+          physically_validated: false,
+          sensor_contact_time_known: false,
+          archived: false,
+          frame_indexes: [5, 6, 7],
+          delivery_sequences: [120, 121, 122],
+          original_luma_sha256: ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)],
+          conditional_marker_ids: ['Heel high', 'Heel low', 'Toe low'],
+          observed_pixels_px: [
+            [24, 21],
+            [31, 76],
+            [66.4, 85],
+          ],
+          phase_sample_span: [0.35, 0.39],
+          independent_holdout_errors_px: [0.21, 0.5, 0.58],
+        },
+      });
+    }
     if (route.request().postDataJSON().operation === 'compare_pose_paths') {
       expect(route.request().postDataJSON()).toEqual({
         id,
@@ -208,6 +243,20 @@ test('desktop reuses the saved native calibration with an independently marked f
   await page.getByRole('button', { name: 'Open recording', exact: true }).click();
   const panel = page.getByLabel('Calibrated partial rim review');
   await panel.getByText('Review visible ball edge with saved calibration').click();
+  const partial = panel.getByLabel('Three-marker Replay review');
+  await partial.getByText('Check three visible club markers').click();
+  const checkPartial = partial.getByRole('button', { name: 'Check the last stationary frame' });
+  await checkPartial.click();
+  await expect(partial.getByRole('alert')).toContainText('does not match');
+  await expect(partial.getByRole('status')).toHaveCount(0);
+  await checkPartial.click();
+  await expect(partial.getByRole('status')).toContainText('Original frames 5, 6, 7');
+  await expect(partial.getByRole('status').getByRole('listitem')).toHaveCount(3);
+  await expect(partial.getByRole('status')).toContainText('Toe low: (66.4, 85.0) px');
+  await expect(partial.getByRole('status')).toContainText('No missing dot or physical impact is inferred');
+  if (process.env.OPENFLIGHT_PARTIAL_MARKER_SCREENSHOT)
+    await partial.screenshot({ path: process.env.OPENFLIGHT_PARTIAL_MARKER_SCREENSHOT, type: 'jpeg' });
+  await partial.getByText('Check three visible club markers').click();
   const paths = panel.getByLabel('Contact pose model comparison');
   await paths.getByText('Compare two and three observed club poses').click();
   await paths.getByRole('button', { name: 'Compare pose assumptions' }).click();

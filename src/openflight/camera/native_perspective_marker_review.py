@@ -25,6 +25,7 @@ class PerspectiveMarkerReview:
     """Observed pixel candidates with conditional associations, not calibrated identities."""
 
     frame_indexes: tuple[int, int, int]
+    delivery_sequences: tuple[int, int, int]
     original_luma_sha256: tuple[str, str, str]
     conditional_marker_ids: tuple[str, ...]
     observed_pixels_px: tuple[tuple[float, float], ...]
@@ -133,7 +134,8 @@ def review_unlabelled_middle_markers(profile, observations, endpoint_views, cand
         profile, observations, (endpoint_views[0], middle_view, endpoint_views[1]),
     )
     return PerspectiveMarkerReview(
-        checked.frame_indexes, checked.original_luma_sha256, checked.observed_middle_ids,
+        checked.frame_indexes, checked.delivery_sequences, checked.original_luma_sha256,
+        checked.observed_middle_ids,
         tuple(tuple(map(float, pixels[index])) for _, index in assignments),
         checked.phase_sample_span, checked.leave_one_out_errors_px,
     )
