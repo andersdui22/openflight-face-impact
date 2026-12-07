@@ -239,6 +239,12 @@ def test_native_subpixel_models_share_the_baseline_but_can_withhold_independentl
     pose, ball = variants["marker_pose"], variants["ball_rim"]
     assert pose["baseline"] == ball["baseline"] and pose["baseline"] is not None
     assert pose["alternative"] is not None and ball["alternative"] is not None
+    density = ball["sampling_density"]
+    assert density["physically_validated"] is False
+    assert density["withheld_reason"] is None
+    assert [row["frame_index"] for row in density["frames"]] == [8, 9]
+    assert all(row["original_count"] >= 24 and row["center_delta_mm"] > 0
+               for row in density["frames"])
     combined = variants["joint_pose_and_rim"]
     assert combined["baseline"] == pose["baseline"]
     assert combined["alternative"] is not None, combined["withheld_reason"]

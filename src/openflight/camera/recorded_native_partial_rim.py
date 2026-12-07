@@ -119,6 +119,12 @@ def _subpixel_variant(review, field, source, *, report_clipped=False):
         "alternative": result[field],
         "withheld_reason": result["withheld_reason"],
     }
+    if "sampling_density" in result:
+        comparison["sampling_density"] = {
+            "frames": result["sampling_density"],
+            "withheld_reason": result["sampling_density_withheld_reason"],
+            "physically_validated": False,
+        }
     if report_clipped:
         comparison["clipped_lobes_supported"] = sum(
             row["clipped_lobes_supported"] for row in result["pose_fits"]

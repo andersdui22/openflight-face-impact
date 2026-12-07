@@ -18,6 +18,7 @@ from .real_shot_pose_3d import estimate_bound_ball_position, solve_bound_landmar
 # A software sensitivity band, not accuracy or a calibrated uncertainty distribution.
 _TANGENCY_BAND_MM = 0.5
 _POSE_REPROJECTION_LIMIT_PX = 1.5
+_BALL_SPHERE_RESIDUAL_LIMIT_RAD = .003
 
 
 def _gap(hypothesis, radii, ball_radius):
@@ -133,7 +134,7 @@ def _fit_ball_center(profile, samples):
         samples,
         image_size=profile.calibration.image_size,
         radius_mm=profile.ball_radius_mm,
-        max_residual_rad=0.003,
+        max_residual_rad=_BALL_SPHERE_RESIDUAL_LIMIT_RAD,
     )
 
 

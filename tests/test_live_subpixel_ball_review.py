@@ -78,3 +78,17 @@ def test_uncorroborated_native_originals_cannot_reach_subpixel_review():
     scene = _native(_scene(False, distortion="blur"))
     with pytest.raises(ValueError):
         review_native_subpixel_ball(*scene)
+
+
+def test_replay_compares_sampling_density_of_the_same_qualified_originals():
+    data = _native(_scene(False, fast=True))
+    baseline = estimate_live_metric(*data, native_media_foundation=True)
+    review = review_native_subpixel_ball(*data)
+    assert review.sampling_density_withheld_reason is None
+    assert tuple(row.frame_index for row in review.sampling_density) == (8, 9)
+    assert tuple(row.original_count for row in review.sampling_density) == tuple(
+        row.original_count for row in review.comparisons
+    )
+    assert all(0 <= row.density_balanced_max_residual_rad <= .003
+               and row.center_delta_mm > 0 for row in review.sampling_density)
+    assert estimate_live_metric(*data, native_media_foundation=True) == baseline
