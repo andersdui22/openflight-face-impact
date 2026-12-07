@@ -85,14 +85,25 @@ def _transition_width(samples):
 
 def _edge_spread(image, circles):
     if len(circles) != 1 or min(circles[0][1]) < 22:
-        return None
+        return None, False
     x, y = _radial_positions(circles[0])
     h, w = image.shape
     if x.min() < 1 or x.max() >= w - 1 or y.min() < 1 or y.max() >= h - 1:
-        return None
+        return None, False
+    # Inspect original support, not the interpolated profiles in which
+    # a bright clipped pixel can disappear into a darker average.
+    ix, iy = np.floor(x).astype(np.intp), np.floor(y).astype(np.intp)
+    ceiling = np.logical_or.reduce([
+        image[iy + dy, ix + dx] >= _MARKER_LUMA_CEILING
+        for dy in (0, 1) for dx in (0, 1)
+    ]).any(axis=1)
     profiles = cv.remap(image, x.astype(np.float32), y.astype(np.float32), cv.INTER_LINEAR)
-    widths = [width for profile in profiles if (width := _transition_width(profile)) is not None]
-    return float(np.median(widths)) if len(widths) >= 20 else None
+    widths = [
+        width for profile in profiles[~ceiling]
+        if (width := _transition_width(profile)) is not None
+    ]
+    too_many_clipped = np.count_nonzero(~ceiling) < 20
+    return (float(np.median(widths)) if len(widths) >= 20 else None), too_many_clipped
 
 
 def _frame_summary(image, options):
@@ -105,6 +116,7 @@ def _frame_summary(image, options):
     if len(circles) == 1:
         center, diameters, _ = circles[0]
         circle = (*center, sum(diameters) / 4)
+    spread, local_edge_ceiling = _edge_spread(image, circles)
     return {
         "circle": circle,
         "dark": np.mean(image < 16) >= .75,
@@ -117,7 +129,8 @@ def _frame_summary(image, options):
         ),
         "marker_contrasts": [point.local_contrast for point in markers or ()],
         "face_outline": next(_face_outlines(image, options.face_edge), None) is not None,
-        "spread": _edge_spread(image, circles),
+        "spread": spread,
+        "round_edge_ceiling": local_edge_ceiling,
     }
 
 
@@ -221,6 +234,7 @@ def _sequence_report(distinct, sampled, options):
         "repeated_sampled_frames": sampled - len(distinct),
         "dark_frame_count": count_frames("dark"),
         "near_ceiling_frame_count": count_frames("near_ceiling"),
+        "local_round_edge_ceiling_frames": count_frames("round_edge_ceiling"),
         "unique_round_contour_frames": count_frames("unique_round_contour"),
         "stationary_round_candidate_size": size,
         "optical_rim_precheck": _optical_rim_precheck(distinct, measures, size) if eligible else None,
@@ -270,6 +284,11 @@ def _quality_notes(sequence, proposed):
         notes.append(
             "Many frames have extensive near-ceiling luma. Compare reduced light or gain before "
             "raising brightness. The driver clipping point is not measured by this preview."
+        )
+    if sequence["local_round_edge_ceiling_frames"] >= .5 * count:
+        notes.append(
+            "The round candidate is locally near the luma ceiling. Compare a different light angle "
+            "or lower illumination at the ball before relying on its edge-spread proxy."
         )
     if sequence["unique_round_contour_frames"] < .5 * count:
         notes.append(
