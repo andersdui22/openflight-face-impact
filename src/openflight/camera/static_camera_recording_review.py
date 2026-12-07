@@ -10,6 +10,7 @@ import numpy as np
 
 from .continuous_recording import CHECKERBOARD_PURPOSE, open_recording, read_payload
 from .real_shot_board_annotation import assist_recording_board_annotation
+from .real_shot_calibration import _board
 from .real_shot_live_optical import live_optical_rim
 from .real_shot_multiview_calibration import _recording_candidate
 from .recording_observations import decode_recorded_luma
@@ -170,7 +171,7 @@ def _observation(selection, default, board, load):
     return frame, {"recording_id": recording_id, "index": selection["index"]}
 
 
-def _pairs(raw, sources, board, load):
+def _pairs(raw, sources, boards, load):
     for index, pair in enumerate(raw):
         if not isinstance(pair, dict) or set(pair) != {
             "primary", "secondary", "same_static_board_and_order_confirmed",
@@ -178,10 +179,24 @@ def _pairs(raw, sources, board, load):
             raise ValueError("Each pair requires a reviewed view from both cameras")
         if pair["same_static_board_and_order_confirmed"] is not True:
             raise ValueError("Confirm that the board stayed still and its corner order matches")
-        primary, primary_source = _observation(pair["primary"], sources[0], board, load)
-        secondary, secondary_source = _observation(pair["secondary"], sources[1], board, load)
+        primary, primary_source = _observation(pair["primary"], sources[0], boards[0], load)
+        secondary, secondary_source = _observation(pair["secondary"], sources[1], boards[1], load)
         yield (StaticBoardPair(f"static-pair-{index + 1}", primary, secondary, True),
                {"primary_source": primary_source, "secondary_source": secondary_source})
+
+
+def _capture_board(boards, data):
+    if "board_square_size_mm" not in data:
+        if boards[0] != boards[1]:
+            raise ValueError("Both optics candidates must describe the same measured checkerboard")
+        return boards[0]
+    primary, secondary = boards
+    if (primary.columns, primary.rows) != (secondary.columns, secondary.rows):
+        raise ValueError("Both optics candidates must use the same checkerboard corner dimensions")
+    return _board({
+        "columns": primary.columns, "rows": primary.rows,
+        "square_size_mm": data["board_square_size_mm"],
+    })
 
 
 def review_static_recording_pair(primary, secondary, data, *, load):
@@ -190,20 +205,19 @@ def review_static_recording_pair(primary, secondary, data, *, load):
         _source(*primary, data.get("primary_optics_candidate_json")),
         _source(*secondary, data.get("secondary_optics_candidate_json")), strict=True,
     )
-    if boards[0] != boards[1]:
-        raise ValueError("Both optics candidates must describe the same measured checkerboard")
     if sources[0].camera.camera_id == sources[1].camera.camera_id:
         raise ValueError("Use recordings from two distinct camera identities")
     if data.get("measured_pitch_confirmed") is not True:
         raise ValueError("Confirm board pitch was measured at current print or display scale")
+    board = _capture_board(boards, data)
     fit, held = data.get("fit_pairs"), data.get("held_out_pairs")
     if (not isinstance(fit, list) or not isinstance(held, list)
             or len(fit) < 3 or len(held) < 2 or len(fit) + len(held) > 16):
         raise ValueError("Use at least three fit and two distinct review pairs, up to 16 total")
-    records = tuple(_pairs((*fit, *held), sources, boards[0], load))
+    records = tuple(_pairs((*fit, *held), sources, boards, load))
     pairs, provenance = zip(*records, strict=True)
     review = review_static_camera_pair(
-        sources[0].camera, sources[1].camera, boards[0], pairs[:len(fit)], pairs[len(fit):],
+        sources[0].camera, sources[1].camera, board, pairs[:len(fit)], pairs[len(fit):],
         measured_pitch_confirmed=True,
         include_fit_sensitivity=data.get("include_fit_sensitivity", False),
     )

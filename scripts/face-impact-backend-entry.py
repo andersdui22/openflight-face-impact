@@ -15,6 +15,14 @@ if __name__ == "__main__":
 
         del sys.argv[1]
         recording_main()
+    elif sys.argv[1:] == ["--static-reference-contract"]:
+        from openflight.camera.static_reference_capture import REFERENCE
+
+        print(json.dumps(REFERENCE))
+    elif sys.argv[1:] == ["--static-reference-worker"]:
+        from openflight.camera.static_reference_capture import worker_main
+
+        worker_main()
     elif sys.argv[1:] == ["--media-foundation-inventory"]:
         from openflight.camera.windows_media_foundation import scan_devices
 

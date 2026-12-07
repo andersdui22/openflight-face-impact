@@ -140,6 +140,38 @@ def test_recording_review_uses_exact_frames_and_does_not_save_or_enable_fusion(a
 
 
 
+def test_static_pitch_override_keeps_original_optics_but_changes_board_scale(archives):
+    data, truth = archives
+    secondary_optics = json.loads(data["secondary_optics_candidate_json"])
+    secondary_optics["board"]["square_size_mm"] = 25.
+    data["secondary_optics_candidate_json"] = json.dumps(secondary_optics)
+    endpoint = "/api/face-impact/camera-setup/static-camera-pair-review"
+    headers = {"X-OpenFlight-Camera-Setup": "1", "X-OpenFlight-Physical-Camera": "test-token"}
+    client = server.app.test_client()
+    assert client.post(endpoint, json=data, headers=headers).status_code == 422
+
+    override = {**data, "board_square_size_mm": 20}
+    reply = client.post(endpoint, json=override, headers=headers)
+    assert reply.status_code == 200, reply.json
+    result = reply.json
+    assert result["board"] == {**BOARD, "square_size_mm": 20}
+    assert np.linalg.norm(result["translation_mm"] - truth[1] * (20. / 15.)) < 1.4
+    np.testing.assert_allclose(result["rotation"], truth[0], atol=.02)
+    for side in ("primary", "secondary"):
+        assert result[f"{side}_binding"][2] == sha256(data[f"{side}_optics_candidate_json"].encode()).hexdigest()
+    assert not result["physically_validated"]
+    assert not result["eligible_for_live_impact"]
+    assert not result["exposure_sync_verified"]
+    assert client.post(endpoint, json={**override, "measured_pitch_confirmed": False}, headers=headers).status_code == 422
+    assert client.post(endpoint, json={**override, "board_square_size_mm": True}, headers=headers).status_code == 422
+
+    secondary_optics["board"]["columns"] -= 1
+    override["secondary_optics_candidate_json"] = json.dumps(secondary_optics)
+    invalid = client.post(endpoint, json=override, headers=headers)
+    assert invalid.status_code == 422
+    assert "same checkerboard corner dimensions" in invalid.json["error"]
+
+
 def test_static_route_opt_in_fit_sensitivity_is_not_a_measurement(archives):
     data, _ = archives
     endpoint = "/api/face-impact/camera-setup/static-camera-pair-review"

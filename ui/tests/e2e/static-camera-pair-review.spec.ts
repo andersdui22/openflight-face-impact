@@ -299,6 +299,16 @@ test('desktop pairs two independently fitted views without starting a camera or 
       secondary: { recording_id: bClip, frame_sha256: frameHash(1, index), index, orientation_choice: 0 },
     })),
   });
+  const measuredSquare = panel.getByLabel('Measured square size for this static board');
+  const pitchConfirmation = panel.getByText('I measured the board pitch at its actual print size or screen zoom');
+  expect(posted).not.toHaveProperty('board_square_size_mm');
+  await measuredSquare.fill('20');
+  await expect(run).toBeDisabled();
+  await expect(panel.getByText('Worst independent cross-camera RMS:', { exact: false })).toHaveCount(0);
+  await pitchConfirmation.click();
+  await run.click();
+  await expect(panel.getByRole('status')).toContainText('Worst independent cross-camera RMS: 0.210 px');
+  expect(posted).toMatchObject({ board_square_size_mm: 20, measured_pitch_confirmed: true });
   const independentPairs = posted?.held_out_pairs;
   const sensitivity = panel.getByLabel('Check sensitivity to individual fitting pairs');
   await expect(sensitivity).toBeDisabled({ timeout: 5000 });
@@ -443,7 +453,9 @@ test('desktop pairs two independently fitted views without starting a camera or 
     'Added 2 static optics fits without replacing existing data.'
   );
   await panel.getByText('Review two fixed cameras', { exact: true }).click();
-  await expect(panel.getByLabel('Primary optics').locator('option')).toHaveCount(3);
+  for (const candidate of [digest(0), digest(1)]) {
+    await expect(panel.getByLabel('Primary optics').locator(`option[value="${candidate}"]`)).toHaveCount(1);
+  }
   await resume.click();
   expect(fitCount).toBe(oldFits);
   expect(reviewCount).toBe(before);

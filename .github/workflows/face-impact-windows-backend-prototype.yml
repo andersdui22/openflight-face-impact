@@ -208,6 +208,17 @@ jobs:
             }
           }
           Write-Host 'Staged backend preserved all six exact native modes without opening a camera.'
+      - name: Verify packaged stationary camera reference contract
+        shell: pwsh
+        run: |
+          $exe = 'out/OpenFlight-Face-Impact-Windows/resources/backend/OpenFlightFaceImpactBackend.exe'
+          $result = & $exe --static-reference-contract
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged static reference module could not load' }
+          $reference = $result | ConvertFrom-Json
+          if (($reference.inner_corners -join 'x') -ne '9x6' -or
+              $reference.ball_diameter_mm -ne 42.67 -or $reference.nominal_square_mm -ne 20) {
+            throw 'Unexpected stationary reference contract'
+          }
       - name: Verify read-only calibration export on Windows
         shell: pwsh
         run: ./tests/windows_calibration_export_smoke.ps1
