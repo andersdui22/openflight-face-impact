@@ -523,3 +523,21 @@ def test_address_return_after_unobserved_ball_needs_a_new_lock():
         tracker.observe_image(image, index, detect_clubhead=False)
 
     assert [shot["departure_bracket_indexes"] for shot in tracker.report()["shots"]] == [[13, 14]]
+
+
+@pytest.mark.parametrize("old_address", [False, True])
+def test_same_center_with_disagreeing_apparent_ball_sizes_does_not_authorize_departure(old_address):
+    tracker = RealShotTracker()
+    stationary = [(40, 10)] * 3 if old_address else []
+    # The first observations are individually plausible circular detections;
+    # their substantially different radii do not describe one stationary ball.
+    observations = stationary + [(40, 20), (40, 8), (40, 20), (59, 10), (77, 10)]
+    observations += [(None, 0)] * 7
+    start = len(observations)
+    observations += [(50, 10), (51, 10), (50, 10), (50, 10), (66, 10), (81, 10)]
+    for index, (center, radius) in enumerate(observations):
+        image = np.full((120, 160), 12, dtype=np.uint8)
+        if center is not None:
+            cv.circle(image, (center, 72), radius, 180, -1)
+        tracker.observe_image(image, index, detect_clubhead=False)
+    assert [shot["departure_bracket_indexes"] for shot in tracker.report()["shots"]] == [[start + 3, start + 4]]
