@@ -158,12 +158,21 @@ async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
   await openDetails(panel.getByText('Review the stationary ball for Ground Impact', { exact: true }));
   const load = panel.getByRole('button', { name: 'Load original ball frames' });
   await expect(load).toBeDisabled();
+  await panel.getByRole('button', { name: 'Select nearest distinct originals' }).click();
+  await expect(panel.getByText('Selected originals: 0, 2, 3.')).toBeVisible();
+  await load.click();
+  await expect(panel.getByRole('img', { name: 'Original stationary-ball frame 3' })).toBeVisible();
   await panel.getByLabel('Frame spacing').selectOption('2');
+  await expect(panel.getByRole('img', { name: 'Original stationary-ball frame 3' })).toHaveCount(0);
+  await expect(panel.getByText('Selected originals: 0, 2, 4.')).toBeVisible();
+  await panel.getByLabel('Frame spacing').selectOption('1');
+  await expect(load).toBeDisabled();
+  await panel.getByRole('button', { name: 'Select nearest distinct originals' }).click();
   await load.click();
   const original = panel.getByRole('img', { name: 'Original stationary ball frame', exact: true });
   await expect(original).toBeVisible();
   await expect(panel.getByRole('img', { name: 'Original stationary-ball frame 0' })).toBeVisible();
-  await expect(panel.getByRole('img', { name: 'Original stationary-ball frame 4' })).toBeVisible();
+  await expect(panel.getByRole('img', { name: 'Original stationary-ball frame 3' })).toBeVisible();
   const [x, y] = fixture.ground_address_center_px;
   await original.scrollIntoViewIfNeeded();
   const position = (left: number, top: number) =>
@@ -190,7 +199,7 @@ async function exerciseGroundAddress(page: Page, fixture: GeneratedReplay) {
   expect(optical).toMatchObject({
     recording_id: fixture.ground_address_id,
     board_recording_id: fixture.ground_board_id,
-    frame_indexes: [0, 2, 4],
+    frame_indexes: [0, 2, 3],
     physically_validated: false,
     archived: false,
   });
