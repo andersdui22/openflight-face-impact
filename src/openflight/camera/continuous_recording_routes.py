@@ -601,6 +601,8 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
                 return suggest_club_annotation_views(
                     stream, manifest, board, calibration=calibration,
                     prefer_visible_marker_anchor=prefer_anchor,
+                    repair=data.get("recheck_annotations"),
+                    assisted_hashes=data.get("assisted_frame_hashes", ()),
                 )
         finally:
             _analysis_lock.release()
@@ -862,10 +864,26 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
     last = data.get("last", len(manifest["frames"]) - 1)
     if type(first) is not int or type(last) is not int or not 0 <= first <= last < len(manifest["frames"]):
         raise ValueError("Invalid export frame interval")
-    return _issue_export_ticket(path, first, last)
+    diagnostics = data.get("calibration_diagnostics")
+    if diagnostics is not None:
+        if action != "continuous-export" or not isinstance(diagnostics, dict):
+            raise ValueError("Invalid calibration diagnostic export request")
+        diagnostics = json.dumps({
+            "schema": "openflight-club-calibration-diagnostic-v1",
+            "recording_id": manifest["id"], "producer_sha": _producer_sha(),
+            **{key: diagnostics.get(key) for key in (
+                "optics_candidate_json", "annotations", "frame_plan", "failure",
+                "rigid_board_attachment_confirmed", "assisted_frame_hashes", "before_repair",
+            )},
+        }, allow_nan=False)
+        if len(diagnostics.encode()) > 120 * 1024:
+            raise ValueError("Calibration annotations are too large for this diagnostic export")
+        if first != 0 or last != len(manifest["frames"]) - 1:
+            raise ValueError("Calibration diagnostics require the whole original recording")
+    return _issue_export_ticket(path, first, last, diagnostics=diagnostics)
 
 
-def _issue_export_ticket(path, first, last):
+def _issue_export_ticket(path, first, last, *, diagnostics=None):
     now = time.monotonic()
     with _export_lock:
         for key in list(_exports):
@@ -874,7 +892,7 @@ def _issue_export_ticket(path, first, last):
         if len(_exports) >= 8:
             raise ValueError("Too many pending recording downloads")
         token = token_urlsafe(24)
-        _exports[token] = (now + 30, path, first, last)
+        _exports[token] = (now + 30, path, first, last, diagnostics)
     return {"download": f"/api/face-impact/camera-setup/continuous-download/{token}"}
 
 
@@ -885,7 +903,8 @@ def recording_download(token):
         ticket = _exports.pop(token, None)
     if ticket is None or ticket[0] <= time.monotonic():
         return Response(status=404)
-    _, path, first, last = ticket
+    _, path, first, last, *metadata = ticket
+    diagnostics = metadata[0] if metadata else None
     if path == "session":
         from .live_session_bundle import session_bundle
         from .offline_session_archive import OfflineSessionArchive
@@ -938,11 +957,17 @@ def recording_download(token):
             }
             archive.writestr("recording.json", json.dumps(exported))
             archive.writestr("shot-metadata.json", json.dumps(shot_metadata(exported), indent=2))
+            if diagnostics is not None:
+                archive.writestr("calibration-diagnostics.json", diagnostics)
         size = output.tell()
         output.seek(0)
-        response = send_file(output, mimetype="application/zip", as_attachment=True,
-                             download_name=f"face-impact-{path.name}-{first}-{last}.zip")
+        name = f"face-impact-{path.name}-{first}-{last}.zip" if diagnostics is None else (
+            f"openflight-calibration-{path.name}.zip"
+        )
+        response = send_file(output, mimetype="application/zip", as_attachment=True, download_name=name)
         response.content_length = size
+        if diagnostics is not None:
+            response.headers["Cache-Control"] = "no-store"
         return response
     except (OSError, ValueError):
         output.close()

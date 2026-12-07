@@ -200,6 +200,22 @@ def test_fixture_archive_replay_and_interval_download(tmp_path, monkeypatch):
             assert metadata["evidence_class"] == "unverified_camera_recording"
             for entry in selected["frames"]:
                 assert sha256(archive.read(entry["file"])).hexdigest() == entry["sha256"]
+        calibration = {"optics_candidate_json": "{\"board\":{\"square_size_mm\":15}}",
+                       "annotations": {"fit_views": [{"index": 1}], "validation_views": []},
+                       "failure": "Frame 1: checkerboard pose is ambiguous"}
+        diagnostic = action("continuous-export", {"id": recording_id, "calibration_diagnostics": calibration})
+        assert diagnostic.status_code == 200
+        bundle = client.get(diagnostic.json["download"])
+        assert bundle.status_code == 200 and bundle.headers["Cache-Control"] == "no-store"
+        with ZipFile(io.BytesIO(bundle.data)) as archive:
+            assert archive.testzip() is None
+            report = json.loads(archive.read("calibration-diagnostics.json"))
+            assert {key: report[key] for key in calibration} == calibration
+            assert report["recording_id"] == recording_id and len(report["producer_sha"]) == 40
+            entire = json.loads(archive.read("recording.json"))
+            assert len(entire["frames"]) == len(manifest["frames"])
+            for entry in entire["frames"]:
+                assert sha256(archive.read(entry["file"])).hexdigest() == entry["sha256"]
         assert client.get(ticket).status_code == 404
     finally:
         action("stop")
