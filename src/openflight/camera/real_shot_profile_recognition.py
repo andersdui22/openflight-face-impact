@@ -29,8 +29,8 @@ def recognize_profile(points_px, profiles):
 
     Caller filters profiles by player, camera and native mode first. This
     matches a steady reference, not a shot or physical club identity. A
-    five-dot profile with a hidden dot cannot win a four-dot comparison, but
-    it can make that comparison ambiguous.
+    mismatched dot count cannot win, but can reveal ambiguity due to one
+    hidden marker or one extra reflection.
     """
     observed = _constellation(points_px)
     if observed is None or not isinstance(profiles, Sequence) or len(profiles) > 256:
@@ -40,9 +40,9 @@ def recognize_profile(points_px, profiles):
         if not isinstance(profile, Mapping):
             continue
         reference = _constellation(profile.get("reference_px"))
-        if reference is None or len(reference) < len(observed):
+        if reference is None:
             continue
-        matches = _template_matches(reference, observed, len(observed), None, None)
+        matches = _template_matches(reference, observed, min(len(reference), len(observed)), None, None)
         error = min((score[0] for score in matches), default=None)
         if error is not None:
             scores.append((error, index, len(reference) == len(observed)))

@@ -32,3 +32,12 @@ def test_abstains_on_unrelated_or_degenerate_inputs():
     assert recognize_profile(UNRELATED, [{"reference_px": FOUR}]) is None
     assert recognize_profile([[10, 10]] * 4, [{"reference_px": FOUR}]) is None
     assert recognize_profile(FOUR, [{"reference_px": [[10, 10], [50]]}]) is None
+
+
+@pytest.mark.parametrize("profiles", ([FOUR, FIVE], [FIVE, FOUR]))
+def test_abstains_if_a_fifth_visible_dot_could_be_an_unrelated_reflection(profiles):
+    assert recognize_profile(FIVE, [{"reference_px": points} for points in profiles]) is None
+
+
+def test_a_four_dot_subset_alone_cannot_win_a_five_candidate_comparison():
+    assert recognize_profile(FIVE, [{"reference_px": FOUR}]) is None
