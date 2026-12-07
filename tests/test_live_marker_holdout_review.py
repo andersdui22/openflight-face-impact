@@ -66,3 +66,18 @@ def test_native_gap_or_an_estimate_cannot_enter_as_an_original():
     result = review_native_marker_holdout(*data)
     assert result.endpoints_without_independent_holdout == (8,)
     assert {row.frame_index for row in result.cases} == {9}
+
+
+def test_disagreeing_held_out_marker_cannot_produce_a_supported_alternative_impact():
+    data = _native(curved=True, fast=True)
+    data[-1]["local_clubhead"]["frames"][0]["positions_px"][2][0] += 1.7
+    baseline = estimate_live_metric(*data, native_media_foundation=True)
+    result = review_native_marker_holdout(*data)
+    disagree = [row for row in result.cases if row.held_out_residual_px is not None
+                and row.held_out_residual_px > 1.5]
+    assert disagree
+    assert all(row.alternative_impact is None for row in disagree)
+    assert all("Held-out dot disagrees" in row.withheld_reason for row in disagree)
+    assert any(row.alternative_impact is not None for row in result.cases if row not in disagree)
+    assert result.baseline.x_mm == baseline["impact"]["x_mm"]
+    assert estimate_live_metric(*data, native_media_foundation=True) == baseline
