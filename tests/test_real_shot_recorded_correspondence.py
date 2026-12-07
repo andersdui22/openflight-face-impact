@@ -16,7 +16,7 @@ LOCAL = {"X-OpenFlight-Camera-Setup": "1"}
 DESKTOP = {**LOCAL, "X-OpenFlight-Physical-Camera": "fixture-desktop-token"}
 
 
-def _recording(monkeypatch, tmp_path, *, omit=()):
+def _recording(monkeypatch, tmp_path, *, omit=(), duplicate_target_luma_from=None):
     _, fit, validation = reference._case()
     _, _, target = scene._scene()
     mode = {"pixel_format": "GRAY8", "width": reference.SIZE[0], "height": reference.SIZE[1]}
@@ -59,6 +59,23 @@ def _recording(monkeypatch, tmp_path, *, omit=()):
             image[y - 2:y + 3, x - 2:x + 3] = 220
     image[55:60, 65:70] = 240  # Genuine unrelated candidate, must stay unassigned.
     entry = _append_frame(manifest, output, 7, image.tobytes())
+    if duplicate_target_luma_from is not None:
+        # Keep the actual target-sized rim and markers; only chroma makes its
+        # payload distinct from a frame already used as a held-out check.
+        fit_rows = [dict(row) for row in manifest["frames"]]
+        reused = annotations[duplicate_target_luma_from][-1]
+        luma = bytes(output)
+        manifest["frames"].clear()
+        output.clear()
+        for row in fit_rows:
+            index, offset, size = row["index"], row["offset"], row["size"]
+            source = image.tobytes() if index == reused["index"] else luma[offset:offset+size]
+            entry = _append_frame(manifest, output, index, source + bytes([128 + index]) * (size // 2))
+            if index != 7:
+                for annotation in annotations["fit_views"] + annotations["validation_views"]:
+                    if annotation["index"] == index:
+                        annotation["frame_sha256"] = entry["sha256"]
+        mode.update(pixel_format="NV12", format=2, numerator=210, denominator=1)
     path = tmp_path / "frames.bin"
     path.write_bytes(output)
     monkeypatch.setattr(server, "mock_mode", True)
@@ -134,6 +151,16 @@ def test_route_target_cannot_be_used_to_fit_or_validate_seed(monkeypatch, tmp_pa
     result = server.app.test_client().post(BASE, json=data, headers=DESKTOP)
     assert result.status_code == 422
     assert "different payload from all fit and held-out" in result.json["error"]
+
+
+@pytest.mark.parametrize("split", ("fit_views", "validation_views"))
+def test_route_rejects_target_luma_reused_from_seed_view(monkeypatch, tmp_path, split):
+    data, path, _, original = _recording(monkeypatch, tmp_path, duplicate_target_luma_from=split)
+    assert data["target"]["frame_sha256"] != data["annotations"][split][-1]["frame_sha256"]
+    result = server.app.test_client().post(BASE, json=data, headers=DESKTOP)
+    assert result.status_code == 422, result.json
+    assert "luminance" in result.json["error"]
+    assert path.read_bytes() == original
 
 
 def test_route_refuses_overlapping_recording_analysis(monkeypatch, tmp_path):

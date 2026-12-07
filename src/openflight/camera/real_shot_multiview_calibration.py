@@ -419,10 +419,17 @@ def _require_distinct_luminance(stream, manifest, rows, *, subject):
         if digest in hashes:
             raise ValueError(f"{subject} need distinct luminance images")
         hashes.add(digest)
+    return hashes
 
 
 def fit_recording_multiview_markers(stream, manifest, data):
     """Fit a recording-bound candidate from operator-supplied annotations, never save it."""
+    candidate, _ = _fit_recording_multiview_candidate(stream, manifest, data)
+    return candidate
+
+
+def _fit_recording_multiview_candidate(stream, manifest, data):
+    """Return the candidate with the separate in-memory set of checked luma hashes."""
     if data.get("rigid_board_attachment_confirmed") is not True:
         raise ValueError("Confirm that the checkerboard was rigidly attached to the club")
     annotations = data.get("annotations")
@@ -438,7 +445,7 @@ def fit_recording_multiview_markers(stream, manifest, data):
     validation, validation_provenance = _annotation_group(
         annotations["validation_views"], minimum=2, evidence=evidence, stream=stream, seen=seen
     )
-    _require_distinct_luminance(
+    checked_luminance = _require_distinct_luminance(
         stream, manifest, (*fit_provenance, *validation_provenance),
         subject="Marker fitting and held-out views",
     )
@@ -461,4 +468,4 @@ def fit_recording_multiview_markers(stream, manifest, data):
         "face_surface_known": False,
         "metric_impact_ready": False,
         "physically_validated": False,
-    }
+    }, checked_luminance

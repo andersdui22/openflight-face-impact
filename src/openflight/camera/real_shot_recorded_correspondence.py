@@ -1,6 +1,7 @@
 """Suggest labelled matches for an independent saved calibration view."""
 
 from dataclasses import asdict
+from hashlib import sha256
 
 import numpy as np
 
@@ -11,8 +12,8 @@ from .real_shot_multiview_calibration import (
     MarkerCalibrationQuality,
     MultiviewMarkerGeometry,
     RegisteredMarkerView,
+    _fit_recording_multiview_candidate,
     _recording_candidate,
-    fit_recording_multiview_markers,
 )
 from .recording_observations import decode_recorded_luma
 from .subpixel_marker import refine_observed_marker
@@ -134,7 +135,7 @@ def suggest_recording_marker_correspondence(stream, manifest, data):
         raise ValueError("Select an integer anchor frame index")
     if anchor_index == entry["index"]:
         raise ValueError("Target must be distinct from the anchor and fitted reference views")
-    seed = fit_recording_multiview_markers(stream, manifest, data)
+    seed, checked_luminance = _fit_recording_multiview_candidate(stream, manifest, data)
     if any(
         frame["sha256"] == entry["sha256"]
         for frame in seed["fit_images"] + seed["validation_images"]
@@ -142,6 +143,8 @@ def suggest_recording_marker_correspondence(stream, manifest, data):
         raise ValueError("Target must have a different payload from all fit and held-out views")
     board, calibration = _recording_candidate(data.get("optics_candidate_json"), manifest)
     image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
+    if sha256(image.tobytes()).digest() in checked_luminance:
+        raise ValueError("Choose a target with different luminance from all fit and held-out views")
     pixels = _candidate_pixels(image, threshold)
     anchor = _confirmed_anchor(data["annotations"], anchor_index, calibration.image_size)
     result = associate_registered_candidates(
