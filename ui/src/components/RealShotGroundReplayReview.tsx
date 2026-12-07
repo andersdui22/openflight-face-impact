@@ -35,6 +35,8 @@ const reasons: Record<string, string> = {
   pose_original_frame_mismatch: 'The club observations did not match the original frame evidence.',
   nonconsecutive_delivery_evidence: 'The recording did not support a continuous frame window.',
   repeated_frame_evidence: 'Some frame evidence was repeated.',
+  rotating_sole_path_crosses_between_clear_samples:
+    'The sole may pass below the plane between two clear frames. The first crossing could not be established.',
 };
 
 function observation(value: unknown, kind: 'crossing' | 'low-point'): value is Observation {

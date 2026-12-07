@@ -73,6 +73,7 @@ on:
       - ui/src/components/FaceImpactCameraPreview.tsx
       - ui/src/components/FaceImpactCameraSetup.tsx
       - ui/src/components/RealShotGroundAddressReview.tsx
+      - ui/src/components/RealShotGroundReplayReview.tsx
       - .github/workflows/face-impact-windows-backend-prototype.yml
 
 permissions:
