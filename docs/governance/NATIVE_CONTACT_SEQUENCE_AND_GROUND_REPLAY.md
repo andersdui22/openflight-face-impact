@@ -75,3 +75,12 @@ desktop-only list checks recorded metadata and the finalized index without
 opening image payloads. The selection can be refreshed after a clip is
 saved. A listed clip is not evidence that the board is visible; the chosen
 original and its board are verified separately.
+
+After a successful static review, the operator can optionally save the
+frame references locally. The saved draft holds only the original indexes,
+payload digests, selected board order, fit/check grouping and both optics
+digests. It does not retain camera parameters, pitch confirmation,
+calculated geometry, pixel data or a valid measurement. Resume requires
+the same two optics contents and renewed stillness/order and pitch
+confirmation; the original-frame review must be rerun. Missing or changed
+recordings are not substituted.

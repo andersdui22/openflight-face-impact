@@ -19,6 +19,9 @@ test('desktop pairs two independently fitted views without starting a camera or 
   const digest = (s: number) => `${s + 8}`.repeat(64);
   const effects: string[] = [];
   let posted: Record<string, unknown> | undefined;
+  let rejectOriginal = false;
+  let changedOptics = false;
+  let reviewCount = 0;
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
     if (/\/camera-setup\/(start|stop|restore-selected|continuous-live-start|continuous-live-stop)$/.test(path)) {
@@ -66,7 +69,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
         candidate_sha256: digest(s),
         geometry: null,
         schema: 'openflight-real-shot-calibration-candidate-v1',
-        optics: { fit_rms_px: 0.14, held_out_rms_px: [0.19, 0.21, 0.22] },
+        optics: { fit_rms_px: changedOptics ? 0.15 : 0.14, held_out_rms_px: [0.19, 0.21, 0.22] },
       },
     });
   });
@@ -103,6 +106,8 @@ test('desktop pairs two independently fitted views without starting a camera or 
   });
   await page.route('**/api/face-impact/camera-setup/static-camera-pair-review', (route) => {
     posted = route.request().postDataJSON();
+    reviewCount++;
+    if (rejectOriginal) return route.fulfill({ status: 422, json: { error: 'Original frame hash changed.' } });
     return route.fulfill({
       json: {
         ...(posted?.stationary_ball_check
@@ -161,38 +166,41 @@ test('desktop pairs two independently fitted views without starting a camera or 
       body: Buffer.from([aBall, bBall].includes(route.request().postDataJSON().id) ? ballPng : boardPng, 'base64'),
     })
   );
-  await page
-    .getByRole('navigation', { name: 'Face Impact navigation' })
-    .getByRole('button', { name: 'History & replay' })
-    .click();
-  await page
-    .getByRole('navigation', { name: 'Face Impact section' })
-    .getByRole('button', { name: 'Replay & recordings' })
-    .click();
-  await page.getByRole('button', { name: 'Refresh recordings' }).click();
-
-  for (const id of [aCal, bCal]) {
-    const main = page.getByRole('navigation', { name: 'Face Impact navigation' });
-    await main.getByRole('button', { name: 'History & replay' }).click();
+  async function fitBothOptics() {
+    await page
+      .getByRole('navigation', { name: 'Face Impact navigation' })
+      .getByRole('button', { name: 'History & replay' })
+      .click();
     await page
       .getByRole('navigation', { name: 'Face Impact section' })
       .getByRole('button', { name: 'Replay & recordings' })
       .click();
-    await page.getByLabel('Saved recording').selectOption(id);
-    await page.getByRole('button', { name: 'Open recording', exact: true }).click();
-    await main.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page
-      .getByRole('navigation', { name: 'Face Impact section' })
-      .getByRole('button', { name: 'Calibration', exact: true })
-      .click();
-    const form = page.getByLabel('Real-shot calibration candidate');
-    await form.getByText('Prepare camera and clubface calibration', { exact: true }).click();
-    await form.getByLabel('Inner corner columns').fill('7');
-    await form.getByLabel('Inner corner rows').fill('5');
-    await form.getByLabel('Measured square (mm)').fill('15');
-    await form.getByRole('button', { name: 'Find suitable frames and fit optics' }).click();
-    await expect(form.getByRole('status')).toContainText('Fit RMS 0.14 px');
+    await page.getByRole('button', { name: 'Refresh recordings' }).click();
+
+    for (const id of [aCal, bCal]) {
+      const main = page.getByRole('navigation', { name: 'Face Impact navigation' });
+      await main.getByRole('button', { name: 'History & replay' }).click();
+      await page
+        .getByRole('navigation', { name: 'Face Impact section' })
+        .getByRole('button', { name: 'Replay & recordings' })
+        .click();
+      await page.getByLabel('Saved recording').selectOption(id);
+      await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+      await main.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page
+        .getByRole('navigation', { name: 'Face Impact section' })
+        .getByRole('button', { name: 'Calibration', exact: true })
+        .click();
+      const form = page.getByLabel('Real-shot calibration candidate');
+      await form.getByText('Prepare camera and clubface calibration', { exact: true }).click();
+      await form.getByLabel('Inner corner columns').fill('7');
+      await form.getByLabel('Inner corner rows').fill('5');
+      await form.getByLabel('Measured square (mm)').fill('15');
+      await form.getByRole('button', { name: 'Find suitable frames and fit optics' }).click();
+      await expect(form.getByRole('status')).toContainText(changedOptics ? 'Fit RMS 0.15 px' : 'Fit RMS 0.14 px');
+    }
   }
+  await fitBothOptics();
 
   const panel = page.getByLabel('Static overhead camera review');
   await panel.getByText('Review two fixed cameras', { exact: true }).click();
@@ -290,4 +298,57 @@ test('desktop pairs two independently fitted views without starting a camera or 
     await panel.getByRole('status').first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.OPENFLIGHT_STATIC_REVIEW_SCREENSHOT, type: 'jpeg', quality: 82 });
   }
+  await panel.getByRole('button', { name: 'Save static review references' }).click();
+  await expect(panel.getByText('Saved the reviewed frame references on this computer.')).toBeVisible();
+  const saved = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('openflight.face-impact.static-camera-review-draft.v1')!)
+  );
+  expect(Object.keys(saved).sort()).toEqual(['groups', 'primary', 'secondary', 'version']);
+  expect(saved.groups.held_out_pairs).toEqual(posted?.held_out_pairs);
+  expect(saved.primary).toMatchObject({
+    candidate: digest(0),
+    serialized_sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Calibration' })
+    .click();
+  await panel.getByText('Review two fixed cameras', { exact: true }).click();
+  const resume = panel.getByRole('button', { name: 'Resume saved static review' });
+  await resume.click();
+  await expect(panel.getByRole('alert')).toContainText('Load the original two saved optics');
+  const before = reviewCount;
+  changedOptics = true;
+  await fitBothOptics();
+  await resume.click();
+  await expect(panel.getByRole('alert')).toContainText('saved optics no longer match');
+  expect(reviewCount).toBe(before);
+  changedOptics = false;
+  await fitBothOptics();
+  await resume.click();
+  await expect(panel.getByText('References restored.', { exact: false })).toBeVisible();
+  if (process.env.OPENFLIGHT_STATIC_DRAFT_SCREENSHOT) {
+    await panel
+      .getByText('Review two fixed cameras', { exact: true })
+      .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_STATIC_DRAFT_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await expect(panel.getByText('3 fit pairs · 2 independent check pairs')).toBeVisible();
+  await expect(panel.getByText('Worst independent cross-camera RMS:', { exact: false })).toHaveCount(0);
+  await expect(run).toBeDisabled();
+  await panel.getByText('I measured the board pitch at its actual print size or screen zoom').click();
+  await expect(run).toBeDisabled();
+  await panel.getByRole('button', { name: 'Confirm saved board pairs had matching order and stillness' }).click();
+  expect(reviewCount).toBe(before);
+  rejectOriginal = true;
+  await run.click();
+  await expect(panel.getByRole('alert')).toContainText('Original frame hash changed');
+  await expect(panel.getByText('Worst independent cross-camera RMS:', { exact: false })).toHaveCount(0);
+  rejectOriginal = false;
+  await run.click();
+  await expect(panel.getByText('Worst independent cross-camera RMS: 0.210 px', { exact: false })).toBeVisible();
+  expect(reviewCount).toBe(before + 2);
+  expect(posted?.fit_pairs).toEqual(saved.groups.fit_pairs);
 });
