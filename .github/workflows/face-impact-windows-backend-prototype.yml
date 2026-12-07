@@ -39,6 +39,7 @@ on:
       - ui/src/components/RealShotLiveMetricSetup.tsx
       - ui/src/components/RealShotContactEvidenceDraft.tsx
       - src/openflight/camera/live_stationary_rim_review.py
+      - src/openflight/camera/multiframe_optical_rim.py
       - src/openflight/camera/live_contact_evidence_summary.py
       - ui/src/components/SavedLiveContactEvidence.tsx
       - src/openflight/camera/real_shot_recorded_correspondence.py
