@@ -134,3 +134,17 @@ jitter. If observations treated as stationary drift outside the same
 stationary tolerance around the original lock, the tracker asks for a
 fresh address. A moving highlight cannot indefinitely redefine that
 stationary position before a later apparent departure.
+
+When the tracker loses direct localization and then sees a ball-sized
+image at the old address, it requires the usual independent stationary
+observations to re-arm there. The first returning glimpse may be a
+replacement ball or a reflection. This does not forbid a true outward
+departure across partially hidden frames; outgoing-motion and recording
+evidence still decide those candidates.
+
+For a low-light address, two oversized bright outgoing candidates also
+do not establish departure if the original, smaller address shape is
+independently localized twice again just after confirmation. The size
+contradiction alone is insufficient to reject motion; the returning
+address observations are required. No threshold or optical fit is
+changed.

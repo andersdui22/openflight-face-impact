@@ -115,6 +115,36 @@ def _address_ball_reappears_immediately(report, shot, bracket):
     )
 
 
+
+def _alternate_ball_remains_at_address(report, shot, bracket):
+    """Reject two oversized bright picks when the weaker address remains independently seen."""
+    before, after = bracket
+    confirmed = shot["departure_confirmed_index"]
+    if after != before + 1 or confirmed != after + 1:
+        return False
+    radius = shot["ball_lock_radius_px"]
+    if radius <= 0:
+        return False
+    rows = {
+        row["index"]: row for row in report["frames"]
+        if before <= row["index"] <= confirmed + 3 and not row["duplicate"] and row["ball"] is not None
+    }
+    if before not in rows or rows[before]["ball_source"] != "dim_ir":
+        return False
+    if not all(
+        index in rows and rows[index]["ball_source"] == "configured"
+        and rows[index]["ball"]["radius"] > 1.65 * radius
+        for index in (after, confirmed)
+    ):
+        return False
+    x, y = shot["ball_lock_px"]
+    return sum(
+        0.8 <= row["ball"]["radius"] / radius <= 1.25
+        and hypot(row["ball"]["x"] - x, row["ball"]["y"] - y) <= max(2.0, radius * 0.35)
+        for index, row in rows.items()
+        if index > confirmed and row["ball_source"] in ("configured", "dim_ir")
+    ) >= 2
+
 def _rejection_reason(observations, report, shot, bracket):
     if shot is None:
         return "unconfirmed_replay_departure"
@@ -122,7 +152,8 @@ def _rejection_reason(observations, report, shot, bracket):
         return "unconfirmed_faint_event"
     if not _continued_gapped_ball_motion(report, shot, bracket):
         return "unconfirmed_continued_ball_motion"
-    if _address_ball_reappears_immediately(report, shot, bracket):
+    if (_address_ball_reappears_immediately(report, shot, bracket)
+            or _alternate_ball_remains_at_address(report, shot, bracket)):
         return "ball_reappeared_at_address"
     if stationary_ball_contradicts_departure(observations, report, shot, bracket):
         return "ball_still_visible_at_address"

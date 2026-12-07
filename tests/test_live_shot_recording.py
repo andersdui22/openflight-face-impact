@@ -995,3 +995,23 @@ def test_unreproduced_live_candidate_remains_a_diagnostic_instead_of_a_shot():
     finally:
         live.stop()
         assert live.finished.wait(2)
+
+
+@pytest.mark.parametrize(("large_outgoing", "return_count", "expected"), (
+    (True, 2, True), (True, 1, False), (False, 2, False),
+))
+def test_larger_bright_candidate_cannot_supersede_a_returning_dim_address(
+    large_outgoing, return_count, expected,
+):
+    from openflight.camera.live_shot_recording import _alternate_ball_remains_at_address
+    radius = 27.0 if large_outgoing else 10.0
+    tracks = [(12, 45, 80, 10.0, "dim_ir"), (13, 105, 78, radius, "configured"),
+              (14, 110, 78, radius, "configured"), (15, 44, 80, 10.6, "dim_ir")]
+    if return_count == 2:
+        tracks.append((17, 45, 81, 10.4, "dim_ir"))
+    report = {"frames": [
+        {"index": i, "duplicate": False, "ball_source": source,
+         "ball": {"x": x, "y": y, "radius": size}} for i, x, y, size, source in tracks
+    ]}
+    shot = {"ball_lock_px": [45, 80], "ball_lock_radius_px": 10., "departure_confirmed_index": 14}
+    assert _alternate_ball_remains_at_address(report, shot, [12, 13]) is expected
