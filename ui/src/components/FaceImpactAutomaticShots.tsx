@@ -182,7 +182,7 @@ export function FaceImpactAutomaticShots({
   const missingMotion = live?.unconfirmed_motion_count ?? 0;
   const analysisRejected = live?.analysis_backlog_rejections ?? 0;
   const repeatedImages =
-    (live?.identical_luma_run ?? 0) >= 16 && (live?.state === 'seeking' || live?.state === 'cooldown');
+    !!live && (live.identical_luma_run ?? 0) >= 16 && ['seeking', 'locked', 'cooldown'].includes(live.state);
   const selectedPlayer = profile && !profile.guest ? profile.playerId : null;
   const samePlayer = live?.player_id === selectedPlayer;
   const queuedSelection = live?.queued_club_id ?? live?.armed_club_id;
@@ -213,7 +213,12 @@ export function FaceImpactAutomaticShots({
   const withheldReason = withheldShot
     ? (liveImpactBlockerExplanations(withheldShot.measurement_blockers)[0] ?? withheldShot.failure_reason)
     : null;
-  const stageLabel = live?.registration_stage ? registrationStage[live.registration_stage] : undefined;
+  const stageLabel =
+    repeatedImages && live?.state === 'locked'
+      ? 'Repeated camera image · waiting for new evidence'
+      : live?.registration_stage
+        ? registrationStage[live.registration_stage]
+        : undefined;
   const earlierImpact = !!(impactShot?.live_metric && impactShot.shot_id !== displayedShot?.shot_id);
   const {
     group,
