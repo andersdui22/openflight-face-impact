@@ -136,19 +136,13 @@ def suggest_static_board_frame(stream, manifest, data):
         raise ValueError("Exclude only known original frame indexes")
     excluded_set = set(excluded)
     eligible = [row for index, row in frames.items() if index not in excluded_set]
-    excluded_luma = {
-        sha256(decode_recorded_luma(
-            read_payload(stream, frames[index]), manifest["mode"],
-        ).tobytes()).digest()
-        for index in excluded_set
-    }
     views, _, _, sampled = _verified_projections(
-        stream, {**manifest, "frames": eligible}, board, 12, 1, excluded_luma=excluded_luma,
+        stream, {**manifest, "frames": eligible}, board, 12, 1,
+        excluded=(frames[index] for index in sorted(excluded_set)),
     )
     if not views:
-        raise ValueError(
-            f"No unused complete checkerboard was visible in {sampled} sampled originals"
-        )
+        kind = "different checkerboard pose" if excluded_set else "unused complete checkerboard"
+        raise ValueError(f"No {kind} was visible in {sampled} sampled originals")
     found = min(views, key=lambda view: (-view.scale, view.index))
     return {
         "status": "visible_board_hint_requires_review", "recording_id": manifest["id"],

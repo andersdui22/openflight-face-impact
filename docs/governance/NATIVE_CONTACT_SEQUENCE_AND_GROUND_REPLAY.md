@@ -98,3 +98,10 @@ write: identical entries are skipped; conflicts and capacity overruns
 reject the entire restore. Only explicitly added optics are written.
 Backup does not contain original images, board-pair selections, club
 profiles, live calibration, or any result or timing qualification.
+
+When requesting another static board-frame suggestion from the same clip,
+the helper now skips a nearly identical board projection even if the
+luminance bytes changed. It compares ordered-corner-independent shapes
+from the checksum-verified originals, using the existing checkerboard
+diversity rule. It cannot infer matched physical pose between cameras;
+manual frame choice and confirmation remain available.

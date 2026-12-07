@@ -398,3 +398,31 @@ def test_static_board_catalogue_filters_saved_clips_without_reading_pixels(archi
     assert client.post(endpoint, json={"optics_candidate_json": json.dumps(raw_optics)},
                        headers=desktop).json == {"recordings": []}
     assert client.post(endpoint, json={"optics_candidate_json": "{}"}, headers=desktop).status_code == 422
+
+
+def test_static_board_hint_prefers_a_new_pose_to_a_brightened_repeat(archives, tmp_path):
+    from io import BytesIO
+
+    from openflight.camera.continuous_recording import open_recording
+    from openflight.camera.static_camera_recording_review import suggest_static_board_frame
+
+    data, _ = archives
+    path = tmp_path / data["id"]
+    manifest = open_recording(path)
+    contents = (path / "frames.bin").read_bytes()
+    chunks = [contents[row["offset"]:row["offset"] + row["size"]] for row in manifest["frames"]]
+    # The same board corners are visible with a different intensity and original hash.
+    repeated_pose = bytes(np.asarray(bytearray(chunks[0]), dtype=np.uint8) // 2 + 20)
+    assert repeated_pose != chunks[0]
+    replay, rows = BytesIO(), []
+    for index, luma in enumerate((chunks[0], repeated_pose, chunks[1])):
+        rows.append({"index": index, "sha256": sha256(luma).hexdigest(),
+                     "offset": replay.tell(), "size": len(luma)})
+        replay.write(luma)
+    request = {
+        "id": data["id"], "optics_candidate_json": data["primary_optics_candidate_json"], "exclude_frame_indexes": [0],
+    }
+    result = suggest_static_board_frame(replay, {**manifest, "frames": rows}, request)
+    assert result["index"] == 2 and result["frame_sha256"] == rows[2]["sha256"]
+    with pytest.raises(ValueError, match="different checkerboard pose"):
+        suggest_static_board_frame(replay, {**manifest, "frames": rows[:2]}, request)
