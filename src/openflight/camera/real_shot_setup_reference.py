@@ -136,13 +136,20 @@ def live_setup_reference(frames, data):
         raise ValueError("Marker threshold must be between 1 and 254")
     pixels, seen = [], set()
     newer_sequence = None
+    have_newer_frame = False
     for frame in reversed(frames):
         sample = frame.driver_sample or {}
         sequence = sample.get("delivery_sequence")
-        if (sample.get("discontinuity") or (sequence is not None and newer_sequence is not None
-                                            and newer_sequence != sequence + 1)):
+        if (sample.get("discontinuity") or
+                (sequence is not None and (not _is_int(sequence) or sequence <= 0))):
             break
+        if have_newer_frame:
+            if (sequence is None) != (newer_sequence is None):
+                break
+            if sequence is not None and newer_sequence != sequence + 1:
+                break
         newer_sequence = sequence
+        have_newer_frame = True
         digest = sha256(frame.image.tobytes()).digest()
         if digest not in seen:
             pixels.append(frame.image)
