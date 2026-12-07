@@ -8,6 +8,8 @@ export type MarkerGeometrySidecar = {
   player_id: string;
   club_id: string;
   marker_count: number;
+  recording_id?: string;
+  club_board?: { columns: number; rows: number; square_size_mm: number };
   evidence_class: 'detached_candidate_review_only';
   tracking_geometry_ready: false;
   metric_impact_ready: false;

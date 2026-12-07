@@ -186,6 +186,12 @@ def _check_packaged_surface_fit_proposals(origin, post):
     for group in plan:
         for actual, original in zip(plan[group], fields[group], strict=True):
             assert actual == {"index": original["index"], "frame_sha256": original["frame_sha256"]}
+    with_receipts = post(plan_path, {**access, "include_board_receipts": True})
+    assert with_receipts["club_board"] == candidate["club_board"]
+    for group, receipt_key in (("fit_views", "fit_images"), ("validation_views", "validation_images")):
+        by_index = {row["index"]: row["ordered_board_pixels_sha256"] for row in sidecar[receipt_key]}
+        for actual, legacy in zip(with_receipts[group], plan[group], strict=True):
+            assert actual == {**legacy, "ordered_board_pixels_sha256": by_index[legacy["index"]]}
     fit_request = {
         **access, "confirmed_source_observation": True,
         "source": plan["fit_views"][0], "target": plan["fit_views"][1],

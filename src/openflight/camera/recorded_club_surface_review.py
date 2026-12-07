@@ -1,5 +1,6 @@
 """Review a surface from separately observed physical points in original board views."""
 
+from dataclasses import asdict
 from hashlib import sha256
 from math import isfinite
 from re import fullmatch
@@ -14,8 +15,11 @@ from .board_face_datum_review import (
 )
 from .club_mesh_face_geometry import MeasuredMeshSpan, MeshFaceAxes
 from .continuous_recording import read_payload
-from .real_shot_marker_geometry_sidecar import marker_sidecar_matches_profile
-from .real_shot_multiview_calibration import _recording_candidate
+from .real_shot_marker_geometry_sidecar import (
+    club_board_for_marker_review,
+    marker_sidecar_matches_profile,
+)
+from .real_shot_multiview_calibration import _club_recording_candidate
 from .recorded_face_datum_landmarks import _review_observed_landmarks
 from .recording_observations import decode_recorded_luma
 
@@ -125,8 +129,26 @@ def _named_club_reference(binding, raw):
     return player, club, profile, sidecar
 
 
+def _named_club_board(data, manifest):
+    board, _ = _club_recording_candidate(data, manifest)
+    optics = data.get("optics_candidate_json")
+    _, _, profile, sidecar = _named_club_reference(data.get("named_club_review"), {
+        "recording_id": manifest["id"], "camera_identity": manifest["identity"]["opened"],
+        "mode": manifest["mode"], "optics_candidate_file_sha256": sha256(optics.encode()).hexdigest(),
+    })
+    declared = club_board_for_marker_review(sidecar, profile)
+    if "club_board_square_size_mm" not in data:
+        data = {**data, "club_board_square_size_mm": declared["square_size_mm"]}
+        board, _ = _club_recording_candidate(data, manifest)
+    if asdict(board) != declared:
+        raise ValueError("Use the same club checkerboard scale as the saved marker review")
+    return data, sidecar, declared
+
+
 def _review_named_club_face(binding, raw, evidence):
     player, club, profile, sidecar = _named_club_reference(binding, raw)
+    if raw["club_board"] != club_board_for_marker_review(sidecar, profile):
+        raise ValueError("Use the same club checkerboard scale as the saved marker review")
     shared = _matching_board_views(sidecar, raw)
     reviewed = review_board_face_datum(
         sidecar, profile, evidence, player_id=player, club_id=club,
@@ -141,7 +163,7 @@ def _review_named_club_face(binding, raw, evidence):
     }
 
 
-def _pick_review_frames(stream, recording_frames, receipts, count, seen):
+def _pick_review_frames(stream, recording_frames, receipts, count, seen, *, include_board_receipts):
     native_mode, entries = recording_frames
     picks = []
     for row in sorted(receipts, key=lambda receipt: receipt["index"]):
@@ -156,7 +178,10 @@ def _pick_review_frames(stream, recording_frames, receipts, count, seen):
         if digest in seen:
             continue
         seen.add(digest)
-        picks.append({"index": row["index"], "frame_sha256": row["sha256"]})
+        selection = {"index": row["index"], "frame_sha256": row["sha256"]}
+        if include_board_receipts:
+            selection["ordered_board_pixels_sha256"] = order
+        picks.append(selection)
         if len(picks) == count:
             return picks
     raise ValueError(
@@ -171,21 +196,19 @@ def suggest_named_club_face_views(stream, manifest, data):
         "native_camera_diagnostic", "synthetic_camera_setup_fixture",
     ):
         raise ValueError("Use a finalized original local board-and-club recording")
-    optics = data.get("optics_candidate_json")
-    _recording_candidate(optics, manifest)
-    _, _, _, sidecar = _named_club_reference(data.get("named_club_review"), {
-        "recording_id": manifest["id"], "camera_identity": manifest["identity"]["opened"],
-        "mode": manifest["mode"],
-        "optics_candidate_file_sha256": sha256(optics.encode()).hexdigest(),
-    })
+    with_receipts = data.get("include_board_receipts", False)
+    if not isinstance(with_receipts, bool):
+        raise ValueError("Board receipt option must be boolean")
+    _, sidecar, club_board = _named_club_board(data, manifest)
     frames = manifest["mode"], {entry["index"]: entry for entry in manifest["frames"]}
     seen = set()
     return {
+        **({"club_board": club_board} if with_receipts else {}),
         "fit_views": _pick_review_frames(
-            stream, frames, sidecar["fit_images"], 3, seen,
+            stream, frames, sidecar["fit_images"], 3, seen, include_board_receipts=with_receipts,
         ),
         "validation_views": _pick_review_frames(
-            stream, frames, sidecar["validation_images"], 2, seen,
+            stream, frames, sidecar["validation_images"], 2, seen, include_board_receipts=with_receipts,
         ),
     }
 
@@ -195,6 +218,8 @@ def review_recorded_club_surface(stream, manifest, data):
     requested = data.get("landmark_ids")
     if not isinstance(requested, list) or requested != list(SURFACE_REVIEW_LANDMARK_IDS):
         raise ValueError("Missing axis, fit, independent check, outline or scale observations")
+    if "named_club_review" in data:
+        data, _, _ = _named_club_board(data, manifest)
     raw, fitting_cameras = _review_observed_landmarks(
         stream, manifest, data, max_landmarks=len(SURFACE_REVIEW_LANDMARK_IDS),
         max_points=len(SURFACE_REVIEW_LANDMARK_IDS), require_distinct_luminance=True,
@@ -228,6 +253,7 @@ def review_recorded_club_surface(stream, manifest, data):
         "camera_identity": raw["camera_identity"],
         "mode": raw["mode"],
         "optics_candidate_file_sha256": raw["optics_candidate_file_sha256"],
+        "club_board": raw["club_board"],
         "fit_images": raw["fit_images"],
         "validation_images": raw["validation_images"],
         "surface": surface.surface,

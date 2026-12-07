@@ -33,6 +33,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     recording_id: first,
     camera_identity: identity,
     mode,
+    board: { columns: 8, rows: 6, square_size_mm: 15 },
     geometry: null,
     optics: {
       camera_matrix: [
@@ -55,7 +56,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
       id: first,
       columns: 8,
       rows: 6,
-      square_size_mm: 20,
+      square_size_mm: 15,
       auto_select_views: true,
     });
     return route.fulfill({ json: candidate });
@@ -79,7 +80,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await optics.getByText('Prepare camera and clubface calibration', { exact: true }).click();
   await optics.getByLabel('Inner corner columns').fill('8');
   await optics.getByLabel('Inner corner rows').fill('6');
-  await optics.getByLabel('Measured square').fill('20');
+  await optics.getByLabel('Measured square').fill('15');
   await optics.getByRole('button', { name: 'Find suitable frames and fit optics' }).click();
   await expect(optics.getByText(/Sampled 21 views/)).toContainText('Held-out frames: 10, 11, 12');
   await expect(optics.getByRole('status')).toContainText('physical impact are not validated');
@@ -165,8 +166,10 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     const payload = route.request().postDataJSON();
     expect(payload.id).toBe(same);
     expect(payload.rigid_board_attachment_confirmed).toBe(true);
+    expect(payload.club_board_square_size_mm).toBe(20);
     expect(JSON.parse(payload.optics_candidate_json).recording_id).toBe(first);
     if (payload.named_club_review) {
+      expect(payload.include_board_receipts).toBe(true);
       expect(payload.named_club_review).toMatchObject({
         player_id: 'sample-player',
         club_id: 'sample-driver',
@@ -175,7 +178,11 @@ test('fits optics with automatic frame selection and reuses it with a matching r
       });
       reusedNamedFrames++;
     }
-    const frames = [0, 1, 2, 3, 4].map((index) => ({ index, frame_sha256: String(index).repeat(64) }));
+    const frames = [0, 1, 2, 3, 4].map((index) => ({
+      index,
+      frame_sha256: String(index).repeat(64),
+      ...(payload.named_club_review && { ordered_board_pixels_sha256: 'a'.repeat(64) }),
+    }));
     return route.fulfill({
       json: {
         fit_views: frames.slice(0, 3),
@@ -192,12 +199,14 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     });
   });
   await page.route('**/api/face-impact/camera-setup/multiview-board-annotation', (route) => {
-    const { index } = route.request().postDataJSON();
+    const { index, ordered_board_pixels_sha256: order, club_board_square_size_mm } = route.request().postDataJSON();
+    expect(club_board_square_size_mm).toBe(20);
     return route.fulfill({
       json: {
         index,
         frame_sha256: String(index).repeat(64),
         requires_orientation_confirmation: true,
+        ...(order && { matched_board_orientation: 0 }),
         image_size: [640, 480],
         board_choices: [
           {
@@ -224,6 +233,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await multi.getByRole('button', { name: 'Use matching camera optics' }).click();
   await multi.getByLabel('The board was rigidly fixed').check();
   await multi.getByText('Annotate saved calibration frames', { exact: true }).click();
+  await multi.getByLabel('Measured square size in this club recording').fill('20');
   await multi.getByRole('button', { name: 'Suggest three fitting and two independent check frames' }).click();
   const plan = multi.getByRole('group', { name: 'Guided calibration frames', exact: true });
   await expect(plan.getByRole('status')).toContainText('move the club and attached board sideways together');
@@ -241,6 +251,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     const payload = route.request().postDataJSON();
     expect(payload.id).toBe(same);
     expect(payload.visible_face_landmarks_confirmed).toBe(true);
+    expect(payload.club_board_square_size_mm).toBe(20);
     expect(payload.landmark_ids).toEqual(['toe']);
     expect(payload.annotations.fit_views.map((row: { index: number }) => row.index)).toEqual([0, 1, 2]);
     expect(payload.annotations.validation_views.map((row: { index: number }) => row.index)).toEqual([3, 4]);
@@ -305,6 +316,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     const payload = route.request().postDataJSON();
     expect(payload.id).toBe(same);
     expect(payload.strike_side_confirmed).toBe(true);
+    expect(payload.club_board_square_size_mm).toBe(20);
     expect(payload.landmark_ids).toHaveLength(21);
     expect(payload.landmark_ids.slice(3, 11)).toEqual(Array.from({ length: 8 }, (_, i) => `surface-${i + 1}`));
     expect(payload.landmark_ids.slice(11, 15)).toEqual(Array.from({ length: 4 }, (_, i) => `check-${i + 1}`));
@@ -379,6 +391,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     expect(payload.source).toEqual({ index: 0, frame_sha256: '0'.repeat(64) });
     expect(payload.target).toEqual({ index: 1, frame_sha256: '1'.repeat(64) });
     expect(payload.confirmed_source_observation).toBe(true);
+    expect(payload.club_board_square_size_mm).toBe(20);
     expect(Object.keys(payload.observed_points)).toEqual(Array.from({ length: 8 }, (_, i) => `surface-${i + 1}`));
     return route.fulfill({
       json: {
@@ -401,6 +414,10 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await surface.getByText('Mark physical surface points in saved frames', { exact: true }).click();
   const surfaceReview = surface.getByRole('button', { name: 'Review the measured surface' });
   await expect(surfaceReview).toBeDisabled();
+  await expect(surface.getByText('Club clip: 20 mm per square')).toBeVisible();
+  if (process.env.OPENFLIGHT_SCALE_SCREENSHOT) {
+    await surface.screenshot({ path: process.env.OPENFLIGHT_SCALE_SCREENSHOT });
+  }
   const clubBag = await page.evaluate(
     ({ identity, mode, candidate, same }) => {
       const raw = JSON.stringify({
@@ -421,6 +438,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
             ],
             marker_geometry_review: {
               recording_id: same,
+              club_board: { columns: 8, rows: 6, square_size_mm: 20 },
               markers_by_reference_index: Array.from({ length: 4 }, (_, i) => ({ marker_id: `marker-${i}` })),
             },
           },
@@ -455,6 +473,8 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     [4, 'Check'],
   ] as const) {
     await surfaceFrames.getByRole('button', { name: `${use} frame ${index}`, exact: true }).click();
+    await expect(surface.getByLabel('Board orientation')).toHaveValue('0');
+    await expect(surface.getByLabel('I confirm the physical board origin and both axes')).not.toBeChecked();
     await surface.getByLabel('Board orientation').selectOption('0');
     await surface.getByLabel('I confirm the physical board origin and both axes').check();
     const photo = surface.getByRole('img', { name: 'Raw saved frame for face landmark annotation' });

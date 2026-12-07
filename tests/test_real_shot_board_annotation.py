@@ -124,3 +124,18 @@ def test_annotation_route_keeps_existing_recording_authorization(monkeypatch, tm
     assert result["frame_sha256"] == manifest["frames"][0]["sha256"]
     assert result["requires_orientation_confirmation"]
     assert (path / "frames.bin").read_bytes() == original
+
+
+def test_reuses_matching_axes_but_keeps_physical_confirmation():
+    stream, manifest, data = _fixture()
+    old = assist_recording_board_annotation(stream, manifest, data)
+    expected = sha256(np.asarray(
+        old["board_choices"][2]["board_pixels_px"], dtype="<f8",
+    ).tobytes()).hexdigest()
+    repaired = assist_recording_board_annotation(stream, manifest, {
+        **data, "ordered_board_pixels_sha256": expected, "club_board_square_size_mm": 20,
+    })
+    assert repaired["matched_board_orientation"] == 2
+    assert repaired["requires_orientation_confirmation"]
+    with pytest.raises(ValueError, match="Frame 10: saved checkerboard orientation"):
+        assist_recording_board_annotation(stream, manifest, {**data, "ordered_board_pixels_sha256": "0"*64})

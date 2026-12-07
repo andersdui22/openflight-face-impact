@@ -10,7 +10,7 @@ from sys import float_info
 import numpy as np
 
 from .calibrated_rays import _validate_optics
-from .real_shot_calibration import club_candidate_metadata
+from .real_shot_calibration import _board, club_candidate_metadata
 from .real_shot_marker_profile import marker_profile
 from .real_shot_multiview_calibration import _recording_candidate
 from .windows_media_foundation import validated_mode
@@ -186,6 +186,24 @@ def _candidate_json(raw):
     return candidate
 
 
+def _club_board_receipt(value, optics_board):
+    legacy = {"columns": optics_board.columns, "rows": optics_board.rows,
+              "square_size_mm": optics_board.square_size_mm}
+    if not isinstance(value, dict) or set(value) != set(legacy):
+        raise ValueError("Invalid measured club checkerboard dimensions")
+    board = _board(value)
+    if (board.columns, board.rows) != (optics_board.columns, optics_board.rows):
+        raise ValueError("Club checkerboard inner corners must match the recorded board")
+    return {"columns": board.columns, "rows": board.rows, "square_size_mm": board.square_size_mm}
+
+
+def club_board_for_marker_review(sidecar, profile):
+    """Legacy marker reviews used the board geometry from the saved optics."""
+    board = _board(loads(profile["calibration_json"])["board"])
+    legacy = {"columns": board.columns, "rows": board.rows, "square_size_mm": board.square_size_mm}
+    return _club_board_receipt(sidecar.get("club_board", legacy), board)
+
+
 def build_review_only_marker_sidecar(
     profile, *, player_id, club_id, candidate_json, marker_ids_by_reference_index,
 ):
@@ -207,11 +225,10 @@ def build_review_only_marker_sidecar(
         "id": candidate["recording_id"], "identity": {"opened": binding["camera_identity"]},
         "mode": binding["mode"],
     })
-    if "club_board" in candidate and candidate["club_board"] != {
-        "columns": optics_board.columns, "rows": optics_board.rows,
-        "square_size_mm": optics_board.square_size_mm,
-    }:
-        raise ValueError("A different club board scale requires a matching face geometry review before linking")
+    board_receipt = (
+        {"club_board": _club_board_receipt(candidate["club_board"], optics_board)}
+        if "club_board" in candidate else {}
+    )
     _validate_optics(optics)
     fit, heldout = _candidate_provenance(candidate)
     geometry = candidate.get("geometry")
@@ -224,6 +241,7 @@ def build_review_only_marker_sidecar(
     return {
         "schema": _SCHEMA,
         **binding,
+        **board_receipt,
         "candidate_file_sha256": sha256(candidate_json.encode()).hexdigest(),
         "recording_id": candidate["recording_id"],
         "coordinate_system": _COORDINATES,
@@ -248,8 +266,9 @@ def marker_sidecar_matches_profile(sidecar, profile, *, player_id, club_id):
         _native_mode(sidecar.get("mode"))
         _candidate_provenance(sidecar)
         _check_saved_review(sidecar, binding["marker_count"])
+        club_board_for_marker_review(sidecar, profile)
         return all(sidecar.get(key) == value for key, value in binding.items())
-    except (TypeError, ValueError):
+    except (KeyError, TypeError, ValueError):
         return False
 
 

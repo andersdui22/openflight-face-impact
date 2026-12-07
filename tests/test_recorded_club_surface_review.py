@@ -174,7 +174,7 @@ def test_same_luminance_with_different_native_payload_does_not_make_independent_
     with pytest.raises(ValueError, match="distinct luminance"):
         review_recorded_club_surface(new, manifest, packet)
 
-def _named_surface_fixture(textured=False):
+def _named_surface_fixture(textured=False, square_mm=None, marker_assoc=None):
     from openflight.camera.real_shot_marker_geometry_sidecar import build_review_only_marker_sidecar
     from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
 
@@ -191,8 +191,13 @@ def _named_surface_fixture(textured=False):
             entry["sha256"] = sha256(raw[start:start + entry["size"]]).hexdigest()
             packet["annotations"]["fit_views"][index]["frame_sha256"] = entry["sha256"]
         stream = BytesIO(raw)
+    if square_mm is not None:
+        original_optics = json.loads(packet["optics_candidate_json"])
+        original_optics["board"]["square_size_mm"] = 15
+        packet["optics_candidate_json"] = json.dumps(original_optics)
+        packet["club_board_square_size_mm"] = square_mm
     marker_packet = deepcopy(packet)
-    association = list(FIT_IDS[:2] + FIT_IDS[-2:])
+    association = marker_assoc or list(FIT_IDS[:2] + FIT_IDS[-2:])
     for split in marker_packet["annotations"].values():
         for view in split:
             points = view["marker_pixels_px"]
@@ -352,3 +357,62 @@ def test_fit_proposal_route_verifies_source_roles_and_never_admits_observations(
         assert client.post(path, headers=native, json={**request, key: value}).status_code == 422
     assert sorted(p.name for p in tmp_path.iterdir()) == ["frames.bin"]
     assert (tmp_path / "frames.bin").read_bytes() == original
+
+
+def test_named_surface_uses_club_board_not_camera_optics_square_size():
+    from openflight.camera.recorded_club_surface_review import suggest_named_club_face_views
+
+    # Synthetic pixels were generated on 14 mm squares; declare only the
+    # stored optics target as 15, with measured span at the actual club scale.
+    stream, manifest, packet, _ = _named_surface_fixture(square_mm=14)
+    frozen = deepcopy(packet)
+    result = review_recorded_club_surface(stream, manifest, packet)
+    assert result["club_board"]["square_size_mm"] == 14
+    assert result["named_club_face_review"]["anatomical_marker_positions"]
+    assert result["scale_check_error_mm"] < 1e-5
+    assert result["metric_impact_ready"] is False and result["physically_validated"] is False
+    assert packet == frozen
+    del packet["club_board_square_size_mm"]
+    extended = suggest_named_club_face_views(stream, manifest, {**packet, "include_board_receipts": True})
+    assert extended["club_board"]["square_size_mm"] == 14
+    assert all(len(row["ordered_board_pixels_sha256"]) == 64
+               for row in extended["fit_views"] + extended["validation_views"])
+    assert review_recorded_club_surface(stream, manifest, packet)["club_board"]["square_size_mm"] == 14
+    packet["club_board_square_size_mm"] = 20
+    with pytest.raises(ValueError, match="same club checkerboard scale"):
+        review_recorded_club_surface(stream, manifest, packet)
+
+
+def test_mixed_board_surface_can_prepare_live_after_explicit_confirmation():
+    from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_profile
+
+    stream, manifest, packet, markers = _named_surface_fixture(
+        square_mm=14, marker_assoc=[FIT_IDS[i] for i in (0, 1, 4, 7)],
+    )
+    result = review_recorded_club_surface(stream, manifest, packet)
+    hand = packet["face_handedness"]
+    profile = packet["named_club_review"]["profile"]
+    setup = {
+        "schema": "openflight-live-metric-setup-v1",
+        "face_handedness": hand,
+        "face_reference": {
+            "surface": "curved", "family": "driver", "model_id": "synthetic mixed board",
+            "evidence_source": "synthetic surface review",
+            "marker_xyz_mm": [
+                row["xyz_face_mm"] for row in result["named_club_face_review"]["anatomical_marker_positions"]
+            ],
+            "face_outline_xy_mm": result["review_preview"]["outline_xy"],
+            "bulge_radius_mm": result["bulge_radius_mm"], "roll_radius_mm": result["roll_radius_mm"],
+        },
+        "marker_ids_in_face_order": markers, "reference_marker_ids": markers,
+        "marker_binding_source": "independent synthetic reference review",
+        "reference_confirmed": True,
+        "ball_radius_mm": 21.35, "ball_radius_source": "known synthetic sphere",
+    }
+    prepared = prepare_live_metric_profile(manifest, profile, setup)
+    assert prepared.reference_fit_rms_px < 1e-4 and prepared.marker_ids == tuple(markers)
+    assert prepared.face.width_mm == pytest.approx(80)
+    assert prepared.face.bulge_radius_mm == pytest.approx(250)
+    assert json.loads(profile["calibration_json"])["board"]["square_size_mm"] == 15
+    with pytest.raises(ValueError, match="Confirm the visible reference identities"):
+        prepare_live_metric_profile(manifest, profile, {**setup, "reference_confirmed": False})

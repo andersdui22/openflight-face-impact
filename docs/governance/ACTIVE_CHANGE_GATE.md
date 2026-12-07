@@ -857,3 +857,11 @@ measured scale independent of saved optics, and targeted replacement of
 unsuitable views. Base is the exact draft #425 head fcd8503. The narrow scope
 is documented in GUIDED_CLUB_DOT_REVIEW.md. There is no tolerance relaxation,
 benchmark change, physical gate approval, merge or release.
+
+## 7 December 2026 — Recorded club surface at the club clip's own scale
+
+Owner authorization follows the successful physical mark-review retest.
+Base is draft #426 commit 4826b58. Keep optics and original frame provenance
+unchanged; bind the separate board scale consistently through marker and
+surface reviews, then preserve existing independent checks for live setup.
+See CLUB_SURFACE_CAPTURE_BOARD_SCALE.md. No merge or physical gate approval.

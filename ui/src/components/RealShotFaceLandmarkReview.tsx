@@ -25,12 +25,14 @@ export function RealShotFaceLandmarkReview({
   frameIndex,
   optics,
   rigid,
+  clubBoardSquareSizeMm,
   disabled,
 }: {
   recordingId: string;
   frameIndex: number;
   optics: File | null;
   rigid: boolean;
+  clubBoardSquareSizeMm?: number;
   disabled: boolean;
 }) {
   const [picked, setPicked] = useState<AnnotationSplit>({ fit_views: [], validation_views: [] });
@@ -69,6 +71,7 @@ export function RealShotFaceLandmarkReview({
       const payload = {
         id: recordingId,
         optics_candidate_json: await optics.text(),
+        ...(clubBoardSquareSizeMm !== undefined && { club_board_square_size_mm: clubBoardSquareSizeMm }),
         rigid_board_attachment_confirmed: true,
         visible_face_landmarks_confirmed: true,
         landmark_ids: supported,
@@ -121,6 +124,7 @@ export function RealShotFaceLandmarkReview({
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
+        clubBoardSquareSizeMm={clubBoardSquareSizeMm}
         annotations={picked}
         rigid={rigid}
         assistedHashes={noAssistance}

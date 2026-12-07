@@ -8,9 +8,9 @@ import numpy as np
 
 from .real_shot_multiview_calibration import (
     _annotation_group,
+    _club_recording_candidate,
     _Evidence,
     _fit_marker,
-    _recording_candidate,
     _register_views,
     _require_distinct_luminance,
 )
@@ -77,7 +77,7 @@ def _review_observed_landmarks(
     if data.get("visible_face_landmarks_confirmed") is not True:
         raise ValueError("Confirm the same observed face landmark in every reviewed view")
     raw_optics = data.get("optics_candidate_json")
-    board, calibration = _recording_candidate(raw_optics, manifest)
+    board, calibration = _club_recording_candidate(data, manifest)
     groups = _track_split(stream, manifest, data.get("annotations"), calibration.image_size, max_points)
     markers = _landmark_ids(groups, data.get("landmark_ids"), max_landmarks)
     if require_distinct_luminance:
@@ -101,6 +101,7 @@ def _review_observed_landmarks(
         "camera_identity": manifest["identity"]["opened"],
         "mode": manifest["mode"],
         "optics_candidate_file_sha256": sha256(raw_optics.encode()).hexdigest(),
+        "club_board": asdict(board),
         "fit_images": groups.fit_provenance,
         "validation_images": groups.check_provenance,
         "landmarks": [
