@@ -1,11 +1,13 @@
 """Review-only visible rim samples under independently known occlusion."""
 
 from dataclasses import dataclass
+from functools import partial
 
 import cv2 as cv
 import numpy as np
 
 from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX
+from .subpixel_optical_rim import _bisect_descending, _interpolated_luminance
 
 # OpenCV members are supplied by the native extension.
 # pylint: disable=no-member
@@ -100,18 +102,27 @@ def _ray_sample(values, points, levels, clip):
     return None if index is None else tuple(int(v) for v in points[index])
 
 
-def _interpolated_edge(values, points, index, level, clip):
-    inside, outside = map(float, values[index:index + 2])
-    if inside >= clip or inside - outside < _MIN_EDGE_CODE_DROP:
+def _interpolated_edges(raster, brackets, *, level, clip, excluded):
+    # pylint: disable=protected-access
+    start, stop = np.moveaxis(np.asarray(brackets), 1, 0)
+    inside = raster[start[:, 1], start[:, 0]].astype(float)
+    outside = raster[stop[:, 1], stop[:, 0]].astype(float)
+    if np.any(inside >= clip) or np.any(inside - outside < _MIN_EDGE_CODE_DROP):
         return None
-    fraction = (inside - level) / (inside - outside)
-    x0, x1 = points[index:index + 2]
-    refined = x0 + fraction * (x1 - x0)
-    return InterpolatedRimEdge(tuple(map(int, x0)), tuple(map(int, x1)), tuple(map(float, refined)))
-
+    sample = partial(_interpolated_luminance, raster, clip=clip, mask=excluded)
+    try:
+        refined = _bisect_descending(start, stop, level, sample)
+    except ValueError:
+        # Keep the original lattice samples when the diagonal needs an
+        # excluded off-ray source pixel and cannot be safely refined.
+        return None
+    return tuple(
+        InterpolatedRimEdge(tuple(map(int, x0)), tuple(map(int, x1)), tuple(map(float, xy)))
+        for x0, x1, xy in zip(start, stop, refined, strict=True)
+    )
 
 def _refined_arc(edges, center, radius):
-    if any(edge is None for edge in edges):
+    if edges is None:
         return None
     try:
         fitted, radius_fit, span = _review_fit(
@@ -191,6 +202,9 @@ def _sample_partial_rim(  # pylint: disable=too-many-arguments
 ):
     # No edge is manufactured by filling masked pixels or drawing an estimated circle.
     samples = {}
+    original_exclusion = (
+        blocked if excluded_support is None else np.logical_or(blocked, excluded_support)
+    )
     open_rays = blocked_rays = support = 0
     missing = []
     for points in rays:
@@ -209,10 +223,7 @@ def _sample_partial_rim(  # pylint: disable=too-many-arguments
         if index is not None:
             support += 1
             point = tuple(map(int, points[index]))
-            if point not in samples:
-                samples[point] = _interpolated_edge(
-                    values, points, index, thresholds[1], clip_level,
-                )
+            samples.setdefault(point, points[index:index + 2])
     if not blocked_rays:
         raise ValueError("known occlusion does not intersect the search annulus")
     if len(samples) < 20 or support < 0.80 * open_rays:
@@ -222,7 +233,11 @@ def _sample_partial_rim(  # pylint: disable=too-many-arguments
         raise ValueError("unexplained gap outside the known occlusion")
     observed = tuple(samples)
     fitted_center, fitted_radius, span = _review_fit(observed, center, radius_px)
+    edges = _interpolated_edges(
+        raster, tuple(samples.values()), level=thresholds[1], clip=clip_level,
+        excluded=original_exclusion,
+    )
     return PartialOpticalRimCandidate(
         observed, fitted_center, fitted_radius, span,
-        subpixel=_refined_arc(tuple(samples.values()), center, radius_px),
+        subpixel=_refined_arc(edges, center, radius_px),
     )

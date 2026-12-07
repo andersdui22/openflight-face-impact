@@ -72,12 +72,16 @@ def _find_crossings(values, positions, middle, *, sample=None):
     start, stop = positions[rows, indexes], positions[rows, indexes + 1]
     if sample is None:
         return start + fraction[:, None] * (stop - start)
+    return _bisect_descending(start, stop, middle, sample)
+
+
+def _bisect_descending(start, stop, level, sample):
     # Along a diagonal the bilinear surface is not generally linear.
     # Bisect only the already-qualified half-pixel bracket; each midpoint
     # retains the original clipping and foreground checks.
     for _ in range(14):
         midpoint = (start + stop) * .5
-        inside = (sample(midpoint) > middle)[:, None]
+        inside = (sample(midpoint) > level)[:, None]
         start, stop = np.where(inside, midpoint, start), np.where(inside, stop, midpoint)
     return (start + stop) * .5
 

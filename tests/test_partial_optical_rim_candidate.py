@@ -125,8 +125,11 @@ def test_subpixel_comparison_uses_exact_visible_edge_brackets_and_reduces_radius
         steps = np.subtract(row.outside_xy_px, row.inside_xy_px)
         assert np.dot(xy - row.inside_xy_px, steps) >= 0
         assert np.dot(xy - row.outside_xy_px, steps) <= 0
-        assert xy == pytest.approx((x0, y0) + steps * (float(image[y0, x0]) - 110) /
-                                   (float(image[y0, x0]) - float(image[y1, x1])))
+        col, row_index = np.floor(xy).astype(int)
+        fx, fy = xy - (col, row_index)
+        top = (1 - fx) * image[row_index, col] + fx * image[row_index, col + 1]
+        bottom = (1 - fx) * image[row_index + 1, col] + fx * image[row_index + 1, col + 1]
+        assert (1 - fy) * top + fy * bottom == pytest.approx(110, abs=.02)
 
 
 def test_refinement_does_not_make_an_unexplained_arc_or_clip_acceptable():
@@ -147,3 +150,24 @@ def test_weak_local_crossing_withholds_only_the_interpolation():
     )
     assert (55, 70) in candidate.samples_xy_px
     assert candidate.subpixel is None
+
+
+def test_diagonal_partial_edge_is_bisected_on_original_bilinear_luminance():
+    from openflight.camera.partial_optical_rim_candidate import _interpolated_edges
+
+    raster = np.full((6, 6), 20, np.uint8)
+    raster[2, 2] = 220
+    raster[2, 3] = 180
+    raster[3, 2] = 200
+    points = np.array([[2, 2], [3, 3]])
+    blocked = np.zeros_like(raster, dtype=bool)
+    edge, = _interpolated_edges(raster, (points,), level=120, clip=250, excluded=blocked)
+    # On the diagonal this patch is 220 - 60f - 140f², not 220 - 200f.
+    root = (-60 + np.sqrt(60**2 + 4 * 140 * 100)) / 280
+    assert edge.interpolated_xy_px == pytest.approx((2 + root, 2 + root), abs=4e-5)
+    assert edge.inside_xy_px == (2, 2) and edge.outside_xy_px == (3, 3)
+    blocked[2, 3] = True
+    assert _interpolated_edges(raster, (points,), level=120, clip=250, excluded=blocked) is None
+    blocked[2, 3] = False
+    raster[3, 2] = 255
+    assert _interpolated_edges(raster, (points,), level=120, clip=250, excluded=blocked) is None
