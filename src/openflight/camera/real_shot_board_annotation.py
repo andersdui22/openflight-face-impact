@@ -78,11 +78,20 @@ def assist_recording_board_annotation(stream, manifest, data):
         evidence = _Evidence(calibration, board, RECORDED_MAX_BOARD_RMS_PX, 2., RECORDED_MIN_RAY_ANGLE_DEG)
         for choice in orientations:
             _checked_board_pose(cv, objects, np.asarray(choice["board_pixels_px"]), evidence, view_id=index)
+    expected_order = data.get("ordered_board_pixels_sha256")
+    matched = []
+    if expected_order is not None:
+        matched = [number for number, choice in enumerate(orientations) if sha256(
+            np.asarray(choice["board_pixels_px"], dtype="<f8").tobytes(order="C")
+        ).hexdigest() == expected_order]
+        if len(matched) != 1:
+            raise ValueError(f"Frame {index}: saved checkerboard orientation does not match the original image")
     return {
         "index": index,
         "frame_sha256": frame["sha256"],
         "original_luma_sha256": sha256(grayscale.tobytes()).hexdigest(),
         "image_size": [width, height],
         "board_choices": orientations,
+        **({"matched_board_orientation": matched[0]} if matched else {}),
         "requires_orientation_confirmation": True,
     }

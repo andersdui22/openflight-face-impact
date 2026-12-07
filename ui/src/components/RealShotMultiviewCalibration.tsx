@@ -111,7 +111,7 @@ export function RealShotMultiviewCalibration({
       const response = await setupRequest('multiview-marker-calibration', payload);
       const raw = await response.text();
       setCandidate(JSON.parse(raw));
-      if (squareMm === undefined) onMarkerCandidate?.(raw);
+      onMarkerCandidate?.(raw);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Multi-view candidate could not be calculated.');
     } finally {
@@ -322,26 +322,25 @@ export function RealShotMultiviewCalibration({
         </>
       )}
       {squareMm !== undefined && (
-        <p>
-          With a separate board scale, marker results are for review only. Do not combine them with face landmarks
-          measured at the saved optics board size.
-        </p>
+        <p>Face reviews use this clip’s measured {squareMm} mm squares. Saved camera optics remain unchanged.</p>
       )}
       <RealShotFaceLandmarkReview
-        key={`face-${opticsRevision}-${rigid}`}
+        key={`face-${opticsRevision}-${rigid}-${squareMm}`}
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
         rigid={rigid}
-        disabled={disabled || busy || squareMm !== undefined}
+        clubBoardSquareSizeMm={squareMm}
+        disabled={disabled || busy || !validSquareMm}
       />
       <RealShotRecordedSurfaceReview
-        key={`surface-${opticsRevision}-${rigid}`}
+        key={`surface-${opticsRevision}-${rigid}-${squareMm}`}
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
         rigid={rigid}
-        disabled={disabled || busy || squareMm !== undefined}
+        clubBoardSquareSizeMm={squareMm}
+        disabled={disabled || busy || !validSquareMm}
       />
       <label>
         Evidence source

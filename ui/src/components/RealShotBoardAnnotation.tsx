@@ -21,6 +21,7 @@ type Detected = {
   image_size: Point;
   board_choices: Orient[];
   requires_orientation_confirmation: true;
+  matched_board_orientation?: number;
 };
 export type BoardView = {
   index: number;
@@ -30,7 +31,7 @@ export type BoardView = {
 };
 export type AnnotationSplit = { fit_views: BoardView[]; validation_views: BoardView[] };
 type FrameCorrection = { role: keyof AnnotationSplit; view: BoardView };
-type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
+type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'> & { ordered_board_pixels_sha256?: string };
 export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]> & {
   supplemental_fit_view?: PlannedFrame;
   retained?: Record<keyof AnnotationSplit, number[]>;
@@ -253,7 +254,7 @@ export function RealShotBoardAnnotation({
     split === 'fit_views' &&
     sourceReceipt.index !== activeBoard.index
       ? {
-          source: sourceReceipt,
+          source: { index: sourceReceipt.index, frame_sha256: sourceReceipt.frame_sha256 },
           target: { index: activeBoard.index, frame_sha256: activeBoard.frame_sha256 },
           sourcePoints,
           imageSize: preview.detection.image_size,
@@ -411,6 +412,9 @@ export function RealShotBoardAnnotation({
             index,
             optics_candidate_json: await source.text(),
             ...(clubBoardSquareSizeMm !== undefined && { club_board_square_size_mm: clubBoardSquareSizeMm }),
+            ...(planned?.candidate?.ordered_board_pixels_sha256 && {
+              ordered_board_pixels_sha256: planned.candidate.ordered_board_pixels_sha256,
+            }),
             ...(!faceMode && { require_marker_board_pose: true }),
           },
           controller.signal
@@ -445,8 +449,18 @@ export function RealShotBoardAnnotation({
           setOrientation(String(savedOrientation));
           setConfirmed(true);
           setPoints(edit.view.marker_pixels_px);
-        } else if (planned) setSplit(planned.role);
-        else if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
+        } else if (planned) {
+          setSplit(planned.role);
+          const reuse = detection.matched_board_orientation;
+          if (
+            planned.candidate?.ordered_board_pixels_sha256 &&
+            reuse !== undefined &&
+            Number.isSafeInteger(reuse) &&
+            detection.board_choices[reuse]
+          ) {
+            setOrientation(String(reuse));
+          }
+        } else if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
       }
     } catch (failure) {
       if (mounted.current && !controller.signal.aborted) {
@@ -603,6 +617,7 @@ export function RealShotBoardAnnotation({
           id: recordingId,
           optics_candidate_json: await optics.text(),
           named_club_review: namedViewReview,
+          ...(clubBoardSquareSizeMm !== undefined && { club_board_square_size_mm: clubBoardSquareSizeMm }),
           rigid_board_attachment_confirmed: true,
           confirmed_source_observation: true,
           source: fitPair.source,

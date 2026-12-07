@@ -72,12 +72,14 @@ export function RealShotRecordedSurfaceReview({
   frameIndex,
   optics,
   rigid,
+  clubBoardSquareSizeMm,
   disabled,
 }: {
   recordingId: string;
   frameIndex: number;
   optics: File | null;
   rigid: boolean;
+  clubBoardSquareSizeMm?: number;
   disabled: boolean;
 }) {
   const [picked, setPicked] = useState<AnnotationSplit>({ fit_views: [], validation_views: [] });
@@ -113,9 +115,13 @@ export function RealShotRecordedSurfaceReview({
       bag.players.some((player) => player.id === club.playerId) &&
       club.playerId !== guestId &&
       !!club.calibration_json &&
-      !!club.marker_geometry_review
+      !!club.marker_geometry_review &&
+      (!club.marker_geometry_review.recording_id || club.marker_geometry_review.recording_id === recordingId)
   );
   const selected = named.find((club) => JSON.stringify([club.playerId, club.id]) === clubKey);
+  const savedScale = selected?.marker_geometry_review?.club_board?.square_size_mm;
+  const effectiveScale = clubBoardSquareSizeMm ?? savedScale;
+  const scaleConflict = savedScale !== undefined && effectiveScale !== savedScale;
   const binding =
     selected && sameClub
       ? {
@@ -194,6 +200,7 @@ export function RealShotRecordedSurfaceReview({
     rigid &&
     !disabled &&
     !working &&
+    !scaleConflict &&
     available.length === roles.length &&
     (!clubKey || (!!selected && sameClub)) &&
     !!configuration.surface &&
@@ -229,6 +236,7 @@ export function RealShotRecordedSurfaceReview({
       const payload = {
         id: recordingId,
         optics_candidate_json: await optics.text(),
+        ...(effectiveScale !== undefined && { club_board_square_size_mm: effectiveScale }),
         rigid_board_attachment_confirmed: true,
         visible_face_landmarks_confirmed: true,
         strike_side_confirmed: true,
@@ -347,6 +355,12 @@ export function RealShotRecordedSurfaceReview({
         Spread surface points across both directions. Pick four identifiable edge points in perimeter order. Do not fill
         a hidden edge or centre. If a point cannot be checked, no face candidate is produced.
       </p>
+      {effectiveScale !== undefined && (
+        <p>Club clip: {effectiveScale} mm per square. The stored camera optics do not change.</p>
+      )}
+      {scaleConflict && (
+        <p role="alert">Use {savedScale} mm, the same checkerboard scale as the saved marker review.</p>
+      )}
       {optics && draftKey === undefined && <p>Opening the recorded surface draft…</p>}
       {draftSaved && <p>Added views are saved locally as a review draft. This does not save a club profile.</p>}
       {(named.length > 0 || clubKey) && (
@@ -403,6 +417,7 @@ export function RealShotRecordedSurfaceReview({
         recordingId={recordingId}
         frameIndex={frameIndex}
         optics={optics}
+        clubBoardSquareSizeMm={effectiveScale}
         annotations={picked}
         rigid={rigid}
         assistedHashes={noAssistance}
@@ -411,7 +426,7 @@ export function RealShotRecordedSurfaceReview({
         faceLandmarks={roles}
         annotationHeading="Mark physical surface points in saved frames"
         advanceOnClick
-        disabled={disabled || working || !rigid || (!!optics && draftKey === undefined)}
+        disabled={disabled || working || !rigid || scaleConflict || (!!optics && draftKey === undefined)}
         onChange={(next) => {
           setPicked(next);
           saveDraft({ observations: next });
