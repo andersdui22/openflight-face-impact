@@ -237,6 +237,17 @@ def review_static_recording_pair(primary, secondary, data, *, load):
     }
 
 
+def _ball_region_receipt(image, samples):
+    # Bind the original luma in the fitted rim's bounding box to its actual
+    # location, not the user-selected search center. Two cameras can see
+    # similar ideal circles at different positions without reusing pixels.
+    x0, y0 = (int(value) for value in np.min(samples, axis=0))
+    x1, y1 = (int(value) + 1 for value in np.max(samples, axis=0))
+    bounds = (x0, y0, x1, y1)
+    luma = sha256(image[y0:y1, x0:x1].tobytes()).hexdigest()
+    return bounds, luma
+
+
 def _stationary_ball_view(load, side, packet):
     fields = {"recording_id", "index", "frame_sha256", "center_hint_xy_px", "radius_hint_px"}
     if not isinstance(packet, dict) or set(packet) != fields:
@@ -265,10 +276,13 @@ def _stationary_ball_view(load, side, packet):
         raise ValueError("Choose an independent ball search center in original image pixels")
     image = decode_recorded_luma(read_payload(stream, entry), manifest["mode"])
     rim = live_optical_rim(image, {"x": xy[0], "y": xy[1]}, packet["radius_hint_px"])
+    bounds, region_luma = _ball_region_receipt(image, rim.samples_xy_px)
     return StationaryBallView(side.camera, entry["sha256"], rim.samples_xy_px), {
         "recording_id": manifest["id"], "index": index,
         "original_frame_sha256": entry["sha256"], "original_rim_samples": len(rim.samples_xy_px),
         "original_luma_sha256": sha256(image.tobytes()).hexdigest(),
+        "original_ball_region_xyxy_px": bounds,
+        "original_ball_region_luma_sha256": region_luma,
     }
 
 
@@ -285,6 +299,11 @@ def _static_ball_check(load, sources, review, packet):
     )
     if a_source["original_luma_sha256"] == b_source["original_luma_sha256"]:
         raise ValueError("Both cameras supplied identical stationary-ball luminance")
+    ball_fields = ("original_ball_region_xyxy_px", "original_ball_region_luma_sha256")
+    if all(a_source[key] == b_source[key] for key in ball_fields):
+        raise ValueError(
+            "Both cameras supplied identical stationary-ball luminance in the fitted ball region"
+        )
     limits = StaticBallDepthLimits(
         packet["min_parallax_deg"], packet["max_ray_separation_mm"],
         packet["max_same_center_delta_mm"], .003,

@@ -293,6 +293,11 @@ def test_stationary_ball_route_checks_original_optical_rims_not_submitted_center
         width, height = (optics["mode"][key] for key in ("width", "height"))
         payload = (tmp_path / packet[side]["recording_id"] / "frames.bin").read_bytes()
         assert result[f"{side}_source"]["original_luma_sha256"] == sha256(payload[:width * height]).hexdigest()
+        source = result[f"{side}_source"]
+        x0, y0, x1, y1 = source["original_ball_region_xyxy_px"]
+        image = np.frombuffer(payload[:width * height], np.uint8).reshape(height, width)
+        assert 0 < x0 < x1 < width and 0 < y0 < y1 < height
+        assert source["original_ball_region_luma_sha256"] == sha256(image[y0:y1, x0:x1].tobytes()).hexdigest()
     assert min(result[key]["original_rim_samples"] for key in ("primary_source", "secondary_source")) >= 20
     assert not result["eligible_for_live_impact"]
     assert not result["physically_validated"]
@@ -500,14 +505,21 @@ def test_static_fit_and_check_cannot_share_the_same_nv12_luminance(archives, tmp
 
 
 @pytest.mark.parametrize("archives", ("converging",), indirect=True)
-def test_static_ball_crosscheck_rejects_relabelled_identical_luminance(archives, tmp_path):
+@pytest.mark.parametrize("change_background", (False, True))
+def test_static_ball_crosscheck_rejects_relabelled_identical_luminance(
+    archives, tmp_path, change_background,
+):
     data, truth = archives
     packet, _ = _static_ball_packet(tmp_path, data, truth)
     first, second = packet["primary"], packet["secondary"]
     primary = (tmp_path / first["recording_id"] / "frames.bin").read_bytes()
     secondary_path = tmp_path / second["recording_id"]
     size = 640 * 480
-    secondary = primary[:size] + bytes([130]) * (size // 2)
+    luma = bytearray(primary[:size])
+    if change_background:
+        # Far from either chosen ball; does not change any sampled rim.
+        luma[0] += 1
+    secondary = bytes(luma) + bytes([130]) * (size // 2)
     second["frame_sha256"] = sha256(secondary).hexdigest()
     assert second["frame_sha256"] != first["frame_sha256"]
     (secondary_path / "frames.bin").write_bytes(secondary)
