@@ -190,3 +190,31 @@ def test_live_setup_does_not_switch_club_from_a_plausible_fifth_reflection():
     })
     assert report["count"] == 5
     assert report["recognition"] is None
+
+
+@pytest.mark.parametrize("sequences", [(100, None, 104), (None, 102, 103), (100, 101, None)])
+def test_setup_does_not_cross_between_native_and_missing_delivery_metadata(sequences):
+    from openflight.camera.real_shot_setup_reference import live_setup_reference
+    from openflight.camera.triggered_buffer import CameraFrame
+
+    points = [(45, 37), (100, 39), (46, 70), (104, 76)]
+    frames = [
+        CameraFrame(image, i, i, 0, 0, driver_sample=None if sequence is None else {
+            "delivery_sequence": sequence, "discontinuity": False,
+        })
+        for i, (image, sequence) in enumerate(zip(_images(points), sequences, strict=True))
+    ]
+    with pytest.raises(ValueError, match="distinct"):
+        live_setup_reference(frames, {})
+
+
+def test_setup_accepts_fresh_consecutive_views_after_old_metadata_discontinuity():
+    from openflight.camera.real_shot_setup_reference import live_setup_reference
+    from openflight.camera.triggered_buffer import CameraFrame
+
+    images = _images([(45, 37), (100, 39), (46, 70), (104, 76)])
+    frames = [
+        CameraFrame(image, i + 1, i + 1, 0, 0, driver_sample={"delivery_sequence": 12 + i})
+        for i, image in enumerate(images)
+    ]
+    assert live_setup_reference([CameraFrame(images[0], 0, 0, 0, 0), *frames], {})["count"] == 4
