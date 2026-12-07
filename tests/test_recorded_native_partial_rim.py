@@ -16,7 +16,7 @@ from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_
 # pylint: disable=no-member
 
 
-def _retained(*, occluded=True, address_glare=False):
+def _retained(*, occluded=True, address_glare=False, partial_markers=False):
     manifest, club, setup = _setup()
     # Synthetic test scene, encoded in native layout; not a physical camera test.
     club["live_metric_setup"] = setup
@@ -41,7 +41,15 @@ def _retained(*, occluded=True, address_glare=False):
             image[231:250, 338:347] = 253
         if index == 6 and occluded:
             image[215:267, 341:354] = 108
-        for px in dots:
+        observed = dots
+        if partial_markers and index in (5, 6, 7):
+            offset = {5: -11, 6: -1, 7: 11}[index]
+            observed = cv.projectPoints(
+                np.asarray(profile.marker_xyz_mm), rot, shift + [offset, 0, 0], camera, lens,
+            )[0].reshape(-1, 2)
+            if index == 6:
+                observed = observed[[0, 1, 3]]
+        for px in observed:
             cv.circle(image, tuple(np.rint(px).astype(int)), 2, 245, -1)
         payload = image.tobytes() + bytes([128]) * (image.size // 2)
         digest = sha256(payload).hexdigest()
@@ -83,11 +91,14 @@ def test_replay_reconstructs_qualified_native_partial_rim_from_original_saved_ev
     assert result["review"]["candidate"]["angular_span_deg"] >= 210.
 
 
-@pytest.mark.parametrize("operation", ("review", "compare_pose_paths", "earlier_opt_in", "compare_subpixel"))
+@pytest.mark.parametrize("operation", ("review", "compare_pose_paths", "earlier_opt_in", "compare_subpixel", "review_partial_markers"))
 def test_local_native_review_never_writes_history_or_originals(local_review, operation):  # noqa: F811
     _, path, call, _ = local_review
     earlier = operation == "earlier_opt_in"
-    stream, manifest, data = _retained(occluded=operation in ("review", "earlier_opt_in"), address_glare=earlier)
+    stream, manifest, data = _retained(
+        occluded=operation in ("review", "earlier_opt_in"),
+        address_glare=earlier, partial_markers=operation == "review_partial_markers",
+    )
     data["operation"] = "review" if earlier else operation
     if earlier:
         data["allow_earlier_address"] = True
@@ -118,6 +129,15 @@ def test_local_native_review_never_writes_history_or_originals(local_review, ope
         assert not response.json["physically_validated"] and not response.json["sensor_contact_time_known"]
         assert all(row["alternative"] is None and row["withheld_reason"]
                    for row in response.json["comparison"].values())
+    elif operation == "review_partial_markers":
+        assert response.json["status"] == "conditional_partial_marker_review"
+        assert response.json["frame_indexes"] == [5, 6, 7]
+        assert response.json["delivery_sequences"] == [206, 207, 208]
+        assert len(set(response.json["original_luma_sha256"])) == 3
+        assert len(response.json["observed_pixels_px"]) == len(response.json["conditional_marker_ids"]) == 3
+        assert 0 < response.json["phase_sample_span"][0] < response.json["phase_sample_span"][1] < 1
+        assert response.json["physically_validated"] is response.json["sensor_contact_time_known"] is False
+        assert "impact" not in response.json
     else:
         assert response.json["status"] == "conditional_pose_path_comparison"
         assert response.json["frame_indexes"] == [5, 6, 7]
@@ -235,3 +255,11 @@ def test_clipped_wing_comparison_requires_explicit_subpixel_scope():
     clipped = response["comparison"]["clipped_marker_pose"]
     assert clipped["alternative"] is None and clipped["withheld_reason"]
     assert clipped["clipped_lobes_supported"] == 0 and not response["archived"]
+
+
+def test_full_marker_frame_is_not_described_as_a_partial_pose():
+    from openflight.camera.recorded_native_partial_rim import review_recorded_native_partial_rim
+
+    stream, manifest, data = _retained(occluded=False)
+    with pytest.raises(ValueError, match="already has four"):
+        review_recorded_native_partial_rim(stream, manifest, {**data, "operation": "review_partial_markers"})
