@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { nearestGroundAddressOriginals } from '../utils/groundAddressOriginals';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { ReviewedGroundBoard } from './RealShotGroundBoardReview';
 import './RealShotGroundAddressReview.css';
@@ -55,6 +56,7 @@ export function RealShotGroundAddressReview({
   const [center, setCenter] = useState<Point>();
   const [radius, setRadius] = useState<number>();
   const [spacing, setSpacing] = useState(1);
+  const [pickedOriginals, setPickedOriginals] = useState<[number, number, number]>();
   const [diameter, setDiameter] = useState('');
   const [stationary, setStationary] = useState(false);
   const [fixed, setFixed] = useState(false);
@@ -66,7 +68,8 @@ export function RealShotGroundAddressReview({
   const loader = useRef<AbortController | null>(null);
   const objectUrls = useRef<string[]>([]);
   const { width, height } = recording.mode;
-  const indexes = [frameIndex - spacing, frameIndex, frameIndex + spacing];
+  const indexes = pickedOriginals ?? [frameIndex - spacing, frameIndex, frameIndex + spacing];
+  const suggestedOriginals = nearestGroundAddressOriginals(recording.frames, frameIndex, board.source.frame_sha256);
   const hashes = indexes.map((index) => recording.frames[index]?.sha256);
   const distinct = hashes.every(hash) && new Set(hashes).size === 3 && !hashes.includes(board.source.frame_sha256);
   const diameterMm = Number(diameter);
@@ -85,6 +88,17 @@ export function RealShotGroundAddressReview({
   function newInput() {
     setResult(undefined);
     setError('');
+  }
+
+  function resetFrames() {
+    objectUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    objectUrls.current = [];
+    setPreview(undefined);
+    setCenter(undefined);
+    setRadius(undefined);
+    setStationary(false);
+    setResting(false);
+    newInput();
   }
 
   async function load() {
@@ -234,18 +248,19 @@ export function RealShotGroundAddressReview({
       <label>
         Frame spacing
         <select
-          value={spacing}
+          value={pickedOriginals ? 'nearest' : spacing}
           disabled={busy}
           onChange={(event) => {
             setSpacing(Number(event.target.value));
-            objectUrls.current.forEach((url) => URL.revokeObjectURL(url));
-            objectUrls.current = [];
-            setPreview(undefined);
-            setStationary(false);
-            setResting(false);
-            newInput();
+            setPickedOriginals(undefined);
+            resetFrames();
           }}
         >
+          {pickedOriginals && (
+            <option value="nearest" disabled>
+              Nearest distinct originals
+            </option>
+          )}
           {[1, 2, 4, 8].map((step) => (
             <option value={step} key={step}>
               {step}
@@ -253,13 +268,25 @@ export function RealShotGroundAddressReview({
           ))}
         </select>
       </label>{' '}
+      {suggestedOriginals && !distinct && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            resetFrames();
+            setPickedOriginals(suggestedOriginals);
+          }}
+        >
+          Select nearest distinct originals
+        </button>
+      )}{' '}
       <button type="button" onClick={() => void load()} disabled={busy || !distinct}>
         Load original ball frames
       </button>
       <p>
         {distinct
           ? `Selected originals: ${indexes.join(', ')}.`
-          : 'Select three distinct originals away from the recording edges. Change frame spacing if images repeat.'}
+          : 'Select three distinct originals away from the recording edges. Change frame spacing or select nearby distinct originals if images repeat.'}
       </p>
       {preview && (
         <>

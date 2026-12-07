@@ -76,3 +76,14 @@ target direction and plane offset at the original board reference point.
 These are conditional repeatability figures with shared optics and a
 shared board, **not** independent physical error bounds. They are not fed
 into Swing Path classification and no ground-reference revision changes.
+
+## Selecting stationary-ball originals after repeated payloads
+
+If the manual spacing picks a duplicate, the stationary-ball panel can choose
+the closest distinct originals on either side of the current original, up to
+eight frames in each direction. The center stays fixed. The alternatives must
+be different from the board frame and from each other by payload hash.
+Switching the selection clears any prior pixel marks and stationarity check;
+the operator still reviews the originals. The backend still re-reads all
+selected source payloads and rejects repeated local ball luminance. Distinct
+payloads are not evidence of independent sensor exposures or ground contact.
