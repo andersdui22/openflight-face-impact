@@ -42,11 +42,28 @@ def test_preserves_baseline_and_original_provenance(curved, fast):
     assert all(fit.center_delta_mm > 0 for fit in result.comparisons)
 
 
-def test_does_not_replace_alternate_radius_or_solve_after_native_gap():
-    scene = _native_single_address_scene("valid")
+@pytest.mark.parametrize("case", ("valid", "pair_fallback"))
+def test_reuses_exact_qualified_radius_in_subpixel_review_and_never_crosses_native_gap(case, monkeypatch):
+    from openflight.camera import live_subpixel_ball_review as review
+    from openflight.camera.real_shot_live_metric import _prepare_live_contact
+
+    scene = _native_single_address_scene(case)
+    radius = _prepare_live_contact(*scene, native_media_foundation=True).search_radius_px
+    assert radius != pytest.approx(scene[3]["ball_lock_radius_px"])
+    observed_radii = []
+    original = review.review_subpixel_optical_rim
+
+    def observe_radius(image, track, search_radius):
+        observed_radii.append(search_radius)
+        return original(image, track, search_radius)
+
+    monkeypatch.setattr(review, "review_subpixel_optical_rim", observe_radius)
+    baseline = estimate_live_metric(*scene, native_media_foundation=True)
     result = review_native_subpixel_ball(*scene)
-    assert result.interpolated_impact is None
-    assert "alternate address radius" in result.withheld_reason
+    assert len(result.comparisons) == 2, result.withheld_reason
+    assert observed_radii == [radius, radius]
+    assert result.baseline_impact.x_mm == baseline["impact"]["x_mm"]
+    assert estimate_live_metric(*scene, native_media_foundation=True) == baseline
     scene[1][-1][1].driver_sample = _native_sample(211)
     with pytest.raises(ValueError, match="consecutive Media Foundation"):
         review_native_subpixel_ball(*scene)
