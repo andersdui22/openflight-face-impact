@@ -33,13 +33,23 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#222"/><g fill="#e8e8e8"><circle cx="110" cy="125" r="3"/><circle cx="170" cy="127" r="3"/><circle cx="220" cy="137" r="3"/><circle cx="245" cy="139" r="3"/></g></svg>',
     })
   );
-  await page.route('**/camera-setup/multiview-suggest-views', (route) =>
-    reply(route, {
+  await page.route('**/camera-setup/multiview-suggest-views', (route) => {
+    expect(route.request().postDataJSON().prefer_visible_marker_anchor).toBe(true);
+    return reply(route, {
       fit_views: fit.map((index) => ({ index, frame_sha256: digest(index) })),
       validation_views: checks.map((index) => ({ index, frame_sha256: digest(index) })),
       ...(guidedBootstrap && { supplemental_fit_view: { index: 5, frame_sha256: digest(5) } }),
-    })
-  );
+      ...(guidedBootstrap && {
+        fit_anchor_precheck: {
+          basis: 'unlabelled_component_hint',
+          physically_validated: false,
+          status: 'first_fit_hint',
+          index: 0,
+          candidate_count: 4,
+        },
+      }),
+    });
+  });
   await page.route('**/camera-setup/multiview-board-annotation', (route) => {
     const { index } = route.request().postDataJSON() as { index: number };
     requests.push(index);
@@ -146,6 +156,18 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
   const annotation = review.getByLabel('Annotate saved calibration frames');
   await annotation.getByText('Annotate saved calibration frames', { exact: true }).click();
   await annotation.getByRole('button', { name: 'Suggest three fitting and two independent check frames' }).click();
+  if (guidedBootstrap) {
+    await expect(
+      annotation.getByText('Start at fit frame 0: 4 possible reflections outside the checkerboard.', { exact: false })
+    ).toBeVisible();
+    await expect(annotation.getByLabel('Clicked marker coordinates').locator('li')).toHaveCount(0);
+    if (process.env.OPENFLIGHT_MARKER_ANCHOR_HINT_SCREENSHOT) {
+      await annotation.getByRole('group', { name: 'Guided calibration frames' }).screenshot({
+        path: process.env.OPENFLIGHT_MARKER_ANCHOR_HINT_SCREENSHOT,
+        type: 'jpeg',
+      });
+    }
+  }
   const fitButton = review.getByRole('button', { name: 'Fit and check multi-view marker candidate' });
   const save = annotation.getByRole('button', { name: 'Add annotated frame' });
   const annotate = async (index: number, labels = ['A', 'B', 'C', 'D']) => {

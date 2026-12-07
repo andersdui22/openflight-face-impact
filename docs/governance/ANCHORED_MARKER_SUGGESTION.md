@@ -62,3 +62,16 @@ matching, human confirmation and fit/held-out separation are unchanged.
 On the synthetic clipped bootstrap fixture, 12 of 15 candidates on the
 known marker pattern qualified; the other three stayed coarse candidates.
 The synthetic point errors are not accuracy figures for a physical club.
+
+### A more useful first fitting image
+
+In the desktop marker guide, board selection still fixes the fitting and
+independent check sets by geometry first. Only the order of the already
+chosen fitting originals may change: if the first has no usable hint and
+exactly one other shows four or five small, contrasting components
+outside the expanded checkerboard, that other frame opens first.
+The earlier board-fit metrics, supplemental view and independent checks
+do not change. The prompt describes possible reflections, not marker
+identities; the operator still confirms board axes and marks every anchor
+dot on the original. Ambiguous or clipped board geometry keeps the
+original fitting order.
