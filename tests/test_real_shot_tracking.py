@@ -509,3 +509,17 @@ def test_slow_raster_drift_cannot_drag_address_lock_before_a_fast_transition():
     # Repeated small shifts cannot redefine where the original stationary ball
     # was. A subsequent compact address still rearms and registers normally.
     assert [shot["departure_bracket_indexes"] for shot in tracker.report()["shots"]] == [[12, 13]]
+
+
+def test_address_return_after_unobserved_ball_needs_a_new_lock():
+    tracker = RealShotTracker()
+    # First a stable ball is hidden. One glimpse back at the address cannot
+    # corroborate the next two moving shapes. A later fresh address may rearm.
+    centers = [40, 41, 39, 40, None, None, 40, 57, 73, None, 49, 50, 49, 50, 65, 81]
+    for index, center in enumerate(centers):
+        image = np.full((120, 160), 12, dtype=np.uint8)
+        if center is not None:
+            cv.circle(image, (center, 72), 10, 180, -1)
+        tracker.observe_image(image, index, detect_clubhead=False)
+
+    assert [shot["departure_bracket_indexes"] for shot in tracker.report()["shots"]] == [[13, 14]]

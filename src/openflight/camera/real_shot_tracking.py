@@ -167,24 +167,36 @@ class RealShotTracker:
             elif self.missing > 5:
                 self._reset_lock()
             return
+        returned_after_gap = self.missing > 0
         self.missing = 0
         if self.lock is None:
             self._accumulate(ball, index)
             return
+        if returned_after_gap and _distance(ball, self.lock) <= self._stationary_limit():
+            # A new observation at address after occlusion could be a
+            # replacement ball or another circular image, not continuity.
+            self._renew_address(ball, index)
+            return
         self._follow_locked_ball(ball, index)
+
+    def _stationary_limit(self):
+        return max(2.0, self.lock["radius"] * 0.35)
+
+    def _renew_address(self, ball, index):
+        self._reset_lock()
+        self.phase = "seeking"
+        self._accumulate(ball, index)
 
     def _follow_locked_ball(self, ball, index):
         distance = _distance(ball, self.lock)
-        limit = max(2.0, self.lock["radius"] * 0.35)
+        limit = self._stationary_limit()
         if distance <= limit:
             if self._open is not None:
                 x, y = self._open["ball_lock_px"]
                 if np.hypot(ball["x"] - x, ball["y"] - y) > limit:
                     # The rolling median absorbs centroid noise but must not
                     # follow a ball or reflection that drifts away from address.
-                    self._reset_lock()
-                    self.phase = "seeking"
-                    self._accumulate(ball, index)
+                    self._renew_address(ball, index)
                     return
             self.pending = None
             self.last_stable = {
