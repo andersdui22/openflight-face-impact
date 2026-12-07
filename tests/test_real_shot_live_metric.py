@@ -21,9 +21,9 @@ from openflight.camera.real_shot_tracking import _shot_ball
 # pylint: disable=no-member,protected-access
 
 
-def _scene(curved, distortion=None, fast=False):
-    manifest, club, setup = _setup(curved)
-    profile = prepare_live_metric_profile(manifest, club, setup)
+def _scene(curved, distortion=None, fast=False, profile=None):
+    if profile is None:
+        profile = prepare_live_metric_profile(*_setup(curved))
     x, y = (0.0, 5.0) if fast else (12.0, -9.0)
     if curved:
         rx, ry = profile.face.bulge_radius_mm, profile.face.roll_radius_mm
@@ -112,6 +112,19 @@ def test_automatic_live_contact_uses_raw_optical_rim_and_measured_front_face(cur
         assert row["optical_rim_samples"] > 4
         assert row["optical_rim_threshold_shift_px"] >= 0
         assert 0 <= row["sphere_max_residual_rad"] <= 0.003
+
+
+def test_live_contact_with_raised_markers_still_uses_a_planar_face():
+    from test_real_shot_live_metric_profile import _measured_planar_3d_profile
+
+    profile = prepare_live_metric_profile(*_measured_planar_3d_profile("left"))
+    result = estimate_live_metric(*_scene(False, profile=profile))
+    assert result["impact"]["x_mm"] == pytest.approx(12, abs=2.0)
+    assert result["impact"]["y_mm"] == pytest.approx(-9, abs=2.0)
+    assert all(
+        endpoint["pose_method"] == "nonplanar_ap3p_lm" for endpoint in result["fit_diagnostics"]["endpoints"]
+    )
+    assert result["physically_validated"] is False
 
 
 @pytest.mark.parametrize(

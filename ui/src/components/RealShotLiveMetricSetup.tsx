@@ -81,6 +81,7 @@ export function RealShotLiveMetricSetup({
         : 'hybrid-planar'
       : (geometry.family ?? (geometry.surface === 'curved' ? 'driver' : 'iron'))
   );
+  const [planarMarkerSpace, setPlanarMarkerSpace] = useState(geometry.marker_xyz_mm ? 'xyz' : 'xy');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -89,6 +90,7 @@ export function RealShotLiveMetricSetup({
   const [manualSlots, setManualSlots] = useState<Partial<Record<number, string>>>({});
   const family: Family = faceChoice === 'hybrid-planar' || faceChoice === 'hybrid-curved' ? 'hybrid' : faceChoice;
   const curved = faceChoice === 'driver' || faceChoice === 'wood' || faceChoice === 'hybrid-curved';
+  const measuredMarkerDepth = curved || planarMarkerSpace === 'xyz';
   const markerIds = ['A', 'B', 'C', 'D', 'E'].slice(0, profile.reference_px.length);
   const assigned = referenceOrder.trim().split(/[\s,]+/);
   const validOrder = assigned.length === markerIds.length && markerIds.every((id) => assigned.includes(id));
@@ -113,8 +115,9 @@ export function RealShotLiveMetricSetup({
   ): Omit<LiveMetricSetup, 'reference_confirmed'> & { reference_confirmed: boolean } {
     const fields = new FormData(form);
     const value = (name: string) => String(fields.get(name) ?? '').trim();
-    const xyz = points(value('markers'), curved ? 3 : 2);
-    if (xyz.length !== markerIds.length) throw new Error('Measured markers must match the saved reference count.');
+    const measuredMarkers = points(value('markers'), measuredMarkerDepth ? 3 : 2);
+    if (measuredMarkers.length !== markerIds.length)
+      throw new Error('Measured markers must match the saved reference count.');
     const handedness = value('faceHandedness');
     return {
       schema: 'openflight-live-metric-setup-v1' as const,
@@ -124,9 +127,8 @@ export function RealShotLiveMetricSetup({
         model_id: value('model'),
         evidence_source: value('faceSource'),
         face_outline_xy_mm: points(value('outline'), 2),
-        ...(curved
-          ? { marker_xyz_mm: xyz, bulge_radius_mm: Number(value('bulge')), roll_radius_mm: Number(value('roll')) }
-          : { marker_xy_mm: xyz }),
+        ...(measuredMarkerDepth ? { marker_xyz_mm: measuredMarkers } : { marker_xy_mm: measuredMarkers }),
+        ...(curved ? { bulge_radius_mm: Number(value('bulge')), roll_radius_mm: Number(value('roll')) } : {}),
       },
       ...(handedness === 'right' || handedness === 'left' ? { face_handedness: handedness } : {}),
       marker_ids_in_face_order: markerIds,
@@ -239,26 +241,50 @@ export function RealShotLiveMetricSetup({
                 <option value="hybrid-curved">Hybrid · measured curved face</option>
               </select>
             </label>
-            <p>Use +X toward the toe, +Y toward the crown and, for curved faces, +Z outward from the centre tangent.</p>
+            <p>
+              Use +X toward the toe, +Y toward the crown, and measured +Z outward from the face plane or centre tangent.
+            </p>
             <label>
               Live face model ID <input name="model" defaultValue={geometry.model_id ?? profile.club} required />
             </label>
             <label>
               Live face measurement source <input name="faceSource" defaultValue={geometry.evidence_source} required />
             </label>
-            <label>
-              Live measured markers A–{markerIds.at(-1)} ({curved ? 'X,Y,Z' : 'X,Y'} mm)
-              <textarea
-                name="markers"
-                key={curved ? 'curved' : 'planar'}
-                defaultValue={format(curved ? geometry.marker_xyz_mm : geometry.marker_xy_mm)}
-                required
-              />
-            </label>
-            <label>
-              Live measured outline (X,Y mm){' '}
-              <textarea name="outline" defaultValue={format(geometry.face_outline_xy_mm)} required />
-            </label>
+            <div className="impact-controls__fields">
+              {!curved && (
+                <label>
+                  Planar face marker measurements{' '}
+                  <select
+                    value={planarMarkerSpace}
+                    onChange={(event) => {
+                      setPlanarMarkerSpace(event.target.value);
+                      setReferenceConfirmed(false);
+                    }}
+                  >
+                    <option value="xy">X,Y on face plane</option>
+                    <option value="xyz">X,Y,Z with height</option>
+                  </select>
+                </label>
+              )}
+              <label>
+                Live measured markers A–{markerIds.at(-1)} ({measuredMarkerDepth ? 'X,Y,Z' : 'X,Y'} mm)
+                <textarea
+                  name="markers"
+                  key={curved ? 'curved' : 'planar'}
+                  defaultValue={format(
+                    curved ? geometry.marker_xyz_mm : (geometry.marker_xyz_mm ?? geometry.marker_xy_mm)
+                  )}
+                  required
+                />
+              </label>
+              <label>
+                Live measured outline (X,Y mm){' '}
+                <textarea name="outline" defaultValue={format(geometry.face_outline_xy_mm)} required />
+              </label>
+            </div>
+            {!curved && measuredMarkerDepth && (
+              <p>Marker height affects pose. The striking surface stays planar; no curvature is inferred.</p>
+            )}
             {curved && (
               <>
                 <label>
