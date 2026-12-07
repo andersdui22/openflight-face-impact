@@ -229,6 +229,16 @@ def test_guided_plan_supports_fit_and_independent_check_of_known_marker_geometry
         routes.recording_action(action, None, {"id": "club"}, physical_authorized=True)
     plan = routes.recording_action(action, None, request, physical_authorized=True)
     assert plan["board_direction_precheck"]["basis"] == "unconfirmed_board_center_only"
+    marker_plan = routes.recording_action(
+        action, None, {**request, "prefer_visible_marker_anchor": True},
+        physical_authorized=True,
+    )
+    assert marker_plan["fit_anchor_precheck"]["basis"] == "unlabelled_component_hint"
+    assert marker_plan["validation_views"] == plan["validation_views"]
+    for bad in ({"prefer_visible_marker_anchor": "true"},
+                {"prefer_visible_marker_anchor": True, "named_club_review": {}}):
+        with pytest.raises(ValueError, match="new marker fitting plan"):
+            routes.recording_action(action, None, {**request, **bad}, physical_authorized=True)
     incompatible = json.loads(raw)
     incompatible["camera_identity"] = "other-camera"
     with pytest.raises(ValueError, match="camera"):
@@ -383,3 +393,42 @@ def test_club_plan_can_reuse_a_stronger_fitting_frame_without_changing_checks(
             assert "board_direction_precheck" not in plan
         else:
             assert "fit_frame_reselected" not in plan["board_direction_precheck"]
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_marker_hint_changes_only_first_fit_order_not_checks(board_views, ambiguous):
+    from openflight.camera.real_shot_checkerboard_selection import suggest_club_annotation_views
+
+    originals = [np.copy(image) for image in board_views[:8]]
+    stream, manifest = _record(originals, native=True)
+    manifest["state"] = "complete"
+    seed = suggest_club_annotation_views(stream, manifest, reference.BOARD)
+    indexes = [row["index"] for row in seed["fit_views"]]
+    for index in indexes[1:] if ambiguous else indexes[1:2]:
+        image = originals[(index - 5) // 2]
+        image[5:25, 4:77] = 35
+        for x in (13, 30, 47, 64):
+            image[12:15, x-1:x+2] = 250
+    stream, manifest = _record(originals, native=True)
+    manifest["state"] = "complete"
+    baseline = suggest_club_annotation_views(stream, manifest, reference.BOARD)
+    verified = suggest_club_annotation_views(
+        stream, manifest, reference.BOARD, prefer_visible_marker_anchor=True,
+    )
+    assert baseline["validation_views"] == verified["validation_views"]
+    assert baseline["supplemental_fit_view"] == verified["supplemental_fit_view"]
+    assert baseline["fit_views"] == sorted(verified["fit_views"], key=baseline["fit_views"].index)
+    assert baseline["fit_views"][0]["index"] == indexes[0]
+    hint = verified["fit_anchor_precheck"]
+    assert hint["basis"] == "unlabelled_component_hint" and not hint["physically_validated"]
+    assert "labels" not in hint and "pixels" not in hint
+    if ambiguous:
+        assert baseline["fit_views"] == verified["fit_views"]
+        assert hint["status"] == "no_unique_hint"
+    else:
+        assert verified["fit_views"][0]["index"] == indexes[1]
+        assert hint["status"] == "first_fit_hint" and hint["candidate_count"] == 4
+    first = verified["fit_views"][0]
+    assert first["frame_sha256"] == next(
+        entry["sha256"] for entry in manifest["frames"] if entry["index"] == first["index"]
+    )

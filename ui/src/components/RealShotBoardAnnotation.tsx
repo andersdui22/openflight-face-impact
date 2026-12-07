@@ -33,6 +33,13 @@ type FrameCorrection = { role: keyof AnnotationSplit; view: BoardView };
 type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
 export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]> & {
   supplemental_fit_view?: PlannedFrame;
+  fit_anchor_precheck?: {
+    basis: 'unlabelled_component_hint';
+    physically_validated: false;
+    status: 'no_unique_hint' | 'first_fit_hint';
+    index?: number;
+    candidate_count?: number;
+  };
   board_direction_precheck?: {
     basis: 'unconfirmed_board_center_only';
     status: 'more_sideways_separation_needed' | 'board_direction_separation_seen' | 'unavailable';
@@ -138,6 +145,7 @@ export function RealShotBoardAnnotation({
   useEffect(() => () => frameRequest.current?.abort(), [recordingId, optics, guidedStartOpticsJson]);
   const remainingPlanFrames = guidedNavigation && plan ? unreviewedPlanFrames(plan, annotations) : null;
   const namedPlanScope = JSON.stringify(namedViewReview ?? null);
+  const anchorHint = plan?.fit_anchor_precheck;
   useEffect(() => () => planRequest.current?.abort(), [namedPlanScope, optics, guidedStartOpticsJson]);
   const [error, setError] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
@@ -299,6 +307,7 @@ export function RealShotBoardAnnotation({
           rigid_board_attachment_confirmed: true,
           optics_candidate_json: await source.text(),
           ...(kind === 'named' && { named_club_review: namedViewReview }),
+          ...(kind !== 'named' && guidedNavigation && !faceMode && { prefer_visible_marker_anchor: true }),
         },
         controller.signal
       ).then((response) => response.json() as Promise<FramePlan>);
@@ -644,6 +653,17 @@ export function RealShotBoardAnnotation({
               ? 'These are board views, not confirmed face landmarks. Review the board axes and visible landmarks in each.'
               : 'These are board views, not confirmed dot observations. Review the board axes and dots in each.'}
           </p>
+          {!faceMode &&
+            anchorHint?.basis === 'unlabelled_component_hint' &&
+            anchorHint.status === 'first_fit_hint' &&
+            anchorHint.physically_validated === false &&
+            anchorHint.index === plan.fit_views[0].index &&
+            (anchorHint.candidate_count === 4 || anchorHint.candidate_count === 5) && (
+              <p>
+                Start at fit frame {anchorHint.index}: {anchorHint.candidate_count} possible reflections outside the
+                checkerboard. Mark only dots you can identify in the original.
+              </p>
+            )}
           {plan.board_direction_precheck?.basis === 'unconfirmed_board_center_only' &&
             plan.board_direction_precheck.physically_validated === false &&
             plan.board_direction_precheck.status === 'more_sideways_separation_needed' && (

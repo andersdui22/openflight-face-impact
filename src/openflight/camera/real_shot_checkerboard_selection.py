@@ -276,7 +276,53 @@ def _board_direction_precheck(views, board, calibration, *, spares=()):
 
 
 
-def suggest_club_annotation_views(stream, manifest, board, *, calibration=None):
+def _marker_like_components_outside_board(image, view, board):
+    # The correspondence module depends on the calibration scene selector.
+    from .real_shot_recorded_correspondence import _candidate_pixels  # pylint: disable=import-outside-toplevel
+
+    cols, rows = board.columns - 1, board.rows - 1
+    grid = np.float32(((0, 0), (cols, 0), (cols, rows), (0, rows)))
+    edge = np.float32(((-1, -1), (cols+1, -1), (cols+1, rows+1), (-1, rows+1)))
+    projected = (view.quadrilateral * image.shape[::-1]).astype(np.float32)
+    matrix = cv.getPerspectiveTransform(grid, projected)
+    homogeneous = np.column_stack((edge, np.ones(4))) @ matrix.T
+    weights = homogeneous[:, 2]
+    if not (np.all(weights > 1e-9) or np.all(weights < -1e-9)):
+        return None
+    outline = (homogeneous[:, :2] / weights[:, None]).astype(np.float32)
+    if not np.isfinite(outline).all() or not cv.isContourConvex(outline):
+        return None
+    try:
+        candidates = _candidate_pixels(image, 100)
+    except ValueError:
+        return None
+    return sum(cv.pointPolygonTest(outline, tuple(point), False) < 0 for point in candidates)
+
+
+def _prioritize_visible_anchor(stream, manifest, board, candidates):
+    """Order fitting originals only; count unlabelled candidates before human review."""
+    frames = {entry["index"]: entry for entry in manifest["frames"]}
+    evidence = []
+    for view in candidates:
+        image = decode_recorded_luma(read_payload(stream, frames[view.index]), manifest["mode"])
+        count = _marker_like_components_outside_board(image, view, board)
+        evidence.append((view, count))
+    plausible = [row for row in evidence if row[1] in (4, 5)]
+    report = {"basis": "unlabelled_component_hint", "physically_validated": False}
+    if evidence[0][1] in (4, 5):
+        view, count = evidence[0]
+    elif len(plausible) == 1:
+        view, count = plausible[0]
+    else:
+        return candidates, {**report, "status": "no_unique_hint"}
+    return [view, *[item for item in candidates if item.index != view.index]], {
+        **report, "status": "first_fit_hint", "index": view.index, "candidate_count": count,
+    }
+
+
+def suggest_club_annotation_views(
+    stream, manifest, board, *, calibration=None, prefer_visible_marker_anchor=False,
+):
     """Propose three fit and two disjoint review frames before reading any dots.
 
     Compatible optics can improve one weak fitting view before annotation.
@@ -319,6 +365,10 @@ def suggest_club_annotation_views(stream, manifest, board, *, calibration=None):
         advisory["supplemental_fit_view"] = {
             "index": extra.index, "frame_sha256": frames[extra.index],
         }
+    if prefer_visible_marker_anchor:
+        fit, advisory["fit_anchor_precheck"] = _prioritize_visible_anchor(
+            stream, manifest, board, fit,
+        )
     return {
         **{
             role: [

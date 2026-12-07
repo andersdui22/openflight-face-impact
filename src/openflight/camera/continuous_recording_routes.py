@@ -560,6 +560,9 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
 
         if data.get("rigid_board_attachment_confirmed") is not True:
             raise ValueError("Confirm that the checkerboard was rigidly attached to the club")
+        prefer_anchor = data.get("prefer_visible_marker_anchor", False)
+        if not isinstance(prefer_anchor, bool) or (prefer_anchor and named_view_reuse):
+            raise ValueError("A marker anchor hint requires a new marker fitting plan")
         optics = None if named_view_reuse else _recording_candidate(
             data.get("optics_candidate_json"), manifest
         )
@@ -574,7 +577,10 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
                         "Cache-Control": "no-store",
                     }
                 board, calibration = optics
-                return suggest_club_annotation_views(stream, manifest, board, calibration=calibration)
+                return suggest_club_annotation_views(
+                    stream, manifest, board, calibration=calibration,
+                    prefer_visible_marker_anchor=prefer_anchor,
+                )
         finally:
             _analysis_lock.release()
     if action == "multiview-marker-anchor-pixels":
