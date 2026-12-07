@@ -571,3 +571,32 @@ def test_unique_full_geometry_can_overrule_a_plausible_but_wrong_continuity_fit(
     assert _contact_pose({"departure_bracket_indexes": [8, 9], "contact_frame_estimate": 8.5}, match)[
         "estimate"
     ] is None
+
+
+def test_profiled_match_uses_strict_centroid_not_nearby_weak_centroid_as_observed():
+    from openflight.camera.real_shot_tracking import _profile_candidates
+
+    strong = [[5, 6], [14, 8], [31, 11], [10, 22]]
+    weak_center, strict_center = [29, 27], [28, 27]
+    tier = [*strong, strict_center]
+
+    def components(threshold):
+        return tier if threshold == 100 else [*strong, weak_center]
+
+    points, reliable = _profile_candidates(100, [*strong, weak_center], strong, components)
+    assert points == reliable == tier
+    assert weak_center not in reliable
+
+
+def test_profiled_match_never_promotes_a_weak_centroid_between_two_strict_centroids():
+    from openflight.camera.real_shot_tracking import _profile_candidates
+
+    strong = [[5, 6], [14, 8], [31, 11], [10, 22]]
+    weak = [29, 27]
+
+    def components(threshold):
+        return [*strong, [28, 27], [30, 27]] if threshold == 100 else [*strong, weak]
+
+    points, reliable = _profile_candidates(100, [*strong, weak], strong, components)
+    assert points == [*strong, weak]
+    assert reliable == strong

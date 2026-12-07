@@ -509,10 +509,15 @@ def _profile_candidates(level, primary, strong, components):
             neighbors = [other for other in combined if np.linalg.norm(xy - other) <= 2]
             if not neighbors:
                 combined.append(point)
-            if factor == 1 and len(neighbors) <= 1:
-                used = neighbors[0] if neighbors else point
-                if used not in reliable:
-                    reliable.append(used)
+            if factor == 1 and not neighbors:
+                reliable.append(point)
+            elif factor == 1 and len(neighbors) == 1 and neighbors[0] not in reliable:
+                weaker = neighbors[0]
+                # A stricter detection must support its own location. Multiple
+                # bright cores near a weak centroid do not validate that centroid.
+                if sum(np.linalg.norm(np.asarray(core) - weaker) <= 2 for core in candidates) == 1:
+                    combined[combined.index(weaker)] = point
+                    reliable.append(point)
             if len(combined) > 8:
                 # A crowded weak tier adds no evidence. Keep the intact strong
                 # tier for the separate geometry matcher, never a ranked subset.
