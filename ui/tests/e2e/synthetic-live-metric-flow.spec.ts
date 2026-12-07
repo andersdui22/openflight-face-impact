@@ -448,10 +448,23 @@ test('loads a bound surface review as a draft without assigning markers or chang
   expect(await current()).not.toHaveProperty('live_metric_setup');
 
   await setupPanel.getByRole('button', { name: 'Load saved surface measurements into draft' }).click();
-  for (const [index, alias] of ['A', 'B', 'C', 'D', 'E'].slice(0, markers.length).entries()) {
-    await setupPanel.getByLabel(`Marker for saved slot ${index + 1}`).selectOption(alias);
+  const proposed = setupPanel.getByRole('button', { name: 'Suggest saved reference order' });
+  await expect(proposed).toBeVisible({ timeout: 5000 });
+  await proposed.click();
+  const order = ['A', 'B', 'C', 'D', 'E'].slice(0, markers.length).join(', ');
+  await expect(setupPanel.getByLabel('Physical labels in saved pixel order')).toHaveValue(order);
+  await expect(setupPanel.getByRole('checkbox')).not.toBeChecked();
+  const source = setupPanel.getByLabel('Live marker identity source');
+  await expect(source).not.toHaveAttribute('required', '');
+  await expect(setupPanel.getByText('0 manual anchors for the next suggestion.')).toBeVisible();
+  expect(await current()).not.toHaveProperty('live_metric_setup');
+  if (process.env.OPENFLIGHT_REVIEWED_SLOT_SCREENSHOT) {
+    await proposed.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_REVIEWED_SLOT_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
-  await setupPanel.getByLabel('Live marker identity source').fill('Separately verified fixture identities');
+  await setupPanel.getByLabel('Marker for saved slot 1').selectOption('');
+  await expect(source).toHaveAttribute('required', '');
+  await proposed.click();
   await setupPanel.getByRole('checkbox').check();
   await setupPanel.getByRole('button', { name: 'Verify and save live setup' }).click();
   await expect(setupPanel.getByRole('status')).toContainText('Saved live reference');
@@ -459,6 +472,7 @@ test('loads a bound surface review as a draft without assigning markers or chang
     face_reference: { surface: 'planar', marker_xyz_mm: markers.map(({ xyzMm }: { xyzMm: number[] }) => xyzMm) },
     ball_radius_mm: 21.35,
     ball_radius_source: 'Separately measured fixture ball',
+    marker_binding_source: `Saved marker review for recording ${receipt.recordingId}; visually confirmed`,
     reference_confirmed: true,
   });
 });
