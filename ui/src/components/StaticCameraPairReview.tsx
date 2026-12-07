@@ -28,13 +28,36 @@ type FitSensitivity = {
   max_relative_rotation_delta_deg: number | null;
 };
 
+type HoldoutSensitivity = {
+  checked_subsets: number;
+  passing_subsets: number;
+  failing_omission_ids: string[];
+};
+
 type Fit = {
   held_out: { primary_rms_px: number; secondary_rms_px: number }[];
   fit_sensitivity?: FitSensitivity;
+  holdout_sensitivity?: HoldoutSensitivity;
   physically_validated: false;
   exposure_sync_verified: false;
   eligible_for_live_impact: false;
 };
+
+function compatibleHoldoutSensitivity(item: HoldoutSensitivity | undefined, fit: FitSensitivity | undefined) {
+  if (item === undefined) return true;
+  return (
+    !!item &&
+    !!fit &&
+    item.checked_subsets === fit.supported &&
+    Number.isInteger(item.passing_subsets) &&
+    item.passing_subsets >= 0 &&
+    item.passing_subsets <= item.checked_subsets &&
+    Array.isArray(item.failing_omission_ids) &&
+    item.failing_omission_ids.length === item.checked_subsets - item.passing_subsets &&
+    new Set(item.failing_omission_ids).size === item.failing_omission_ids.length &&
+    item.failing_omission_ids.every((id) => typeof id === 'string' && !fit.unresolved_pair_ids.includes(id))
+  );
+}
 
 const errorText = (failure: unknown) =>
   failure instanceof Error ? failure.message : 'The saved checkerboard could not be reviewed.';
@@ -405,6 +428,7 @@ export function StaticCameraPairReview({
         reviewed.exposure_sync_verified !== false ||
         reviewed.eligible_for_live_impact !== false ||
         !compatibleSensitivity(reviewed.fit_sensitivity) ||
+        !compatibleHoldoutSensitivity(reviewed.holdout_sensitivity, reviewed.fit_sensitivity) ||
         !Array.isArray(reviewed.held_out) ||
         reviewed.held_out.length !== groups.held_out_pairs.length ||
         !reviewed.held_out.every((row) =>
@@ -660,6 +684,23 @@ export function StaticCameraPairReview({
           )}
           {result.fit_sensitivity.unresolved_pair_ids.length > 0 && (
             <p>Unresolved after omission: {result.fit_sensitivity.unresolved_pair_ids.join(', ')}.</p>
+          )}
+          {result.holdout_sensitivity && (
+            <>
+              <p>
+                {result.holdout_sensitivity.passing_subsets} of {result.holdout_sensitivity.checked_subsets} fitted
+                alternatives passed the same independent board checks. The original review is unchanged.
+              </p>
+              {result.holdout_sensitivity.failing_omission_ids.length > 0 && (
+                <p>
+                  Independent checks failed when omitting:{' '}
+                  {result.holdout_sensitivity.failing_omission_ids
+                    .map((id) => id.replace(/^static-pair-([1-9]\d*)$/, 'fit pair $1'))
+                    .join(', ')}
+                  .
+                </p>
+              )}
+            </>
           )}
         </aside>
       )}

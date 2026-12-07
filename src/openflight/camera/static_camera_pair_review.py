@@ -80,6 +80,15 @@ class StaticPairFitSensitivity:
 
 
 @dataclass(frozen=True)
+class StaticPairHoldoutSensitivity:
+    """Passes of supported fit-only alternatives on the unchanged independent pairs."""
+
+    checked_subsets: int
+    passing_subsets: int
+    failing_omission_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class StaticCameraPairReview:
     """Maps primary optical coordinates into secondary optical coordinates."""
 
@@ -93,6 +102,7 @@ class StaticCameraPairReview:
     exposure_sync_verified: bool = False
     eligible_for_live_impact: bool = False
     fit_sensitivity: StaticPairFitSensitivity | None = None
+    holdout_sensitivity: StaticPairHoldoutSensitivity | None = None
 
 
 @dataclass(frozen=True)
@@ -215,11 +225,11 @@ def _scores(cv, objects, transform, optics, views):
                                    pair.source.secondary.frame_sha256, errors[0], errors[1])
 
 
-def _fit_subset_sensitivity(cv, objects, fitting, lenses, baseline):
+def _fit_subset_sensitivity(cv, objects, fitting, lenses, baseline, *, independent):  # pylint: disable=too-many-arguments
     if not 4 <= len(fitting) <= 6:
-        return StaticPairFitSensitivity("needs_four_to_six_fit_pairs")
+        return StaticPairFitSensitivity("needs_four_to_six_fit_pairs"), None
     center = baseline.inverse().translation_mm
-    distances, angles, unresolved = [], [], []
+    distances, angles, unresolved, check_failures = [], [], [], []
     for index, pair in enumerate(fitting):
         subset = (*fitting[:index], *fitting[index + 1:])
         try:
@@ -231,9 +241,20 @@ def _fit_subset_sensitivity(cv, objects, fitting, lenses, baseline):
         distances.append(float(np.linalg.norm(alternative.inverse().translation_mm - center)))
         cosine = (np.trace(baseline.rotation.T @ alternative.rotation) - 1.) / 2.
         angles.append(float(np.degrees(np.arccos(np.clip(cosine, -1., 1.)))))
-    return StaticPairFitSensitivity(
-        "unresolved_subset" if unresolved else "assessed", len(fitting), len(distances),
-        tuple(unresolved), max(distances, default=None), max(angles, default=None),
+        # The alternative is already fixed. Test it independently without
+        # selecting a different transform or moving any check pair into fit.
+        try:
+            tuple(_scores(cv, objects, alternative, lenses, independent))
+        except (ValueError, cv.error, np.linalg.LinAlgError):
+            check_failures.append(pair.source.pose_id)
+    return (
+        StaticPairFitSensitivity(
+            "unresolved_subset" if unresolved else "assessed", len(fitting), len(distances),
+            tuple(unresolved), max(distances, default=None), max(angles, default=None),
+        ),
+        StaticPairHoldoutSensitivity(
+            len(distances), len(distances) - len(check_failures), tuple(check_failures),
+        ),
     )
 
 
@@ -268,12 +289,15 @@ def review_static_camera_pair(  # pylint: disable=too-many-arguments
         paired = tuple(_register(cv, board, objects, (*fit, *held_out), cameras))
         fitting, independent = paired[:len(fit)], paired[len(fit):]
         relative = _refine(cv, objects, fitting, lenses)
+        fit_scores = tuple(_scores(cv, objects, relative, lenses, fitting))
+        held_out_scores = tuple(_scores(cv, objects, relative, lenses, independent))
+        fit_check, transfer_check = (
+            _fit_subset_sensitivity(cv, objects, fitting, lenses, relative, independent=independent)
+            if include_fit_sensitivity else (None, None)
+        )
         return StaticCameraPairReview(
-            *bindings, board, relative,
-            tuple(_scores(cv, objects, relative, lenses, fitting)),
-            tuple(_scores(cv, objects, relative, lenses, independent)),
-            fit_sensitivity=_fit_subset_sensitivity(cv, objects, fitting, lenses, relative)
-            if include_fit_sensitivity else None,
+            *bindings, board, relative, fit_scores, held_out_scores,
+            fit_sensitivity=fit_check, holdout_sensitivity=transfer_check,
         )
     except cv.error as error:  # pylint: disable=no-member
         raise ValueError("OpenCV could not review the static camera pair") from error

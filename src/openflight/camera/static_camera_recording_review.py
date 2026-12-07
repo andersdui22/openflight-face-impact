@@ -226,6 +226,8 @@ def review_static_recording_pair(primary, secondary, data, *, load):
                      zip(review.held_out, provenance[len(fit):], strict=True)],
         "evidence_class": "operator_reviewed_static_board_candidate",
         **({"fit_sensitivity": asdict(review.fit_sensitivity)} if review.fit_sensitivity else {}),
+        **({"holdout_sensitivity": asdict(review.holdout_sensitivity)}
+           if review.holdout_sensitivity else {}),
         "physically_validated": review.physically_validated,
         "exposure_sync_verified": review.exposure_sync_verified,
         "eligible_for_live_impact": review.eligible_for_live_impact,

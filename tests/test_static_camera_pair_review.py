@@ -216,3 +216,24 @@ def test_unresolved_subset_keeps_supported_original_static_review(scene, monkeyp
     assert diagnostics.unresolved_pair_ids == ("extra-fit",)
     assert len(result.held_out) == 2
     assert not result.physically_validated and not result.exposure_sync_verified
+
+
+def test_stable_fit_subsets_are_also_reported_against_the_unchanged_holdouts(scene):
+    fit, held = _extended_scene(scene)
+    original = _review(scene, fit=fit, held_out=held, include_fit_sensitivity=True)
+    shifted = replace(held[0], secondary=replace(
+        held[0].secondary, ordered_corners_px=held[0].secondary.ordered_corners_px + [-.49, .49],
+    ))
+    changed = _review(scene, fit=fit, held_out=(shifted, held[1]), include_fit_sensitivity=True)
+    # Each fitted subset still converges and fits its own inputs. The shifted
+    # independent observations still pass the baseline, but not every subset.
+    assert changed.fit_sensitivity == original.fit_sensitivity
+    assert changed.fit_sensitivity.supported == 4
+    np.testing.assert_array_equal(changed.secondary_from_primary.translation_mm,
+                                  original.secondary_from_primary.translation_mm)
+    assert original.holdout_sensitivity.checked_subsets == 4
+    assert original.holdout_sensitivity.passing_subsets == 4
+    assert changed.holdout_sensitivity.checked_subsets == 4
+    assert 0 < changed.holdout_sensitivity.passing_subsets < 4
+    assert "static-2" in changed.holdout_sensitivity.failing_omission_ids
+    assert not changed.physically_validated and not changed.exposure_sync_verified
