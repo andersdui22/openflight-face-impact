@@ -172,3 +172,32 @@ def test_plot_preserves_the_range_for_equally_low_vertices_without_inventing_a_p
     ]
     broken = analyze_ground_and_low_point(_reference(), sole, _samples((0, 2), (2, -1), (4, 2))[::2])
     assert broken.clearance_samples == ()
+
+
+@pytest.mark.parametrize("min_phase", (.5, .24))
+def test_clear_sampled_sole_cannot_certify_no_crossing_when_rotation_dips_between_frames(min_phase):
+    def pose_at(degrees, x, height):
+        angle = np.deg2rad(degrees)
+        c, s = np.cos(angle), np.sin(angle)
+        tilt = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+        return SolePoseSample(x, RigidFrameTransform(tilt, np.array([x * 4., 0, height])))
+
+    sole = np.array([[0., 0., -60.], [3., 0., -55.]])
+    theta = np.deg2rad(20.)
+    target = theta * (min_phase - .5)
+    dz = -60. * theta * np.sin(target)
+    start_height = 60. * np.cos(target) - dz * min_phase - .02
+    points = (
+        pose_at(-10, 10, start_height), pose_at(10, 11, start_height + dz), pose_at(10, 12, 65.),
+    )
+    if min_phase != .5:
+        assert start_height + dz / 2 > 60.  # Even the midpoint is clear in this case.
+    result = analyze_ground_and_low_point(_reference(), sole, points)
+
+    assert all(row.clearance_mm > 0 for row in result.clearance_samples)
+    assert result.first_contact.status == "withheld"
+    assert result.first_contact.reason == "rotating_sole_path_crosses_between_clear_samples"
+    assert result.first_contact.ball_relative_mm is None
+    assert analyze_ground_and_low_point(
+        _reference(), sole, (pose_at(-10, 10, 60.5), pose_at(10, 11, 60.5)),
+    ).first_contact.status == "no_crossing_in_model"

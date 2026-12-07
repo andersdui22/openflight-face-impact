@@ -52,6 +52,7 @@ on:
       - ui/src/components/StaticCameraPairReview.tsx
       - ui/src/components/RealShotBoardAnnotation.tsx
       - src/openflight/camera/recorded_ground_workflow.py
+      - src/openflight/camera/ground_impact.py
       - src/openflight/camera/mat_supported_ball_review.py
       - src/openflight/camera/experimental_face_markers.py
       - ui/src/components/FaceImpactContinuousRecording.tsx
