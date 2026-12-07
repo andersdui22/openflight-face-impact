@@ -404,3 +404,24 @@ def test_rejects_repeated_decoded_luminance_across_fit_and_held_out():
     assert fit["board_pixels_px"] != held_out["board_pixels_px"]
     with pytest.raises(ValueError, match="distinct luminance"):
         fit_recording_multiview_markers(BytesIO(payloads), manifest, data)
+
+
+def test_reversed_corner_order_does_not_make_an_existing_fit_view_independent():
+    points, fit, heldout = _case()
+    rotation, translation = map(lambda row: np.array(row, dtype=float), POSES[0])
+    board_rotation = cv.Rodrigues(rotation)[0]
+    # Reverse both board axes while preserving the original corner pixels.
+    # This is coherent geometry but not separate evidence from another view.
+    width = (BOARD.columns - 1) * BOARD.square_size_mm
+    height = (BOARD.rows - 1) * BOARD.square_size_mm
+    reversed_xyz = np.column_stack((width - points[:, 0], height - points[:, 1], points[:, 2]))
+    camera_xyz = reversed_xyz @ board_rotation.T + translation
+    pixels, _ = cv.projectPoints(
+        camera_xyz, np.zeros(3), np.zeros(3), CAMERA.camera_matrix, CAMERA.distortion,
+    )
+    reused = RegisteredMarkerView(
+        "reordered-view", SIZE, fit[0].board_pixels_px[::-1],
+        {label: tuple(point) for label, point in zip(fit[0].marker_pixels_px, pixels[:, 0], strict=True)},
+    )
+    with pytest.raises(ValueError, match="duplicate checkerboard"):
+        _solve(fit, [reused, *heldout[1:]])
