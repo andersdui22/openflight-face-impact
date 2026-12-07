@@ -1,4 +1,4 @@
-"""One-pixel sphere-size sensitivity on already qualified automatic observations."""
+"""Optical rim sensitivity on already qualified automatic observations."""
 
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -8,7 +8,7 @@ from typing import Literal
 import cv2 as cv
 import numpy as np
 
-from .contact_pixel_sensitivity import radial_rim_scenarios
+from .contact_pixel_sensitivity import radial_rim_scenarios, rim_quadrant_omissions
 from .real_shot_live_metric import (
     _fit_ball_center,
     _prepare_live_contact,
@@ -17,6 +17,15 @@ from .real_shot_live_metric import (
 from .real_shot_metric import MetricImpact
 
 # pylint: disable=protected-access,no-member
+
+
+@dataclass(frozen=True)
+class RimStressSummary:
+    """No synthetic scenario is a new image or a measurement uncertainty bound."""
+
+    attempted: int
+    supported: int
+    largest_supported_shift_mm: float | None
 
 
 @dataclass(frozen=True)
@@ -30,15 +39,17 @@ class NativeRimSizeReview:
     attempted: int
     supported: int
     largest_supported_shift_mm: float | None
+    sector_omissions: RimStressSummary
     physically_validated: Literal[False] = field(init=False, default=False)
     sensor_contact_time_known: Literal[False] = field(init=False, default=False)
 
 
-def _collect_shifts(profile, prepared, baseline):
+def _collect_shifts(profile, prepared, baseline, scenarios):
     width, height = profile.calibration.image_size
-    shifts = []
+    attempted, shifts = 0, []
     for index, samples in enumerate(prepared.rim_samples):
-        for changed in radial_rim_scenarios(samples):
+        for changed in scenarios(samples):
+            attempted += 1
             if changed is None or any(not (0 <= x < width and 0 <= y < height) for x, y in changed):
                 continue
             try:
@@ -50,11 +61,11 @@ def _collect_shifts(profile, prepared, baseline):
                 continue
             if candidate is not None:
                 shifts.append(hypot(candidate.x_mm - baseline.x_mm, candidate.y_mm - baseline.y_mm))
-    return shifts
+    return RimStressSummary(attempted, len(shifts), max(shifts, default=None))
 
 
 def review_native_rim_size(profile, observations, report, shot):
-    """Compare four one-endpoint alternatives without modifying the live result.
+    """Compare one-endpoint rim-size and quadrant-omission scenarios.
 
     Both original native endpoints and the unperturbed contact must pass
     first; the experiment cannot complete missing rays or promote a candidate.
@@ -69,9 +80,10 @@ def review_native_rim_size(profile, observations, report, shot):
     baseline = solve_live_contact_bracket(profile, *prepared.geometries)
     if baseline is None:
         raise ValueError("The estimated contact leaves the outline or sensitivity limits")
-    shifts = _collect_shifts(profile, prepared, baseline)
+    radial = _collect_shifts(profile, prepared, baseline, radial_rim_scenarios)
+    omitted = _collect_shifts(profile, prepared, baseline, rim_quadrant_omissions)
     return NativeRimSizeReview(
         (before, after), (prepared.native_sequences[before], prepared.native_sequences[after]),
-        (first, last), baseline, 2 * len(prepared.rim_samples),
-        len(shifts), max(shifts, default=None),
+        (first, last), baseline, radial.attempted, radial.supported,
+        radial.largest_supported_shift_mm, omitted,
     )

@@ -268,3 +268,13 @@ def test_full_marker_frame_is_not_described_as_a_partial_pose():
     stream, manifest, data = _retained(occluded=False)
     with pytest.raises(ValueError, match="already has four"):
         review_recorded_native_partial_rim(stream, manifest, {**data, "operation": "review_partial_markers"})
+
+
+def test_saved_rim_stress_cannot_rescue_an_unqualified_baseline():
+    from openflight.camera.recorded_native_partial_rim import review_recorded_native_partial_rim
+
+    stream, manifest, data = _retained(occluded=False)
+    initial = stream.getvalue()
+    with pytest.raises(ValueError, match="optical ball center must be in front"):
+        review_recorded_native_partial_rim(stream, manifest, {**data, "operation": "stress_ball_rim"})
+    assert stream.getvalue() == initial

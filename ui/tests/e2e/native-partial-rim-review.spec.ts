@@ -104,6 +104,31 @@ test('desktop reuses the saved native calibration with an independently marked f
         },
       });
     }
+    if (route.request().postDataJSON().operation === 'stress_ball_rim') {
+      expect(route.request().postDataJSON()).toEqual({
+        id,
+        club_id: namedClub.id,
+        club_profile: namedClub,
+        target_frame_index: target,
+        target_payload_sha256: targetHash,
+        operation: 'stress_ball_rim',
+      });
+      return route.fulfill({
+        json: {
+          status: 'conditional_ball_rim_stress',
+          recording_id: id,
+          target_frame_index: target,
+          target_payload_sha256: targetHash,
+          profile_revision: revision,
+          physically_validated: false,
+          sensor_contact_time_known: false,
+          archived: false,
+          frame_indexes: [6, 7],
+          size_shifts: { attempted: 4, supported: 3, largest_supported_shift_mm: 2.45 },
+          sector_omissions: { attempted: 8, supported: 7, largest_supported_shift_mm: 0.63 },
+        },
+      });
+    }
     if (route.request().postDataJSON().operation === 'compare_pose_paths') {
       const following = route.request().postDataJSON().pose_neighbor === 'following';
       expect(route.request().postDataJSON()).toEqual({
@@ -259,6 +284,15 @@ test('desktop reuses the saved native calibration with an independently marked f
   if (process.env.OPENFLIGHT_PARTIAL_MARKER_SCREENSHOT)
     await partial.screenshot({ path: process.env.OPENFLIGHT_PARTIAL_MARKER_SCREENSHOT, type: 'jpeg' });
   await partial.getByText('Check three visible club markers').click();
+  const stress = panel.getByLabel('Ball rim stress comparison');
+  await stress.getByText('Stress the original ball rim').click();
+  await stress.getByRole('button', { name: 'Run rim stress checks' }).click();
+  await expect(stress.getByRole('status')).toContainText('3 of 4 scenarios still qualified');
+  await expect(stress.getByRole('status')).toContainText('7 of 8 scenarios still qualified');
+  await expect(stress.getByRole('status')).toContainText('not a physical uncertainty bound');
+  if (process.env.OPENFLIGHT_RIM_STRESS_SCREENSHOT)
+    await stress.screenshot({ path: process.env.OPENFLIGHT_RIM_STRESS_SCREENSHOT, type: 'jpeg' });
+  await stress.getByText('Stress the original ball rim').click();
   const paths = panel.getByLabel('Contact pose model comparison');
   await paths.getByText('Compare two and three observed club poses').click();
   await paths.getByRole('button', { name: 'Use earlier pose' }).click();

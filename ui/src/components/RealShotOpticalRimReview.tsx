@@ -522,6 +522,47 @@ type NativePoseComparison = NativeScope & {
   };
 };
 
+type RimStressSummary = {
+  attempted: number;
+  supported: number;
+  largest_supported_shift_mm: number | null;
+};
+
+type NativeRimStress = NativeScope & {
+  status: 'conditional_ball_rim_stress';
+  sensor_contact_time_known: false;
+  frame_indexes: [number, number];
+  size_shifts: RimStressSummary;
+  sector_omissions: RimStressSummary;
+};
+
+function validRimStress(group: RimStressSummary | undefined, max: number) {
+  return (
+    !!group &&
+    Number.isInteger(group.attempted) &&
+    Number.isInteger(group.supported) &&
+    group.attempted >= group.supported &&
+    group.attempted <= max &&
+    group.supported >= 0 &&
+    (group.supported > 0
+      ? group.largest_supported_shift_mm !== null &&
+        Number.isFinite(group.largest_supported_shift_mm) &&
+        group.largest_supported_shift_mm >= 0
+      : group.largest_supported_shift_mm === null)
+  );
+}
+
+function RimStressResult({ label, group }: { label: string; group: RimStressSummary }) {
+  return (
+    <p>
+      {label}: {group.supported} of {group.attempted} scenarios still qualified.{' '}
+      {group.largest_supported_shift_mm === null
+        ? 'No supported shift to report.'
+        : `Largest supported shift: ${group.largest_supported_shift_mm.toFixed(2)} mm.`}
+    </p>
+  );
+}
+
 type SubpixelVariant = { baseline: PoseImpact | null; alternative: PoseImpact | null; withheld_reason: string | null };
 type NativeSubpixelComparison = NativeScope & {
   status: 'conditional_subpixel_comparison';
@@ -584,6 +625,8 @@ export function NativeReplayPartialRim({
   const [partialMarkers, setPartialMarkers] = useState<NativePartialMarkers>();
   const [partialError, setPartialError] = useState('');
   const [poseComparison, setPoseComparison] = useState<NativePoseComparison>();
+  const [rimStress, setRimStress] = useState<NativeRimStress>();
+  const [rimStressError, setRimStressError] = useState('');
   const [poseError, setPoseError] = useState('');
   const [subpixel, setSubpixel] = useState<NativeSubpixelComparison>();
   const [subpixelError, setSubpixelError] = useState('');
@@ -817,6 +860,34 @@ export function NativeReplayPartialRim({
     }
   }
 
+  async function stressBallRim() {
+    setBusy(true);
+    setRimStress(undefined);
+    setRimStressError('');
+    try {
+      const reply: NativeRimStress = await (
+        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'stress_ball_rim' })
+      ).json();
+      if (
+        !matchesOriginal(reply) ||
+        reply.status !== 'conditional_ball_rim_stress' ||
+        reply.sensor_contact_time_known !== false ||
+        !Array.isArray(reply.frame_indexes) ||
+        reply.frame_indexes.length !== 2 ||
+        reply.frame_indexes[0] !== original.index ||
+        reply.frame_indexes[1] !== original.index + 1 ||
+        !validRimStress(reply.size_shifts, 4) ||
+        !validRimStress(reply.sector_omissions, 8)
+      )
+        throw new Error('Ball rim stress results do not match these saved originals.');
+      setRimStress(reply);
+    } catch (failure) {
+      setRimStressError(failure instanceof Error ? failure.message : 'Ball rim stress unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function compareSubpixel() {
     setBusy(true);
     setSubpixel(undefined);
@@ -989,6 +1060,25 @@ export function NativeReplayPartialRim({
               />
             )}
             <p>These are software comparisons, not measured error or a change to the saved shot.</p>
+          </div>
+        )}
+      </details>
+      <details aria-label="Ball rim stress comparison">
+        <summary>Stress the original ball rim</summary>
+        <p>
+          On an already qualified contact estimate, check what changes if the rim moves by one pixel in or out, or if
+          one image quadrant is removed. No missing pixels are filled in.
+        </p>
+        <button type="button" disabled={busy} onClick={() => void stressBallRim()}>
+          Run rim stress checks
+        </button>
+        {rimStressError && <p role="alert">{rimStressError}</p>}
+        {rimStress && (
+          <div role="status">
+            <p>Original frames {rimStress.frame_indexes.join(', ')}.</p>
+            <RimStressResult label="One-pixel rim-size change" group={rimStress.size_shifts} />
+            <RimStressResult label="Omit one rim quadrant" group={rimStress.sector_omissions} />
+            <p>These are software scenarios, not a physical uncertainty bound or an update to the saved shot.</p>
           </div>
         )}
       </details>
