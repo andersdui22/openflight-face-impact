@@ -42,11 +42,25 @@ def _interval(clock, lo, hi):
     return isinstance(clock, str) and bool(clock) and isfinite(lo) and isfinite(hi) and lo <= hi
 
 
-def _review_brackets(ball, mat):
+def _covers_with_clearance(clear, clock, start, end):
+    return (
+        clear is not None
+        and clear.clock_id == clock
+        and _interval(clear.clock_id, clear.start, clear.end)
+        and clear.continuous_observation is True
+        and clear.start <= start <= end <= clear.end
+        and isfinite(clear.lower_clearance_mm)
+        and clear.lower_clearance_mm > 0
+    )
+
+
+def _review_brackets(ball, mat, clear):
     if mat.evidence != "observed_mat_contact":
         return GroundContactOrder("inconclusive", "mat_contact_was_not_observed")
     if mat.clock_id != ball.clock_id or not _interval(mat.clock_id, mat.earliest, mat.latest):
         return GroundContactOrder("inconclusive", "contact_clocks_are_not_comparable")
+    if _covers_with_clearance(clear, mat.clock_id, mat.earliest, mat.latest):
+        return GroundContactOrder("inconclusive", "mat_contact_conflicts_with_continuous_clearance")
     if ball.latest < mat.earliest:
         return GroundContactOrder("ball_first")
     if mat.latest < ball.earliest:
@@ -79,14 +93,7 @@ def review_contact_order(
         inside_shot = shot_window[0] <= mat.earliest <= mat.latest <= shot_window[1]
         if mat.clock_id == ball.clock_id and not inside_shot:
             return GroundContactOrder("inconclusive", "ground_candidate_outside_shot_window")
-        return _review_brackets(ball, mat)
-    if clear is not None and clear.clock_id == ball.clock_id:
-        if (
-            _interval(clear.clock_id, clear.start, clear.end)
-            and clear.continuous_observation is True
-            and clear.start <= shot_window[0] <= shot_window[1] <= clear.end
-            and isfinite(clear.lower_clearance_mm)
-            and clear.lower_clearance_mm > 0
-        ):
-            return GroundContactOrder("no_ground_contact")
+        return _review_brackets(ball, mat, clear)
+    if _covers_with_clearance(clear, ball.clock_id, *shot_window):
+        return GroundContactOrder("no_ground_contact")
     return GroundContactOrder("inconclusive", "no_independent_contact_or_continuous_clearance")

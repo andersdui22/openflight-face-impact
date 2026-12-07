@@ -43,3 +43,26 @@ def test_full_continuous_clearance_is_a_distinct_evidence_case():
         replace(clear, lower_clearance_mm=0.0), replace(clear, clock_id="second"),
     ):
         assert review_contact_order(BALL, None, shot_window=WINDOW, clear=insufficient).order == "inconclusive"
+
+
+@pytest.mark.parametrize("bounds", [(6, 11), (15, 17)])
+def test_direct_mat_candidate_conflicting_with_independent_clearance_is_inconclusive(bounds):
+    mat = ContactBracket("elp", *bounds, "observed_mat_contact")
+    clear = ContactFreeWindow("elp", bounds[0] - 1, bounds[1] + 1, True, 2.0)
+    result = review_contact_order(BALL, mat, shot_window=WINDOW, clear=clear)
+    assert result.order == "inconclusive"
+    assert result.reason == "mat_contact_conflicts_with_continuous_clearance"
+    assert not result.physically_validated
+
+
+def test_partial_or_separate_clearance_does_not_contradict_a_mat_candidate():
+    mat = ContactBracket("elp", 15, 18, "observed_mat_contact")
+    base = ContactFreeWindow("elp", 14, 17, True, 2.0)
+    for nonconflicting in (
+        base, replace(base, end=20, clock_id="second"),
+        replace(base, end=20, continuous_observation=False),
+        replace(base, end=20, lower_clearance_mm=0.0),
+    ):
+        result = review_contact_order(BALL, mat, shot_window=WINDOW, clear=nonconflicting)
+        assert result.order == "ball_first"
+        assert not result.physically_validated
