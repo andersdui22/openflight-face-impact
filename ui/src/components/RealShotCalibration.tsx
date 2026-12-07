@@ -1,3 +1,4 @@
+import { isStaticReviewOptics } from '../utils/staticReviewOptics';
 import { useEffect, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
@@ -104,6 +105,7 @@ export function RealShotCalibration({
   onCandidate,
   sessionOptics,
   onOpenClubLibrary,
+  onSaveStaticOptics,
 }: {
   recordingId: string;
   disabled: boolean;
@@ -112,6 +114,7 @@ export function RealShotCalibration({
   onCandidate: (value: OpticsCandidate) => void;
   sessionOptics?: OpticsCandidate | null;
   onOpenClubLibrary?: () => void;
+  onSaveStaticOptics?: (value: OpticsCandidate) => void;
 }) {
   const [columns, setColumns] = useState('');
   const [rows, setRows] = useState('');
@@ -121,6 +124,7 @@ export function RealShotCalibration({
   const [geometry, setGeometry] = useState('');
   const [candidate, setCandidate] = useState<OpticsCandidate | null>(null);
   const [error, setError] = useState('');
+  const [savedStandalone, setSavedStandalone] = useState('');
   const [busy, setBusy] = useState(false);
   const [optics, setOptics] = useState<File | null>(null);
   const [boardFrame, setBoardFrame] = useState('');
@@ -163,6 +167,7 @@ export function RealShotCalibration({
 
   async function fitCandidate(automatic = false) {
     setCandidate(null);
+    setSavedStandalone('');
     setError('');
     setBusy(true);
     try {
@@ -261,6 +266,25 @@ export function RealShotCalibration({
               Continue in Club library with these optics
             </button>
           )}
+          {onSaveStaticOptics && isStaticReviewOptics(candidate) && (
+            <button
+              type="button"
+              disabled={disabled || busy}
+              onClick={() => {
+                try {
+                  onSaveStaticOptics(candidate);
+                  setError('');
+                  setSavedStandalone('Optics saved independently for static review on this computer.');
+                } catch (failure) {
+                  setSavedStandalone('');
+                  setError(failure instanceof Error ? failure.message : 'Camera optics could not be saved.');
+                }
+              }}
+            >
+              Save optics for static camera review
+            </button>
+          )}
+          {savedStandalone && <p aria-live="polite">{savedStandalone}</p>}
           <button onClick={() => download(candidate, 'calibration-candidate')}>
             Export calibration candidate JSON
           </button>

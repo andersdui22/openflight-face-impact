@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isStaticReviewOptics, readStaticReviewOptics, saveStaticReviewOptics } from './staticReviewOptics';
+
+const key = 'openflight.face-impact.static-review-optics.v1';
+const fixture = (camera = 'primary', hash = 'a') => ({
+  schema: 'openflight-real-shot-calibration-candidate-v1',
+  recording_id: 'a'.repeat(32),
+  camera_identity: camera,
+  mode: { width: 640, height: 480, pixel_format: 'NV12', numerator: 210, denominator: 1 },
+  candidate_sha256: hash.repeat(64),
+  geometry: null,
+  optics: {
+    camera_matrix: [
+      [700, 0, 320],
+      [0, 700, 240],
+      [0, 0, 1],
+    ],
+    distortion: [0, 0, 0, 0, 0],
+    fit_rms_px: 0.14,
+    held_out_rms_px: [0.15, 0.18, 0.15],
+  },
+});
+
+function store(saved: string | null = null) {
+  const values = new Map<string, string>(saved === null ? [] : [[key, saved]]);
+  vi.stubGlobal('window', {
+    localStorage: {
+      getItem: (id: string) => values.get(id) ?? null,
+      setItem: (id: string, value: string) => values.set(id, value),
+    },
+  });
+  return values;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('standalone static review optics', () => {
+  it('saves two exact camera revisions without a club profile or rewriting an identical revision', () => {
+    const values = store();
+    const a = fixture();
+    const b = fixture('overhead', 'b');
+    expect(saveStaticReviewOptics(a)).toEqual([a]);
+    expect(saveStaticReviewOptics(b)).toEqual([a, b]);
+    const old = values.get(key);
+    expect(saveStaticReviewOptics(a)).toEqual([a, b]);
+    expect(values.get(key)).toBe(old);
+    expect(readStaticReviewOptics()).toEqual([a, b]);
+  });
+  it('never overwrites same-label optics with changed mode or values', () => {
+    const values = store();
+    const original = fixture();
+    saveStaticReviewOptics(original);
+    const old = values.get(key);
+    const changed = { ...original, mode: { ...original.mode, numerator: 60 } };
+    expect(() => saveStaticReviewOptics(changed)).toThrow('different saved contents');
+    expect(values.get(key)).toBe(old);
+  });
+  it('does not silently replace an unreadable prior inventory', () => {
+    const invalid = '{invalid';
+    const values = store(invalid);
+    expect(readStaticReviewOptics()).toEqual([]);
+    expect(() => saveStaticReviewOptics(fixture())).toThrow();
+    expect(values.get(key)).toBe(invalid);
+  });
+  it('refuses to evict a saved candidate when full', () => {
+    const full = JSON.stringify({ version: 1, optics: [...'0123456789abcdef'].map((h) => fixture('camera', h)) });
+    const values = store(full);
+    expect(readStaticReviewOptics()).toHaveLength(16);
+    const extra = { ...fixture(), candidate_sha256: '01'.repeat(32) };
+    expect(() => saveStaticReviewOptics(extra)).toThrow('inventory is full');
+    expect(values.get(key)).toBe(full);
+  });
+  it('excludes club geometry and invalid optics shapes', () => {
+    expect(isStaticReviewOptics({ ...fixture(), geometry: {} })).toBe(false);
+    expect(isStaticReviewOptics({ ...fixture(), recording_id: 'arbitrary' })).toBe(false);
+    expect(isStaticReviewOptics({ ...fixture(), optics: { ...fixture().optics, held_out_rms_px: [0.8] } })).toBe(false);
+    expect(isStaticReviewOptics({ ...fixture(), optics: { ...fixture().optics, camera_matrix: [] } })).toBe(false);
+  });
+});

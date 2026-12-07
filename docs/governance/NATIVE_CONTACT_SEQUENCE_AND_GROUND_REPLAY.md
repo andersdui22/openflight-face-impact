@@ -84,3 +84,10 @@ calculated geometry, pixel data or a valid measurement. Resume requires
 the same two optics contents and renewed stillness/order and pitch
 confirmation; the original-frame review must be rerun. Missing or changed
 recordings are not substituted.
+
+An optics-only fit can be kept independently in the desktop application's
+local static-review inventory, without creating or changing a club profile.
+The exact saved candidate is available to the board review after program
+restart. An existing fingerprint is never overwritten with different
+contents, and no existing entry is evicted. Standalone saved optics are
+not applied to the live camera or Face Impact automatically.
