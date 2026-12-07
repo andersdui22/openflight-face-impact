@@ -5,7 +5,7 @@ import { RealShotBoardAnnotation, type AnnotationSplit, type FaceLandmarkChoice 
 import { readSurfaceDraft, surfaceDraftKey, surfaceDraftStorage, writeSurfaceDraft } from '../utils/surfaceReviewDraft';
 import type { FramePlan } from './RealShotBoardAnnotation';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
-import { saveRecordedSurfaceReview } from '../utils/recordedClubSurfaceReceipts';
+import { recordedSurfaceProfileBinding, saveRecordedSurfaceReview } from '../utils/recordedClubSurfaceReceipts';
 import { guestId, observeClubBag, readClubBag } from '../utils/realShotNamedClubStore';
 
 const sequence = (count: number, stem: string, label: string): FaceLandmarkChoice[] =>
@@ -52,6 +52,8 @@ type Result = {
   surface_fit_rms_mm: number;
   independent_surface_check_max_error_mm: number;
   scale_check_error_mm: number;
+  bulge_radius_mm?: number | null;
+  roll_radius_mm?: number | null;
   max_landmark_check_error_px: number;
   review_preview: SurfacePreview;
   named_club_face_review?: {
@@ -90,6 +92,7 @@ export function RealShotRecordedSurfaceReview({
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
   const [result, setResult] = useState<Result | null>(null);
+  const resultBinding = useRef<string | undefined>(undefined);
   const pending = useRef<AbortController | null>(null);
   const [bag, setBag] = useState(readClubBag);
   const [clubKey, setClubKey] = useState('');
@@ -268,7 +271,10 @@ export function RealShotRecordedSurfaceReview({
             clubResult.anatomical_marker_positions.length !== selected.reference_px.length))
       )
         throw new Error('The review did not match the selected saved club.');
-      if (!controller.signal.aborted) setResult(candidate);
+      if (!controller.signal.aborted) {
+        resultBinding.current = selected ? recordedSurfaceProfileBinding(selected) : undefined;
+        setResult(candidate);
+      }
     } catch (failure) {
       if (!controller.signal.aborted)
         setError(failure instanceof Error ? failure.message : 'Face surface review failed.');
@@ -280,8 +286,23 @@ export function RealShotRecordedSurfaceReview({
   async function saveReview() {
     const checked = result?.named_club_face_review;
     const hand = configuration.hand;
-    if (!selected || !result || !checked || !sameClub || working || disabled || (hand !== 'left' && hand !== 'right'))
+    if (
+      !selected ||
+      !result ||
+      !checked ||
+      checked.player_id !== selected.playerId ||
+      checked.club_id !== selected.id ||
+      result.recording_id !== recordingId ||
+      !sameClub ||
+      working ||
+      disabled ||
+      (hand !== 'left' && hand !== 'right')
+    )
       return;
+    if (resultBinding.current !== recordedSurfaceProfileBinding(selected)) {
+      setError('The club reference changed. Run the surface review again before saving.');
+      return;
+    }
     setError('');
     setSavedNotice('');
     setWorking(true);
@@ -293,6 +314,16 @@ export function RealShotRecordedSurfaceReview({
         surface: result.surface,
         handedness: hand,
         preview: result.review_preview,
+        markerGeometry: {
+          markers: checked.anatomical_marker_positions.map((row) => ({
+            markerId: row.marker_id,
+            xyzMm: row.xyz_face_mm,
+          })),
+          ...(result.surface === 'curved' && {
+            bulgeRadiusMm: result.bulge_radius_mm ?? undefined,
+            rollRadiusMm: result.roll_radius_mm ?? undefined,
+          }),
+        },
         independentSurfaceErrorMm: result.independent_surface_check_max_error_mm,
         independentScaleErrorMm: result.scale_check_error_mm,
       });
