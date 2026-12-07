@@ -155,3 +155,22 @@ def test_unused_adjacent_pixel_does_not_invalidate_integer_row_rim_sample(kind):
     using_lower_row = np.array([[[2.5, 2.01]]])
     with pytest.raises(ValueError, match="clipped|exclusion"):
         _interpolated_luminance(image, using_lower_row, 250, mask)
+
+
+def test_subpixel_solves_the_bilinear_intensity_at_the_midpoint_crossing():
+    from openflight.camera.subpixel_optical_rim import _find_crossings, _interpolated_luminance
+
+    image = np.full((6, 6), 30, dtype=np.uint8)
+    image[2:4, 2:4] = [[180, 100], [130, 90]]
+    positions = np.array([[[2., 2.], [2.5, 2.5], [2.9, 2.9]]])
+
+    def sample(points):
+        return _interpolated_luminance(image, points, 250, None)
+
+    values = sample(positions)
+    actual = _find_crossings(values, positions, 120, sample=sample)
+    # Along the diagonal the original four pixels yield 180 - 130t + 40t².
+    expected = 2 + (130 - np.sqrt(130**2 - 4 * 40 * 60)) / 80
+    np.testing.assert_allclose(actual, [[expected, expected]], atol=2e-5, rtol=0)
+    assert sample(actual)[0] == pytest.approx(120, abs=.002)
+    assert np.linalg.norm(actual - _find_crossings(values, positions, 120)) > .01
