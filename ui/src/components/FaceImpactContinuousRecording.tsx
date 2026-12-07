@@ -44,6 +44,7 @@ import type { LiveSetupArea } from './LiveImpactWithheldNotice';
 import { replayProfileObservation } from '../utils/replayProfileDots';
 import { ReplayImagePoseOverlay } from './ReplayImagePoseOverlay';
 import { replayPlaybackStep, type ReplayPacing } from '../utils/replayPlaybackTiming';
+import { savedDeparture, savedDepartureConfirmation } from '../utils/replayRecordedDeparture';
 
 interface RecordingStatus {
   id?: string;
@@ -92,6 +93,7 @@ type Recording = {
   identity?: { opened?: string; backend?: string };
   automatic_shot?: {
     replay_departure_bracket_indexes?: [number, number];
+    replay_confirmation_frame_index?: number;
     detection_settings?: unknown;
     club_id?: string | null;
     replay_calibration_revision?: string | null;
@@ -101,22 +103,6 @@ type Recording = {
   candidate_diagnostic?: { decision: keyof typeof candidateDecisions; reason: string };
   candidate_review?: { classification: CandidateClassification } | null;
 };
-
-function savedDeparture(recording: Recording | null) {
-  const hint = recording?.automatic_shot?.replay_departure_bracket_indexes;
-  if (!Array.isArray(hint) || hint.length !== 2 || !recording) return undefined;
-  const [before, after] = hint;
-  if (
-    !Number.isInteger(before) ||
-    !Number.isInteger(after) ||
-    before < 0 ||
-    before >= after ||
-    recording.frames[before]?.index !== before ||
-    recording.frames[after]?.index !== after
-  )
-    return undefined;
-  return [before, after] as const;
-}
 
 type Observation = {
   index: number;
@@ -305,6 +291,7 @@ export function FaceImpactContinuousRecording({
   const replayOnly = Boolean(originalImport || candidateDiagnostic);
   const review = recording?.candidate_review;
   const savedBracket = savedDeparture(recording);
+  const savedConfirmation = savedDepartureConfirmation(recording);
   const frame = recording?.frames[index];
   const nextFrame = recording?.frames[index + 1];
   const step = replayPlaybackStep(frame, nextFrame, pacing);
@@ -1474,6 +1461,31 @@ export function FaceImpactContinuousRecording({
               Saved ball departure: clip frames {savedBracket[0]} → {savedBracket[1]}. This is not a measured contact
               time.
             </p>
+          )}
+          {savedBracket && (
+            <section aria-label="Saved departure confirmation">
+              {savedConfirmation ? (
+                <>
+                  <p>
+                    Saved confirmation: clip frame {savedConfirmation.index}
+                    {savedConfirmation.original_export_frame_index !== undefined &&
+                      ` · original frame ${savedConfirmation.original_export_frame_index}`}
+                    . This is a recording receipt, not a measurement of contact time.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlaying(false);
+                      setIndex(savedConfirmation.index);
+                    }}
+                  >
+                    Go to saved confirmation
+                  </button>
+                </>
+              ) : (
+                <p>No original confirmation is available in this clip. Check whether the export includes it.</p>
+              )}
+            </section>
           )}
           <div className="impact-controls__fields">
             <button

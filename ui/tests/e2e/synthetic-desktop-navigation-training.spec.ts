@@ -574,6 +574,17 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(upload.getByRole('status')).toContainText('41 original frames verified and opened for Replay.');
     await expect(page.getByLabel('Imported recording provenance')).toContainText('original frames 0–40');
     await expect(page.getByText(`Frame ${before} · original frame ${before}`, { exact: false })).toBeVisible();
+    const confirmation = manifest.automatic_shot.replay_confirmation_frame_index;
+    expect(copied.automatic_shot.replay_confirmation_frame_index).toBe(confirmation);
+    const receipt = page.getByLabel('Saved departure confirmation');
+    await expect(receipt).toContainText(`original frame ${confirmation}`);
+    await expect(receipt).toContainText('not a measurement of contact time');
+    await receipt.getByRole('button', { name: 'Go to saved confirmation' }).click();
+    await expect(
+      page.getByText(new RegExp(`^Frame ${confirmation} · original frame ${confirmation} · driver`))
+    ).toBeVisible();
+    if (process.env.OPENFLIGHT_CONFIRMATION_SCREENSHOT)
+      await receipt.screenshot({ path: process.env.OPENFLIGHT_CONFIRMATION_SCREENSHOT, type: 'jpeg' });
     if (process.env.OPENFLIGHT_ORIGINAL_IMPORT_SCREENSHOT) {
       await upload.scrollIntoViewIfNeeded();
       await page.screenshot({ path: process.env.OPENFLIGHT_ORIGINAL_IMPORT_SCREENSHOT, type: 'jpeg', quality: 72 });
