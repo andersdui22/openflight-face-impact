@@ -35,3 +35,15 @@ pixels, and address-depth agreement is checked without trying a later
 alternative based on a metric fit. The original departure, foreground
 confirmation, calibrated marker pose, physical limits, and live calculation
 are unchanged. No overlay is saved as a measurement.
+
+## Separating marker and ball subpixel changes
+
+The retained native Replay comparison can run the existing raw marker-lobe
+fit and ball-rim interpolation independently on the same saved departure
+pair. The marker-only comparison keeps the qualified ball fit; the
+ball-only comparison keeps the qualified marker pose. Neither may rescue
+an unsupported baseline, change an identity, reassign the saved
+calibration, or publish a replacement impact. A comparison can withhold
+one alternative without forcing the other to fail. The displayed shift
+compares software models; it is not the measured error or a sensor-time
+estimate. No result or profile is modified.

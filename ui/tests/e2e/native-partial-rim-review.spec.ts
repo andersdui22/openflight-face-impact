@@ -92,6 +92,37 @@ test('desktop reuses the saved native calibration with an independently marked f
         },
       });
     }
+    if (route.request().postDataJSON().operation === 'compare_subpixel') {
+      expect(route.request().postDataJSON()).toEqual({
+        id,
+        club_id: namedClub.id,
+        club_profile: namedClub,
+        target_frame_index: target,
+        target_payload_sha256: targetHash,
+        operation: 'compare_subpixel',
+      });
+      return route.fulfill({
+        json: {
+          status: 'conditional_subpixel_comparison',
+          recording_id: id,
+          target_frame_index: target,
+          target_payload_sha256: targetHash,
+          profile_revision: revision,
+          physically_validated: false,
+          sensor_contact_time_known: false,
+          archived: false,
+          frame_indexes: [6, 7],
+          comparison: {
+            marker_pose: { baseline: { x_mm: 2, y_mm: 1 }, alternative: { x_mm: 2.4, y_mm: 1 }, withheld_reason: null },
+            ball_rim: {
+              baseline: { x_mm: 2, y_mm: 1 },
+              alternative: null,
+              withheld_reason: 'Original ball edge was unclear.',
+            },
+          },
+        },
+      });
+    }
     if (route.request().postDataJSON().operation === 'suggest_foreground') {
       expect(route.request().postDataJSON()).toEqual({
         id,
@@ -175,6 +206,17 @@ test('desktop reuses the saved native calibration with an independently marked f
     await paths.screenshot({ path: process.env.OPENFLIGHT_POSE_PATH_SCREENSHOT, type: 'jpeg' });
   }
   await paths.getByText('Compare two and three observed club poses').click();
+  const subpixel = panel.getByLabel('Native subpixel contact comparison');
+  await subpixel.getByText('Compare subpixel marker and ball models').click();
+  await subpixel.getByRole('button', { name: 'Compare subpixel models' }).click();
+  await expect(subpixel.getByRole('status')).toContainText('Marker lobe fit: Conditional model change 0.40 mm');
+  await expect(subpixel.getByRole('status')).toContainText(
+    'Ball rim interpolation: Withheld. Original ball edge was unclear.'
+  );
+  await expect(subpixel.getByRole('status')).toContainText('not measured error');
+  if (process.env.OPENFLIGHT_NATIVE_SUBPIXEL_SCREENSHOT)
+    await subpixel.screenshot({ path: process.env.OPENFLIGHT_NATIVE_SUBPIXEL_SCREENSHOT, type: 'jpeg' });
+  await subpixel.getByText('Compare subpixel marker and ball models').click();
   await panel.getByRole('button', { name: 'Load last stationary original' }).click();
   const frame = panel.getByRole('img', { name: /Original frame 6/ });
   await expect(frame).toBeVisible();

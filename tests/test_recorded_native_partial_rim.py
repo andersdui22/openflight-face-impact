@@ -83,11 +83,11 @@ def test_replay_reconstructs_qualified_native_partial_rim_from_original_saved_ev
     assert result["review"]["candidate"]["angular_span_deg"] >= 210.
 
 
-@pytest.mark.parametrize("operation", ("review", "compare_pose_paths", "earlier_opt_in"))
+@pytest.mark.parametrize("operation", ("review", "compare_pose_paths", "earlier_opt_in", "compare_subpixel"))
 def test_local_native_review_never_writes_history_or_originals(local_review, operation):  # noqa: F811
     _, path, call, _ = local_review
     earlier = operation == "earlier_opt_in"
-    stream, manifest, data = _retained(occluded=operation != "compare_pose_paths", address_glare=earlier)
+    stream, manifest, data = _retained(occluded=operation in ("review", "earlier_opt_in"), address_glare=earlier)
     data["operation"] = "review" if earlier else operation
     if earlier:
         data["allow_earlier_address"] = True
@@ -108,9 +108,16 @@ def test_local_native_review_never_writes_history_or_originals(local_review, ope
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json["archived"] is False
     assert call("continuous-metric-history").json["shots"] == []
-    if operation != "compare_pose_paths":
+    if operation in ("review", "earlier_opt_in"):
         assert response.json["address_frame_indexes"] == ([2, 3, 4] if earlier else [3, 4, 5])
         assert call(action, {**data, "observed_occlusion_xyxy": [1, 2, 650, 400]}).status_code == 422
+    elif operation == "compare_subpixel":
+        assert response.json["status"] == "conditional_subpixel_comparison"
+        assert response.json["frame_indexes"] == [6, 7]
+        assert set(response.json["comparison"]) == {"marker_pose", "ball_rim"}
+        assert not response.json["physically_validated"] and not response.json["sensor_contact_time_known"]
+        assert all(row["alternative"] is None and row["withheld_reason"]
+                   for row in response.json["comparison"].values())
     else:
         assert response.json["status"] == "conditional_pose_path_comparison"
         assert response.json["frame_indexes"] == [5, 6, 7]
@@ -196,3 +203,20 @@ def test_recorded_optical_review_uses_an_earlier_linked_block_only_if_enabled():
     assert result["target_frame_index"] == 6 and not result["physically_validated"] and not result["archived"]
     with pytest.raises(ValueError, match="only supported"):
         review_recorded_native_partial_rim(stream, manifest, {**data, "allow_earlier_address": "true"})
+
+def test_native_subpixel_models_share_the_baseline_but_can_withhold_independently():
+    from test_live_subpixel_pose_review import _scene_with_fractional_lobes
+
+    from openflight.camera.recorded_native_partial_rim import _subpixel_variants
+
+    scene = _scene_with_fractional_lobes(False)
+    variants = _subpixel_variants(*scene)
+    pose, ball = variants["marker_pose"], variants["ball_rim"]
+    assert pose["baseline"] == ball["baseline"] and pose["baseline"] is not None
+    assert pose["alternative"] is not None and ball["alternative"] is not None
+    x, y = map(round, scene[3]["local_clubhead"]["frames"][1]["positions_px"][0])
+    scene[1][1][1].image[y - 3:y + 4, x - 3:x + 4] = 26
+    variants = _subpixel_variants(*scene)
+    assert variants["marker_pose"]["alternative"] is None
+    assert variants["marker_pose"]["withheld_reason"]
+    assert variants["ball_rim"] == ball

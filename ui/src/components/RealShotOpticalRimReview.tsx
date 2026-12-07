@@ -510,6 +510,37 @@ type NativePoseComparison = NativeScope & {
   };
 };
 
+type SubpixelVariant = { baseline: PoseImpact | null; alternative: PoseImpact | null; withheld_reason: string | null };
+type NativeSubpixelComparison = NativeScope & {
+  status: 'conditional_subpixel_comparison';
+  sensor_contact_time_known: false;
+  frame_indexes: [number, number];
+  comparison: { marker_pose: SubpixelVariant; ball_rim: SubpixelVariant };
+};
+
+function validSubpixelVariant(value?: SubpixelVariant) {
+  return (
+    !!value &&
+    (value.baseline === null || finitePoseImpact(value.baseline)) &&
+    (value.alternative === null
+      ? typeof value.withheld_reason === 'string' && value.withheld_reason.length > 0
+      : finitePoseImpact(value.alternative) && finitePoseImpact(value.baseline))
+  );
+}
+
+function SubpixelVariantSummary({ label, variant }: { label: string; variant: SubpixelVariant }) {
+  const change =
+    variant.alternative && variant.baseline
+      ? Math.hypot(variant.alternative.x_mm - variant.baseline.x_mm, variant.alternative.y_mm - variant.baseline.y_mm)
+      : null;
+  return (
+    <p>
+      {label}:{' '}
+      {change === null ? `Withheld. ${variant.withheld_reason}` : `Conditional model change ${change.toFixed(2)} mm.`}
+    </p>
+  );
+}
+
 function finitePoseImpact(impact: PoseImpact | null): impact is PoseImpact {
   return impact != null && Number.isFinite(impact.x_mm) && Number.isFinite(impact.y_mm);
 }
@@ -536,6 +567,8 @@ export function NativeReplayPartialRim({
   const [result, setResult] = useState<NativeComparison>();
   const [poseComparison, setPoseComparison] = useState<NativePoseComparison>();
   const [poseError, setPoseError] = useState('');
+  const [subpixel, setSubpixel] = useState<NativeSubpixelComparison>();
+  const [subpixelError, setSubpixelError] = useState('');
   const [allowEarlierAddress, setAllowEarlierAddress] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -705,6 +738,34 @@ export function NativeReplayPartialRim({
     }
   }
 
+  async function compareSubpixel() {
+    setBusy(true);
+    setSubpixel(undefined);
+    setSubpixelError('');
+    try {
+      const reply: NativeSubpixelComparison = await (
+        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'compare_subpixel' })
+      ).json();
+      if (
+        !matchesOriginal(reply) ||
+        reply.status !== 'conditional_subpixel_comparison' ||
+        reply.sensor_contact_time_known !== false ||
+        !Array.isArray(reply.frame_indexes) ||
+        reply.frame_indexes.length !== 2 ||
+        reply.frame_indexes[0] !== original.index ||
+        reply.frame_indexes[1] !== original.index + 1 ||
+        !validSubpixelVariant(reply.comparison?.marker_pose) ||
+        !validSubpixelVariant(reply.comparison?.ball_rim)
+      )
+        throw new Error('Subpixel comparison does not match the saved originals and calibration.');
+      setSubpixel(reply);
+    } catch (failure) {
+      setSubpixelError(failure instanceof Error ? failure.message : 'Conditional subpixel comparison unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const chord = poseComparison?.comparison.baseline;
   const third = poseComparison?.comparison.three_pose;
   const separation = chord && third ? Math.hypot(chord.x_mm - third.x_mm, chord.y_mm - third.y_mm) : null;
@@ -765,6 +826,24 @@ export function NativeReplayPartialRim({
                 )}
               </>
             )}
+          </div>
+        )}
+      </details>
+      <details aria-label="Native subpixel contact comparison">
+        <summary>Compare subpixel marker and ball models</summary>
+        <p>
+          Each model changes one kind of input, using the same two originals and the same calibrated contact limits.
+        </p>
+        <button type="button" disabled={busy} onClick={() => void compareSubpixel()}>
+          Compare subpixel models
+        </button>
+        {subpixelError && <p role="alert">{subpixelError}</p>}
+        {subpixel && (
+          <div role="status">
+            <p>Original frames {subpixel.frame_indexes.join(', ')}.</p>
+            <SubpixelVariantSummary label="Marker lobe fit" variant={subpixel.comparison.marker_pose} />
+            <SubpixelVariantSummary label="Ball rim interpolation" variant={subpixel.comparison.ball_rim} />
+            <p>These are software comparisons, not measured error or a change to the saved shot.</p>
           </div>
         )}
       </details>
