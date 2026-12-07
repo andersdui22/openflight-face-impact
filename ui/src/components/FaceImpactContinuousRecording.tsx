@@ -1,3 +1,4 @@
+import { StaticReviewOpticsBackup } from './StaticReviewOpticsBackup';
 import { readStaticReviewOptics, saveStaticReviewOptics } from '../utils/staticReviewOptics';
 import { chooseSavedOptics, sameOpticsCamera, savedOpticsCatalog } from '../utils/savedOpticsCatalog';
 import { savedContactOptics } from '../utils/savedContactOptics';
@@ -1183,11 +1184,18 @@ export function FaceImpactContinuousRecording({
           />
         )}
         {desktop && (
-          <StaticCameraPairReview
-            optics={reviewedOpticsChoices}
-            recordings={recordings}
-            disabled={busy || active || liveShotsRunning}
-          />
+          <>
+            <StaticCameraPairReview
+              optics={reviewedOpticsChoices}
+              recordings={recordings}
+              disabled={busy || active || liveShotsRunning}
+            />
+            <StaticReviewOpticsBackup
+              count={independentOptics.length}
+              disabled={busy || active || liveShotsRunning}
+              onRestore={setIndependentOptics}
+            />
+          </>
         )}
       </FaceImpactDesktopArea>
       {desktop && (
