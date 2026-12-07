@@ -72,3 +72,12 @@ def test_one_sided_window_cannot_qualify_even_if_the_remaining_arc_is_sharp():
         frame[mask] = 220
     with pytest.raises(ValueError, match="distributed"):
         _review(frames, (mask,) * 4)
+
+
+def test_stationary_rim_cannot_use_identical_sampled_edges_with_unique_roi_corners():
+    disk = np.hypot(X - CENTER[0], Y - CENTER[1]) <= RADIUS
+    frames = [np.where(disk, 165, 28).astype(np.uint8) for _ in range(3)]
+    for index, frame in enumerate(frames):
+        frame[CENTER[1] + 30, CENTER[0] + 30] = 30 + index
+    with pytest.raises(ValueError, match="identical contributing rim pixels"):
+        _review(frames, masks=None)
