@@ -1,6 +1,7 @@
 """Review unlabeled observations along a calibrated, independently anchored pose chord."""
 
 from dataclasses import dataclass, field
+from itertools import combinations, product
 from typing import Literal
 
 import cv2 as cv
@@ -74,6 +75,18 @@ def _ordered_matches(distances):
         yield tuple(zip(map(int, eligible), map(int, closest), strict=True))
 
 
+def _competing_phase(frame, selected):
+    # A rejected four/five-dot or ambiguous phase can still accommodate a
+    # different three-dot explanation. Count only injective associations;
+    # treating the same blob as several dots would create a false veto.
+    eligible = frame <= _MAX_ERROR_PX
+    for slots in combinations(np.flatnonzero(eligible.any(axis=1)), 3):
+        for blobs in product(*(np.flatnonzero(eligible[slot]) for slot in slots)):
+            if len(set(blobs)) == 3 and tuple(zip(slots, blobs, strict=True)) != selected:
+                return True
+    return False
+
+
 def _verified_matches(distances):
     supported = {index: match for index, match in enumerate(_ordered_matches(distances)) if match}
     if not supported or len(set(supported.values())) != 1:
@@ -81,7 +94,11 @@ def _verified_matches(distances):
     start, stop = min(supported), max(supported)
     if start == 0 or stop == len(distances) - 1 or stop - start + 1 != len(supported):
         raise ValueError("The original candidates do not support a single interior pose phase")
-    return supported[start]
+    selected = supported[start]
+    if any(_competing_phase(frame, selected)
+           for index, frame in enumerate(distances) if index not in supported):
+        raise ValueError("A competing three-dot association remains along the pose path")
+    return selected
 
 
 def review_unlabelled_middle_markers(profile, observations, endpoint_views, candidates):
