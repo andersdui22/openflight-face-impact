@@ -951,3 +951,41 @@ def test_idle_golf_activity_does_not_save_a_shot(event):
     finally:
         live.stop()
         assert live.finished.wait(2)
+
+
+def test_unreproduced_live_candidate_remains_a_diagnostic_instead_of_a_shot():
+    """A rolling lock can outlive the independent address originals in its clip."""
+    saved, retained = [], []
+
+    def store(evidence, _provenance):
+        saved.append(evidence)
+        return evidence
+
+    def diagnostic(_metadata, _rows, event):
+        retained.append(event)
+        return "a" * 32
+
+    live = _live(store, diagnostics=diagnostic)
+    scene = synthetic_two_shot_sequence()["frames"]
+    try:
+        # The lightweight observer sees enough distinct images to lock initially.
+        for index in range(3):
+            live._observe(index, _frame(index, scene[9], content_index=index))
+        # A long run repeats the last visible address pixels. The retained tail
+        # can contain only one independent address original, then outgoing images.
+        for index in range(3, 15):
+            live._observe(index, _frame(index, scene[9], content_index=2))
+        live._observe(15, _frame(15, scene[9], content_index=15))
+        for index, image in enumerate(scene[10:15], 16):
+            live._observe(index, _frame(index, image, content_index=index))
+        _wait_for(lambda: bool(saved or retained))
+        assert not saved
+        assert live.confirmed_count == 0
+        assert live.diagnostics()["recent_candidate_events"][-1] == {
+            "reason": "unconfirmed_replay_departure",
+            "departure_bracket_indexes": [15, 16],
+            "decision_frame_index": 20,
+        }
+    finally:
+        live.stop()
+        assert live.finished.wait(2)

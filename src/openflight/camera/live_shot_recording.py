@@ -116,6 +116,8 @@ def _address_ball_reappears_immediately(report, shot, bracket):
 
 
 def _rejection_reason(observations, report, shot, bracket):
+    if shot is None:
+        return "unconfirmed_replay_departure"
     if _faint_gapped_candidate(report, shot, bracket):
         return "unconfirmed_faint_event"
     if not _continued_gapped_ball_motion(report, shot, bracket):
