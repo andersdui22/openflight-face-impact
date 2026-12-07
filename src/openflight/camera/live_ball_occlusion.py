@@ -5,7 +5,7 @@ from math import ceil, pi
 import cv2 as cv
 import numpy as np
 
-from .real_shot_marker_profile import GEOMETRIC_REACQUISITION
+from .real_shot_marker_profile import GEOMETRIC_REACQUISITION, adjacent_delivery_numbers
 
 
 def _measured_slots(row):
@@ -30,12 +30,35 @@ def _measured_motion(left, right, radius, count):
     return start, end, movement / speed
 
 
-def _club_approached_address(rows, bracket, address, radius):
+def _delivery_run_check(observations):
+    receipts = {index: getattr(frame, "driver_sample", None) or {}
+                for index, frame, _ in observations}
+    numbered = any(
+        item.get("delivery_sequence") is not None
+        or item.get("provenance") == "media_foundation_stream_sample"
+        for item in receipts.values()
+    )
+
+    def same_run(left, right):
+        if not numbered:
+            return True
+        for index in range(left, right):
+            first, second = receipts.get(index, {}), receipts.get(index + 1, {})
+            if second.get("discontinuity") is True or not adjacent_delivery_numbers(
+                first.get("delivery_sequence"), second.get("delivery_sequence"),
+            ):
+                return False
+        return True
+
+    return same_run
+
+
+def _club_approached_address(rows, bracket, address, radius, same_run):
     address = np.asarray(address)
     before, after = bracket
     nearby = [(idx, slots) for idx, slots in sorted(rows.items()) if before - 3 <= idx <= after]
     for (left_index, left), (right_index, right) in zip(nearby, nearby[1:]):
-        if right_index != left_index + 1:
+        if right_index != left_index + 1 or not same_run(left_index, after):
             continue
         motion = _measured_motion(left, right, radius, 3)
         if motion is not None:
@@ -117,5 +140,13 @@ def unsupported_ball_occlusion(observations, report, shot, bracket):
         row["index"]: _measured_slots(row) for row in shot["local_clubhead"]["frames"]
         if row.get("candidate_policy") != GEOMETRIC_REACQUISITION
     }
-    return not (_club_approached_address(measured, bracket, (x, y), radius)
-                or _ball_separates_from_passing_club(measured, bracket, confirmed, balls, (x, y), radius))
+    same_run = _delivery_run_check(observations)
+    return not (
+        _club_approached_address(measured, bracket, (x, y), radius, same_run)
+        or (
+            same_run(before, confirmed)
+            and _ball_separates_from_passing_club(
+                measured, bracket, confirmed, balls, (x, y), radius,
+            )
+        )
+    )
