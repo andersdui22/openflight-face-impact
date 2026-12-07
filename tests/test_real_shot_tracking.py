@@ -495,3 +495,17 @@ def test_repeated_delivery_does_not_reset_or_count_towards_an_address_lock():
     assert tracker.phase == "seeking"
     tracker.observe_image(frames[3], 3, detect_clubhead=False)
     assert tracker.phase == "locked"
+
+
+def test_slow_raster_drift_cannot_drag_address_lock_before_a_fast_transition():
+    tracker = RealShotTracker()
+    centers = [41, 42, 43, 44, 45, 46, 61, 75, None, 50, 51, 49, 50, 64, 78]
+    for index, center in enumerate(centers):
+        image = np.full((120, 160), 12, dtype=np.uint8)
+        if center is not None:
+            cv.circle(image, (center, 72), 10, 180, -1)
+        tracker.observe_image(image, index, detect_clubhead=False)
+
+    # Repeated small shifts cannot redefine where the original stationary ball
+    # was. A subsequent compact address still rearms and registers normally.
+    assert [shot["departure_bracket_indexes"] for shot in tracker.report()["shots"]] == [[12, 13]]

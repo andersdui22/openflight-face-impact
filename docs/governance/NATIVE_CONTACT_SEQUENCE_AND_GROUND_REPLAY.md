@@ -128,3 +128,9 @@ cannot reproduce the same departure bracket, the candidate remains a
 diagnostic instead of a confirmed saved shot. Repeated frames do not
 supply independent address observations. The configured window length
 and retention preferences are unchanged.
+
+The rolling image-plane address center still absorbs small localization
+jitter. If observations treated as stationary drift outside the same
+stationary tolerance around the original lock, the tracker asks for a
+fresh address. A moving highlight cannot indefinitely redefine that
+stationary position before a later apparent departure.
