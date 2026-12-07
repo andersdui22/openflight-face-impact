@@ -27,6 +27,7 @@ on:
       - src/openflight/camera/real_shot_pose_3d.py
       - src/openflight/camera/synthetic_face_landmark_pose.py
       - src/openflight/camera/real_shot_multiview_calibration.py
+      - src/openflight/camera/real_shot_checkerboard_selection.py
       - src/openflight/camera/partial_optical_rim_candidate.py
       - src/openflight/camera/optical_rim_candidate.py
       - src/openflight/camera/planar_face_rim_review.py

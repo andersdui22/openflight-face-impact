@@ -432,3 +432,36 @@ def test_marker_hint_changes_only_first_fit_order_not_checks(board_views, ambigu
     assert first["frame_sha256"] == next(
         entry["sha256"] for entry in manifest["frames"] if entry["index"] == first["index"]
     )
+
+
+def test_sideways_precheck_can_replace_the_middle_fit_view_and_keep_the_anchor():
+    from test_real_shot_multiview_calibration import BOARD, CAMERA, SIZE, cv
+
+    from openflight.camera.real_shot_checkerboard_selection import (
+        _board_direction_precheck,
+        _projection,
+    )
+
+    points = BOARD.object_points().astype(float)
+    board_center = points.mean(axis=0)
+    views = []
+    for index, degrees in enumerate((2., 4., 6., .8)):
+        tilt = np.deg2rad(degrees)
+        origin = board_center + 460 * np.array([np.sin(tilt), 0., -np.cos(tilt)])
+        rotation = np.array([.08, tilt, .01 * index])
+        matrix = cv.Rodrigues(rotation)[0]
+        pixels = cv.projectPoints(
+            points, rotation, -(matrix @ origin), CAMERA.camera_matrix, CAMERA.distortion,
+        )[0].reshape(-1, 2)
+        view = _projection(index, pixels, BOARD, SIZE)
+        assert view is not None
+        views.append(view)
+    report = _board_direction_precheck(views[:3], BOARD, CAMERA, spares=views[3:])
+    assert report == {
+        "basis": "unconfirmed_board_center_only",
+        "physically_validated": False,
+        "status": "board_direction_separation_seen",
+        "fit_frame_reselected": True,
+        "alternate_fitting_index": 3,
+        "replaced_fitting_index": 1,
+    }
