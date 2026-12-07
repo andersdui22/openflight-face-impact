@@ -107,6 +107,8 @@ for (const useSaved of [false, true]) {
         });
         expect(payload.optics_candidate_json).toBe(JSON.stringify(optics));
         expect(payload).not.toHaveProperty('history_profile');
+        if (useSaved) expect(payload).not.toHaveProperty('check_coupled_sensitivity');
+        else expect(payload.check_coupled_sensitivity).toBe(true);
         for (const frame of payload.annotations) {
           expect(frame.rim_xy_px).toHaveLength(8);
           expect(Object.keys(frame.marker_xy_px_by_id)).toEqual(['A', 'B', 'C', 'D']);
@@ -131,6 +133,17 @@ for (const useSaved of [false, true]) {
               method: 'one_observed_marker_held_out_per_trial',
               physically_validated: false,
               frames: [0, 1].map((frame_index) => ({ frame_index, attempted: 0, supported: 0, max_shift_mm: null })),
+            },
+            coupled_pixel_sensitivity: {
+              method: 'two_endpoint_coupled_pixel_stress',
+              step_px: 1,
+              physically_validated: false,
+              groups: {
+                same_whole_frame_translation: { attempted: 4, supported: 4, max_shift_mm: 0.01 },
+                same_relative_translation: { attempted: 4, supported: 3, max_shift_mm: 0.5 },
+                opposite_endpoint_relative_translation: { attempted: 4, supported: 0, max_shift_mm: null },
+                same_ball_rim_size: { attempted: 2, supported: 1, max_shift_mm: 0.8 },
+              },
             },
             impact: { x_mm: 9, y_mm: 6, radial_mm: 10.82, x_bounds_mm: [8.6, 9.4], y_bounds_mm: [5.9, 6.1] },
           },
@@ -212,10 +225,20 @@ for (const useSaved of [false, true]) {
       for (const [label, value] of Object.entries(fields)) await review.getByLabel(label).fill(value);
       await review.getByLabel('I verified the transition', { exact: false }).check();
       await review.getByLabel('Check sensitivity to leaving out one observed marker').check();
+      if (!useSaved) await review.getByLabel('Check sensitivity to linked optical changes in both frames').check();
+
       await submit.click();
       await expect(review.getByRole('status')).toContainText('not saved or physically validated');
       await expect(review.getByRole('status')).toContainText('X 9.00 mm; Y 6.00 mm');
       await expect(review.getByRole('status')).toContainText('8.60 to 9.40 mm');
+      const paired = review.getByRole('region', { name: 'Both-frame optical sensitivity' });
+      if (useSaved) await expect(paired).toHaveCount(0);
+      else {
+        await expect(paired).toContainText('0 of 4 scenarios supported; no supported shift.');
+        await expect(paired).toContainText('does not change the estimate or bound physical accuracy');
+        if (process.env.OPENFLIGHT_COUPLED_SCREENSHOT)
+          await paired.screenshot({ path: process.env.OPENFLIGHT_COUPLED_SCREENSHOT, type: 'jpeg' });
+      }
       const holdout = review.getByRole('region', { name: 'Observed marker holdout' });
       await expect(holdout.getByText('five observed markers are needed', { exact: false })).toHaveCount(2);
       if (!useSaved && process.env.OPENFLIGHT_HOLDOUT_SCREENSHOT)

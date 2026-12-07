@@ -395,3 +395,24 @@ def test_guided_marker_holdout_changes_only_the_diagnostic_with_five_observed_ma
         assert row["frame_index"] == index
         assert row["attempted"] == row["supported"] == 5
         assert row["max_shift_mm"] < 1e-4
+
+
+@pytest.mark.parametrize("family", ("iron", "wood"))
+def test_coupled_sensitivity_is_an_opt_in_comparison_not_a_changed_estimate(family):
+    frames, manifest, data = _draft() if family == "iron" else _curved_draft(family)
+    nominal = review_recorded_contact_draft(frames, manifest, data)
+    assert nominal["impact"] is not None
+    reviewed = review_recorded_contact_draft(
+        frames, manifest, {**data, "check_coupled_sensitivity": True},
+    )
+    evidence = reviewed.pop("coupled_pixel_sensitivity")
+    assert nominal == reviewed
+    assert not evidence["physically_validated"] and evidence["step_px"] == 1
+    assert evidence["method"] == "two_endpoint_coupled_pixel_stress"
+    assert sum(group["attempted"] for group in evidence["groups"].values()) == 14
+    assert sum(group["supported"] for group in evidence["groups"].values()) > 0
+    assert all(0 <= group["supported"] <= group["attempted"] for group in evidence["groups"].values())
+    assert evidence == review_recorded_contact_draft(
+        frames, manifest, {**data, "check_coupled_sensitivity": True},
+    )["coupled_pixel_sensitivity"]
+    print(f"{family}: {evidence['groups']}")

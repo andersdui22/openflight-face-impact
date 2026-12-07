@@ -3,7 +3,10 @@
 import math
 from copy import deepcopy
 
-from openflight.camera.contact_pixel_sensitivity import review_contact_pixel_sensitivity
+from openflight.camera.contact_pixel_sensitivity import (
+    review_contact_pixel_sensitivity,
+    review_paired_contact_pixel_sensitivity,
+)
 
 
 def test_single_endpoint_changes_no_inputs_and_counts_off_image_and_abstention():
@@ -91,3 +94,37 @@ def test_joint_stress_keeps_common_and_opposing_biases_separate():
         "attempted": 8, "supported": 8, "max_shift_mm": 2.0,
     }
     assert result["physically_validated"] is False
+
+def test_paired_check_distinguishes_relative_and_whole_frame_shifts_without_mutation():
+    original = {
+        "markers": [{"id": "A", "xy_px": [32, 32]}],
+        "silhouette_rim_px": [[40 + 10 * math.cos(a * math.pi / 12),
+                               45 + 8 * math.sin(a * math.pi / 12)] for a in range(24)],
+    }
+    inputs = [deepcopy(original), deepcopy(original)]
+    baseline = deepcopy(inputs)
+
+    def evaluate(rows):
+        assert len(rows) == 2 and all(row != original for row in rows)
+        gaps = []
+        for row in rows:
+            gaps.append([
+                (r - base_r) - (m - base_m)
+                for r, base_r, m, base_m in zip(
+                    row["silhouette_rim_px"][0], original["silhouette_rim_px"][0],
+                    row["markers"][0]["xy_px"], original["markers"][0]["xy_px"], strict=True,
+                )
+            ])
+        return {"x_mm": 1 + math.hypot(*(a + b for a, b in zip(*gaps, strict=True))),
+                "y_mm": 2 + math.dist(*gaps)}
+
+    response = review_paired_contact_pixel_sensitivity(
+        inputs, (100, 100), {"x_mm": 1, "y_mm": 2}, evaluate,
+    )
+    assert inputs == baseline
+    assert response["method"] == "two_endpoint_coupled_pixel_stress"
+    assert not response["physically_validated"]
+    assert response["groups"]["same_whole_frame_translation"]["max_shift_mm"] == 0
+    assert response["groups"]["same_relative_translation"]["max_shift_mm"] == 4
+    assert response["groups"]["opposite_endpoint_relative_translation"]["max_shift_mm"] == 4
+    assert response["groups"]["same_ball_rim_size"]["supported"] == 2

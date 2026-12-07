@@ -112,3 +112,67 @@ def review_contact_pixel_sensitivity(endpoints, image_size, nominal, evaluate):
         "step_px": 1, "physically_validated": False,
         "method": "one_axis_one_endpoint_pixel_stress", "groups": groups,
     }
+
+def _paired_cases(endpoints, group):
+    if group == "same_ball_rim_size":
+        alternatives = [tuple(radial_rim_scenarios(endpoint["silhouette_rim_px"]))
+                        for endpoint in endpoints]
+        for rims in zip(*alternatives, strict=True):
+            if any(rim is None for rim in rims):
+                yield None, ()
+                continue
+            yield [
+                {**endpoint, "silhouette_rim_px": rim}
+                for endpoint, rim in zip(endpoints, rims, strict=True)
+            ], [point for rim in rims for point in rim]
+        return
+    for dx, dy in _SHIFTS:
+        shifts = (
+            (dx, dy), (-dx, -dy) if group == "opposite_endpoint_relative_translation" else (dx, dy)
+        )
+        rim_side = 1 if group == "same_whole_frame_translation" else -1
+        variants = [_joint_translation(endpoint, *shift, rim_side=rim_side)
+                    for endpoint, shift in zip(endpoints, shifts, strict=True)]
+        if any(variant is None for variant, _ in variants):
+            yield None, ()
+        else:
+            yield [variant for variant, _ in variants], [
+                point for _, points in variants for point in points
+            ]
+
+
+def _paired_group(endpoints, bounds, anchor, evaluate, group):
+    attempted, shifts = 0, []
+    width, height = bounds
+    for variant, points in _paired_cases(endpoints, group):
+        attempted += 1
+        if variant is None or any(not (0 <= x < width and 0 <= y < height) for x, y in points):
+            continue
+        try:
+            result = evaluate(variant)
+        except (ValueError, cv.error, np.linalg.LinAlgError):
+            continue
+        if result is not None:
+            position = np.array([result["x_mm"], result["y_mm"]])
+            shifts.append(float(np.linalg.norm(position - anchor)))
+    return {
+        "attempted": attempted, "supported": len(shifts), "max_shift_mm": max(shifts, default=None),
+    }
+
+
+def review_paired_contact_pixel_sensitivity(endpoints, image_size, nominal, evaluate):
+    """Check coherent hypothetical errors across both endpoints, without replacing them."""
+    if len(endpoints) != 2:
+        raise ValueError("The coupled software stress check needs two contact endpoints")
+    anchor = np.array([nominal["x_mm"], nominal["y_mm"]])
+    return {
+        "step_px": 1, "physically_validated": False,
+        "method": "two_endpoint_coupled_pixel_stress",
+        "groups": {
+            group: _paired_group(endpoints, image_size, anchor, evaluate, group)
+            for group in (
+                "same_whole_frame_translation", "same_relative_translation",
+                "opposite_endpoint_relative_translation", "same_ball_rim_size",
+            )
+        },
+    }

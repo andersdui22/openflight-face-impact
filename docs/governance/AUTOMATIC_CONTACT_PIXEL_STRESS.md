@@ -31,3 +31,30 @@ separate from inferred geometry.
 ```sh
 uv run --extra camera pytest -q -s tests/test_automatic_contact_pixel_stress.py
 ```
+
+## Linked shifts for the guided Replay estimate
+
+The optional guided Replay check applies 14 artificial one-pixel
+scenarios to both annotated endpoint images. It reports separately:
+the same translation of both ball and club; matching ball-to-club
+displacement across the brackets; a reversal of that relative shift;
+and a coherent change in silhouette size. The original observation,
+nominal impact and existing solver gates are unchanged. Off-image or
+unsupported scenarios do not count as zero error.
+
+| Both-frame experiment | Plane supported | Curved wood supported |
+| --- | ---: | ---: |
+| Whole frame translated the same way | 4/4 | 4/4 |
+| Ball and club separated the same way | 0/4 | 0/4 |
+| Opposite relative displacement on the two frames | 0/4 | 4/4 |
+| Both rims expanded or shrunk | 0/2 | 0/2 |
+
+The largest estimated shifts for these synthetic scenes were 0.016 mm
+(plane, whole-frame) and 0.015 mm (wood, whole-frame). This is not a
+general accuracy figure, tolerance recommendation, or physical validation.
+The different support counts are expected: the contact hypotheses and
+geometry differ between the model fixtures.
+
+```sh
+uv run --extra camera pytest -q -s tests/test_real_shot_contact_evidence_draft.py -k coupled
+```

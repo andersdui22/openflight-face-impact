@@ -32,6 +32,65 @@ type PixelSensitivity = {
   };
 };
 
+const coupledCases = [
+  ['same_whole_frame_translation', 'Both images: ball and club shifted together', 4],
+  ['same_relative_translation', 'Both images: ball and club shifted apart the same way', 4],
+  ['opposite_endpoint_relative_translation', 'Ball-to-club shift reverses between images', 4],
+  ['same_ball_rim_size', 'Both ball silhouettes expanded or shrunk', 2],
+] as const;
+
+type CoupledSensitivity = {
+  step_px: 1;
+  physically_validated: false;
+  method: 'two_endpoint_coupled_pixel_stress';
+  groups: Record<(typeof coupledCases)[number][0], StressGroup>;
+};
+
+function validCoupledSensitivity(value?: CoupledSensitivity): value is CoupledSensitivity {
+  return (
+    value?.method === 'two_endpoint_coupled_pixel_stress' &&
+    value.physically_validated === false &&
+    value.step_px === 1 &&
+    coupledCases.every(([key, , count]) => {
+      const row = value.groups?.[key];
+      return (
+        row?.attempted === count &&
+        Number.isSafeInteger(row.supported) &&
+        row.supported >= 0 &&
+        row.supported <= count &&
+        (row.supported === 0
+          ? row.max_shift_mm === null
+          : row.max_shift_mm !== null && Number.isFinite(row.max_shift_mm) && row.max_shift_mm >= 0)
+      );
+    })
+  );
+}
+
+function CoupledSensitivitySummary({ value }: { value: CoupledSensitivity }) {
+  return (
+    <section aria-label="Both-frame optical sensitivity">
+      <h3>Both-frame optical sensitivity</h3>
+      <dl>
+        {coupledCases.map(([key, label]) => {
+          const row = value.groups[key];
+          return (
+            <div key={key}>
+              <dt>{label}</dt>
+              <dd>
+                {row.supported} of {row.attempted} scenarios supported
+                {row.max_shift_mm === null
+                  ? '; no supported shift.'
+                  : `; largest estimated shift ${row.max_shift_mm.toFixed(2)} mm.`}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      <p>Changes to both images are hypothetical. This does not change the estimate or bound physical accuracy.</p>
+    </section>
+  );
+}
+
 type MarkerHoldout = {
   method: 'one_observed_marker_held_out_per_trial';
   physically_validated: false;
@@ -251,6 +310,7 @@ export function RealShotContactEvidenceDraft({
   const [estimate, setEstimate] = useState<MetricShot | null>(null);
   const [error, setError] = useState('');
   const [sensitivity, setSensitivity] = useState<PixelSensitivity | null>(null);
+  const [coupledSensitivity, setCoupledSensitivity] = useState<CoupledSensitivity | null>(null);
   const [markerHoldout, setMarkerHoldout] = useState<MarkerHoldout | null>(null);
   const [withheld, setWithheld] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -269,6 +329,7 @@ export function RealShotContactEvidenceDraft({
   function invalidate() {
     setEstimate(null);
     setSensitivity(null);
+    setCoupledSensitivity(null);
     setMarkerHoldout(null);
     setWithheld(false);
     setError('');
@@ -367,6 +428,7 @@ export function RealShotContactEvidenceDraft({
         ...faceEvidence,
         departure_confirmed: form.has('confirmed'),
         check_pixel_sensitivity: form.has('pixelSensitivity'),
+        ...(form.has('coupledSensitivity') && { check_coupled_sensitivity: true }),
         check_marker_holdout: form.has('markerHoldout'),
         annotations: endpoints.map(({ index, frame_sha256, markers, rim }) => ({
           index,
@@ -398,6 +460,8 @@ export function RealShotContactEvidenceDraft({
           stress.step_px === 1
         )
           setSensitivity(stress);
+        const coupled = result.coupled_pixel_sensitivity as CoupledSensitivity | undefined;
+        if (form.has('coupledSensitivity') && validCoupledSensitivity(coupled)) setCoupledSensitivity(coupled);
         const held = result.marker_holdout as MarkerHoldout | undefined;
         if (
           form.has('markerHoldout') &&
@@ -632,6 +696,10 @@ export function RealShotContactEvidenceDraft({
               sensitivity to one-pixel annotation shifts
             </label>
             <label>
+              <input type="checkbox" name="coupledSensitivity" disabled={busy || !ready} onChange={invalidate} /> Check
+              sensitivity to linked optical changes in both frames
+            </label>
+            <label>
               <input type="checkbox" name="markerHoldout" disabled={busy || !ready} onChange={invalidate} /> Check
               sensitivity to leaving out one observed marker
             </label>
@@ -653,6 +721,7 @@ export function RealShotContactEvidenceDraft({
             {estimate.impact.y_bounds_mm.map((value) => value.toFixed(2)).join(' to ')} mm.
           </p>
           {sensitivity && <PixelSensitivitySummary value={sensitivity} />}
+          {coupledSensitivity && <CoupledSensitivitySummary value={coupledSensitivity} />}
           {markerHoldout && <MarkerHoldoutSummary value={markerHoldout} />}
         </div>
       )}
