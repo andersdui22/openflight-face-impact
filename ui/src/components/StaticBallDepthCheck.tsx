@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { readStaticBallHint, staticBallHintKey, writeStaticBallHint } from '../utils/staticBallSearchHint';
 
 type Point = [number, number];
 type Frame = { index: number; sha256: string };
@@ -39,7 +40,7 @@ function BallObservation({
 }) {
   const [id, setId] = useState('');
   const [index, setIndex] = useState('0');
-  const [view, setView] = useState<{ image: string; receipt: Frame; size: Point }>();
+  const [view, setView] = useState<{ image: string; receipt: Frame; size: Point; hintKey?: string }>();
   const [center, setCenter] = useState<Point | null>(null);
   const [radius, setRadius] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -91,13 +92,35 @@ function BallObservation({
         (response) => response.blob()
       );
       if (image.type !== 'image/png' || !image.size) throw new Error('The saved frame is not a readable PNG.');
-      if (!controller.signal.aborted) setView({ image: URL.createObjectURL(image), receipt, size: [width, height] });
+      if (!controller.signal.aborted)
+        setView({
+          image: URL.createObjectURL(image),
+          receipt,
+          size: [width, height],
+          hintKey: staticBallHintKey(manifest.identity?.opened, manifest.mode),
+        });
     } catch (failure) {
       if (!controller.signal.aborted)
         setError(failure instanceof Error ? failure.message : 'The original ball image could not be opened.');
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
+  }
+
+  const savedHint = view ? readStaticBallHint(view.hintKey, view.size) : undefined;
+
+  function selectRimHint(center: Point, radiusPx: number) {
+    if (!view) return;
+    setError('');
+    setCenter(center);
+    setRadius(radiusPx);
+    onChoice({
+      recording_id: id,
+      index: view.receipt.index,
+      frame_sha256: view.receipt.sha256,
+      center_hint_xy_px: center,
+      radius_hint_px: radiusPx,
+    });
   }
 
   return (
@@ -138,6 +161,11 @@ function BallObservation({
       {view && (
         <>
           <p>Click the visible ball center, then its edge. The points only guide the search.</p>
+          {savedHint && (
+            <button type="button" onClick={() => selectRimHint(savedHint.center, savedHint.radiusPx)}>
+              Reuse {label.toLowerCase()} search hint for this camera and mode
+            </button>
+          )}
           <div style={{ position: 'relative', maxWidth: '36rem' }}>
             <img
               src={view.image}
@@ -161,15 +189,8 @@ function BallObservation({
                   setError('Choose a visible ball edge at least 10 pixels from its center.');
                   return;
                 }
-                setError('');
-                setRadius(r);
-                onChoice({
-                  recording_id: id,
-                  index: view.receipt.index,
-                  frame_sha256: view.receipt.sha256,
-                  center_hint_xy_px: center,
-                  radius_hint_px: r,
-                });
+                writeStaticBallHint(view.hintKey, view.size, { center, radiusPx: r });
+                selectRimHint(center, r);
               }}
             />
             {center && (
@@ -200,7 +221,7 @@ export function StaticBallDepthCheck({
   const [primary, setPrimary] = useState<BallSelection | null>(null);
   const [secondary, setSecondary] = useState<BallSelection | null>(null);
   const [confirmed, setConfirmed] = useState(false);
-  const [radius, setRadius] = useState('');
+  const [radius, setRadius] = useState('21.335');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<StaticBallResult>();
@@ -271,9 +292,9 @@ export function StaticBallDepthCheck({
           <input
             type="number"
             min="0.01"
-            step="0.01"
+            step="0.001"
             value={radius}
-            placeholder="21.35"
+            placeholder="21.335"
             onChange={(e) => {
               setRadius(e.target.value);
               resetResult();
@@ -294,7 +315,8 @@ export function StaticBallDepthCheck({
         </label>
         <p>
           Review limits: at least 4° parallax, up to 2 mm between the two rays and 10 mm between depth estimates. These
-          are screening limits, not accuracy claims.
+          are screening limits, not accuracy claims. The default 21.335 mm is the nominal physical radius, not an image
+          measurement.
         </p>
         <button type="button" disabled={!ready} onClick={() => void review()}>
           {busy ? 'Checking both original images…' : 'Review stationary ball depth'}

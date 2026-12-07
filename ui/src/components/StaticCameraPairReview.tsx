@@ -324,6 +324,7 @@ export function StaticCameraPairReview({
   const [secondary, setSecondary] = useState<Selection | null>(null);
   const [boardConfirmed, setBoardConfirmed] = useState(false);
   const [pitch, setPitch] = useState(false);
+  const [captureSquare, setCaptureSquare] = useState('');
   const [reopenedNeedsBoardCheck, setReopenedNeedsBoardCheck] = useState(false);
   const [includeFitSensitivity, setIncludeFitSensitivity] = useState(false);
   const [split, setSplit] = useState<'fit_pairs' | 'held_out_pairs'>('fit_pairs');
@@ -347,8 +348,15 @@ export function StaticCameraPairReview({
     allPairs.some(({ primary: a, secondary: b }) =>
       [a.frame_sha256, b.frame_sha256].some((hash) => hash === primary.frame_sha256 || hash === secondary.frame_sha256)
     );
+  const capturePitch = captureSquare.trim() ? Number(captureSquare) : undefined;
+  const validPitch = capturePitch === undefined || (capturePitch >= 0.1 && capturePitch <= 250);
   const allowReview =
-    distinct && pitch && !reopenedNeedsBoardCheck && groups.fit_pairs.length >= 3 && groups.held_out_pairs.length >= 2;
+    distinct &&
+    pitch &&
+    validPitch &&
+    !reopenedNeedsBoardCheck &&
+    groups.fit_pairs.length >= 3 &&
+    groups.held_out_pairs.length >= 2;
 
   const enoughForSensitivity = groups.fit_pairs.length >= 4 && groups.fit_pairs.length <= 6;
 
@@ -358,6 +366,7 @@ export function StaticCameraPairReview({
     setGroups({ fit_pairs: [], held_out_pairs: [] });
     setBoardConfirmed(false);
     setPitch(false);
+    setCaptureSquare('');
     setReopenedNeedsBoardCheck(false);
     setIncludeFitSensitivity(false);
     setResult(undefined);
@@ -373,6 +382,7 @@ export function StaticCameraPairReview({
       primary_optics_candidate_json: JSON.stringify(primaryOptics),
       secondary_optics_candidate_json: JSON.stringify(secondaryOptics),
       measured_pitch_confirmed: pitch,
+      ...(capturePitch === undefined ? {} : { board_square_size_mm: capturePitch }),
       ...groups,
       ...(ballPacket
         ? { stationary_ball_check: ballPacket }
@@ -628,6 +638,26 @@ export function StaticCameraPairReview({
                   </button>
                 )
             )}
+            <label>
+              Measured square size for this static board (mm, optional){' '}
+              <input
+                type="number"
+                min="0.1"
+                max="250"
+                step="any"
+                value={captureSquare}
+                onChange={(e) => {
+                  setCaptureSquare(e.target.value);
+                  setPitch(false);
+                  setResult(undefined);
+                  setError('');
+                }}
+              />
+            </label>
+            <p>
+              Enter the measured size if this board differs from the one used for saved optics. Leave blank to use the
+              common saved square size. This does not change either camera's optics.
+            </p>
             <label>
               <input
                 type="checkbox"

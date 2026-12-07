@@ -341,6 +341,12 @@ def _camera_action(action, server):
         if server.shutdown_cleanup_started or server.camera_capture_runtime is not None:
             return {"error": "Camera setup unavailable during shutdown or another camera owner"}, 409
         current = server.windows_usb_runtime
+        if action.startswith("static-reference-"):
+            if not physical_camera_authorized() or sys.platform != "win32":
+                return {"error": "Native reference capture requires the Windows desktop app"}, 403
+            if action == "static-reference-capture" and current is not None:
+                return {"error": "Stop camera capture in Camera setup before taking stationary references"}, 409
+            return _static_reference_action(action, data)
         preferred = None
         if action == "restore-preferred-elp":
             if not physical_camera_authorized():
@@ -493,6 +499,28 @@ def _camera_action(action, server):
             _managed = None
             return {"stopped": True}
     return {"error": "Unknown camera setup action"}, 404
+
+
+def _static_reference_action(action, data):
+    from .static_reference_capture import StaticReferenceSession
+
+    key = "openflight_static_reference_session"
+    session = current_app.extensions.get(key)
+    if action == "static-reference-reset":
+        if session is not None:
+            session.close()
+            del current_app.extensions[key]
+        return {"reset": True}
+    if session is None:
+        session = current_app.extensions[key] = StaticReferenceSession()
+    if action == "static-reference-status":
+        return {"pairs": session.pairs, "cameras": session.cameras, "site": session.site}, 200, {"Cache-Control": "no-store"}
+    if action == "static-reference-capture":
+        return session.capture(data), 200, {"Cache-Control": "no-store"}
+    if action == "static-reference-export":
+        return send_file(session.export(), mimetype="application/zip", as_attachment=True,
+                         download_name="OpenFlight_Multikamera_Referencer.zip", max_age=0)
+    return {"error": "Unknown reference capture action"}, 404
 
 
 def _marker_geometry_review(action, data):

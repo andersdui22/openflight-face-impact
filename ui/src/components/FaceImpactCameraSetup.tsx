@@ -8,6 +8,7 @@ import {
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { FaceImpactDesktopArea, type FaceImpactPage } from './FaceImpactDesktopArea';
 import { FaceImpactNativeControls } from './FaceImpactNativeControls';
+import { StaticReferenceCapture } from './StaticReferenceCapture';
 import { FaceImpactOverheadCamera } from './FaceImpactOverheadCamera';
 import { useEffect, useRef, useState } from 'react';
 import type { PreviewState } from './FaceImpactCameraPreview';
@@ -421,6 +422,9 @@ export function FaceImpactCameraSetup({
           backendReady={!waitingForBackend}
         />
       )}
+      <div {...cameraOnly}>
+        <StaticReferenceCapture ownerActive={diagnostics !== null} active={page === undefined || page === 'camera'} />
+      </div>
       {page === 'vision' && (
         <p>
           Choose the device and load its modes under Camera setup. Start or reconnect there to apply a saved profile.
