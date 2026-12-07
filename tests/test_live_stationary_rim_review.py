@@ -111,3 +111,47 @@ def test_native_summary_reports_an_unexplained_address_problem_without_advancing
     review = summary["stationary_address_optical_review"]
     assert review == {"status": "withheld", "reason": "Stationary originals do not share reliable optical contrast levels"}
     assert summary["endpoints"] == [{"frame_index": 8}, {"frame_index": 9}]
+
+
+def _earlier_window():
+    rows, report, shot = _window()
+    for i in (4, 3):
+        frame = SimpleNamespace(
+            image=rows[0][1].image.copy(), driver_sample=_native_sample(i + 200),
+        )
+        frame.image[frame.image > 28] = 155 + i
+        rows.insert(0, (i, frame, False))
+        report["frames"].insert(0, {**report["frames"][0], "index": i})
+    shot["lock_frame_index"] = 3
+    rows[4][1].image[:, :CENTER[0]] = 28
+    return rows, report, shot
+
+
+def test_replay_can_use_latest_earlier_optical_block_only_on_explicit_opt_in():
+    rows, report, shot = _earlier_window()
+    with pytest.raises(ValueError, match="rim gap"):
+        _review(rows, report, shot)
+    review = review_native_stationary_address(
+        rows, report, shot, allow_earlier=True, thresholds=(75, 110, 142),
+    )
+    assert review.frame_indexes == (4, 5, 6)
+    assert review.delivery_sequences == (204, 205, 206)
+    assert all(sha256(frame.image.tobytes()).hexdigest() in review.original_luma_sha256
+               for index, frame, _ in rows if index in review.frame_indexes)
+    assert not review.rim.physically_validated
+
+
+@pytest.mark.parametrize("failure", ["moving", "missing", "repeat", "delivery"])
+def test_address_fallback_never_bypasses_missing_or_moving_bridge(failure):
+    rows, report, shot = _earlier_window()
+    if failure == "moving":
+        report["frames"][4]["ball"] = {"x": CENTER[0] + 8, "y": CENTER[1], "radius": RADIUS}
+    elif failure == "missing":
+        rows.pop(4)
+    elif failure == "repeat":
+        index, frame, _ = rows[4]
+        rows[4] = index, frame, True
+    else:
+        rows[4][1].driver_sample = _native_sample(207, discontinuity=True)
+    with pytest.raises(ValueError, match="No earlier stationary block qualified"):
+        review_native_stationary_address(rows, report, shot, allow_earlier=True, thresholds=(75, 110, 142))

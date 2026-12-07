@@ -16,7 +16,7 @@ from openflight.camera.real_shot_live_metric_profile import prepare_live_metric_
 # pylint: disable=no-member
 
 
-def _retained(*, occluded=True):
+def _retained(*, occluded=True, address_glare=False):
     manifest, club, setup = _setup()
     # Synthetic test scene, encoded in native layout; not a physical camera test.
     club["live_metric_setup"] = setup
@@ -37,6 +37,8 @@ def _retained(*, occluded=True):
         x_ball, y_ball = (320 + travel, 240) if occluded else (320, 240 - travel)
         disk = np.hypot(x - x_ball, y - y_ball) < 25
         image = np.where(disk, 165 + index, 28).astype(np.uint8)
+        if index == 5 and address_glare:
+            image[231:250, 338:347] = 253
         if index == 6 and occluded:
             image[215:267, 341:354] = 108
         for px in dots:
@@ -81,11 +83,14 @@ def test_replay_reconstructs_qualified_native_partial_rim_from_original_saved_ev
     assert result["review"]["candidate"]["angular_span_deg"] >= 210.
 
 
-@pytest.mark.parametrize("operation", ("review", "compare_pose_paths"))
+@pytest.mark.parametrize("operation", ("review", "compare_pose_paths", "earlier_opt_in"))
 def test_local_native_review_never_writes_history_or_originals(local_review, operation):  # noqa: F811
     _, path, call, _ = local_review
-    stream, manifest, data = _retained(occluded=operation == "review")
-    data["operation"] = operation
+    earlier = operation == "earlier_opt_in"
+    stream, manifest, data = _retained(occluded=operation != "compare_pose_paths", address_glare=earlier)
+    data["operation"] = "review" if earlier else operation
+    if earlier:
+        data["allow_earlier_address"] = True
     manifest["id"] = data["id"] = path.name
     manifest["schema"] = "openflight-continuous-v1"
     metadata = {key: value for key, value in manifest.items() if key != "frames"}
@@ -103,7 +108,8 @@ def test_local_native_review_never_writes_history_or_originals(local_review, ope
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json["archived"] is False
     assert call("continuous-metric-history").json["shots"] == []
-    if operation == "review":
+    if operation != "compare_pose_paths":
+        assert response.json["address_frame_indexes"] == ([2, 3, 4] if earlier else [3, 4, 5])
         assert call(action, {**data, "observed_occlusion_xyxy": [1, 2, 650, 400]}).status_code == 422
     else:
         assert response.json["status"] == "conditional_pose_path_comparison"
@@ -178,3 +184,15 @@ def test_saved_pose_comparison_has_no_foreground_requirement_and_never_promotes_
     assert result["comparison"]["sensor_contact_time_known"] is False
     assert result["archived"] is result["physically_validated"] is False
     assert not result.get("impact") and "review" not in result
+
+def test_recorded_optical_review_uses_an_earlier_linked_block_only_if_enabled():
+    from openflight.camera.recorded_native_partial_rim import review_recorded_native_partial_rim
+
+    stream, manifest, data = _retained(address_glare=True)
+    with pytest.raises(ValueError, match="rim gap"):
+        review_recorded_native_partial_rim(stream, manifest, data)
+    result = review_recorded_native_partial_rim(stream, manifest, {**data, "allow_earlier_address": True})
+    assert result["address_frame_indexes"] == (2, 3, 4)
+    assert result["target_frame_index"] == 6 and not result["physically_validated"] and not result["archived"]
+    with pytest.raises(ValueError, match="only supported"):
+        review_recorded_native_partial_rim(stream, manifest, {**data, "allow_earlier_address": "true"})
