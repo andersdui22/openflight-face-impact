@@ -35,6 +35,8 @@ on:
       - ui/src/components/RealShotOpticalRimReview.tsx
       - ui/src/components/RealShotMultiviewCalibration.tsx
       - src/openflight/camera/contact_pixel_sensitivity.py
+      - src/openflight/camera/real_shot_contact_evidence_draft.py
+      - ui/src/components/RealShotLiveMetricSetup.tsx
       - ui/src/components/RealShotContactEvidenceDraft.tsx
       - src/openflight/camera/live_stationary_rim_review.py
       - src/openflight/camera/live_contact_evidence_summary.py

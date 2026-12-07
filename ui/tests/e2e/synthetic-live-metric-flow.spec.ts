@@ -7,7 +7,7 @@ async function openDetails(summary: Locator) {
 async function checkMeasuredProfile(
   page: Page,
   request: APIRequestContext,
-  family: 'wood' | 'hybrid-curved',
+  family: 'wood' | 'hybrid-curved' | 'iron-xyz',
   checkReferenceEdit = false
 ) {
   test.setTimeout(60_000);
@@ -43,7 +43,8 @@ async function checkMeasuredProfile(
   await openDetails(profiles.getByText('Club marker profiles · four or five dots', { exact: true }));
   await profiles.getByLabel('New player name').fill('Synthetic measured player');
   await profiles.getByRole('button', { name: 'Add player' }).click();
-  await profiles.getByLabel('Club name').fill('Synthetic measured wood');
+  const clubLabel = family === 'iron-xyz' ? 'Synthetic measured iron' : 'Synthetic measured wood';
+  await profiles.getByLabel('Club name').fill(clubLabel);
   await profiles
     .getByLabel('Reference pixels')
     .fill(club.reference_px.map((point: number[]) => point.join(' ')).join('\n'));
@@ -57,7 +58,9 @@ async function checkMeasuredProfile(
 
   const ready = page.getByLabel('Live Face Impact setup');
   await openDetails(ready.getByText('Live Face Impact setup for this club', { exact: true }));
-  await ready.getByLabel('Live face type').selectOption(family);
+  const planarWithRaisedMarkers = family === 'iron-xyz';
+  await ready.getByLabel('Live face type').selectOption(planarWithRaisedMarkers ? 'iron' : family);
+  if (planarWithRaisedMarkers) await ready.getByLabel('Planar face marker measurements').selectOption('xyz');
   const handedness = ready.getByLabel('Physical club handedness');
   await expect(handedness).toHaveValue('');
   if (checkReferenceEdit) await handedness.selectOption('left');
@@ -67,8 +70,10 @@ async function checkMeasuredProfile(
     'Live face measurement source': face.evidence_source,
     'Live measured markers': face.marker_xyz_mm.map((point: number[]) => point.join(', ')).join('\n'),
     'Live measured outline': face.face_outline_xy_mm.map((point: number[]) => point.join(', ')).join('\n'),
-    'Live measured bulge': String(face.bulge_radius_mm),
-    'Live measured roll': String(face.roll_radius_mm),
+    ...(!planarWithRaisedMarkers && {
+      'Live measured bulge': String(face.bulge_radius_mm),
+      'Live measured roll': String(face.roll_radius_mm),
+    }),
     'Live marker identity source': setup.marker_binding_source,
     'Live measured ball radius': String(setup.ball_radius_mm),
     'Live ball radius source': setup.ball_radius_source,
@@ -141,6 +146,34 @@ async function checkMeasuredProfile(
   }
   await saveSetup.click();
   await expect(ready.getByRole('status')).toContainText('Saved live reference');
+
+  if (planarWithRaisedMarkers) {
+    // This fixture checks the setup transport, not the physical shape of a wood.
+    const saved = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('openflight.face-impact.player-club-profiles.v2')!)
+    );
+    const geometry = saved.profiles.find((item: { live_metric_setup?: unknown }) => item.live_metric_setup)
+      .live_metric_setup.face_reference;
+    expect(geometry).toMatchObject({ surface: 'planar', family: 'iron', marker_xyz_mm: face.marker_xyz_mm });
+    expect(geometry).not.toHaveProperty('marker_xy_mm');
+    expect(geometry).not.toHaveProperty('bulge_radius_mm');
+    await page.reload();
+    await showTraining();
+    await openDetails(profiles.getByText('Club marker profiles · four or five dots', { exact: true }));
+    await profiles.getByLabel('Player or guest').selectOption({ label: 'Synthetic measured player' });
+    await profiles
+      .getByLabel('Profile for this recording')
+      .selectOption({ label: `${clubLabel} · ${club.reference_px.length} dots` });
+    await openDetails(ready.getByText('Live Face Impact setup for this club', { exact: true }));
+    await expect(ready.getByLabel('Planar face marker measurements')).toHaveValue('xyz');
+    await expect(ready.getByLabel('Live measured markers')).toHaveValue(inputs['Live measured markers']);
+    if (process.env.OPENFLIGHT_PLANAR_3D_SETUP_SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await ready.getByLabel('Planar face marker measurements').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.OPENFLIGHT_PLANAR_3D_SETUP_SCREENSHOT, type: 'jpeg', quality: 72 });
+    }
+    return;
+  }
 
   if (checkReferenceEdit) {
     // Whitespace is not a new ordered reference; changing a slot is.
@@ -226,6 +259,10 @@ test('saves and shows a conditional live wood result and includes it in archive 
 
 test('saves an explicitly curved hybrid without assuming its geometry', async ({ page, request }) => {
   await checkMeasuredProfile(page, request, 'hybrid-curved');
+});
+
+test('retains explicit marker depth in a planar live setup after reopen', async ({ page, request }) => {
+  await checkMeasuredProfile(page, request, 'iron-xyz');
 });
 
 test('desktop replay reloads the exact club calibration and rejects a later edit', async ({ page, request }) => {

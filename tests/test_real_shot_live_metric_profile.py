@@ -248,3 +248,59 @@ def test_best_or_close_ambiguous_pose_still_vetoes_marker_suggestion(monkeypatch
     monkeypatch.setattr(profile, "_reference_pose", solve)
     with pytest.raises(ValueError, match="Marker identities are ambiguous"):
         profile.suggest_live_reference_binding(manifest, club, setup)
+
+
+def _measured_planar_3d_profile(side):
+    import cv2 as cv
+    import numpy as np
+    from test_real_shot_pose_3d import ROTATION, TRANSLATION
+
+    from openflight.camera.real_shot_live_metric_profile import canonical_face_coordinates
+
+    manifest, club, setup = _setup()
+    optic = json.loads(club["calibration_json"])["optics"]
+    geometry = setup["face_reference"]
+    xy = geometry.pop("marker_xy_mm")
+    geometry["marker_xyz_mm"] = [
+        [(-x if side == "right" else x), y, z] for (x, y), z in zip(xy, (.3, 1.7, 2.8, .8), strict=True)
+    ]
+    pose_xy = canonical_face_coordinates(geometry["marker_xyz_mm"], side)
+    pixels = cv.projectPoints(
+        pose_xy,
+        cv.Rodrigues(ROTATION)[0],
+        TRANSLATION,
+        np.asarray(optic["camera_matrix"]),
+        np.asarray(optic["distortion"]),
+    )[0].reshape(-1, 2)
+    labels = setup["marker_ids_in_face_order"]
+    club["reference_px"] = [pixels[labels.index(name)].tolist() for name in setup["reference_marker_ids"]]
+    return manifest, club, {**setup, "face_handedness": side}
+
+
+@pytest.mark.parametrize("side", ("left", "right"))
+def test_planar_face_does_not_require_its_measured_markers_to_be_coplanar(side):
+    from openflight.camera.real_shot_live_metric_profile import calibration_receipt
+
+    manifest, club, setup = _measured_planar_3d_profile(side)
+    profile = prepare_live_metric_profile(manifest, club, setup)
+    assert profile.reference_fit_rms_px < 1e-5
+    assert profile.face.surface.value == "planar"
+    assert profile.face.bulge_radius_mm is None
+    ids = setup["marker_ids_in_face_order"]
+    expected = setup["face_reference"]["marker_xyz_mm"]
+    assert dict(zip(profile.marker_ids, profile.marker_xyz_mm, strict=True)) == dict(zip(ids, map(tuple, expected), strict=True))
+    assert calibration_receipt(profile)["physically_validated"] is False
+
+
+@pytest.mark.parametrize("problem", ("nonfinite_depth", "mixed_coordinate_sets"))
+def test_planar_3d_profile_refuses_incomplete_or_conflicting_geometry(problem):
+    manifest, club, setup = _measured_planar_3d_profile("left")
+    face = setup["face_reference"]
+    if problem == "nonfinite_depth":
+        face["marker_xyz_mm"][0][2] = float("nan")
+        message = "finite measured 3D"
+    else:
+        face["marker_xy_mm"] = [point[:2] for point in face["marker_xyz_mm"]]
+        message = "independently measured"
+    with pytest.raises(ValueError, match=message):
+        prepare_live_metric_profile(manifest, club, setup)

@@ -12,7 +12,7 @@ from .contact_pixel_sensitivity import (
     review_paired_contact_pixel_sensitivity,
 )
 from .continuous_recording import read_payload
-from .real_shot_calibration import _geometry
+from .real_shot_calibration import _geometry, _geometry_points
 from .real_shot_metric_review import review_metric_impact
 from .real_shot_multiview_calibration import _recording_candidate
 from .recording_observations import decode_recorded_luma
@@ -71,15 +71,23 @@ def _face_reference(data):
     if family not in (("driver", "wood", "hybrid") if curved else ("iron", "wedge", "hybrid")):
         raise ValueError("Choose a club family matching the measured planar or curved face")
     common = {"surface", "family", "model_id", "evidence_source", "face_outline_xy_mm"}
-    markers_key = "marker_xyz_mm" if curved else "marker_xy_mm"
+    measured_xyz = curved or "marker_xyz_mm" in face
+    markers_key = "marker_xyz_mm" if measured_xyz else "marker_xy_mm"
     radii_keys = ("bulge_radius_mm", "roll_radius_mm") if curved else ()
     if set(face) - (common | {markers_key, *radii_keys}):
         raise ValueError("Supply independently measured, face-local planar or curved geometry")
     radii = {key: _positive(face, key) for key in radii_keys}
+    geometry_key = "marker_xyz_mm" if curved else "marker_xy_mm"
+    points = face.get(markers_key)
+    if measured_xyz and not curved:
+        _geometry_points(face, markers_key, 4, 5, 3)
+        # Plane shape and marker height are independent. Screen the projected
+        # footprint as before, but preserve qualified measured XYZ for pose.
+        points = [row[:2] for row in points]
     geometry = _geometry(
         {
             "surface": face["surface"],
-            markers_key: face.get(markers_key),
+            geometry_key: points,
             "face_outline_xy_mm": face.get("face_outline_xy_mm"),
             **(
                 {
@@ -92,7 +100,9 @@ def _face_reference(data):
             ),
         }
     )
-    markers = geometry[markers_key]
+    markers = face[markers_key] if measured_xyz else [
+        [*point, 0.0] for point in geometry[geometry_key]
+    ]
     outline = geometry["face_outline_xy_mm"]
     if cv.pointPolygonTest(np.asarray(outline, np.float32), (0.0, 0.0), False) <= 0:
         raise ValueError(
@@ -124,7 +134,7 @@ def _face_reference(data):
     return (
         model,
         outline,
-        dict(zip(ids, markers if curved else [[*point, 0.0] for point in markers])),
+        dict(zip(ids, markers, strict=True)),
     )
 
 
