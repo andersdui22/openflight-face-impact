@@ -85,7 +85,7 @@ export function RealShotLiveMetricSetup({
   const [availableReview, setAvailableReview] = useState<{ review: RecordedSurfaceReceipt; binding: string }>();
   const [draftReview, setDraftReview] = useState<{ review: RecordedSurfaceReceipt; binding: string }>();
   const formElement = useRef<HTMLFormElement>(null);
-  const independentBallInput = useRef<{ radius: string; source: string }>();
+  const independentBallInput = useRef<{ radius: string; source: string } | undefined>(undefined);
   const clubBinding = reviewedClub ? recordedSurfaceProfileBinding(reviewedClub) : undefined;
   useEffect(() => {
     if (!reviewedClub) return;

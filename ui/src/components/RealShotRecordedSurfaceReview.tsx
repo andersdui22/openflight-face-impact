@@ -92,7 +92,7 @@ export function RealShotRecordedSurfaceReview({
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
   const [result, setResult] = useState<Result | null>(null);
-  const resultBinding = useRef<string>();
+  const resultBinding = useRef<string | undefined>(undefined);
   const pending = useRef<AbortController | null>(null);
   const [bag, setBag] = useState(readClubBag);
   const [clubKey, setClubKey] = useState('');
