@@ -55,8 +55,12 @@ def _review_candidate_pixels(image, threshold):
     candidates = _candidate_pixels(image, threshold)
     pixels, basis = [], []
     for centroid in candidates:
+        method = "original_luma_subpixel_candidate"
         try:
             refined = refine_observed_marker(image, centroid)
+            if refined is None:
+                refined = refine_observed_marker(image, centroid, allow_censored_core=True)
+                method = "clipped_luma_wings_subpixel_candidate"
         except np.linalg.LinAlgError:
             refined = None
         if refined is None:
@@ -64,7 +68,7 @@ def _review_candidate_pixels(image, threshold):
             basis.append("component_weighted_centroid")
         else:
             pixels.append(list(refined))
-            basis.append("original_luma_subpixel_candidate")
+            basis.append(method)
     return np.asarray(pixels, dtype=np.float64).reshape(-1, 2), basis
 
 

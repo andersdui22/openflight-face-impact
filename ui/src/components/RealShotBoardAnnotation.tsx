@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { RealShotInitialMarkerReview, type InitialMarkerReview } from './RealShotInitialMarkerReview';
+import {
+  isMarkerLocalizationBasis,
+  markerLocalizationHint,
+  type LocalizationBasis,
+} from '../utils/markerLocalizationBasis';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import { isFittingSample, readFitPointProposals, type FitPoint } from '../utils/recordedFitPointProposals';
 
@@ -139,7 +144,11 @@ export function RealShotBoardAnnotation({
   const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
   const [anchor, setAnchor] = useState('');
   const [threshold, setThreshold] = useState('100');
-  const [anchorPixels, setAnchorPixels] = useState<{ scope: string; points: Point[] } | null>(null);
+  const [anchorPixels, setAnchorPixels] = useState<{
+    scope: string;
+    points: Point[];
+    basis?: LocalizationBasis[];
+  } | null>(null);
   const anchorRequest = useRef<AbortController | null>(null);
   const thresholdValue = Number(threshold);
   const validThreshold = Number.isInteger(thresholdValue) && thresholdValue >= 1 && thresholdValue <= 254;
@@ -189,7 +198,7 @@ export function RealShotBoardAnnotation({
   const anchorScope = anchorDetection
     ? JSON.stringify([recordingId, anchorDetection.index, anchorDetection.frame_sha256, orientation])
     : '';
-  const shownAnchor = anchorPixels?.scope === anchorScope ? anchorPixels.points : null;
+  const shownAnchor = anchorPixels?.scope === anchorScope ? anchorPixels : null;
   useEffect(() => () => anchorRequest.current?.abort(), [anchorScope]);
   const sourceView =
     sourceReceipt &&
@@ -446,6 +455,7 @@ export function RealShotBoardAnnotation({
       );
       const result = await response.json();
       const raw: unknown = result?.unlabelled_pixels_px;
+      const basis: unknown = result?.localization_basis;
       if (
         result?.index !== index ||
         result.frame_sha256 !== frame_sha256 ||
@@ -453,6 +463,8 @@ export function RealShotBoardAnnotation({
         JSON.stringify(result.image_size) !== JSON.stringify(image_size) ||
         !Array.isArray(raw) ||
         raw.length > 12 ||
+        (basis !== undefined &&
+          (!Array.isArray(basis) || basis.length !== raw.length || !basis.every(isMarkerLocalizationBasis))) ||
         !raw.every(
           (point) =>
             Array.isArray(point) &&
@@ -462,7 +474,11 @@ export function RealShotBoardAnnotation({
       )
         throw new Error('The reflection proposals did not match the selected original frame.');
       if (mounted.current && !controller.signal.aborted) {
-        setAnchorPixels({ scope: anchorScope, points: raw as Point[] });
+        setAnchorPixels({
+          scope: anchorScope,
+          points: raw as Point[],
+          basis: basis as LocalizationBasis[] | undefined,
+        });
         if (raw.length) onAssisted([frame_sha256]);
       }
     } catch (failure) {
@@ -799,10 +815,10 @@ export function RealShotBoardAnnotation({
               {shownAnchor && (
                 <>
                   <p role="status">
-                    {shownAnchor.length} unlabelled reflections. Confirm only a dot you can see in the original. Choose
-                    its label above first. You can also mark it manually.
+                    {shownAnchor.points.length} unlabelled reflections. Confirm only a dot you can see in the original.
+                    Choose its label above first. You can also mark it manually.
                   </p>
-                  {shownAnchor.map((point, index) => (
+                  {shownAnchor.points.map((point, index) => (
                     <button
                       type="button"
                       key={index}
@@ -815,6 +831,7 @@ export function RealShotBoardAnnotation({
                       onClick={() => setPoints((old) => (marker in old ? old : { ...old, [marker]: point }))}
                     >
                       Confirm {marker} at reflection {index + 1}
+                      {markerLocalizationHint(shownAnchor.basis?.[index])}
                     </button>
                   ))}
                 </>
@@ -885,7 +902,7 @@ export function RealShotBoardAnnotation({
                     onClick={() => setPoints((old) => (marker_id in old ? old : { ...old, [marker_id]: [x, y] }))}
                   >
                     Confirm suggested {marker_id}
-                    {localizationBasis === 'original_luma_subpixel_candidate' && ' (subpixel candidate)'}
+                    {markerLocalizationHint(localizationBasis)}
                   </button>
                 );
               })}
@@ -958,7 +975,7 @@ export function RealShotBoardAnnotation({
                   ))}
                 </>
               )}
-              {shownAnchor?.map(([x, y], index) => (
+              {shownAnchor?.points.map(([x, y], index) => (
                 <g key={index}>
                   <circle cx={x} cy={y} r={8} fill="none" stroke="#49eaff" strokeWidth="2" strokeDasharray="3 2" />
                   <text x={x + 9} y={y - 7} fill="white" stroke="black" strokeWidth="2" paintOrder="stroke">

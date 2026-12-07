@@ -95,3 +95,22 @@ def test_anchor_refines_only_qualified_lobes_and_preserves_candidate_provenance(
     assert result["evidence_class"] == "visible_candidate_requires_review"
     assert "labels" not in result
     assert stream.getvalue() == original
+
+
+def test_anchor_localizes_clipped_lobe_using_unclipped_original_wings_only():
+    stream, manifest, request, _ = _scene(0)
+    fraction = (44.31, 38.67)
+    yy, xx = np.indices((100, 160))
+    image = 35 + 360 * np.exp(-0.5 * ((xx-fraction[0])**2 + (yy-fraction[1])**2) / 1.15**2)
+    image[34:44, 99:109] = 255
+    luma = np.clip(np.rint(image), 0, 255).astype(np.uint8)
+    raw = luma.tobytes() + bytes([128]) * (luma.size // 2)
+    manifest["frames"][0]["sha256"] = sha256(raw).hexdigest()
+    request["frame"]["frame_sha256"] = manifest["frames"][0]["sha256"]
+    stream = io.BytesIO(stream.getvalue()[:6] + raw)
+    before = stream.getvalue()
+    result = suggest_unlabelled_anchor_pixels(stream, manifest, request)
+    assert len(result["unlabelled_pixels_px"]) == 1
+    assert result["unlabelled_pixels_px"][0] == pytest.approx(fraction, abs=.03)
+    assert result["localization_basis"] == ["clipped_luma_wings_subpixel_candidate"]
+    assert stream.getvalue() == before and "labels" not in result

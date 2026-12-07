@@ -46,3 +46,19 @@ the first fit is attempted. Its role is fitting only; neither independent
 check frame is replaced or promoted. The operator must confirm the board
 axes and mark only visible dots in the extra image. All previous fit and
 check requirements still apply.
+
+### Isolated clipped original dots
+
+Calibration suggestions now try the pre-existing clipped-lobe fit when
+the ordinary subpixel fit cannot be made. The second fit sees the same
+detected component and requires both independent pixel subsets and
+balanced unsaturated support around the bright core. No clipped pixel is
+treated as a measured brightness. The source label identifies a subpixel
+candidate from unsaturated edges. When that narrower model cannot fit,
+the previous component centroid remains a coarse suggestion, not a
+subpixel observation. Candidate count, raw-frame identity, geometric
+matching, human confirmation and fit/held-out separation are unchanged.
+
+On the synthetic clipped bootstrap fixture, 12 of 15 candidates on the
+known marker pattern qualified; the other three stayed coarse candidates.
+The synthetic point errors are not accuracy figures for a physical club.
