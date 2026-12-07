@@ -162,15 +162,28 @@ def _import_metadata(manifest, entries, first, recording_id, archive_sha):
         metadata["capture_purpose"] = "optics_checkerboard"
         metadata["sampling"] = _require_value(manifest.get("sampling"), "checkerboard sampling")
     automatic = _require_value(manifest.get("automatic_shot"), "automatic shot information")
-    if automatic:
-        bracket = automatic.get("replay_departure_bracket_indexes")
-        settings = _require_value(automatic.get("detection_settings"), "detection settings")
-        if isinstance(bracket, list) and len(bracket) == 2 and all(type(value) is int for value in bracket):
-            if first <= bracket[0] < bracket[1] < first + len(entries):
-                metadata["automatic_shot"] = {"replay_departure_bracket_indexes": [value - first for value in bracket]}
-                if settings:
-                    metadata["automatic_shot"]["detection_settings"] = settings
+    replay = _replay_automatic_metadata(automatic, first, len(entries))
+    if replay:
+        metadata["automatic_shot"] = replay
     return metadata
+
+
+def _replay_automatic_metadata(automatic, first, count):
+    if not automatic:
+        return None
+    bracket = automatic.get("replay_departure_bracket_indexes")
+    settings = _require_value(automatic.get("detection_settings"), "detection settings")
+    if (not isinstance(bracket, list) or len(bracket) != 2 or not all(type(value) is int for value in bracket)
+            or not first <= bracket[0] < bracket[1] < first + count):
+        return None
+    replay = {"replay_departure_bracket_indexes": [value - first for value in bracket]}
+    if settings:
+        replay["detection_settings"] = settings
+    confirm = automatic.get("replay_confirmation_frame_index")
+    if (type(confirm) is int and confirm == bracket[1] + 1 and bracket[1] == bracket[0] + 1
+            and confirm < first + count):
+        replay["replay_confirmation_frame_index"] = confirm - first
+    return replay
 
 
 def _copy_archive_stream(source, raw, expected):
