@@ -1,7 +1,8 @@
 """Experimental ground geometry from qualified metric poses, not camera events.
 
-The model is deliberately piecewise linear at the sampled sole vertices.
-It neither detects actual surface contact nor reconstructs exposure timing.
+The estimate uses the sampled-vertex chord. A conflicting shortest-rotation
+alternative can withhold it. Neither model detects actual surface contact or
+reconstructs exposure timing.
 """
 
 from __future__ import annotations
@@ -115,18 +116,73 @@ def _representative(offsets: np.ndarray) -> float | None:
     return float(np.mean(offsets))
 
 
+def _rotating_interval_dips(left, right, vertices, clearances, normal):
+    """Test interior extrema of the shortest-rotation, linear-translation alternative."""
+    before, after = clearances
+    clear = (before > 0) & (after > 0)
+    if not clear.any():
+        return False
+    relative = left.rotation.T @ right.rotation
+    skew = np.asarray([
+        relative[2, 1] - relative[1, 2],
+        relative[0, 2] - relative[2, 0],
+        relative[1, 0] - relative[0, 1],
+    ]) * .5
+    sine = np.linalg.norm(skew)
+    if sine <= 1e-10:
+        return False
+    angle = np.arctan2(sine, (np.trace(relative) - 1.) * .5)
+    axis = skew / sine
+    candidates = vertices[clear]
+    local_normal = left.rotation.T @ normal
+    radial = candidates - (candidates @ axis)[:, None] * axis
+    cosine_amplitude = radial @ local_normal
+    sine_amplitude = np.cross(axis, radial) @ local_normal
+    translation = (right.translation_mm - left.translation_mm) @ normal
+    speed_amplitude = angle * np.hypot(cosine_amplitude, sine_amplitude)
+    interior = (speed_amplitude > 0) & (np.abs(translation) <= speed_amplitude)
+    if not interior.any():
+        return False
+    c, d = cosine_amplitude[interior], sine_amplitude[interior]
+    initial = before[clear][interior]
+    # dz/df = translation + angle * (-c sin(angle f) + d cos(angle f)).
+    phase = np.arctan2(-c, d)
+    delta = np.arccos(np.clip(-translation / speed_amplitude[interior], -1, 1))
+    for root in (phase + delta, phase - delta):
+        turn = np.mod(root, 2 * np.pi)
+        valid = (turn > 0) & (turn < angle)
+        heights = (
+            initial + translation * (turn / angle) + c * (np.cos(turn) - 1.) + d * np.sin(turn)
+        )
+        if np.any(valid & (heights <= _EPS_MM)):
+            return True
+    return False
+
+
+def _rotation_issues(poses, vertices, clearance, normal, rotation_cosines):
+    for i, cosine in enumerate(rotation_cosines):
+        if cosine < _MIN_RELATIVE_ROTATION_COSINE:
+            yield "sole_rotation_too_large_for_chord_model"
+        elif _rotating_interval_dips(poses[i], poses[i + 1], vertices, clearance[i:i + 2], normal):
+            yield "rotating_sole_path_crosses_between_clear_samples"
+        else:
+            yield None
+
+
 def _first_contact(
     clearance: np.ndarray,
     offsets: np.ndarray,
     frames: list[int],
-    rotation_cosines: np.ndarray,
+    rotation_issues,
     band: float,
 ) -> GroundObservation:
     if min(clearance[0]) <= 0:
         return _withheld("initial_sole_not_above_ground")
-    for left, (before, after) in enumerate(zip(clearance[:-1], clearance[1:])):
-        if rotation_cosines[left] < _MIN_RELATIVE_ROTATION_COSINE:
-            return _withheld("sole_rotation_too_large_for_chord_model")
+    for left, (before, after, issue) in enumerate(zip(
+        clearance[:-1], clearance[1:], rotation_issues, strict=True,
+    )):
+        if issue is not None:
+            return _withheld(issue)
         vertex_ids = np.flatnonzero((before > 0) & (after <= 0))
         if vertex_ids.size == 0:
             continue
@@ -232,7 +288,13 @@ def analyze_ground_and_low_point(
         raise ValueError("transformed ground geometry must be finite")
     clearance[np.abs(clearance) <= _EPS_MM] = 0.0
     return GroundAnalysis(
-        _first_contact(clearance, offsets, frames, rotation_cosines, band),
+        _first_contact(
+            clearance, offsets, frames,
+            _rotation_issues(
+                poses, np.asarray(sole_vertices_mm), clearance, normal, rotation_cosines,
+            ),
+            band,
+        ),
         _low_point(clearance, offsets, frames, band),
         _clearance_samples(clearance, offsets, frames),
     )
