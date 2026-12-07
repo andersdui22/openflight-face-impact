@@ -351,3 +351,17 @@ def test_recovered_optics_reproduces_original_fit_without_accepting_bad_evidence
     candidate["optics"]["camera_matrix"][0][2] += 5.0
     with pytest.raises(ValueError, match="disagree"):
         review_recovered_optics(json.dumps(candidate), evidence, **args)
+
+
+def test_optics_reject_same_board_in_new_background_as_independent_holdout(board_views):
+    repeated = board_views[0].copy()
+    repeated[0, 0] = 151
+    found_a, pixels_a = cv.findChessboardCornersSB(board_views[0], (BOARD.columns, BOARD.rows))
+    found_b, pixels_b = cv.findChessboardCornersSB(repeated, (BOARD.columns, BOARD.rows))
+    assert found_a and found_b
+    assert not np.array_equal(repeated, board_views[0])
+    np.testing.assert_array_equal(pixels_a, pixels_b)
+    with pytest.raises(ValueError, match="duplicates checkerboard corners"):
+        calibrate_checkerboard(
+            BOARD, board_views[:10], [repeated, *board_views[11:]], max_validation_rms_px=0.6,
+        )

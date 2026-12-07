@@ -59,14 +59,20 @@ def _detect_split(cv, images, board, image_size, seen):
             raise ValueError(f"{name} must be a uint8 grayscale image")
         if image.shape != image_size[::-1]:
             raise ValueError(f"{name} has a different size or is not grayscale")
-        digest = hashlib.sha256(image.tobytes()).digest()
+        digest = ("raster", hashlib.sha256(image.tobytes()).digest())
         if digest in seen:
             raise ValueError(f"{name} duplicates a checkerboard image")
         seen.add(digest)
         found, points = cv.findChessboardCornersSB(image, (board.columns, board.rows))
         if not found:
             raise ValueError(f"{name} has no complete checkerboard")
-        corners.append(points.reshape(-1, 2))
+        ordered = points.reshape(-1, 2)
+        order = np.lexsort((ordered[:, 1], ordered[:, 0]))
+        key = ("corners", (ordered[order] + 0.).tobytes())
+        if key in seen:
+            raise ValueError(f"{name} duplicates checkerboard corners from another image")
+        seen.add(key)
+        corners.append(ordered)
     return corners
 
 
