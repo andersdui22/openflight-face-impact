@@ -7,7 +7,10 @@ from math import hypot
 import cv2 as cv
 import numpy as np
 
-from .contact_pixel_sensitivity import review_contact_pixel_sensitivity
+from .contact_pixel_sensitivity import (
+    review_contact_pixel_sensitivity,
+    review_paired_contact_pixel_sensitivity,
+)
 from .continuous_recording import read_payload
 from .real_shot_calibration import _geometry
 from .real_shot_metric_review import review_metric_impact
@@ -33,6 +36,7 @@ _FIELDS = {
     "tangency_tolerance_mm",
     "max_spread_mm",
     "check_pixel_sensitivity",
+    "check_coupled_sensitivity",
     "check_marker_holdout",
 }
 
@@ -239,6 +243,9 @@ def review_recorded_contact_draft(stream, manifest, data):
     stress = data.get("check_pixel_sensitivity", False)
     if not isinstance(stress, bool):
         raise ValueError("Pixel sensitivity must be explicitly enabled or disabled")
+    coupled = data.get("check_coupled_sensitivity", False)
+    if not isinstance(coupled, bool):
+        raise ValueError("Coupled sensitivity must be explicitly enabled or disabled")
     holdout = data.get("check_marker_holdout", False)
     if not isinstance(holdout, bool):
         raise ValueError("Marker holdout must be explicitly enabled or disabled")
@@ -279,7 +286,7 @@ def review_recorded_contact_draft(stream, manifest, data):
         raise ValueError(
             "The supplied observations cannot support the calibrated pose or optical sphere"
         ) from error
-    if (stress or holdout) and result["impact"] is not None:
+    if (stress or coupled or holdout) and result["impact"] is not None:
         bound = document["bound_image_evidence"]
 
         def _scenario(shifted):
@@ -288,13 +295,20 @@ def review_recorded_contact_draft(stream, manifest, data):
             }
             return review_metric_impact(manifest, candidate_document)["impact"]
 
+        mode = manifest["mode"]
+        image_size = (mode["width"], mode["height"])
         if stress:
-            mode = manifest["mode"]
             result["pixel_sensitivity"] = review_contact_pixel_sensitivity(
-                endpoints, (mode["width"], mode["height"]), result["impact"], _scenario,
+                endpoints, image_size, result["impact"], _scenario,
+            )
+        if coupled:
+            result["coupled_pixel_sensitivity"] = review_paired_contact_pixel_sensitivity(
+                endpoints, image_size, result["impact"], _scenario,
             )
         if holdout:
-            result["marker_holdout"] = _review_marker_holdout(endpoints, result["impact"], _scenario)
+            result["marker_holdout"] = _review_marker_holdout(
+                endpoints, result["impact"], _scenario,
+            )
     return {
         **result,
         "archived": False,
