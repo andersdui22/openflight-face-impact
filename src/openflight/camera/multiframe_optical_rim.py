@@ -48,21 +48,36 @@ def _ray_points(center, radii, theta):
 
 def _source_samples(frames, masks, points, thresholds, clip):
     xx, yy = points.T
-    samples = []
+    samples, raw_profiles = [], []
     unknown = False
     for index, (image, mask) in enumerate(zip(frames, masks, strict=True)):
         if mask is not None and mask[yy, xx].any():
             continue
-        point = _ray_sample(image[yy, xx], points, thresholds, clip)
+        raw = image[yy, xx]
+        point = _ray_sample(raw, points, thresholds, clip)
         if point is None:
             unknown = True
         else:
             samples.append((index, point))
+            raw_profiles.append((index, raw.tobytes()))
     if len(samples) >= 2:
         located = np.asarray([point for _, point in samples], dtype=float)
         if np.max(np.linalg.norm(located[:, None] - located[None, :], axis=2)) > 1.5:
             raise ValueError("Conflicting native edges in the stationary window")
-    return (tuple(samples) if len(samples) >= 2 and not unknown else ()), unknown
+    if len(samples) < 2 or unknown:
+        return (), unknown, ()
+    return tuple(samples), unknown, tuple(raw_profiles)
+
+
+def _require_distinct_rim_inputs(results, count):
+    # Hashing the bounding box alone also counts unrelated corners and masked pixels.
+    by_frame = [[] for _ in range(count)]
+    for sector, (_, _, profiles) in enumerate(results):
+        for index, raw in profiles:
+            by_frame[index].append((sector, raw))
+    nonempty = [tuple(profile) for profile in by_frame if profile]
+    if len(set(nonempty)) != len(nonempty):
+        raise ValueError("Frames with identical contributing rim pixels cannot corroborate the fit")
 
 
 def _independent_fit(support, center, radius, count):
@@ -117,5 +132,6 @@ def review_stationary_rim(  # pylint: disable=too-many-arguments
     wrapped = unknown + unknown[:3]
     if sum(unknown) > 14 or any(all(wrapped[i:i+4]) for i in range(len(unknown))):
         raise ValueError("Unexplained rim gap in the stationary window")
-    support = tuple(samples for samples, _ in results if samples)
+    _require_distinct_rim_inputs(results, len(frames))
+    support = tuple(samples for samples, _, _ in results if samples)
     return _independent_fit(support, center, radius_px, len(frames))
