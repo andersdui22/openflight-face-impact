@@ -80,3 +80,32 @@ def test_gap_is_not_replaced_by_a_subpixel_fit():
     scene[1][1][1].driver_sample = _native_sample(211)
     with pytest.raises(ValueError, match="consecutive"):
         review_native_subpixel_pose(*scene)
+
+
+def test_only_independently_supported_unsaturated_wings_enable_an_alternative():
+    scene = _scene_with_fractional_lobes(False)
+    unchanged = review_native_subpixel_pose(*scene, allow_clipped_wings=True)
+    assert unchanged.refined_impact is None
+    assert "No independently supported clipped lobe" in unchanged.withheld_reason
+
+    truth = _scene(False, fast=True)
+    x, y = truth[3]["local_clubhead"]["frames"][0]["positions_px"][0]
+    u, v = round(x), round(y)
+    yy, xx = np.mgrid[v-4:v+5, u-4:u+5]
+    image = scene[1][0][1].image
+    altered = 26 + 360 * np.exp(-.5 * ((xx-x)**2 + (yy-y)**2) / 1.15**2)
+    image[v-4:v+5, u-4:u+5] = np.clip(np.rint(altered), 0, 255).astype(np.uint8)
+    standard = review_native_subpixel_pose(*scene)
+    additional = review_native_subpixel_pose(*scene, allow_clipped_wings=True)
+    assert standard.baseline_impact == additional.baseline_impact
+    assert standard.refined_impact is None and additional.refined_impact is not None
+    assert [row.clipped_lobes_supported for row in additional.pose_fits] == [1, 0]
+    expected = estimate_live_metric(*truth)["impact"]
+    x_mm, y_mm = additional.refined_impact.x_mm, additional.refined_impact.y_mm
+    assert hypot(x_mm - expected["x_mm"], y_mm - expected["y_mm"]) < .04
+    assert not additional.physically_validated and not additional.sensor_contact_time_known
+
+    image[v-4:v+5, u-4:u-1] = 26
+    damaged = review_native_subpixel_pose(*scene, allow_clipped_wings=True)
+    assert damaged.baseline_impact == standard.baseline_impact
+    assert damaged.refined_impact is None

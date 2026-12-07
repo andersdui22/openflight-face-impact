@@ -515,7 +515,11 @@ type NativeSubpixelComparison = NativeScope & {
   status: 'conditional_subpixel_comparison';
   sensor_contact_time_known: false;
   frame_indexes: [number, number];
-  comparison: { marker_pose: SubpixelVariant; ball_rim: SubpixelVariant };
+  comparison: {
+    marker_pose: SubpixelVariant;
+    ball_rim: SubpixelVariant;
+    clipped_marker_pose?: SubpixelVariant & { clipped_lobes_supported: number };
+  };
 };
 
 function validSubpixelVariant(value?: SubpixelVariant) {
@@ -569,6 +573,7 @@ export function NativeReplayPartialRim({
   const [poseError, setPoseError] = useState('');
   const [subpixel, setSubpixel] = useState<NativeSubpixelComparison>();
   const [subpixelError, setSubpixelError] = useState('');
+  const [reviewClippedWings, setReviewClippedWings] = useState(false);
   const [allowEarlierAddress, setAllowEarlierAddress] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -744,8 +749,13 @@ export function NativeReplayPartialRim({
     setSubpixelError('');
     try {
       const reply: NativeSubpixelComparison = await (
-        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'compare_subpixel' })
+        await setupRequest('continuous-native-partial-rim-review', {
+          ...scope,
+          operation: 'compare_subpixel',
+          ...(reviewClippedWings && { review_clipped_marker_wings: true }),
+        })
       ).json();
+      const clipped = reply.comparison?.clipped_marker_pose;
       if (
         !matchesOriginal(reply) ||
         reply.status !== 'conditional_subpixel_comparison' ||
@@ -755,7 +765,14 @@ export function NativeReplayPartialRim({
         reply.frame_indexes[0] !== original.index ||
         reply.frame_indexes[1] !== original.index + 1 ||
         !validSubpixelVariant(reply.comparison?.marker_pose) ||
-        !validSubpixelVariant(reply.comparison?.ball_rim)
+        !validSubpixelVariant(reply.comparison?.ball_rim) ||
+        (reviewClippedWings &&
+          (!validSubpixelVariant(clipped) ||
+            !clipped ||
+            !Number.isSafeInteger(clipped.clipped_lobes_supported) ||
+            clipped.clipped_lobes_supported < 0 ||
+            clipped.clipped_lobes_supported > 10 ||
+            (clipped.alternative !== null && clipped.clipped_lobes_supported === 0)))
       )
         throw new Error('Subpixel comparison does not match the saved originals and calibration.');
       setSubpixel(reply);
@@ -834,6 +851,19 @@ export function NativeReplayPartialRim({
         <p>
           Each model changes one kind of input, using the same two originals and the same calibrated contact limits.
         </p>
+        <label>
+          <input
+            type="checkbox"
+            checked={reviewClippedWings}
+            disabled={busy}
+            onChange={(event) => {
+              setReviewClippedWings(event.target.checked);
+              setSubpixel(undefined);
+              setSubpixelError('');
+            }}
+          />
+          Compare unsaturated edges of clipped markers
+        </label>
         <button type="button" disabled={busy} onClick={() => void compareSubpixel()}>
           Compare subpixel models
         </button>
@@ -843,6 +873,12 @@ export function NativeReplayPartialRim({
             <p>Original frames {subpixel.frame_indexes.join(', ')}.</p>
             <SubpixelVariantSummary label="Marker lobe fit" variant={subpixel.comparison.marker_pose} />
             <SubpixelVariantSummary label="Ball rim interpolation" variant={subpixel.comparison.ball_rim} />
+            {reviewClippedWings && subpixel.comparison.clipped_marker_pose && (
+              <SubpixelVariantSummary
+                label="Marker fit from unsaturated edges"
+                variant={subpixel.comparison.clipped_marker_pose}
+              />
+            )}
             <p>These are software comparisons, not measured error or a change to the saved shot.</p>
           </div>
         )}

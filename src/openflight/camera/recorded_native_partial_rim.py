@@ -1,6 +1,7 @@
 """Reopen an automatic native clip for a conditional partial-rim review."""
 
 from dataclasses import asdict
+from functools import partial
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -103,7 +104,7 @@ def _read_originals(stream, manifest, tracker):
     return observations
 
 
-def _subpixel_variant(review, field, source):
+def _subpixel_variant(review, field, source, *, report_clipped=False):
     try:
         result = asdict(review(*source))
     except (ValueError, cv.error, np.linalg.LinAlgError) as error:  # pylint: disable=no-member
@@ -111,17 +112,25 @@ def _subpixel_variant(review, field, source):
             str(error) if isinstance(error, ValueError)
             else "Subpixel geometry could not be resolved"
         )
-        return {"baseline": None, "alternative": None, "withheld_reason": reason}
-    return {
+        return {
+            "baseline": None, "alternative": None, "withheld_reason": reason,
+            **({"clipped_lobes_supported": 0} if report_clipped else {}),
+        }
+    comparison = {
         "baseline": result["baseline_impact"],
         "alternative": result[field],
         "withheld_reason": result["withheld_reason"],
     }
+    if report_clipped:
+        comparison["clipped_lobes_supported"] = sum(
+            row["clipped_lobes_supported"] for row in result["pose_fits"]
+        )
+    return comparison
 
 
-def _subpixel_variants(profile, rows, report, shot):
+def _subpixel_variants(profile, rows, report, shot, *, clipped_wings=False):
     source = profile, rows, report, shot
-    return {
+    comparison = {
         "marker_pose": _subpixel_variant(
             review_native_subpixel_pose, "refined_impact", source,
         ),
@@ -129,6 +138,12 @@ def _subpixel_variants(profile, rows, report, shot):
             review_native_subpixel_ball, "interpolated_impact", source,
         ),
     }
+    if clipped_wings:
+        comparison["clipped_marker_pose"] = _subpixel_variant(
+            partial(review_native_subpixel_pose, allow_clipped_wings=True),
+            "refined_impact", source, report_clipped=True,
+        )
+    return comparison
 
 
 def review_recorded_native_partial_rim(stream, manifest, data):
@@ -143,6 +158,9 @@ def review_recorded_native_partial_rim(stream, manifest, data):
         allow_earlier and operation not in ("review", "suggest_foreground")
     ):
         raise ValueError("Earlier address originals are only supported for optical edge review")
+    clipped_wings = data.get("review_clipped_marker_wings", False)
+    if not isinstance(clipped_wings, bool) or (clipped_wings and operation != "compare_subpixel"):
+        raise ValueError("Clipped marker wings are only supported for the subpixel comparison")
     index = _target(manifest, data)
     club = data.get("club_profile")
     check_replay_calibration(manifest, data.get("club_id"), club)
@@ -167,7 +185,9 @@ def review_recorded_native_partial_rim(stream, manifest, data):
         return {
             **scope, "status": "conditional_subpixel_comparison",
             "frame_indexes": [index, index + 1],
-            "comparison": _subpixel_variants(prepared, rows, report, shots[0]),
+            "comparison": _subpixel_variants(
+                prepared, rows, report, shots[0], clipped_wings=clipped_wings,
+            ),
             "physically_validated": False, "sensor_contact_time_known": False,
         }
     if operation == "compare_pose_paths":

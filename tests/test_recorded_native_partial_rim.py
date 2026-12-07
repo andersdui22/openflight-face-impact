@@ -220,3 +220,18 @@ def test_native_subpixel_models_share_the_baseline_but_can_withhold_independentl
     assert variants["marker_pose"]["alternative"] is None
     assert variants["marker_pose"]["withheld_reason"]
     assert variants["ball_rim"] == ball
+
+
+def test_clipped_wing_comparison_requires_explicit_subpixel_scope():
+    from openflight.camera.recorded_native_partial_rim import review_recorded_native_partial_rim
+
+    stream, manifest, data = _retained(occluded=False)
+    for operation, flag in (("compare_subpixel", "true"), ("suggest_foreground", True)):
+        request = {**data, "operation": operation, "review_clipped_marker_wings": flag}
+        with pytest.raises(ValueError, match="only supported"):
+            review_recorded_native_partial_rim(stream, manifest, request)
+    scoped = {**data, "operation": "compare_subpixel", "review_clipped_marker_wings": True}
+    response = review_recorded_native_partial_rim(stream, manifest, scoped)
+    clipped = response["comparison"]["clipped_marker_pose"]
+    assert clipped["alternative"] is None and clipped["withheld_reason"]
+    assert clipped["clipped_lobes_supported"] == 0 and not response["archived"]

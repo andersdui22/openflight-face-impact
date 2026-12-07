@@ -47,3 +47,11 @@ calibration, or publish a replacement impact. A comparison can withhold
 one alternative without forcing the other to fail. The displayed shift
 compares software models; it is not the measured error or a sensor-time
 estimate. No result or profile is modified.
+
+When a reflective dot has a clipped core, a separate opt-in comparison
+can try the original unsaturated wings of the same visible lobe. Both
+pixel partitions and all quadrants must support the fit. There must be at
+least one qualifying clipped lobe in the pair, and all other original
+marker bindings and physical limits remain unchanged. Without this
+evidence the variation is withheld; neither the unclipped comparison nor
+the saved impact is replaced.

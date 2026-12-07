@@ -29,6 +29,7 @@ class MarkerPoseComparison:
     baseline_rms_px: float
     refined_rms_px: float
     max_marker_shift_px: float
+    clipped_lobes_supported: int = 0
 
 
 @dataclass(frozen=True)
@@ -46,11 +47,19 @@ class NativeSubpixelPoseReview:
     physically_validated: Literal[False] = field(init=False, default=False)
 
 
-def _refine_pose(profile, image, markers):
+def _refine_pose(profile, image, markers, *, allow_clipped_wings=False):
     model, seeds = _strong_marker_inputs(profile, markers)
-    refined = [refine_observed_marker(image, seed) for seed in seeds]
-    if any(point is None for point in refined):
-        raise ValueError("Not every strong observed marker supports an independent subpixel fit")
+    refined, clipped_count = [], 0
+    for seed in seeds:
+        point = refine_observed_marker(image, seed)
+        if point is None and allow_clipped_wings:
+            point = refine_observed_marker(image, seed, allow_censored_core=True)
+            clipped_count += point is not None
+        if point is None:
+            raise ValueError(
+                "Not every strong observed marker supports an independent subpixel fit"
+            )
+        refined.append(point)
     if len(set(refined)) != len(seeds) or any(
         dist(point, seed) >= dist(point, other)
         for index, (point, seed) in enumerate(zip(refined, seeds, strict=True))
@@ -60,10 +69,10 @@ def _refine_pose(profile, image, markers):
         raise ValueError("Subpixel refinement would change or merge an existing correspondence")
     pose = _fit_marker_pose(profile, model, refined)
     max_shift = max(dist(point, seed) for point, seed in zip(refined, seeds, strict=True))
-    return pose, max_shift
+    return pose, max_shift, clipped_count
 
 
-def review_native_subpixel_pose(profile, observations, report, shot):
+def review_native_subpixel_pose(profile, observations, report, shot, *, allow_clipped_wings=False):
     """Refine only the already-qualified marker lobe, with the original optical ball."""
     prepared = _prepare_live_contact(
         profile, observations, report, shot, native_media_foundation=True,
@@ -82,17 +91,22 @@ def review_native_subpixel_pose(profile, observations, report, shot):
             prepared.bracket, prepared.images, prepared.marker_views,
             prepared.geometries, prepared.fits, strict=True,
         ):
-            pose, shift = _refine_pose(profile, image, markers)
+            pose, shift, count = _refine_pose(
+                profile, image, markers, allow_clipped_wings=allow_clipped_wings,
+            )
             refined.append((pose.camera_from_face, geometry[1]))
             fits.append(MarkerPoseComparison(
-                index, fit["strong_observed_dots"], fit["pose_rms_px"], pose.rms_px, shift,
+                index, fit["strong_observed_dots"], fit["pose_rms_px"], pose.rms_px, shift, count,
             ))
+        if allow_clipped_wings and not any(row.clipped_lobes_supported for row in fits):
+            raise ValueError("No independently supported clipped lobe occurred in this pair")
         candidate = solve_live_contact_bracket(profile, refined[0], refined[1])
         if candidate is None:
             reason = "The refined subpixel poses did not support impact within the original limits"
     except (ValueError, cv.error, np.linalg.LinAlgError) as error:
         reason = (
-            str(error) if isinstance(error, ValueError) else "Subpixel pose geometry could not be resolved"
+            str(error) if isinstance(error, ValueError)
+            else "Subpixel pose geometry could not be resolved"
         )
     return NativeSubpixelPoseReview(
         (before, after), (prepared.native_sequences[before], prepared.native_sequences[after]),
