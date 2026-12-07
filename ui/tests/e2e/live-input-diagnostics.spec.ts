@@ -48,3 +48,30 @@ test('distinguishes live processing skips from repeated luminance and upstream r
     await page.screenshot({ path: process.env.OPENFLIGHT_DIAGNOSTICS_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
 });
+
+test('reports apparent ball size instability and clears it when a fresh ball is ready', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const result = {
+    state: 'seeking',
+    registration_stage: 'ball_size_unstable',
+    confirmed_count: 0,
+    dropped_frames: 0,
+    latest_shot: null,
+    error: null,
+  };
+  await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+    route.fulfill({ json: { live: result } })
+  );
+  await page.goto('/');
+  const readiness = page.getByLabel('Live registration and calibration status');
+  await expect(readiness).toHaveText('Ball image size is changing · check lighting and reflections');
+  if (process.env.OPENFLIGHT_BALL_STABILITY_SCREENSHOT)
+    await readiness.screenshot({ path: process.env.OPENFLIGHT_BALL_STABILITY_SCREENSHOT, type: 'jpeg' });
+  result.state = 'locked';
+  result.registration_stage = 'ready_for_shot';
+  await expect(readiness).toHaveText('Ball stable · ready for a shot');
+});

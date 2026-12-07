@@ -1015,3 +1015,33 @@ def test_larger_bright_candidate_cannot_supersede_a_returning_dim_address(
     ]}
     shot = {"ball_lock_px": [45, 80], "ball_lock_radius_px": 10., "departure_confirmed_index": 14}
     assert _alternate_ball_remains_at_address(report, shot, [12, 13]) is expected
+
+
+def test_live_status_names_apparent_ball_size_change_until_a_fresh_stable_lock():
+    import cv2 as cv
+
+    live = _live()
+
+    def observe(index, radius):
+        image = np.full((120, 160), 12, dtype=np.uint8)
+        if radius is not None:
+            cv.circle(image, (50, 72), radius, 180, -1)  # pylint: disable=no-member
+        live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.status()["input_diagnostics"]["observed_frames"] == index + 1)
+
+    try:
+        for index, radius in enumerate((10, 10, 10)):
+            observe(index, radius)
+        _wait_for(lambda: live.status()["registration_stage"] == "ready_for_shot")
+        observe(3, 21)
+        _wait_for(lambda: live.status()["registration_stage"] == "ball_size_unstable")
+        assert live.diagnostics()["registration_stage"] == "ball_size_unstable"
+        observe(4, None)
+        _wait_for(lambda: live.status()["registration_stage"] == "waiting_for_ball")
+        for index in (5, 6, 7):
+            observe(index, 10)
+        _wait_for(lambda: live.status()["registration_stage"] == "ready_for_shot")
+        assert live.confirmed_count == 0
+    finally:
+        live.stop()
+        assert live.finished.wait(2)

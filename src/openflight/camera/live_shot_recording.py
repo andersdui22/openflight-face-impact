@@ -400,7 +400,7 @@ class LiveShotRecording:
         if tracker.phase == "locked":
             return "ready_for_shot"
         if tracker.samples and tracker.missing == 0:
-            return "ball_detected"
+            return "ball_size_unstable" if tracker.address_size_unstable else "ball_detected"
         return "waiting_for_ball"
 
     def status(self):
