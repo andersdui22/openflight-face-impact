@@ -114,3 +114,40 @@ test('simulated USB training recognizes a saved club, rearms, and reopens two re
   await expect(page.getByRole('img', { name: 'Full archive heatmap for selected estimate group' })).toHaveCount(0);
   await expect(page.getByText(/Physical statistics unavailable/)).toBeVisible();
 });
+
+test('actual live recorder skips an unnumbered first strike and rearms without restarting the camera', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const fixture = (action: string) =>
+    request.post(`${backend}/api/test/usb-training/${action}`, {
+      headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+    });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' },
+    })
+  );
+  expect((await fixture('connect')).ok()).toBeTruthy();
+  expect((await fixture('hold-address')).ok()).toBeTruthy();
+  await page.goto('/');
+  const live = page.getByLabel('Automatic shot registration', { exact: true });
+  await live.getByRole('button', { name: 'Enable automatic shots' }).click();
+  const readiness = page.getByLabel('Live registration and calibration status');
+  await expect(readiness).toContainText('Ball stable · ready for a shot');
+  expect((await fixture('pause-delivery-through-first-shot')).ok()).toBeTruthy();
+  await expect(readiness).toContainText('Waiting for continuous camera delivery before arming');
+  await expect(live.getByRole('status')).toContainText('0 saved');
+
+  expect((await fixture('play')).ok()).toBeTruthy();
+  await expect(live.getByRole('status')).toContainText('1 saved · 0 skipped by processing', { timeout: 15_000 });
+  await live.getByRole('button', { name: 'Stop automatic shots' }).click();
+  await expect(live.getByRole('status')).toContainText('1 saved · 0 skipped by processing');
+});

@@ -66,6 +66,7 @@ class TrainingDevice(FixtureDevice):
         self.native_payload = None
         self.sequence = 0
         self.stamp_pixels = True
+        self.resume_delivery_after_play_frames = None
         frames = synthetic_two_shot_sequence()["frames"]
         blank = np.full_like(frames[0], 12)
         self.setup = frames[0].copy()
@@ -104,7 +105,13 @@ class TrainingDevice(FixtureDevice):
         image = np.full((self._height, self._width), 12, np.uint8)
         image[30:150, 50:210] = scene
         image[image == 180] = 230
-        return self._publish(image)
+        result = self._publish(image)
+        remaining = self.resume_delivery_after_play_frames
+        if remaining is not None and remaining > 0:
+            self.sample_metadata.pop("delivery_sequence")
+            if self.play.is_set():
+                self.resume_delivery_after_play_frames -= 1
+        return result
 
     def _publish(self, image):
         self.sequence += 1
@@ -244,6 +251,9 @@ def install_fixture(directory):
                     training.stamp_pixels = True
                     training.setup = synthetic_two_shot_sequence()["frames"][0]
                     return {"stationary_address": True}
+                if action == "pause-delivery-through-first-shot" and not isinstance(training, MetricTrainingDevice):
+                    training.resume_delivery_after_play_frames = 19
+                    return {"delivery_evidence_paused": True}
                 if action == "second-club-at-address" and not isinstance(training, MetricTrainingDevice):
                     training.show_second_club_at_address()
                     return {"second_club_at_address": True}
