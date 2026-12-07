@@ -15,18 +15,23 @@ def _matching_centroids(first, second):
     return len(set(matches)) == len(first) and (aligned <= 1.5).all()
 
 
-def _marker_preview_suggestion(image, options, marker_count):
+def _lowered_marker_candidates(image, options, marker_count):
     if marker_count is None or 4 <= marker_count <= 5 or options.marker_level < 50:
-        return {}
+        return None
     # Only recommend a setting when nearby thresholds support the same candidates.
     lo = options.marker_level - 30
     try:
         first = _marker_components(image, lo)
         second = _marker_components(image, lo + 10)
     except ValueError:
-        return {}
-    return {"marker_level": lo + 10} if _matching_centroids(first, second) else {}
+        return None
+    return second if _matching_centroids(first, second) else None
 
+
+def _marker_preview_suggestion(image, options, marker_count):
+    if _lowered_marker_candidates(image, options, marker_count) is None:
+        return {}
+    return {"marker_level": options.marker_level - 20}
 
 def _detectors(image, options, suggest_marker_level):
     try:

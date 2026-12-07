@@ -6,7 +6,11 @@ from hashlib import sha256
 import cv2 as cv
 import numpy as np
 
-from .camera_preview_quality import _marker_preview_suggestion, assess_camera_preview
+from .camera_preview_quality import (
+    _lowered_marker_candidates,
+    _matching_centroids,
+    assess_camera_preview,
+)
 from .camera_preview_views import _edges, _face_outlines, _marker_components, _round_contours
 from .real_shot_live_optical import MIN_OPTICAL_RIM_RADIUS_PX, live_optical_rim
 
@@ -135,13 +139,17 @@ def _frame_summary(image, options):
 
 
 def _persistent_hint(images, options, counts):
-    agreements = [_marker_preview_suggestion(image, options, count).get("marker_level")
-                  for image, count in zip(images, counts)]
-    lower_hint = options.marker_level - 20
-    # At least three and all but one sample must support the same change.
-    agreed = agreements.count(lower_hint) >= max(3, len(images) - 1)
-    return {"marker_level": lower_hint} if agreed else {}
-
+    observations = [
+        result for image, count in zip(images, counts, strict=True)
+        if (result := _lowered_marker_candidates(image, options, count)) is not None
+    ]
+    need = max(MIN_DISTINCT_FRAMES, len(images) - 1)
+    # This holds the scene fixed for a preview recommendation, not marker tracking.
+    # The same count is insufficient if one spot keeps moving across the frame.
+    for reference in observations:
+        if sum(_matching_centroids(reference, row) for row in observations) >= need:
+            return {"marker_level": options.marker_level - 20}
+    return {}
 
 def _ball_preview_hint(images, options, measures):
     """Propose a display threshold only for a repeated stationary-looking shape."""
@@ -296,7 +304,7 @@ def _quality_notes(sequence, proposed):
         )
     if "marker_level" in proposed:
         notes.append(
-            "A lower threshold repeatedly preserved four or five candidates. Preview it only."
+            "A lower threshold preserved four or five candidates at the same locations. Preview it only."
         )
     if "ball_edge" in proposed:
         notes.append("A lower ball-edge threshold repeatedly showed one stable round candidate. Compare the preview mask.")

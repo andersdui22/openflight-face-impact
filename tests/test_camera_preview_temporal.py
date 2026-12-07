@@ -225,3 +225,17 @@ def test_unrelated_bright_dots_do_not_veto_unclipped_round_edge_spread():
     result = assess_preview_sequence(frames, PreviewView(ball_edge=40))["sequence"]
     assert result["local_round_edge_ceiling_frames"] == 0
     assert result["edge_spread_proxy"]["eligible_frames"] == 3
+
+
+def test_marker_threshold_hint_requires_repeatable_pixels_not_just_equal_dot_counts():
+    frames = [_scene(seed, marker=185).copy() for seed in range(3)]
+    for image, coordinates in zip(frames, ((149, 73), (161, 83), (175, 83)), strict=True):
+        cv.circle(image, (153, 63), 2, 153, -1)
+        cv.circle(image, coordinates, 2, 185, -1)
+    result = assess_preview_sequence(frames, PreviewView())
+    assert result["sequence"]["unique_frames"] == 3
+    assert result["preview_suggestions"] == {}
+
+    stable = [_scene(seed, marker=185) for seed in range(3)]
+    hint = assess_preview_sequence([*stable, frames[0]], PreviewView())
+    assert hint["preview_suggestions"] == {"marker_level": 180}
