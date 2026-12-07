@@ -22,3 +22,15 @@ The synthetic symmetric-reference regression covers the unanchored ambiguity,
 a correct known anchor, invalid/duplicate anchors, a geometrically
 contradictory pair, and refusal to promote proposal inputs to a saved
 calibration.
+
+### Use in the desktop-guided marker workflow
+
+The first fitting image in the guided plan can be an anchor only after all
+four or five visible dots have been marked by hand and saved with confirmed
+board axes. An anchor that used reflection suggestions stays ineligible.
+Queue the other two fitting originals after confirming the physical board
+axes on each. The two check views and any frame outside the current plan
+cannot be queued. A suggestion becomes a fitting coordinate only if the
+person reviews the image and confirms that individual visible dot.
+Suggestions never transfer to a held-out view or establish a physical
+measurement. The same geometry constraints and fit/check gate still apply.
