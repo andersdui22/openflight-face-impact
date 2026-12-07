@@ -581,7 +581,7 @@ test('explicitly retains original shot clips and opens one directly in desktop r
     await expect(receipt).toContainText('not a measurement of contact time');
     await receipt.getByRole('button', { name: 'Go to saved confirmation' }).click();
     await expect(
-      page.getByText(`Frame ${confirmation} · original frame ${confirmation}`, { exact: false })
+      page.getByText(new RegExp(`^Frame ${confirmation} · original frame ${confirmation} · driver`))
     ).toBeVisible();
     if (process.env.OPENFLIGHT_CONFIRMATION_SCREENSHOT)
       await receipt.screenshot({ path: process.env.OPENFLIGHT_CONFIRMATION_SCREENSHOT, type: 'jpeg' });
