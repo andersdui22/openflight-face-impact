@@ -69,6 +69,10 @@ class _RegisteredView:
     marker_rays_board: Mapping[str, np.ndarray]
 
 
+RECORDED_MAX_BOARD_RMS_PX = 1.0
+RECORDED_MIN_RAY_ANGLE_DEG = 5.0
+
+
 @dataclass(frozen=True)
 class _Evidence:
     calibration: CheckerboardCalibration
@@ -123,8 +127,27 @@ def _board_pose(cv, objects, pixels, evidence) -> tuple[RigidFrameTransform, flo
             math.radians(evidence.min_ray_angle_deg / 2)
         )
         if shares_fit and distinct_normal:
-            raise ValueError("checkerboard pose is ambiguous")
+            angle = math.degrees(math.acos(float(np.clip(
+                np.dot(best.rotation[:, 2], other.rotation[:, 2]), -1., 1.,
+            ))))
+            raise ValueError(
+                f"checkerboard pose is ambiguous (RMS {score:.3f} vs {other_score:.3f} px; "
+                f"board normals {angle:.1f}° apart)"
+            )
     return best, score
+
+
+def _checked_board_pose(cv, objects, corners, evidence, *, view_id):
+    """Use the same finite, calibrated image and IPPE checks before and during fitting."""
+    try:
+        if corners.shape != (len(objects), 2) or len(np.unique(corners, axis=0)) != len(objects):
+            raise ValueError("view needs distinct and completely ordered checkerboard corners")
+        calibrated_pixel_rays(evidence.calibration, corners, image_size=evidence.calibration.image_size)
+        return _board_pose(cv, objects, np.ascontiguousarray(corners, dtype=np.float64), evidence)
+    except ValueError as error:
+        raise ValueError(f"Frame {view_id}: {error}") from error
+    except cv.error as error:
+        raise ValueError(f"Frame {view_id}: checkerboard pose could not be solved") from error
 
 
 def _register_views(cv, views, evidence) -> tuple[_RegisteredView, ...]:
@@ -140,10 +163,9 @@ def _register_views(cv, views, evidence) -> tuple[_RegisteredView, ...]:
             raise ValueError("view identifiers must be unique and nonempty")
         view_ids.add(view.view_id)
         corners = np.asarray(view.board_pixels_px)
-        if corners.shape != (len(objects), 2) or len(np.unique(corners, axis=0)) != len(objects):
-            raise ValueError("view needs distinct and completely ordered checkerboard corners")
-        calibrated_pixel_rays(evidence.calibration, corners, image_size=view.image_size)
-        corners = np.ascontiguousarray(corners, dtype=np.float64)
+        if view.image_size != evidence.calibration.image_size:
+            raise ValueError("checkerboard view image dimensions do not match the calibration")
+        pose, rms = _checked_board_pose(cv, objects, corners, evidence, view_id=view.view_id)
         order = np.lexsort((corners[:, 1], corners[:, 0]))
         key = (corners[order] + 0.).tobytes()
         if key in corner_keys:
@@ -158,7 +180,6 @@ def _register_views(cv, views, evidence) -> tuple[_RegisteredView, ...]:
         if pixels.shape != (len(marker_ids), 2) or len(np.unique(pixels, axis=0)) != len(pixels):
             raise ValueError("view marker observations must have distinct pixel pairs")
         rays = calibrated_pixel_rays(evidence.calibration, pixels, image_size=view.image_size)
-        pose, rms = _board_pose(cv, objects, corners, evidence)
         registered.append(_RegisteredView(
             view.view_id, pose, rms,
             dict(zip(marker_ids, map(tuple, pixels))),
@@ -325,7 +346,7 @@ def calibrate_multiview_markers(  # pylint: disable=too-many-arguments
         xyz = np.asarray(points)
         centred = xyz - xyz.mean(axis=0)
         _, scales, axes = np.linalg.svd(centred, full_matrices=False)
-    except (cv.error, np.linalg.LinAlgError) as error:  # pylint: disable=no-member
+    except cv.error as error:  # pylint: disable=no-member
         raise ValueError("calibration geometry could not be solved") from error
 
     if scales[0] <= 0 or scales[1] < scales[0] * 0.02:
@@ -452,7 +473,8 @@ def _fit_recording_multiview_candidate(stream, manifest, data):
     )
     geometry = calibrate_multiview_markers(
         calibration, board, fit, validation,
-        max_board_rms_px=1.0, max_marker_error_px=2.0, min_ray_angle_deg=5.0,
+        max_board_rms_px=RECORDED_MAX_BOARD_RMS_PX, max_marker_error_px=2.0,
+        min_ray_angle_deg=RECORDED_MIN_RAY_ANGLE_DEG,
     )
     return {
         "schema": "openflight-real-shot-multiview-marker-candidate-v1",

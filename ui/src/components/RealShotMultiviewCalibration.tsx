@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { RealShotBoardAnnotation, type AnnotationSplit } from './RealShotBoardAnnotation';
+import { RealShotBoardAnnotation, type AnnotationSplit, type FramePlan } from './RealShotBoardAnnotation';
 import { RealShotFaceLandmarkReview } from './RealShotFaceLandmarkReview';
 import { RealShotRecordedSurfaceReview } from './RealShotRecordedSurfaceReview';
 import type { OpticsCandidate } from './RealShotCalibration';
 import { markerAnnotationCoverage } from '../utils/markerAnnotationCoverage';
+import { downloadRecordingZip } from '../utils/faceImpactRecordingDownload';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 
 type Candidate = {
@@ -64,6 +65,12 @@ export function RealShotMultiviewCalibration({
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [fitAttempted, setFitAttempted] = useState(false);
 
+  const [framePlan, setFramePlan] = useState<FramePlan | null>(null);
+  const [poseError, setPoseError] = useState('');
+  const [beforeRepair, setBeforeRepair] = useState<{ annotations: AnnotationSplit; failure: string } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+
   const [pickedArchive, setPickedArchive] = useState('');
   const chosenArchive = standaloneGuideOptics?.find((row) => row.candidate_sha256 === pickedArchive);
   const guideOptics = pickedArchive ? chosenArchive : guidedStartOptics;
@@ -104,6 +111,27 @@ export function RealShotMultiviewCalibration({
       setError(failure instanceof Error ? failure.message : 'Multi-view candidate could not be calculated.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function exportFailure() {
+    if (!optics) return;
+    setExporting(true);
+    setExportError('');
+    try {
+      await downloadRecordingZip(recordingId, undefined, {
+        optics_candidate_json: await optics.text(),
+        annotations: source === 'import' && observations ? JSON.parse(await observations.text()) : collected,
+        frame_plan: framePlan,
+        before_repair: beforeRepair,
+        failure: error || poseError || null,
+        rigid_board_attachment_confirmed: rigid,
+        assisted_frame_hashes: [...assistedHashes],
+      });
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : 'Calibration diagnostics could not be exported.');
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -156,6 +184,9 @@ export function RealShotMultiviewCalibration({
               setCandidate(null);
               setOptics(e.target.files?.[0] ?? null);
               setFitAttempted(false);
+              setFramePlan(null);
+              setPoseError('');
+              setBeforeRepair(null);
               setOpticsRevision((rev) => rev + 1);
               setCollected({ fit_views: [], validation_views: [] });
             }}
@@ -196,6 +227,9 @@ export function RealShotMultiviewCalibration({
             setOptics(new File([JSON.stringify(sessionOptics)], 'session-optics.json', { type: 'application/json' }));
             setSource('collected');
             setFitAttempted(false);
+            setFramePlan(null);
+            setPoseError('');
+            setBeforeRepair(null);
             setOpticsRevision((rev) => rev + 1);
             setCollected({ fit_views: [], validation_views: [] });
           }}
@@ -236,6 +270,9 @@ export function RealShotMultiviewCalibration({
           setSource('collected');
           setCandidate(null);
         }}
+        onPlan={setFramePlan}
+        onPoseError={setPoseError}
+        onBeforeRepair={(annotations) => setBeforeRepair({ annotations, failure: error || poseError })}
         annotations={collected}
         rigid={rigid}
         assistedHashes={assistedHashes}
@@ -244,10 +281,20 @@ export function RealShotMultiviewCalibration({
         disabled={disabled || busy}
         onChange={(views) => {
           setCollected(views);
+          setError('');
           setSource('collected');
           setCandidate(null);
         }}
       />
+      {optics && (
+        <>
+          <button type="button" disabled={disabled || busy || exporting} onClick={() => void exportFailure()}>
+            {exporting ? 'Preparing calibration ZIP…' : 'Export calibration diagnostics ZIP'}
+          </button>
+          <p>Contains the original recording, optics and annotations. Stored locally; share only if intended.</p>
+          {exportError && <p role="alert">{exportError}</p>}
+        </>
+      )}
       <RealShotFaceLandmarkReview
         key={`face-${opticsRevision}-${rigid}`}
         recordingId={recordingId}

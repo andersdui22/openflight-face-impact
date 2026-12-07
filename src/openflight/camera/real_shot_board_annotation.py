@@ -65,11 +65,24 @@ def assist_recording_board_annotation(stream, manifest, data):
         or len(np.unique(points, axis=0)) != len(points)
     ):
         raise ValueError("Checkerboard detection did not return valid distinct corners")
+    orientations = _orientation_choices(points, board.columns, board.rows)
+    if data.get("require_marker_board_pose") is True:
+        from .real_shot_multiview_calibration import (  # pylint: disable=import-outside-toplevel
+            RECORDED_MAX_BOARD_RMS_PX,
+            RECORDED_MIN_RAY_ANGLE_DEG,
+            _checked_board_pose,
+            _Evidence,
+        )
+
+        objects = np.ascontiguousarray(board.object_points(), dtype=np.float64)
+        evidence = _Evidence(calibration, board, RECORDED_MAX_BOARD_RMS_PX, 2., RECORDED_MIN_RAY_ANGLE_DEG)
+        for choice in orientations:
+            _checked_board_pose(cv, objects, np.asarray(choice["board_pixels_px"]), evidence, view_id=index)
     return {
         "index": index,
         "frame_sha256": frame["sha256"],
         "original_luma_sha256": sha256(grayscale.tobytes()).hexdigest(),
         "image_size": [width, height],
-        "board_choices": _orientation_choices(points, board.columns, board.rows),
+        "board_choices": orientations,
         "requires_orientation_confirmation": True,
     }

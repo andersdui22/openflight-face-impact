@@ -528,3 +528,72 @@ def test_club_anchor_precheck_counts_clutter_only_outside_the_detected_board():
     for x in range(10, 140, 10):
         image[173:176, x-1:x+2] = 250
     assert _marker_like_components_outside_board(image, view, board) is None
+
+
+def test_club_plan_skips_a_real_ippe_ambiguity_before_requesting_dots(render_board, board_views):
+    from openflight.camera.checkerboard_calibration import CheckerboardCalibration
+    from openflight.camera.real_shot_checkerboard_selection import suggest_club_annotation_views
+    from openflight.camera.real_shot_multiview_calibration import _board_pose, _Evidence
+
+    board = reference.BOARD
+    camera = CheckerboardCalibration(reference.SIZE, reference.MATRIX, reference.DISTORTION,
+                                       .12, (.2, .15, .16))
+    ambiguous = render_board((.12, .19, .09), (-100, 30, 1250))
+    ok, corners = reference.cv.findChessboardCornersSB(ambiguous, (board.columns, board.rows))
+    assert ok
+    with pytest.raises(ValueError, match="checkerboard pose is ambiguous"):
+        _board_pose(reference.cv, board.object_points().astype(float),
+                    corners.reshape(-1, 2).astype(float), _Evidence(camera, board, 1., 2., 5.))
+    stream, manifest = _record([ambiguous, *board_views[:5]], native=True)
+    manifest["state"] = "complete"
+    result = suggest_club_annotation_views(stream, manifest, board, calibration=camera)
+    assert {row["index"] for row in result["fit_views"] + result["validation_views"]} == {7, 9, 11, 13, 15}
+    assert "supplemental_fit_view" not in result
+    assert result["pose_precheck"]["rejected_views"][0]["index"] == 5
+    assert "ambiguous" in result["pose_precheck"]["rejected_views"][0]["reason"]
+
+
+def test_recheck_keeps_good_fit_and_check_annotations_and_replaces_bad_roles(render_board, board_views):
+    from openflight.camera.checkerboard_calibration import CheckerboardCalibration
+    from openflight.camera.real_shot_checkerboard_selection import suggest_club_annotation_views
+    from openflight.camera.real_shot_multiview_calibration import (
+        RegisteredMarkerView,
+        calibrate_multiview_markers,
+    )
+
+    board = reference.BOARD
+    camera = CheckerboardCalibration(reference.SIZE, reference.MATRIX, reference.DISTORTION,
+                                       .12, (.2, .15, .16))
+    images = [render_board((.12, .19, .09), (-100, 30, 1250)), *board_views[:7],
+              render_board((-.28, .19, .09), (-100, 30, 1250))]
+    stream, manifest = _record(images, native=True)
+    manifest["state"] = "complete"
+
+    def annotation(i):
+        frame = manifest["frames"][i]
+        ok, corners = reference.cv.findChessboardCornersSB(images[i], (board.columns, board.rows))
+        assert ok
+        return {"index": frame["index"], "frame_sha256": frame["sha256"],
+                "board_pixels_px": corners.reshape(-1, 2).tolist(), "marker_pixels_px": {"A": [90., 90.]}}
+
+    bad_fit, bad_check = annotation(0), annotation(8)
+    old = {"fit_views": [bad_fit, annotation(1), annotation(2)],
+           "validation_views": [annotation(3), bad_check]}
+    result = suggest_club_annotation_views(stream, manifest, board, calibration=camera, repair=old)
+    assert result["retained"] == {"fit_views": [7, 9], "validation_views": [11]}
+    assert result["pose_precheck"]["additional_views_needed"] == 0
+    assert {row["index"]: row["role"] for row in result["pose_precheck"]["rejected_views"]} == {
+        5: "fit_views", 21: "validation_views",
+    }
+    selected = result["fit_views"] + result["validation_views"]
+    assert len({row["frame_sha256"] for row in selected}) == 5
+    assert {row["index"] for row in selected}.isdisjoint({5, 21})
+    assert result["fit_views"][:2] == [{k: row[k] for k in ("index", "frame_sha256")} for row in old["fit_views"][1:]]
+    assert result["validation_views"][0]["index"] == 11
+    invalid = RegisteredMarkerView("21", reference.SIZE, np.array(bad_check["board_pixels_px"]), {"A": (90., 90.)})
+    valid = [RegisteredMarkerView(str(entry["index"]), reference.SIZE, np.array(entry["board_pixels_px"]),
+                                  {"A": (90., 90.)})
+             for entry in [annotation(1), annotation(2), annotation(4), annotation(3)]]
+    with pytest.raises(ValueError, match="Frame 21: checkerboard pose is ambiguous"):
+        calibrate_multiview_markers(camera, board, valid[:3], [valid[3], invalid],
+                                    max_board_rms_px=1.0, max_marker_error_px=2.0, min_ray_angle_deg=5.0)

@@ -33,6 +33,13 @@ type FrameCorrection = { role: keyof AnnotationSplit; view: BoardView };
 type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
 export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]> & {
   supplemental_fit_view?: PlannedFrame;
+  retained?: Record<keyof AnnotationSplit, number[]>;
+  pose_precheck?: {
+    board: { columns: number; rows: number; square_size_mm: number };
+    rejected_views: { index: number; reason: string; role?: keyof AnnotationSplit }[];
+    qualified_frames: number;
+    additional_views_needed: number;
+  };
   fit_anchor_precheck?: {
     basis: 'unlabelled_component_hint';
     physically_validated: false;
@@ -49,7 +56,15 @@ export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]> & {
 const roles = ['fit_views', 'validation_views'] as const;
 
 function validPlan(value: FramePlan) {
-  if (!value || value.fit_views?.length !== 3 || value.validation_views?.length !== 2) return false;
+  if (!value || !Array.isArray(value.fit_views) || !Array.isArray(value.validation_views)) return false;
+  const missing = 5 - value.fit_views.length - value.validation_views.length;
+  if (
+    value.fit_views.length > 3 ||
+    value.validation_views.length > 2 ||
+    missing < 0 ||
+    missing !== (value.pose_precheck?.additional_views_needed ?? 0)
+  )
+    return false;
   const frames = [...value.fit_views, ...value.validation_views];
   if (value.supplemental_fit_view !== undefined) frames.push(value.supplemental_fit_view);
   return (
@@ -104,6 +119,8 @@ export function RealShotBoardAnnotation({
   namedViewReview,
   onPlan,
   allowSupplementalFit = false,
+  onPoseError,
+  onBeforeRepair,
 }: {
   recordingId: string;
   frameIndex: number;
@@ -125,6 +142,8 @@ export function RealShotBoardAnnotation({
   namedViewReview?: Record<string, unknown>;
   onPlan?: (value: FramePlan) => void;
   allowSupplementalFit?: boolean;
+  onPoseError?: (error: string) => void;
+  onBeforeRepair?: (annotations: AnnotationSplit) => void;
 }) {
   const faceMode = !!faceLandmarks;
   const choices = faceLandmarks ?? ids.map((id) => ({ id, label: id }));
@@ -281,16 +300,10 @@ export function RealShotBoardAnnotation({
     };
   }, [preview]);
 
-  async function suggestPlan(kind: 'current' | 'named' | 'saved' = 'current') {
-    if (
-      busy ||
-      disabled ||
-      !rigid ||
-      assistedHashes.size ||
-      annotations.fit_views.length ||
-      annotations.validation_views.length
-    )
-      return;
+  async function suggestPlan(kind: 'current' | 'named' | 'saved' | 'repair' = 'current') {
+    const repair = kind === 'repair';
+    if (busy || disabled || !rigid) return;
+    if (!repair && (assistedHashes.size || annotations.fit_views.length || annotations.validation_views.length)) return;
     if (kind === 'named' && !namedViewReview) return;
     if (kind === 'saved' && (!guidedStartOpticsJson || !onGuidedOptics || optics || plan)) return;
     const source =
@@ -311,21 +324,39 @@ export function RealShotBoardAnnotation({
           rigid_board_attachment_confirmed: true,
           optics_candidate_json: await source.text(),
           ...(kind === 'named' && { named_club_review: namedViewReview }),
-          ...(kind !== 'named' && guidedNavigation && !faceMode && { prefer_visible_marker_anchor: true }),
+          ...(kind !== 'named' && !repair && guidedNavigation && !faceMode && { prefer_visible_marker_anchor: true }),
+          ...(repair && { recheck_annotations: annotations, assisted_frame_hashes: [...assistedHashes] }),
         },
         controller.signal
       ).then((response) => response.json() as Promise<FramePlan>);
-      if (!validPlan(result)) throw new Error('The saved recording did not return five distinct frame receipts.');
+      if (!validPlan(result) || (repair && !result.retained))
+        throw new Error('The saved recording did not return a valid set of frame receipts.');
       if (mounted.current && !controller.signal.aborted) {
+        const kept = result.retained
+          ? {
+              fit_views: annotations.fit_views.filter((row) => result.retained?.fit_views.includes(row.index)),
+              validation_views: annotations.validation_views.filter((row) =>
+                result.retained?.validation_views.includes(row.index)
+              ),
+            }
+          : annotations;
+        if (repair) {
+          onBeforeRepair?.(annotations);
+          onChange(kept);
+        }
         setPreview(null);
         setPlan(result);
         onPlan?.(result);
-        if (guidedNavigation) await load(result.fit_views[0].index, result, undefined, source);
+        const next = unreviewedPlanFrames(result, kept)[0];
+        if (guidedNavigation && next) await load(next.index, result, undefined, source);
         if (kind === 'saved' && mounted.current && !controller.signal.aborted) onGuidedOptics?.(source);
       }
     } catch (failure) {
-      if (mounted.current && !controller.signal.aborted)
-        setError(failure instanceof Error ? failure.message : 'Frame selection failed.');
+      if (mounted.current && !controller.signal.aborted) {
+        const message = failure instanceof Error ? failure.message : 'Frame selection failed.';
+        setError(message);
+        onPoseError?.(message);
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -365,6 +396,7 @@ export function RealShotBoardAnnotation({
             id: recordingId,
             index,
             optics_candidate_json: await source.text(),
+            ...(!faceMode && { require_marker_board_pose: true }),
           },
           controller.signal
         ).then((result) => result.json() as Promise<Detected>),
@@ -402,8 +434,11 @@ export function RealShotBoardAnnotation({
         else if (assistedHashes.has(detection.frame_sha256)) setSplit('fit_views');
       }
     } catch (failure) {
-      if (mounted.current && !controller.signal.aborted)
-        setError(failure instanceof Error ? failure.message : 'Board detection failed.');
+      if (mounted.current && !controller.signal.aborted) {
+        const message = failure instanceof Error ? failure.message : 'Board detection failed.';
+        setError(message);
+        onPoseError?.(message);
+      }
     } finally {
       if (mounted.current && frameRequest.current === controller) setBusy(false);
     }
@@ -642,10 +677,47 @@ export function RealShotBoardAnnotation({
           Use saved club review frames
         </button>
       )}
+      {!faceMode && (annotations.fit_views.length > 0 || annotations.validation_views.length > 0) && (
+        <button
+          type="button"
+          disabled={disabled || busy || !optics || !rigid}
+          onClick={() => void suggestPlan('repair')}
+        >
+          Recheck poses and replace unsuitable frames
+        </button>
+      )}
       {plan && (
         <fieldset aria-label="Guided calibration frames" disabled={disabled || busy}>
           <legend>Guided calibration frames</legend>
-          {remainingPlanFrames && (
+          {plan.pose_precheck && (
+            <>
+              <p>
+                Board for this run: {plan.pose_precheck.board.columns} × {plan.pose_precheck.board.rows} inner corners,{' '}
+                {plan.pose_precheck.board.square_size_mm} mm per square from the selected optics. Check this against the
+                physical board. The camera cannot verify its scale from an image alone.
+              </p>
+              {plan.pose_precheck.additional_views_needed > 0 && (
+                <p role="alert">
+                  Need {plan.pose_precheck.additional_views_needed} more independent, unambiguous board views. Keep the
+                  board rigidly attached and move the assembly closer and sideways, with the whole board visible.
+                </p>
+              )}
+              {plan.pose_precheck.rejected_views.length > 0 && (
+                <details>
+                  <summary>Board pose exclusions ({plan.pose_precheck.rejected_views.length})</summary>
+                  <ul>
+                    {plan.pose_precheck.rejected_views.map(({ index, reason, role }) => (
+                      <li key={index}>
+                        {role === 'validation_views' ? 'Check: ' : role === 'fit_views' ? 'Fit: ' : ''}
+                        {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </>
+          )}
+          {remainingPlanFrames && !plan.pose_precheck?.additional_views_needed && (
             <p role="status">
               {remainingPlanFrames.length
                 ? `${5 - remainingPlanFrames.length} of 5 views reviewed`

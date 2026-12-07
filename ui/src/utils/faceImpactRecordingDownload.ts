@@ -45,8 +45,16 @@ export async function uploadOriginalRecording(file: File) {
   return reply as { recording_id: string; frames: number };
 }
 
-export async function downloadRecordingZip(id: string, interval?: { first: number; last: number }) {
-  const response = await setupRequest('continuous-export', { id, ...interval });
+export async function downloadRecordingZip(
+  id: string,
+  interval?: { first: number; last: number },
+  calibrationDiagnostics?: Record<string, unknown>
+) {
+  const response = await setupRequest('continuous-export', {
+    id,
+    ...interval,
+    ...(calibrationDiagnostics && { calibration_diagnostics: calibrationDiagnostics }),
+  });
   const result = await response.json();
   if (
     typeof result.download !== 'string' ||

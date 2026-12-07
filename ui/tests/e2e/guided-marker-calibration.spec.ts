@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
+async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair = false) {
   const id = 'a'.repeat(32);
   const digest = (index: number) => String(index + 1).repeat(64);
   const fit = [0, 2, 4];
@@ -8,7 +8,8 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
   const requests: number[] = [];
   let wrongReceipt = true;
   let bootstrapRequests = 0;
-  const extra = guidedBootstrap ? [5] : [];
+  const extra = guidedBootstrap ? [5] : repair ? [6] : [];
+  let failedAnnotations: Record<string, unknown> | null = null;
   await page.addInitScript(() => {
     Object.defineProperty(window, 'openFlightDesktop', {
       value: { workspace: 'desktop', backendAvailable: true, preferredCameraStartup: true, quit() {} },
@@ -34,7 +35,22 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
     })
   );
   await page.route('**/camera-setup/multiview-suggest-views', (route) => {
-    expect(route.request().postDataJSON().prefer_visible_marker_anchor).toBe(true);
+    const request = route.request().postDataJSON();
+    if (repair && request.recheck_annotations) {
+      expect(request.recheck_annotations).toEqual(failedAnnotations);
+      return reply(route, {
+        fit_views: fit.map((index) => ({ index, frame_sha256: digest(index) })),
+        validation_views: [1, 6].map((index) => ({ index, frame_sha256: digest(index) })),
+        retained: { fit_views: fit, validation_views: [1] },
+        pose_precheck: {
+          board: { columns: 8, rows: 6, square_size_mm: 15 },
+          additional_views_needed: 0,
+          qualified_frames: 5,
+          rejected_views: [{ index: 3, role: 'validation_views', reason: 'Frame 3: checkerboard pose is ambiguous' }],
+        },
+      });
+    }
+    expect(request.prefer_visible_marker_anchor).toBe(true);
     return reply(route, {
       fit_views: fit.map((index) => ({ index, frame_sha256: digest(index) })),
       validation_views: checks.map((index) => ({ index, frame_sha256: digest(index) })),
@@ -51,7 +67,11 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
     });
   });
   await page.route('**/camera-setup/multiview-board-annotation', (route) => {
-    const { index } = route.request().postDataJSON() as { index: number };
+    const { index, require_marker_board_pose } = route.request().postDataJSON() as {
+      index: number;
+      require_marker_board_pose: boolean;
+    };
+    expect(require_marker_board_pose).toBe(true);
     requests.push(index);
     return reply(route, {
       index,
@@ -74,6 +94,24 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
     });
   });
 
+  if (repair) {
+    await page.route('**/camera-setup/multiview-marker-calibration', (route) => {
+      failedAnnotations = route.request().postDataJSON().annotations;
+      return route.fulfill({ status: 422, json: { error: 'Frame 3: checkerboard pose is ambiguous' } });
+    });
+    await page.route('**/camera-setup/continuous-export', (route) => {
+      const diagnostics = route.request().postDataJSON().calibration_diagnostics;
+      expect(diagnostics.before_repair).toEqual({
+        annotations: failedAnnotations,
+        failure: 'Frame 3: checkerboard pose is ambiguous',
+      });
+      expect(diagnostics.annotations.validation_views.map((frame: { index: number }) => frame.index)).toEqual([1, 6]);
+      return reply(route, { download: '/api/face-impact/camera-setup/continuous-download/test-ticket' });
+    });
+    await page.route('**/camera-setup/continuous-download/test-ticket', (route) =>
+      route.fulfill({ headers: { 'Content-Disposition': 'attachment; filename="diagnostics.zip"' }, body: 'test' })
+    );
+  }
   let staleAnchor = true;
   await page.route('**/camera-setup/multiview-marker-anchor-pixels', (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
@@ -330,6 +368,23 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
   await expect(fitButton).toBeEnabled();
   expect(requests).toEqual(guidedBootstrap ? [0, 2, 2, 1, 4, 2, 4, 1, 3, 3, 3, 5] : [0, 2, 2, 4, 1, 3, 3, 3]);
   expect(bootstrapRequests).toBe(guidedBootstrap ? 1 : 0);
+  if (repair) {
+    await fitButton.click();
+    await expect(review.getByRole('alert')).toContainText('Frame 3: checkerboard pose is ambiguous');
+    await annotation.getByRole('button', { name: 'Recheck poses and replace unsuitable frames' }).click();
+    await expect(annotation.getByText('3 fit frames · 1 held-out frames')).toBeVisible();
+    await expect(annotation.getByRole('button', { name: 'Check frame 1 (reviewed)' })).toBeDisabled();
+    await expect(fitButton).toBeDisabled();
+    await annotation.getByText('Board pose exclusions (1)').click();
+    await expect(annotation.getByText('Check: Frame 3: checkerboard pose is ambiguous')).toBeVisible();
+    await annotate(6);
+    await expect(fitButton).toBeEnabled();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      review.getByRole('button', { name: 'Export calibration diagnostics ZIP' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe('diagnostics.zip');
+  }
 }
 
 test('guides fitting and independent views without confirming or saving observations automatically', ({ page }) =>
@@ -337,3 +392,6 @@ test('guides fitting and independent views without confirming or saving observat
 
 test('suggests exact marker centers only in planned fitting views after a hand-labelled anchor', ({ page }) =>
   exerciseMarkerGuide(page, true));
+
+test('replaces only the bad held-out frame and exports the prior failed annotations', ({ page }) =>
+  exerciseMarkerGuide(page, false, true));

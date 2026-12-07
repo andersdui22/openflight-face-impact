@@ -8,8 +8,10 @@
    move the club independently of the board.
 3. Open that original clip. In **Review multi-view marker geometry**, confirm
    the rigid mounting and choose **Suggest three fitting and two independent
-   check frames**. The app scans at most 36 original frames with hash, luma
-   and near-identical projected board checks. The split uses board features
+   check frames**. The app first scans up to 36 original frames with hash, luma
+   and near-identical projected board checks, and preflights every proposed pose.
+   If there are too few qualified views, it checks a denser sample of the same
+   clip. The split uses board features
    only and is reserved before marker observations.
 4. Open each suggested frame from the new list, confirm physical board origin
    and axes, and click the same visible marks. The guided plan does not

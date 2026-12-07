@@ -105,7 +105,7 @@ def _observe_projection(image, index, board, size):
     return _projection(index, corners.reshape(-1, 2), board, size), True
 
 
-def _sample_geometry(stream, manifest, board, indices, *, excluded=()):
+def _sample_geometry(stream, manifest, board, indices, *, excluded=(), excluded_indices=(), qualify=None):
     mode = manifest["mode"]
     size = (mode["width"], mode["height"])
     hashes, luminance, projections = set(), set(), []
@@ -123,7 +123,7 @@ def _sample_geometry(stream, manifest, board, indices, *, excluded=()):
     for entry in indices:
         payload = read_payload(stream, entry)
         digest = entry["sha256"]
-        if digest in hashes:
+        if digest in hashes or entry["index"] in excluded_indices:
             continue
         hashes.add(digest)
         image = decode_recorded_luma(payload, mode)
@@ -135,7 +135,7 @@ def _sample_geometry(stream, manifest, board, indices, *, excluded=()):
         complete_count += complete
         if view is not None and not any(
             _near_projection(view, prior) for prior in (*rejected_views, *projections)
-        ):
+        ) and (qualify is None or qualify(view)):
             projections.append(view)
     return projections, len(luminance), complete_count
 
@@ -195,7 +195,7 @@ def _qualify_optics_fit(initial, unused):
 
 
 def _verified_projections(  # pylint: disable=too-many-arguments
-    stream, manifest, board, max_samples, minimum, *, excluded=(),
+    stream, manifest, board, max_samples, minimum, *, excluded=(), excluded_indices=(), qualify=None,
 ):
     mode = manifest["mode"]
     if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
@@ -208,6 +208,7 @@ def _verified_projections(  # pylint: disable=too-many-arguments
     try:
         projections, rasters, complete = _sample_geometry(
             stream, manifest, board, sampled, excluded=excluded,
+            excluded_indices=excluded_indices, qualify=qualify,
         )
     except cv.error as error:
         raise ValueError("OpenCV could not inspect the sampled checkerboard frames") from error
@@ -380,8 +381,136 @@ def _prioritize_visible_anchor(stream, manifest, board, candidates):
     }
 
 
+def _club_pose_preflight(board, calibration):
+    from .real_shot_board_annotation import _orientation_choices  # pylint: disable=import-outside-toplevel
+    from .real_shot_multiview_calibration import (  # pylint: disable=import-outside-toplevel
+        RECORDED_MAX_BOARD_RMS_PX,
+        RECORDED_MIN_RAY_ANGLE_DEG,
+        _checked_board_pose,
+        _Evidence,
+    )
+
+    objects = np.ascontiguousarray(board.object_points(), dtype=np.float64)
+    evidence = _Evidence(calibration, board, RECORDED_MAX_BOARD_RMS_PX, 2., RECORDED_MIN_RAY_ANGLE_DEG)
+
+    def verify(index, choices):
+        return max(
+            _checked_board_pose(cv, objects, np.asarray(pixels), evidence, view_id=index)[1]
+            for pixels in choices
+        )
+
+    def qualify(view):
+        choices = _orientation_choices(view.board_pixels_px, board.columns, board.rows)
+        return verify(view.index, (choice["board_pixels_px"] for choice in choices))
+
+    return qualify, verify
+
+
+def _repair_club_views(stream, manifest, repair, verify):
+    from .real_shot_multiview_calibration import _annotation_group  # pylint: disable=import-outside-toplevel
+
+    if not isinstance(repair, dict) or set(repair) != {"fit_views", "validation_views"}:
+        raise ValueError("Provide separate fit and check annotations to recheck")
+    frames = {entry["index"]: entry for entry in manifest["frames"]}
+    dimensions = manifest["mode"]["width"], manifest["mode"]["height"]
+    retained, rejected, seen, excluded = {}, [], set(), []
+    for role, rows in repair.items():
+        views, provenance = _annotation_group(
+            rows, minimum=0, evidence=(dimensions, frames), stream=stream, seen=seen,
+        )
+        retained[role] = []
+        for view, receipt in zip(views, provenance, strict=True):
+            index = receipt["index"]
+            try:
+                verify(index, (view.board_pixels_px,))
+            except ValueError as error:
+                rejected.append({"index": index, "role": role, "reason": str(error)})
+            else:
+                retained[role].append(index)
+                excluded.append(frames[index])
+    return retained, rejected, excluded
+
+
+def _pose_reviewed_projections(stream, manifest, board, calibration, repair, *, assisted_hashes):
+    from .real_shot_multiview_calibration import RECORDED_MAX_BOARD_RMS_PX  # pylint: disable=import-outside-toplevel
+    qualify, verify = _club_pose_preflight(board, calibration)
+    retained, rejected, excluded = _repair_club_views(
+        stream, manifest, repair, verify,
+    ) if repair is not None else ({"fit_views": [], "validation_views": []}, [], [])
+    if (not isinstance(assisted_hashes, (tuple, list)) or len(assisted_hashes) > 48
+            or any(not isinstance(digest, str) or len(digest) != 64 for digest in assisted_hashes)):
+        raise ValueError("Invalid assisted frame hashes")
+    assisted = set(assisted_hashes)
+    withheld = {row["index"] for row in rejected}
+    for entry in manifest["frames"]:
+        if entry["sha256"] in assisted and entry["index"] not in retained["fit_views"]:
+            excluded.append(entry)
+    if any(entry["index"] in retained["validation_views"] and entry["sha256"] in assisted
+           for entry in manifest["frames"]):
+        raise ValueError("A model-assisted view cannot be retained for independent validation")
+    checks, failures = {}, {}
+
+    def qualify_candidate(view):
+        if view.index not in checks and view.index not in failures:
+            try:
+                checks[view.index] = qualify(view)
+            except ValueError as error:
+                failures[view.index] = {"index": view.index, "reason": str(error)}
+        return view.index in checks
+
+    needed = sum(max(0, minimum - len(retained[role])) for role, minimum in (
+        ("fit_views", 3), ("validation_views", 2),
+    ))
+    results = _verified_projections(
+        stream, manifest, board, 36, 1, excluded=excluded, excluded_indices=withheld, qualify=qualify_candidate,
+    )
+    if len(results[0]) < needed and len(manifest["frames"]) > 36:
+        expanded = _verified_projections(
+            stream, manifest, board, 96, 1, excluded=excluded, excluded_indices=withheld, qualify=qualify_candidate,
+        )
+        # The denser grid is not necessarily a superset of the first sample.
+        merged = list(results[0])
+        for view in expanded[0]:
+            if not any(_near_projection(view, prior) for prior in merged):
+                merged.append(view)
+        results = merged, expanded[1], expanded[2], expanded[3]
+    report = {
+        "board": {"columns": board.columns, "rows": board.rows, "square_size_mm": board.square_size_mm},
+        "max_board_rms_px": RECORDED_MAX_BOARD_RMS_PX,
+        "rejected_views": sorted([*rejected, *failures.values()], key=lambda row: row["index"]),
+        "qualified_frames": len(checks) + sum(map(len, retained.values())),
+        "suitable_alternatives": len(results[0]),
+        "additional_views_needed": max(0, needed - len(results[0])),
+    }
+    return results, retained, report
+
+
+def _repair_club_plan(projections, retained, frames, report):
+    remaining = sum(max(0, minimum - len(retained[role])) for role, minimum in (
+        ("fit_views", 3), ("validation_views", 2),
+    ))
+    ranked = iter(_rank_candidates(projections, min(remaining, len(projections)))
+                  if remaining and projections else ())
+    result = {}
+    for role, minimum in (("fit_views", 3), ("validation_views", 2)):
+        indices = retained[role]
+        primary = indices[:minimum]
+        for _ in range(minimum - len(primary)):
+            view = next(ranked, None)
+            if view is not None:
+                primary = [*primary, view.index]
+        result[role] = [{"index": index, "frame_sha256": frames[index]} for index in primary]
+    spare = next((view for view in projections if all(
+        row["index"] != view.index for group in result.values() for row in group
+    )), None)
+    if spare is not None and not report["additional_views_needed"] and len(retained["fit_views"]) <= 3:
+        result["supplemental_fit_view"] = {"index": spare.index, "frame_sha256": frames[spare.index]}
+    return {**result, "retained": retained, "pose_precheck": report, "physically_validated": False}
+
+
 def suggest_club_annotation_views(
     stream, manifest, board, *, calibration=None, prefer_visible_marker_anchor=False,
+    repair=None, assisted_hashes=(),
 ):
     """Propose three fit and two disjoint review frames before reading any dots.
 
@@ -390,7 +519,23 @@ def suggest_club_annotation_views(
     """
     if manifest.get("state") != "complete":
         raise ValueError("Finish the original club-and-checkerboard recording first")
-    projections, rasters, complete, count = _verified_projections(stream, manifest, board, 36, 5)
+    mode = manifest["mode"]
+    frames = {entry["index"]: entry["sha256"] for entry in manifest["frames"]}
+    advisory = {}
+    if isinstance(calibration, CheckerboardCalibration) and calibration.image_size == (
+        mode["width"], mode["height"],
+    ):
+        (projections, rasters, complete, count), retained, report = _pose_reviewed_projections(
+            stream, manifest, board, calibration, repair, assisted_hashes=assisted_hashes,
+        )
+        if repair is not None or len(projections) < 5:
+            return _repair_club_plan(projections, retained, frames, report)
+        advisory["pose_precheck"] = report
+    elif repair is not None:
+        raise ValueError("Rechecking annotated frames requires optics for the original camera mode")
+    else:
+        projections, rasters, complete, count = _verified_projections(stream, manifest, board, 36, 5)
+
     if len(projections) < 5:
         raise ValueError(
             f"Found {len(projections)} distinct board views in {count} sampled frames; "
@@ -398,14 +543,9 @@ def suggest_club_annotation_views(
             "and vary the position and tilt while keeping the entire board in view."
         )
     ranked = _rank_candidates(projections, 5)
-    frames = {entry["index"]: entry["sha256"] for entry in manifest["frames"]}
     fit = [ranked[i] for i in (0, 1, 3)]
     held_out = [ranked[i] for i in (2, 4)]
-    mode = manifest["mode"]
-    advisory = {}
-    if isinstance(calibration, CheckerboardCalibration) and calibration.image_size == (
-        mode["width"], mode["height"],
-    ):
+    if "pose_precheck" in advisory:
         reserved = {view.index for view in ranked}
         spare = {view.index: view for view in projections if view.index not in reserved}
         report = _board_direction_precheck(fit, board, calibration, spares=tuple(spare.values()))
