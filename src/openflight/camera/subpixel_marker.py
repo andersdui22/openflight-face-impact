@@ -2,10 +2,12 @@
 
 import numpy as np
 
+_LOG_PROFILE_RESIDUAL = 0.16
+
 
 def _quadratic_location(design, values):
     fit, _, rank, _ = np.linalg.lstsq(design, values, rcond=None)
-    if rank != 6 or np.max(np.abs(design @ fit - values)) > 0.16:
+    if rank != 6 or np.max(np.abs(design @ fit - values)) > _LOG_PROFILE_RESIDUAL:
         return None
     curvature = -np.array(((2 * fit[0], fit[1]), (fit[1], 2 * fit[2])))
     eigen = np.linalg.eigvalsh(curvature)
@@ -33,7 +35,9 @@ def _clipped_location(signal, clipped, xx, yy):
             _quadratic_location(design[side], values[side])
             if np.count_nonzero(side) >= 7 else None
         )
-        if fitted is None or np.max(np.abs(design[~side] @ fitted[1] - values[~side])) > 0.16:
+        if fitted is None or (
+            np.max(np.abs(design[~side] @ fitted[1] - values[~side])) > _LOG_PROFILE_RESIDUAL
+        ):
             return None
         fits.append(fitted[0])
     if np.linalg.norm(fits[0] - fits[1]) > 0.15:
@@ -63,11 +67,25 @@ def _fit_marker(patch, allow_censored_core):
     clipped = patch >= 250
     if clipped.any():
         return _clipped_location(signal, clipped, xx, yy) if allow_censored_core else None
-    mask = signal >= max(6, 0.12 * peak)
+    floor = max(6, 0.12 * peak)
+    mask = signal >= floor
     if np.count_nonzero(mask) < 10:
         return None
     fitted = _quadratic_location(_design(xx[mask], yy[mask]), np.log(signal[mask]))
-    return fitted[0] if fitted is not None else None
+    if fitted is None:
+        return None
+    center, coefficients = fitted
+    # A deep hole *inside* the measured lobe can be omitted by the fit's
+    # brightness mask. Check those pixels without imposing a model on the
+    # unconstrained tails. Adjacent support must flank the hole on an axis.
+    flanked = np.zeros_like(mask)
+    flanked[:, 1:-1] |= mask[:, :-2] & mask[:, 2:]
+    flanked[1:-1, :] |= mask[:-2, :] & mask[2:, :]
+    holes = flanked & ~mask
+    predicted = _design(xx[holes], yy[holes]) @ coefficients
+    if np.any(predicted > np.log(0.5 * peak)):
+        return None
+    return center
 
 
 def refine_observed_marker(image, seed_xy, *, allow_censored_core=False):

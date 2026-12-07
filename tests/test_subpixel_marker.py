@@ -94,3 +94,15 @@ def test_clipped_wings_require_independent_balanced_support(case):
         a += _spot((24, 21), sigma=(0.80, 1.0), peak=270) - 17
     pixel = np.clip(np.rint(a), 0, 255).astype(np.uint8)
     assert refine_observed_marker(pixel, seed, allow_censored_core=True) is None
+
+
+@pytest.mark.parametrize("gain", [95, 175])
+def test_unclipped_fit_cannot_ignore_an_occluded_inner_flank(gain):
+    center = (22.31, 19.67)
+    seed = (22, 20)
+    pixel = np.rint(_spot(center, peak=gain)).astype(np.uint8)
+    assert refine_observed_marker(pixel, seed) == pytest.approx(center, abs=0.03)
+    # A missing flank is a contradiction, not evidence that may be dropped by
+    # the brightness mask. The remaining samples still fit almost perfectly.
+    pixel[19:22, 23] = 17
+    assert refine_observed_marker(pixel, seed) is None
