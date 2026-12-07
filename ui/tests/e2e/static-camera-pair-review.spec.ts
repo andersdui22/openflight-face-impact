@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 test('desktop pairs two independently fitted views without starting a camera or saving a measurement', async ({
@@ -347,6 +348,23 @@ test('desktop pairs two independently fitted views without starting a camera or 
   expect(reviewCount).toBe(before);
   changedOptics = false;
   await fitBothOptics(true);
+  const backupPanel = page.getByLabel('Static camera optics backup');
+  await backupPanel.getByText('Back up static camera optics', { exact: true }).click();
+  const download = page.waitForEvent('download');
+  await backupPanel.getByRole('button', { name: 'Export static optics backup' }).click();
+  const transfer = await download;
+  expect(transfer.suggestedFilename()).toBe('OpenFlight-Static-Camera-Optics.json');
+  const bytes = await readFile(await transfer.path());
+  const file = { name: transfer.suggestedFilename(), mimeType: 'application/json', buffer: bytes };
+  const doc = JSON.parse(bytes.toString());
+  expect(Object.keys(doc).sort()).toEqual(['optics', 'schema']);
+  expect(doc.optics.map((row: { candidate_sha256: string }) => row.candidate_sha256)).toEqual([digest(0), digest(1)]);
+  await backupPanel.getByLabel('Preview static optics backup').setInputFiles(file);
+  await expect(backupPanel.getByRole('status')).toContainText('0 new optics fits · 2 already saved');
+  await expect(backupPanel.getByRole('button', { name: 'Add new static optics fits' })).toBeDisabled();
+
+  // An empty standalone inventory simulates open installation without changing any shot or club data.
+  await page.evaluate(() => localStorage.removeItem('openflight.face-impact.static-review-optics.v1'));
   const oldFits = fitCount;
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -354,6 +372,21 @@ test('desktop pairs two independently fitted views without starting a camera or 
     .getByRole('navigation', { name: 'Face Impact section' })
     .getByRole('button', { name: 'Calibration' })
     .click();
+  await backupPanel.getByText('Back up static camera optics', { exact: true }).click();
+  const input = backupPanel.getByLabel('Preview static optics backup');
+  await input.setInputFiles(file);
+  await expect(backupPanel.getByRole('status')).toContainText(
+    '2 new optics fits · 0 already saved. No changes written.'
+  );
+  expect(await page.evaluate(() => localStorage.getItem('openflight.face-impact.static-review-optics.v1'))).toBeNull();
+  if (process.env.OPENFLIGHT_STATIC_OPTICS_BACKUP_SCREENSHOT) {
+    await backupPanel.getByRole('status').evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_STATIC_OPTICS_BACKUP_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await backupPanel.getByRole('button', { name: 'Add new static optics fits' }).click();
+  await expect(backupPanel.getByRole('status')).toContainText(
+    'Added 2 static optics fits without replacing existing data.'
+  );
   await panel.getByText('Review two fixed cameras', { exact: true }).click();
   await expect(panel.getByLabel('Primary optics').locator('option')).toHaveCount(3);
   await resume.click();

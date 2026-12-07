@@ -91,3 +91,10 @@ The exact saved candidate is available to the board review after program
 restart. An existing fingerprint is never overwritten with different
 contents, and no existing entry is evicted. Standalone saved optics are
 not applied to the live camera or Face Impact automatically.
+
+Use **Back up static camera optics** in Calibration to export the private
+standalone optics inventory. An import is inspected locally before any
+write: identical entries are skipped; conflicts and capacity overruns
+reject the entire restore. Only explicitly added optics are written.
+Backup does not contain original images, board-pair selections, club
+profiles, live calibration, or any result or timing qualification.

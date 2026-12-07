@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isStaticReviewOptics, readStaticReviewOptics, saveStaticReviewOptics } from './staticReviewOptics';
+import {
+  isStaticReviewOptics,
+  readStaticReviewOptics,
+  saveStaticReviewOptics,
+  exportStaticOpticsBackup,
+  previewStaticOpticsRestore,
+  restoreStaticOpticsBackup,
+} from './staticReviewOptics';
 
 const key = 'openflight.face-impact.static-review-optics.v1';
 const fixture = (camera = 'primary', hash = 'a') => ({
@@ -75,5 +82,52 @@ describe('standalone static review optics', () => {
     expect(isStaticReviewOptics({ ...fixture(), recording_id: 'arbitrary' })).toBe(false);
     expect(isStaticReviewOptics({ ...fixture(), optics: { ...fixture().optics, held_out_rms_px: [0.8] } })).toBe(false);
     expect(isStaticReviewOptics({ ...fixture(), optics: { ...fixture().optics, camera_matrix: [] } })).toBe(false);
+  });
+});
+
+describe('static optics backup', () => {
+  const makeBackup = (...optics: ReturnType<typeof fixture>[]) =>
+    JSON.stringify({ schema: 'openflight-static-review-optics-backup-v1', optics });
+
+  it('previews separately and adds only values not already saved', () => {
+    const values = store();
+    const earlier = fixture();
+    const incoming = fixture('overhead', 'b');
+    saveStaticReviewOptics(earlier);
+    expect(exportStaticOpticsBackup()).toBe(makeBackup(earlier));
+    const before = values.get(key);
+    const plan = previewStaticOpticsRestore(makeBackup(earlier, incoming));
+    expect(plan.additions).toEqual([incoming]);
+    expect(plan.identicalCount).toBe(1);
+    expect(values.get(key)).toBe(before);
+    expect(restoreStaticOpticsBackup(plan)).toEqual([earlier, incoming]);
+    expect(exportStaticOpticsBackup()).toBe(makeBackup(earlier, incoming));
+  });
+
+  it('rejects a conflicting batch without adding otherwise valid proposals', () => {
+    const values = store();
+    const original = fixture();
+    saveStaticReviewOptics(original);
+    const before = values.get(key);
+    expect(() => previewStaticOpticsRestore(makeBackup(fixture('new', 'b'), fixture('other')))).toThrow('conflicts');
+    expect(values.get(key)).toBe(before);
+  });
+
+  it('detects an intervening save before applying a reviewed batch', () => {
+    const values = store();
+    const review = previewStaticOpticsRestore(makeBackup(fixture()));
+    saveStaticReviewOptics(fixture('overhead', 'b'));
+    const before = values.get(key);
+    expect(() => restoreStaticOpticsBackup(review)).toThrow('changed after preview');
+    expect(values.get(key)).toBe(before);
+  });
+
+  it('rejects unrelated or duplicate archives', () => {
+    const values = store();
+    expect(() => previewStaticOpticsRestore(JSON.stringify({ version: 1, optics: [fixture()] }))).toThrow(
+      'Choose an OpenFlight'
+    );
+    expect(() => previewStaticOpticsRestore(makeBackup(fixture(), fixture()))).toThrow('unreadable');
+    expect(values.get(key)).toBeUndefined();
   });
 });
