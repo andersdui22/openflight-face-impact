@@ -165,6 +165,34 @@ def live_setup_reference(frames, data):
     return result
 
 
+def _continuous_recorded_pair(earlier, later):
+    first, second = (row.get("driver_sample") or {} for row in (earlier, later))
+    low, high = (row.get("delivery_sequence") for row in (first, second))
+    if second.get("discontinuity"):
+        return False
+    if low is None and high is None:
+        return True
+    return _is_int(low) and _is_int(high) and low > 0 and high == low + 1
+
+
+def _reference_neighbors(frames, index):
+    nearby = [i for i in range(index - 6, index + 7) if i in frames]
+    if not any(frames[i].get("driver_sample") for i in nearby):
+        return nearby
+    connected = [index]
+    for step in (-1, 1):
+        for distance in range(1, 7):
+            current = index + step * distance
+            previous = current - step
+            if current not in frames:
+                break
+            earlier, later = sorted((current, previous))
+            if not _continuous_recorded_pair(frames[earlier], frames[later]):
+                break
+            connected.append(current)
+    return connected
+
+
 def setup_reference_from_recording(stream, manifest, data):
     """Read the selected frame and its two closest distinct neighbors."""
     index, threshold = data.get("index"), data.get("marker_threshold", 100)
@@ -173,7 +201,7 @@ def setup_reference_from_recording(stream, manifest, data):
         raise ValueError("Select a setup frame in the recording")
     if not _is_int(threshold) or not 1 <= threshold <= 254:
         raise ValueError("Marker threshold must be between 1 and 254")
-    candidates = [i for i in range(index - 6, index + 7) if i in frames]
+    candidates = _reference_neighbors(frames, index)
     chosen, images = [], []
     seen_payloads, seen_luma = set(), set()
     for i in sorted(candidates, key=lambda current: (abs(current - index), current)):
