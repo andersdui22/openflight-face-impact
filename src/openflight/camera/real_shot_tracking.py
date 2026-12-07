@@ -177,6 +177,15 @@ class RealShotTracker:
         distance = _distance(ball, self.lock)
         limit = max(2.0, self.lock["radius"] * 0.35)
         if distance <= limit:
+            if self._open is not None:
+                x, y = self._open["ball_lock_px"]
+                if np.hypot(ball["x"] - x, ball["y"] - y) > limit:
+                    # The rolling median absorbs centroid noise but must not
+                    # follow a ball or reflection that drifts away from address.
+                    self._reset_lock()
+                    self.phase = "seeking"
+                    self._accumulate(ball, index)
+                    return
             self.pending = None
             self.last_stable = {
                 "index": index,
