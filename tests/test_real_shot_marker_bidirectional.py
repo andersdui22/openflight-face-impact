@@ -161,3 +161,15 @@ def test_original_symmetric_reflections_do_not_inherit_ids_after_a_native_jump()
     ambiguous = reported(2)
     assert ambiguous["status"] == "ambiguous"
     assert ambiguous["positions_px"] == []
+
+
+def test_explicit_native_discontinuity_breaks_marker_history_only_before_that_frame():
+    rows = [_frame(10), _frame(11, hide_fifth=True), _frame(12), _frame(13, hide_fifth=True)]
+    result = match_profile_window(
+        rows, [10, 11], PROFILE,
+        delivery_sequences={10: 5, 11: 6, 12: 7, 13: 8},
+        delivery_discontinuities={11},
+    )
+    assert result["frames"][1]["status"] == "ambiguous"
+    assert result["frames"][2]["status"] == "matched_full"
+    assert result["frames"][3]["status"] == "matched_partial"

@@ -173,6 +173,7 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
             identical_luma_new_payloads += luma_repeat and duplicate_of is None
             real_shots.observe_image(
                 image, index, duplicate=luma_repeat, delivery_sequence=sequence,
+                delivery_discontinuity=sample.get("discontinuity"),
             )
         ball = ball_observation(image, threshold, minimum_area)
         if ball:

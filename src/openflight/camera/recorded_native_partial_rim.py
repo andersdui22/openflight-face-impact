@@ -96,6 +96,7 @@ def _read_originals(stream, manifest, tracker):
         seen.add(digest)
         tracker.observe_image(
             image, i, duplicate=duplicate, delivery_sequence=receipt.get("delivery_sequence"),
+            delivery_discontinuity=receipt.get("discontinuity"),
         )
         observations.append((i, SimpleNamespace(image=image, driver_sample=receipt), duplicate))
     return observations
