@@ -4,8 +4,14 @@ import type { OpticsCandidate } from './RealShotCalibration';
 import { StaticBallDepthCheck, type StaticBallPacket, type StaticBallResult } from './StaticBallDepthCheck';
 import './StaticCameraPairReview.css';
 
-type Selection = { recording_id: string; index: number; frame_sha256: string; orientation_choice: number };
-type Pair = { primary: Selection; secondary: Selection; same_static_board_and_order_confirmed: true };
+import {
+  bindStaticOptics,
+  readStaticCameraDraft,
+  writeStaticCameraDraft,
+  type StaticFrameSelection as Selection,
+  type StaticPairGroups,
+} from '../utils/staticCameraReviewDraft';
+
 type Pixel = [number, number];
 type View = {
   index: number;
@@ -13,7 +19,12 @@ type View = {
   image_size: Pixel;
   board_choices: { origin_px: Pixel; positive_x_corner_px: Pixel; positive_y_corner_px: Pixel }[];
 };
-type Fit = { held_out: { primary_rms_px: number; secondary_rms_px: number }[] };
+type Fit = {
+  held_out: { primary_rms_px: number; secondary_rms_px: number }[];
+  physically_validated: false;
+  exposure_sync_verified: false;
+  eligible_for_live_impact: false;
+};
 
 const errorText = (failure: unknown) =>
   failure instanceof Error ? failure.message : 'The saved checkerboard could not be reviewed.';
@@ -280,14 +291,17 @@ export function StaticCameraPairReview({
   const [secondary, setSecondary] = useState<Selection | null>(null);
   const [boardConfirmed, setBoardConfirmed] = useState(false);
   const [pitch, setPitch] = useState(false);
+  const [reopenedNeedsBoardCheck, setReopenedNeedsBoardCheck] = useState(false);
   const [split, setSplit] = useState<'fit_pairs' | 'held_out_pairs'>('fit_pairs');
-  const [groups, setGroups] = useState<{ fit_pairs: Pair[]; held_out_pairs: Pair[] }>({
+  const [groups, setGroups] = useState<StaticPairGroups>({
     fit_pairs: [],
     held_out_pairs: [],
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<Fit>();
+  const [draft, setDraft] = useState(readStaticCameraDraft);
+  const [draftStatus, setDraftStatus] = useState('');
   const primaryOptics = optics.find((row) => row.candidate_sha256 === primaryId);
   const secondaryOptics = optics.find((row) => row.candidate_sha256 === secondaryId);
   const distinct =
@@ -299,7 +313,8 @@ export function StaticCameraPairReview({
     allPairs.some(({ primary: a, secondary: b }) =>
       [a.frame_sha256, b.frame_sha256].some((hash) => hash === primary.frame_sha256 || hash === secondary.frame_sha256)
     );
-  const allowReview = distinct && pitch && groups.fit_pairs.length >= 3 && groups.held_out_pairs.length >= 2;
+  const allowReview =
+    distinct && pitch && !reopenedNeedsBoardCheck && groups.fit_pairs.length >= 3 && groups.held_out_pairs.length >= 2;
 
   function reset() {
     setPrimary(null);
@@ -307,8 +322,10 @@ export function StaticCameraPairReview({
     setGroups({ fit_pairs: [], held_out_pairs: [] });
     setBoardConfirmed(false);
     setPitch(false);
+    setReopenedNeedsBoardCheck(false);
     setResult(undefined);
     setError('');
+    setDraftStatus('');
   }
 
   function requestReview(ballPacket?: StaticBallPacket) {
@@ -346,7 +363,71 @@ export function StaticCameraPairReview({
     setResult(undefined);
     try {
       const response = await requestReview();
-      setResult((await response.json()) as Fit);
+      const reviewed = (await response.json()) as Fit;
+      if (
+        reviewed?.physically_validated !== false ||
+        reviewed.exposure_sync_verified !== false ||
+        reviewed.eligible_for_live_impact !== false ||
+        !Array.isArray(reviewed.held_out) ||
+        reviewed.held_out.length !== groups.held_out_pairs.length ||
+        !reviewed.held_out.every((row) =>
+          [row?.primary_rms_px, row?.secondary_rms_px].every((rms) => Number.isFinite(rms) && rms >= 0)
+        )
+      )
+        throw new Error('No compatible static board review was returned.');
+      setResult(reviewed);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveDraft() {
+    if (!result || !primaryOptics || !secondaryOptics) return;
+    setBusy(true);
+    setError('');
+    try {
+      const saved = {
+        version: 1 as const,
+        primary: await bindStaticOptics(primaryOptics),
+        secondary: await bindStaticOptics(secondaryOptics),
+        groups,
+      };
+      writeStaticCameraDraft(saved);
+      setDraft(saved);
+      setDraftStatus('Saved the reviewed frame references on this computer.');
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reopenDraft() {
+    if (!draft) return;
+    setBusy(true);
+    setError('');
+    setDraftStatus('');
+    try {
+      const p = optics.find((candidate) => candidate.candidate_sha256 === draft.primary.candidate);
+      const s = optics.find((candidate) => candidate.candidate_sha256 === draft.secondary.candidate);
+      if (!p || !s || p.camera_identity === s.camera_identity)
+        throw new Error('Load the original two saved optics before resuming the board review.');
+      const [a, b] = await Promise.all([bindStaticOptics(p), bindStaticOptics(s)]);
+      if (
+        a.serialized_sha256 !== draft.primary.serialized_sha256 ||
+        b.serialized_sha256 !== draft.secondary.serialized_sha256
+      )
+        throw new Error('The saved optics no longer match this board review. Start a new static review.');
+      reset();
+      setPrimaryId(a.candidate);
+      setSecondaryId(b.candidate);
+      setGroups(draft.groups);
+      setReopenedNeedsBoardCheck(true);
+      setDraftStatus(
+        'References restored. Reconfirm measured pitch and board agreement, then rerun the original-frame review.'
+      );
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -367,6 +448,12 @@ export function StaticCameraPairReview({
       </p>
       <p>This review does not open cameras, synchronize exposures, or enable Face Impact measurements.</p>
       {!optics.length && <p>No saved or newly fitted camera optics are available.</p>}
+      {draft && (
+        <button type="button" disabled={disabled || busy} onClick={() => void reopenDraft()}>
+          Resume saved static review
+        </button>
+      )}
+      {draftStatus && <p aria-live="polite">{draftStatus}</p>}
       <fieldset disabled={disabled || busy} style={{ minWidth: 0 }}>
         <legend>Pair review</legend>
         <label>
@@ -491,6 +578,11 @@ export function StaticCameraPairReview({
               />
               I measured the board pitch at its actual print size or screen zoom
             </label>
+            {reopenedNeedsBoardCheck && (
+              <button type="button" onClick={() => setReopenedNeedsBoardCheck(false)}>
+                Confirm saved board pairs had matching order and stillness
+              </button>
+            )}
             <button type="button" disabled={!allowReview || busy} onClick={() => void review()}>
               {busy ? 'Reviewing paired board views…' : 'Review static camera geometry'}
             </button>
@@ -503,6 +595,11 @@ export function StaticCameraPairReview({
           Static review only. Worst independent cross-camera RMS: {fitWorst?.toFixed(3)} px. No timing or physical
           precision has been verified.
         </p>
+      )}
+      {result && (
+        <button type="button" disabled={disabled || busy} onClick={() => void saveDraft()}>
+          {draft ? 'Replace saved static review references' : 'Save static review references'}
+        </button>
       )}
       {result && <StaticBallDepthCheck recordings={recordings} disabled={disabled || busy} run={reviewBall} />}
     </details>
