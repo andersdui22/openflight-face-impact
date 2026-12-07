@@ -141,15 +141,19 @@ def test_optional_real_shot_replay_treats_nv12_chroma_only_changes_as_repeated_l
     assert not replay["shots"]
 
 
-@pytest.mark.parametrize(("sequences", "withheld"), [
-    ((1, 2, 3, 4, 5, 6, 7), False),
-    ((1, 2, 3, 4, 8, 9, 10), True),
-    ((1, 2, 3, 4, None, 6, 7), True),
-    ((1, 2, 3, None, None, 6, 7), True),
-    ((1, 2, 3, 4, 4, 5, 6), True),
-    ((None,) * 7, False),
+@pytest.mark.parametrize(("sequences", "discontinuity", "withheld"), [
+    ((1, 2, 3, 4, 5, 6, 7), None, False),
+    ((1, 2, 3, 4, 8, 9, 10), None, True),
+    ((1, 2, 3, 4, None, 6, 7), None, True),
+    ((1, 2, 3, None, None, 6, 7), None, True),
+    ((1, 2, 3, 4, 4, 5, 6), None, True),
+    ((1, 2, 3, 4, 5, 6, 7), 4, True),
+    ((1, 2, 3, 4, 5, 6, 7), 3, False),
+    ((None,) * 7, None, False),
 ])
-def test_recorded_contact_pose_is_not_interpolated_across_a_native_delivery_gap(sequences, withheld):
+def test_recorded_contact_pose_is_not_interpolated_across_a_native_delivery_gap(
+    sequences, discontinuity, withheld,
+):
     from hashlib import sha256
     from io import BytesIO
 
@@ -170,7 +174,10 @@ def test_recorded_contact_pose_is_not_interpolated_across_a_native_delivery_gap(
         entries.append({
             "index": i, "offset": data.tell(), "size": len(payload),
             "sha256": sha256(payload).hexdigest(), "host_timestamp_ns": i * 1_000_000,
-            "driver_sample": {"delivery_sequence": sequence} if sequence is not None else None,
+            "driver_sample": (
+                {"delivery_sequence": sequence, "discontinuity": i == discontinuity}
+                if sequence is not None else None
+            ),
         })
         data.write(payload)
     report = analyze_recording(data, {

@@ -177,16 +177,17 @@ def adjacent_delivery_numbers(left, right):
     ) and right == left + 1
 
 
-def _delivery_run_ids(frames, sequences):
-    if not sequences:
+def _delivery_run_ids(frames, sequences, discontinuities):
+    if not sequences and not discontinuities:
         return dict.fromkeys((frame["index"] for frame in frames), 0)
     runs = {}
     previous = -2
     run = 0
     for frame in frames:
         index = frame["index"]
-        if index != previous + 1 or not adjacent_delivery_numbers(
-            sequences.get(previous), sequences.get(index),
+        if (
+            index != previous + 1 or index in discontinuities
+            or not adjacent_delivery_numbers(sequences.get(previous), sequences.get(index))
         ):
             run += 1
         runs[index] = run
@@ -212,12 +213,14 @@ def _contradicts_other_side(reference, frame, fit, independent_run, direction):
     return False
 
 
-def match_profile_window(frames, bracket, profile, *, delivery_sequences=None):
+def match_profile_window(
+    frames, bracket, profile, *, delivery_sequences=None, delivery_discontinuities=(),
+):
     """Find a bounded contact window; acquire from even a partial unique match."""
     reference = profile["reference_px"]
     first, last = contact_marker_window(bracket)
     nearby = [f for f in frames if first <= f["index"] <= last]
-    runs = _delivery_run_ids(nearby, delivery_sequences)
+    runs = _delivery_run_ids(nearby, delivery_sequences or {}, delivery_discontinuities)
     independent = {
         f["index"]: _fit_profile(
             reference, f["marker_candidates_px"], None, f.get("marker_strong_candidates_px")
