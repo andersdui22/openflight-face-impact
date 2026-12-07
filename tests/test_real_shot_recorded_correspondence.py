@@ -1,6 +1,7 @@
 """Protected calibration route exercises synthetic recorded target luma."""
 
 import json
+from dataclasses import replace
 from hashlib import sha256
 
 import numpy as np
@@ -16,7 +17,7 @@ LOCAL = {"X-OpenFlight-Camera-Setup": "1"}
 DESKTOP = {**LOCAL, "X-OpenFlight-Physical-Camera": "fixture-desktop-token"}
 
 
-def _recording(monkeypatch, tmp_path, *, omit=(), duplicate_target_luma_from=None):
+def _recording(monkeypatch, tmp_path, *, omit=(), duplicate_target_luma_from=None, fractional=False):
     _, fit, validation = reference._case()
     _, _, target = scene._scene()
     mode = {"pixel_format": "GRAY8", "width": reference.SIZE[0], "height": reference.SIZE[1]}
@@ -56,7 +57,12 @@ def _recording(monkeypatch, tmp_path, *, omit=(), duplicate_target_luma_from=Non
     for index, pixel in enumerate(target.marker_candidate_pixels_px):
         if index not in omit:
             x, y = np.rint(pixel).astype(int)
-            image[y - 2:y + 3, x - 2:x + 3] = 220
+            if fractional:
+                yy, xx = np.mgrid[y - 4:y + 5, x - 4:x + 5]
+                intensity = 20 + 210 * np.exp(-((xx - pixel[0])**2 + (yy - pixel[1])**2) / 3.92)
+                image[y - 4:y + 5, x - 4:x + 5] = np.rint(intensity).astype(np.uint8)
+            else:
+                image[y - 2:y + 3, x - 2:x + 3] = 220
     image[55:60, 65:70] = 240  # Genuine unrelated candidate, must stay unassigned.
     entry = _append_frame(manifest, output, 7, image.tobytes())
     if duplicate_target_luma_from is not None:
@@ -176,3 +182,55 @@ def test_saved_held_out_frame_cannot_anchor_model_assisted_matching():
     annotation = {"index": 9, "board_pixels_px": [[10, 10]], "marker_pixels_px": {"A": [2, 3]}}
     with pytest.raises(ValueError, match="not the held-out"):
         _confirmed_anchor({"fit_views": [], "validation_views": [annotation]}, 9, (512, 400))
+
+def test_target_original_supports_subpixel_suggestions_with_the_same_marker_ids(monkeypatch, tmp_path):
+    data, path, _, original = _recording(monkeypatch, tmp_path, omit=(0,), fractional=True)
+    response = server.app.test_client().post(BASE, json=data, headers=DESKTOP)
+    assert response.status_code == 200, response.json
+    result = response.json
+    assert result["abstentions"] == [["dot-0", "no_candidate_within_gate"]]
+    assert len(result["matches"]) == 4
+    _, _, truth = scene._scene()
+    for match in result["matches"]:
+        index = match["candidate_index"]
+        assert result["localization_basis"][index] == "original_luma_subpixel_candidate"
+        number = int(match["marker_id"].split("-")[1])
+        assert match["pixel_xy"] == result["candidate_pixels_px"][index]
+        assert match["pixel_xy"] == pytest.approx(truth.marker_candidate_pixels_px[number], abs=.04)
+    assert result["physically_validated"] is False
+    assert path.read_bytes() == original
+
+
+def test_refinement_cannot_add_an_id_when_original_assignment_abstained(monkeypatch, tmp_path):
+    from openflight.camera import real_shot_recorded_correspondence as correspondence
+
+    data, _, _, _ = _recording(monkeypatch, tmp_path, omit=(0,))
+    client = server.app.test_client()
+    baseline = client.post(BASE, json=data, headers=DESKTOP).json
+    _, _, truth = scene._scene()
+    original = correspondence.associate_registered_candidates
+
+    def change_identity(*args, **kwargs):
+        result = original(*args, **kwargs)
+        target = args[4]
+        if target.marker_candidate_pixels_px.tolist() == baseline["candidate_pixels_px"]:
+            return result
+        # Simulate the auxiliary fit pulling one observation over an identity
+        # boundary. The original, unaltered candidate still had no dot-0.
+        candidates = target.marker_candidate_pixels_px.copy()
+        candidates[baseline["unmatched_candidate_indexes"][0]] = truth.marker_candidate_pixels_px[0]
+        return original(*args[:4], replace(target, marker_candidate_pixels_px=candidates), **kwargs)
+
+    monkeypatch.setattr(correspondence, "associate_registered_candidates", change_identity)
+    real = correspondence._refine_candidate_pixels
+
+    def refine(image, points):
+        adjusted, labels = real(image, points)
+        adjusted[0, 0] += .2
+        labels[0] = "original_luma_subpixel_candidate"
+        return adjusted, labels
+
+    monkeypatch.setattr(correspondence, "_refine_candidate_pixels", refine)
+    response = client.post(BASE, json=data, headers=DESKTOP)
+    assert response.status_code == 200
+    assert response.json == baseline

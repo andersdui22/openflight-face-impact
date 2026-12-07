@@ -30,6 +30,7 @@ on:
       - src/openflight/camera/synthetic_face_landmark_pose.py
       - src/openflight/camera/real_shot_multiview_calibration.py
       - src/openflight/camera/real_shot_checkerboard_selection.py
+      - src/openflight/camera/real_shot_recorded_correspondence.py
       - src/openflight/camera/partial_optical_rim_candidate.py
       - src/openflight/camera/subpixel_optical_rim.py
       - src/openflight/camera/ball_silhouette_density.py
