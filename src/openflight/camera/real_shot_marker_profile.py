@@ -222,3 +222,24 @@ def match_profile_window(frames, bracket, profile):
         "club_calibration_candidate": profile.get("calibration"),
         "frames": [result[index] for index in sorted(result)],
     }
+
+
+def review_marker_reference(data):
+    """Check only the supplied 2D reference scale and full/single-loss geometry."""
+    width, height = data.get("width"), data.get("height")
+    if any(type(size) is not int or not 1 <= size <= 16384 for size in (width, height)):
+        raise ValueError("Reference image dimensions must be positive pixel counts")
+    points = marker_profile(data, (width, height))["reference_px"]
+
+    def status_for(visible):
+        match, status = _fit_profile(points, visible, None, visible)
+        return match["status"] if match is not None else status
+
+    return {
+        "full": status_for(points),
+        "single_omissions": [
+            {"missing_slot": index + 1, "status": status_for(points[:index] + points[index + 1:])}
+            for index in range(len(points))
+        ],
+        "physically_validated": False,
+    }

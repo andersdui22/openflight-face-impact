@@ -7,6 +7,7 @@ import { RealShotProfileBackupPanel } from './RealShotProfileBackupPanel';
 import { clubTypeChoices, parseClubCatalogDetails, type ClubCatalogDetails } from '../utils/clubCatalogDetails';
 import { ClubCalibrationPreview } from './ClubCalibrationPreview';
 import { ClubCalibrationProgress } from './ClubCalibrationProgress';
+import { ClubMarkerPatternReview } from './ClubMarkerPatternReview';
 import { useSavedMarkerReviewStatus } from '../hooks/useSavedMarkerReviewStatus';
 import { LiveClubQuickPicker } from './LiveClubQuickPicker';
 import type { ProfileBag } from '../utils/realShotProfileBackup';
@@ -745,6 +746,18 @@ export function RealShotClubProfiles({
         Reference pixels, one X Y pair per line{' '}
         <textarea disabled={locked} value={points} onChange={(event) => setPoints(event.target.value)} />
       </label>
+      {!clubsHidden && mode && (
+        <ClubMarkerPatternReview
+          key={JSON.stringify([playerId, selected, draftClubId, cameraIdentity, mode, club, points])}
+          disabled={locked || !points.trim()}
+          readReference={() => ({
+            club: club.trim() || 'Draft marker reference',
+            width: mode.width,
+            height: mode.height,
+            reference_px: parsePoints(points, mode),
+          })}
+        />
+      )}
       <label hidden={clubsHidden || !mode}>
         Camera and measured club geometry candidate (optional JSON)
         <input
