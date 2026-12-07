@@ -88,6 +88,7 @@ class RealShotTracker:
         self.frames = []
         self.shots = []
         self._open = None
+        self.address_size_unstable = False
         self._previous_distinct_index = None
 
     def observe_image(self, image, index, *, duplicate=False, localized_ball=None, detect_clubhead=True):
@@ -162,6 +163,7 @@ class RealShotTracker:
             return
         if ball is None:
             self.missing += 1
+            self.address_size_unstable = False
             if self.phase == "seeking":
                 self.samples.clear()
             elif self.missing > 5:
@@ -194,11 +196,15 @@ class RealShotTracker:
             if self._open is not None:
                 x, y = self._open["ball_lock_px"]
                 original_radius = self._open["ball_lock_radius_px"]
-                if (np.hypot(ball["x"] - x, ball["y"] - y) > limit
-                        or abs(ball["radius"] - original_radius) > _stationary_tolerance(original_radius)):
+                moved = np.hypot(ball["x"] - x, ball["y"] - y) > limit
+                size_changed = abs(ball["radius"] - original_radius) > _stationary_tolerance(
+                    original_radius,
+                )
+                if moved or size_changed:
                     # The rolling median absorbs noise but must not follow a
                     # reflection that drifts or changes size at the address.
                     self._renew_address(ball, index)
+                    self.address_size_unstable = size_changed and not moved
                     return
             self.pending = None
             self.last_stable = {
@@ -227,10 +233,12 @@ class RealShotTracker:
             return
         lock = _median_lock(self.samples[-3:])
         limit = _stationary_tolerance(lock["radius"])
-        if all(
-            _distance(sample, lock) <= limit and abs(sample["radius"] - lock["radius"]) <= limit
-            for sample in self.samples[-3:]
-        ):
+        steady_center = all(_distance(sample, lock) <= limit for sample in self.samples[-3:])
+        steady_radius = all(
+            abs(sample["radius"] - lock["radius"]) <= limit for sample in self.samples[-3:]
+        )
+        self.address_size_unstable = steady_center and not steady_radius
+        if steady_center and steady_radius:
             self.lock = lock
             self.phase = "locked"
             self.last_stable = {"index": index, "distance": 0.0, "positions": self._positions()}
@@ -297,6 +305,7 @@ class RealShotTracker:
         self.pending = None
         self.last_stable = None
         self._open = None
+        self.address_size_unstable = False
 
     def _positions(self):
         if not self.frames:
