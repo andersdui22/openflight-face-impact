@@ -33,6 +33,7 @@ export function RealShotMultiviewCalibration({
   sessionOptics,
   guidedNavigation = false,
   guidedStartOptics,
+  standaloneGuideOptics,
   onMarkerCandidate,
   disabled,
 }: {
@@ -41,6 +42,7 @@ export function RealShotMultiviewCalibration({
   sessionOptics?: OpticsCandidate | null;
   guidedNavigation?: boolean;
   guidedStartOptics?: OpticsCandidate | null;
+  standaloneGuideOptics?: readonly OpticsCandidate[];
   disabled: boolean;
   onMarkerCandidate?: (raw: string) => void;
 }) {
@@ -61,6 +63,10 @@ export function RealShotMultiviewCalibration({
   const [error, setError] = useState('');
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [fitAttempted, setFitAttempted] = useState(false);
+
+  const [pickedArchive, setPickedArchive] = useState('');
+  const chosenArchive = standaloneGuideOptics?.find((row) => row.candidate_sha256 === pickedArchive);
+  const guideOptics = pickedArchive ? chosenArchive : guidedStartOptics;
 
   async function fit() {
     if (!optics || !ready || !rigid) return;
@@ -197,6 +203,24 @@ export function RealShotMultiviewCalibration({
           Use matching camera optics
         </button>
       )}
+      {!!standaloneGuideOptics?.length && (
+        <label>
+          Optics for this guide only{' '}
+          <select
+            value={pickedArchive}
+            disabled={disabled || busy || !!optics}
+            onChange={(event) => setPickedArchive(event.target.value)}
+          >
+            <option value="">Use the usual matching optics</option>
+            {standaloneGuideOptics.map((row) => (
+              <option key={row.candidate_sha256} value={row.candidate_sha256}>
+                {String(row.mode.width)} × {String(row.mode.height)} · {String(row.mode.pixel_format)} · source{' '}
+                {row.recording_id.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <RealShotBoardAnnotation
         key={opticsRevision}
         recordingId={recordingId}
@@ -206,7 +230,7 @@ export function RealShotMultiviewCalibration({
         allowSupplementalFit={
           !fitAttempted && collected.fit_views.length >= 3 && !!coverage?.markers.some(({ fitNeeded }) => fitNeeded > 0)
         }
-        guidedStartOpticsJson={guidedStartOptics ? JSON.stringify(guidedStartOptics) : undefined}
+        guidedStartOpticsJson={guideOptics ? JSON.stringify(guideOptics) : undefined}
         onGuidedOptics={(file) => {
           setOptics(file);
           setSource('collected');

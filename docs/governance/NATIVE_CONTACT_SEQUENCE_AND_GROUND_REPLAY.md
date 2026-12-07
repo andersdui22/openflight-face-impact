@@ -105,3 +105,11 @@ luminance bytes changed. It compares ordered-corner-independent shapes
 from the checksum-verified originals, using the existing checkerboard
 diversity rule. It cannot infer matched physical pose between cameras;
 manual frame choice and confirmation remain available.
+
+When the club-and-checkerboard recording is open in Calibration,
+**Optics for this guide only** offers separate standalone fits with the
+same opened camera and exact native mode. Choosing a fit does not
+activate it or change the club/live profile. The operator must explicitly
+start the guide and confirm the board was fixed to the club; the backend
+then rechecks the recording binding before suggesting separate original
+fit and held-out views.

@@ -3,6 +3,7 @@ import {
   isStaticReviewOptics,
   readStaticReviewOptics,
   saveStaticReviewOptics,
+  staticOpticsForRecording,
   exportStaticOpticsBackup,
   previewStaticOpticsRestore,
   restoreStaticOpticsBackup,
@@ -130,4 +131,18 @@ describe('static optics backup', () => {
     expect(() => previewStaticOpticsRestore(makeBackup(fixture(), fixture()))).toThrow('unreadable');
     expect(values.get(key)).toBeUndefined();
   });
+});
+
+it('offers only a separate same-camera, exact native-mode fit for the current guide', () => {
+  const match = fixture();
+  const candidates = [
+    match,
+    fixture('different camera', 'b'),
+    { ...fixture('primary', 'c'), mode: { ...match.mode, numerator: 60 } },
+    { ...fixture('primary', 'd'), recording_id: 'b'.repeat(32) },
+  ];
+  expect(
+    staticOpticsForRecording(candidates, { id: 'b'.repeat(32), mode: match.mode, identity: { opened: 'primary' } })
+  ).toEqual([match]);
+  expect(staticOpticsForRecording(candidates, { id: 'b'.repeat(32), mode: match.mode })).toEqual([]);
 });

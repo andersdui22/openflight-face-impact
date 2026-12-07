@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 test('desktop pairs two independently fitted views without starting a camera or saving a measurement', async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.addInitScript(() =>
     Object.defineProperty(window, 'openFlightDesktop', {
@@ -415,4 +416,56 @@ test('desktop pairs two independently fitted views without starting a camera or 
   await expect(panel.getByText('Worst independent cross-camera RMS: 0.210 px', { exact: false })).toBeVisible();
   expect(reviewCount).toBe(before + 2);
   expect(posted?.fit_pairs).toEqual(saved.groups.fit_pairs);
+  async function openCalibrationRecording(clip: string) {
+    await page
+      .getByRole('navigation', { name: 'Face Impact navigation' })
+      .getByRole('button', { name: 'History & replay' })
+      .click();
+    const section = page.getByRole('navigation', { name: 'Face Impact section' });
+    await section.getByRole('button', { name: 'Replay & recordings' }).click();
+    await page.getByRole('button', { name: 'Refresh recordings' }).click();
+    await page.getByLabel('Saved recording').selectOption(clip);
+    await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await section.getByRole('button', { name: 'Calibration' }).click();
+    const review = page.getByLabel('Multi-view marker calibration');
+    await review.getByText('Review multi-view marker geometry', { exact: true }).click();
+    return review;
+  }
+
+  const ownGuide = await openCalibrationRecording(aCal);
+  await expect(ownGuide.getByLabel('Optics for this guide only')).toHaveCount(0);
+  const primaryGuide = await openCalibrationRecording(aClip);
+  const lensChoice = primaryGuide.getByLabel('Optics for this guide only');
+  await expect(lensChoice.locator('option')).toHaveCount(2);
+  await expect(lensChoice.locator('option').last()).toHaveAttribute('value', digest(0));
+  await lensChoice.selectOption(digest(0));
+  await primaryGuide.getByText('Annotate saved calibration frames', { exact: true }).click();
+  const startGuide = primaryGuide.getByRole('button', { name: 'Use matching saved optics and suggest views' });
+  await expect(startGuide).toBeDisabled();
+  await primaryGuide.getByText('The board was rigidly fixed to the club throughout all views').click();
+  let guidePacket: Record<string, unknown> | undefined;
+  await page.route('**/api/face-impact/camera-setup/multiview-suggest-views', async (route) => {
+    guidePacket = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        fit_views: [0, 1, 2].map((index) => ({ index, frame_sha256: frameHash(0, index) })),
+        validation_views: [3, 4].map((index) => ({ index, frame_sha256: frameHash(0, index) })),
+      },
+    });
+  });
+  if (process.env.OPENFLIGHT_GUIDE_OPTICS_SCREENSHOT) {
+    await lensChoice.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.OPENFLIGHT_GUIDE_OPTICS_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await startGuide.click();
+  await expect(primaryGuide.getByText('0 of 5 views reviewed')).toBeVisible();
+  expect(guidePacket).toMatchObject({
+    id: aClip,
+    rigid_board_attachment_confirmed: true,
+    prefer_visible_marker_anchor: true,
+  });
+  expect(JSON.parse(String(guidePacket?.optics_candidate_json))).toEqual(doc.optics[0]);
+  expect(fitCount).toBe(oldFits);
+  expect(effects).toEqual([]);
 });

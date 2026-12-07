@@ -1,5 +1,5 @@
 import { StaticReviewOpticsBackup } from './StaticReviewOpticsBackup';
-import { readStaticReviewOptics, saveStaticReviewOptics } from '../utils/staticReviewOptics';
+import { readStaticReviewOptics, saveStaticReviewOptics, staticOpticsForRecording } from '../utils/staticReviewOptics';
 import { chooseSavedOptics, sameOpticsCamera, savedOpticsCatalog } from '../utils/savedOpticsCatalog';
 import { savedContactOptics } from '../utils/savedContactOptics';
 import type { BoundStudioSole } from '../services/clubStudioMesh';
@@ -1173,6 +1173,10 @@ export function FaceImpactContinuousRecording({
             key={`multiview-${recording.id}`}
             guidedNavigation={desktop}
             guidedStartOptics={desktop && page === 'calibration' ? matchingOptics : null}
+            standaloneGuideOptics={
+              desktop && page === 'calibration' ? staticOpticsForRecording(independentOptics, recording) : undefined
+            }
+
             recordingId={recording.id}
             sessionOptics={matchingOptics}
             onMarkerCandidate={(raw) => {
