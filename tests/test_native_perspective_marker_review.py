@@ -1,10 +1,18 @@
 """Reproject real synthetic landmarks while leaving hidden positions unavailable."""
 
+import cv2 as cv
 import numpy as np
 import pytest
 from test_partial_native_pose_review import _scene
+from test_real_shot_pose_3d import ROTATION, TRANSLATION
 
-from openflight.camera.native_perspective_marker_review import review_unlabelled_middle_markers
+from openflight.camera.native_perspective_marker_review import (
+    _verified_matches,
+    review_unlabelled_middle_markers,
+)
+from openflight.camera.real_shot_live_metric_profile import canonical_face_coordinates
+
+# pylint: disable=no-member,protected-access
 
 
 @pytest.mark.parametrize("curved", (False, True))
@@ -40,3 +48,29 @@ def test_unsupported_middle_frame_withholds_instead_of_joining_competing_dots(de
         reason = "unique association"
     with pytest.raises(ValueError, match=reason):
         review_unlabelled_middle_markers(profile, records, (views[0], views[2]), np.asarray(candidates))
+
+
+def test_three_dot_phase_is_not_unique_when_five_clutter_dots_fit_another_phase():
+    profile, records, views, travel, angle = _scene(True)
+    three = [xy for xy in views[1]["positions_px"] if xy is not None]
+    phase = .70
+    alternative = cv.projectPoints(
+        canonical_face_coordinates(profile.marker_xyz_mm, profile.face_handedness),
+        cv.Rodrigues(ROTATION @ cv.Rodrigues(phase * angle)[0])[0],
+        TRANSLATION + phase * travel,
+        profile.calibration.camera_matrix,
+        profile.calibration.distortion,
+    )[0].reshape(-1, 2)
+    for position in alternative:
+        cv.circle(records[1][1].image, tuple(np.rint(position).astype(int)), 2, 195, -1)
+    with pytest.raises(ValueError, match="competing"):
+        review_unlabelled_middle_markers(
+            profile, records, (views[0], views[2]), np.vstack((three, alternative)),
+        )
+
+
+def test_one_blob_cannot_support_multiple_alternative_marker_ids():
+    distances = np.full((5, 5, 4), 10.)
+    distances[1, [0, 1, 2], [0, 1, 2]] = .2
+    distances[3, [0, 1, 2, 3, 4], 3] = .2
+    assert _verified_matches(distances) == ((0, 0), (1, 1), (2, 2))
