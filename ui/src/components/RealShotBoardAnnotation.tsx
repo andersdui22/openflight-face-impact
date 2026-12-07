@@ -162,8 +162,8 @@ export function RealShotBoardAnnotation({
           board_pixels_px: choice.board_pixels_px,
         }
       : null;
-  // Only the first fitting frame may serve as a source. The UI never
-  // suggests a position in that frame, so proposals cannot chain.
+  // Guided fit transfer starts from the first observed fitting frame;
+  // model-assisted marker targets never become bootstrap anchors.
   const sourceReceipt = plan?.fit_views[0];
   const anchorDetection =
     !faceMode &&
@@ -216,7 +216,12 @@ export function RealShotBoardAnnotation({
   const fitRows = fitProposals?.scope === matchScope ? fitProposals.rows : null;
   const availableProposals = fitRows?.filter((row) => row.pixel_xy && !(row.landmark_id in points)) ?? [];
 
+  const guidedMarkerBootstrap = guidedNavigation && !!plan && !faceMode;
+  const markerBootstrapEnabled = rigid && !seedMarkerIds && (!reviewByHand || guidedMarkerBootstrap);
   const initialTarget =
+    markerBootstrapEnabled &&
+    split === 'fit_views' &&
+    (!plan || plannedRole === 'fit_views') &&
     activeBoard &&
     initialReview?.targets.find(
       (target) =>
@@ -1039,17 +1044,15 @@ export function RealShotBoardAnnotation({
         recordingId={recordingId}
         optics={optics}
         annotations={annotations}
-        board={activeBoard}
-        enabled={rigid && !seedMarkerIds && !reviewByHand}
+        board={split === 'fit_views' && !duplicate ? activeBoard : null}
+        enabled={markerBootstrapEnabled}
+        plannedFitFrames={guidedMarkerBootstrap ? plan.fit_views : undefined}
         assistedHashes={assistedHashes}
         disabled={disabled || busy}
         onReview={(review) => {
           if (!mounted.current) return;
           setInitialReview(review);
-          if (review) {
-            onAssisted(review.targets.map(({ frame_sha256 }) => frame_sha256));
-            setSplit('fit_views');
-          }
+          if (review) onAssisted(review.targets.map(({ frame_sha256 }) => frame_sha256));
         }}
       />
       <p>

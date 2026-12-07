@@ -1,14 +1,13 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test('guides fitting and independent views without confirming or saving observations automatically', async ({
-  page,
-}) => {
+async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
   const id = 'a'.repeat(32);
   const digest = (index: number) => String(index + 1).repeat(64);
   const fit = [0, 2, 4];
   const checks = [1, 3];
   const requests: number[] = [];
   let wrongReceipt = true;
+  let bootstrapRequests = 0;
   await page.addInitScript(() => {
     Object.defineProperty(window, 'openFlightDesktop', {
       value: { workspace: 'desktop', backendAvailable: true, preferredCameraStartup: true, quit() {} },
@@ -81,6 +80,41 @@ test('guides fitting and independent views without confirming or saving observat
     });
   });
 
+  await page.route('**/camera-setup/multiview-marker-bootstrap', (route) => {
+    bootstrapRequests++;
+    const request = route.request().postDataJSON();
+    expect(request.anchor).toMatchObject({ index: 0, frame_sha256: digest(0) });
+    expect(Object.keys(request.anchor.marker_pixels_px)).toEqual(['A', 'B', 'C', 'D']);
+    expect(
+      request.target_fit_views.map(({ index, frame_sha256 }: { index: number; frame_sha256: string }) => [
+        index,
+        frame_sha256,
+      ])
+    ).toEqual([
+      [2, digest(2)],
+      [4, digest(4)],
+    ]);
+    return reply(route, {
+      anchor_index: 0,
+      anchor_frame_sha256: digest(0),
+      physically_validated: false,
+      independent_held_out_required: true,
+      evidence_class: 'bootstrap_fit_suggestion_requires_review',
+      target_frames: [2, 4].map((index) => ({
+        index,
+        frame_sha256: digest(index),
+        candidate_pixels_px: [[110.375, 125.25]],
+        localization_basis: ['original_luma_subpixel_candidate'],
+      })),
+      suggested_observations: [2, 4].map((index) => ({
+        marker_id: 'A',
+        view_id: String(index),
+        candidate_index: 0,
+        pixel_xy: [110.375, 125.25],
+      })),
+      abstentions: [['B', 'ambiguous']],
+    });
+  });
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Face Impact navigation' });
   await nav.getByRole('button', { name: 'History & Replay' }).click();
@@ -112,7 +146,7 @@ test('guides fitting and independent views without confirming or saving observat
     await annotation.getByLabel('I confirm the physical board origin').check();
     const image = annotation.getByRole('img', { name: 'Raw saved frame for marker annotation' });
     const findReflections = annotation.getByRole('button', { name: 'Find visible reflections' });
-    if (index === 0) {
+    if (index === 0 && !guidedBootstrap) {
       await findReflections.click();
       await expect(annotation.getByRole('alert')).toContainText('did not match the selected original frame');
       await expect(save).toBeDisabled();
@@ -131,9 +165,9 @@ test('guides fitting and independent views without confirming or saving observat
           quality: 76,
         });
       }
-    } else await expect(findReflections).toHaveCount(0);
+    } else if (index !== 0) await expect(findReflections).toHaveCount(0);
     for (const [offset, label] of labels.entries()) {
-      if (index === 0 && label === 'A') continue;
+      if (index === 0 && label === 'A' && !guidedBootstrap) continue;
       await annotation.getByLabel('Marker to annotate').selectOption(label);
       await image.click({ position: { x: 120 + 20 * offset, y: 120 + 10 * (offset % 2) } });
     }
@@ -143,14 +177,56 @@ test('guides fitting and independent views without confirming or saving observat
     await expect(annotation.getByText('Annotation frame: 0')).toBeVisible();
     const plan = annotation.getByRole('group', { name: 'Guided calibration frames' });
     await plan.getByRole('status').evaluate((element) => element.scrollIntoView({ block: 'center' }));
-    await plan.screenshot({ path: process.env.OPENFLIGHT_GUIDED_CALIBRATION_SCREENSHOT, type: 'jpeg', quality: 76 });
+    await plan.screenshot({
+      path: process.env.OPENFLIGHT_GUIDED_CALIBRATION_SCREENSHOT,
+      type: 'jpeg',
+      quality: 76,
+    });
   }
   await annotate(0);
   await expect(annotation.getByRole('alert')).toContainText('did not match the selected frame');
   await expect(annotation.getByText('1 fit frames · 0 held-out frames')).toBeVisible();
   expect(requests).toEqual([0, 2]);
   wrongReceipt = false;
-  await annotation.getByRole('button', { name: 'Fit frame 2', exact: true }).click();
+  const fitTwo = annotation.getByRole('button', { name: 'Fit frame 2', exact: true });
+  await fitTwo.click();
+  const bootstrap = annotation.getByLabel('Suggest markers before the first fit');
+  await bootstrap.getByText('Suggest markers before the first fit', { exact: true }).click();
+  const anchor = bootstrap.getByLabel('First-fit anchor');
+  const queue = bootstrap.getByRole('button', { name: 'Queue current frame for fit suggestions' });
+  const find = bootstrap.getByRole('button', { name: 'Find first-fit suggestions' });
+  if (guidedBootstrap) {
+    await anchor.selectOption(digest(0));
+    const setAxes = async (index: number) => {
+      await expect(annotation.getByText(`Annotation frame: ${index}`)).toBeVisible();
+      await annotation.getByLabel('Board orientation').selectOption('0');
+      await expect(queue).toBeDisabled();
+      await annotation.getByLabel('I confirm the physical board origin').check();
+    };
+    await setAxes(2);
+    await queue.click();
+    await expect(find).toBeDisabled();
+    await annotation.getByRole('button', { name: 'Check frame 1', exact: true }).click();
+    await setAxes(1);
+    await expect(queue).toBeDisabled();
+    await expect(find).toBeDisabled();
+    await annotation.getByRole('button', { name: 'Fit frame 4', exact: true }).click();
+    await setAxes(4);
+    await queue.click();
+    await find.click();
+    const confirmation = annotation.getByLabel('Confirm visible first-fit suggestions');
+    await expect(confirmation).toBeVisible();
+    await expect(annotation.getByLabel('Clicked marker coordinates').locator('li')).toHaveCount(0);
+    await expect(save).toBeDisabled();
+    if (process.env.OPENFLIGHT_GUIDED_BOOTSTRAP_SCREENSHOT)
+      await confirmation.screenshot({ path: process.env.OPENFLIGHT_GUIDED_BOOTSTRAP_SCREENSHOT, type: 'jpeg' });
+    await confirmation.getByRole('button', { name: 'Confirm suggested A (subpixel candidate)' }).click();
+    await expect(annotation.getByLabel('Clicked marker coordinates')).toContainText('A: 110.4, 125.3 px');
+    await fitTwo.click();
+  } else {
+    await expect(anchor.getByRole('option', { name: 'Frame 0', exact: true })).toHaveCount(0);
+    await expect(find).toBeDisabled();
+  }
   await annotate(2);
   await annotate(4);
   await annotate(1);
@@ -163,7 +239,11 @@ test('guides fitting and independent views without confirming or saving observat
   await expect(evidence.getByText('D: 3 fit · 1 check. Needs 1 more check.')).toBeVisible();
   if (process.env.OPENFLIGHT_MARKER_EVIDENCE_SCREENSHOT) {
     await evidence.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-    await evidence.screenshot({ path: process.env.OPENFLIGHT_MARKER_EVIDENCE_SCREENSHOT, type: 'jpeg', quality: 76 });
+    await evidence.screenshot({
+      path: process.env.OPENFLIGHT_MARKER_EVIDENCE_SCREENSHOT,
+      type: 'jpeg',
+      quality: 76,
+    });
   }
   await annotation.getByRole('button', { name: 'Edit frame 3', exact: true }).click();
   await expect(annotation.getByText('Editing the saved observations for frame 3.')).toBeVisible();
@@ -189,5 +269,12 @@ test('guides fitting and independent views without confirming or saving observat
   await annotation.getByRole('button', { name: 'Save corrected frame' }).click();
   await expect(evidence.getByText('D: 3 fit · 2 check.')).toBeVisible();
   await expect(fitButton).toBeEnabled();
-  expect(requests).toEqual([0, 2, 2, 4, 1, 3, 3, 3]);
-});
+  expect(requests).toEqual(guidedBootstrap ? [0, 2, 2, 1, 4, 2, 4, 1, 3, 3, 3] : [0, 2, 2, 4, 1, 3, 3, 3]);
+  expect(bootstrapRequests).toBe(guidedBootstrap ? 1 : 0);
+}
+
+test('guides fitting and independent views without confirming or saving observations automatically', ({ page }) =>
+  exerciseMarkerGuide(page, false));
+
+test('suggests exact marker centers only in planned fitting views after a hand-labelled anchor', ({ page }) =>
+  exerciseMarkerGuide(page, true));

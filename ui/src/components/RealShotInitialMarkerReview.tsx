@@ -80,6 +80,7 @@ export function RealShotInitialMarkerReview({
   annotations,
   board,
   enabled,
+  plannedFitFrames,
   disabled,
   assistedHashes,
   onReview,
@@ -89,6 +90,7 @@ export function RealShotInitialMarkerReview({
   annotations: AnnotationSplit;
   board: IndexedBoard | null;
   enabled: boolean;
+  plannedFitFrames?: readonly Pick<IndexedBoard, 'index' | 'frame_sha256'>[];
   assistedHashes: ReadonlySet<string>;
   disabled: boolean;
   onReview: (review: InitialMarkerReview | null) => void;
@@ -100,21 +102,28 @@ export function RealShotInitialMarkerReview({
   const [prepared, setPrepared] = useState(false);
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
+  const sameOriginal = (left: Pick<IndexedBoard, 'index' | 'frame_sha256'>, right: typeof left) =>
+    left.index === right.index && left.frame_sha256 === right.frame_sha256;
+  const insideFitPlan = (view: IndexedBoard) =>
+    !plannedFitFrames || plannedFitFrames.slice(1).some((receipt) => sameOriginal(view, receipt));
   const anchors = annotations.fit_views.filter(
-    ({ marker_pixels_px, frame_sha256 }) =>
-      !assistedHashes.has(frame_sha256) && [4, 5].includes(Object.keys(marker_pixels_px).length)
+    (view) =>
+      (!plannedFitFrames || (!!plannedFitFrames[0] && sameOriginal(view, plannedFitFrames[0]))) &&
+      !assistedHashes.has(view.frame_sha256) &&
+      [4, 5].includes(Object.keys(view.marker_pixels_px).length)
   );
   const anchor = anchors.find(({ frame_sha256 }) => frame_sha256 === anchorHash);
   const used = [...annotations.fit_views, ...annotations.validation_views];
   const overlaps = (target: IndexedBoard) =>
     used.some((view) => view.frame_sha256 === target.frame_sha256 || view.index === target.index);
-  const spoiled = targets.some(overlaps);
+  const spoiled = targets.some((view) => overlaps(view) || !insideFitPlan(view));
   const ready = enabled && !disabled && !working && optics && anchor && targets.length >= 2 && !spoiled;
   const canQueue =
     enabled &&
     !disabled &&
     !working &&
     board &&
+    insideFitPlan(board) &&
     targets.length < 8 &&
     !targets.some((view) => view.frame_sha256 === board.frame_sha256 || view.index === board.index) &&
     !overlaps(board);
@@ -164,7 +173,7 @@ export function RealShotInitialMarkerReview({
       <summary>Suggest markers before the first fit</summary>
       <p>
         Confirm the rigid attachment above. Add one fully hand-labelled fitting frame as an anchor. Queue two to eight
-        other views with confirmed board axes. Keep separate, unassisted images for validation.
+        other fitting views with confirmed board axes. Keep separate, unassisted images for validation.
       </p>
       <div className="impact-controls__fields">
         <label>
@@ -200,7 +209,13 @@ export function RealShotInitialMarkerReview({
           {working ? 'Finding marker suggestions…' : 'Find first-fit suggestions'}
         </button>
       </div>
-      {spoiled && <p>Remove queued views that are already hand-annotated before finding new suggestions.</p>}
+      {plannedFitFrames && (
+        <p>
+          In the guide, start with the first fully hand-labelled fit frame. Only the other planned fitting originals can
+          be queued.
+        </p>
+      )}
+      {spoiled && <p>Remove queued views that are already annotated or are outside the current fit plan.</p>}
       {error && <p role="alert">{error}</p>}
       {prepared && (
         <p>
