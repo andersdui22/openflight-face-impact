@@ -96,6 +96,7 @@ const phase: Record<string, string> = {
 
 const registrationStage: Record<string, string> = {
   waiting_for_ball: 'Waiting for ball',
+  waiting_for_camera_delivery_evidence: 'Waiting for continuous camera delivery before arming',
   ball_detected: 'Ball detected · checking stability',
   ball_size_unstable: 'Ball image size is changing · check lighting and reflections',
   ready_for_shot: 'Ball stable · ready for a shot',

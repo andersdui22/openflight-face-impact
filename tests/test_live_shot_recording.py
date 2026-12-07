@@ -1097,3 +1097,34 @@ def test_sustained_unknown_receipts_do_not_become_a_legacy_shot_after_native_sta
         live.stop()
         assert live.finished.wait(2)
     assert [shot["departure_bracket_indexes"] for shot in saved] == [[36, 37]]
+
+
+def test_loss_status_and_rearm_without_running_the_detector_on_unnumbered_suffix(monkeypatch):
+    live = _live()
+    seen = []
+    original = live_shot_recording._shot_ball
+
+    def detect(image, threshold, minimum_area):
+        seen.append(int(image[0, 0]))
+        return original(image, threshold, minimum_area)
+
+    monkeypatch.setattr(live_shot_recording, "_shot_ball", detect)
+    images = synthetic_two_shot_sequence()["frames"]
+    try:
+        for index, image in enumerate(images[:16]):
+            frame = _frame(index, image, content_index=index)
+            if index >= 9:
+                frame.driver_sample.pop("delivery_sequence")
+            live.offer(frame)
+        _wait_for(lambda: live._last_frame == 15)
+        assert live.status()["registration_stage"] == "waiting_for_camera_delivery_evidence"
+        assert not set(range(9, 16)) & set(seen)
+        assert live.status()["input_diagnostics"]["repeated_luma_frames"] == 0
+        for index, image in enumerate(images[16:], 16):
+            live.offer(_frame(index, image, content_index=index))
+        _wait_for(lambda: live.confirmed_count == 1)
+        assert live.status()["latest_shot"]["departure_bracket_indexes"] == [36, 37]
+        assert live.status()["registration_stage"] != "waiting_for_camera_delivery_evidence"
+    finally:
+        live.stop()
+        assert live.finished.wait(2)

@@ -105,3 +105,30 @@ test('does not present a locked ball as ready while the camera repeats the same 
   await expect(readiness).toHaveText('Ball stable · ready for a shot');
   await expect(warning).toHaveCount(0);
 });
+
+test('shows unavailable driver delivery evidence without reporting no camera or stale readiness', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const result = {
+    state: 'seeking',
+    registration_stage: 'waiting_for_camera_delivery_evidence',
+    confirmed_count: 0,
+    dropped_frames: 0,
+    latest_shot: null,
+    error: null,
+  };
+  await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+    route.fulfill({ json: { live: result } })
+  );
+  await page.goto('/');
+  const readiness = page.getByLabel('Live registration and calibration status');
+  await expect(readiness).toHaveText('Waiting for continuous camera delivery before arming');
+  if (process.env.OPENFLIGHT_DELIVERY_WAIT_SCREENSHOT)
+    await readiness.screenshot({ path: process.env.OPENFLIGHT_DELIVERY_WAIT_SCREENSHOT, type: 'jpeg' });
+  result.state = 'locked';
+  result.registration_stage = 'ready_for_shot';
+  await expect(readiness).toHaveText('Ball stable · ready for a shot');
+});

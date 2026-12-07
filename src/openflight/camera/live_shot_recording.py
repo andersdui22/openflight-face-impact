@@ -298,6 +298,7 @@ class LiveShotRecording:
         self.analysis_backlog_rejections = 0
         self._delivery_audit = _DeliveryAudit()
         self._numbered_input_seen = False
+        self._native_evidence_paused = False
         self._run_diagnostics = LiveRunDiagnostics()
         self._processing = LiveProcessingDiagnostics()
         self._observed = 0
@@ -389,6 +390,8 @@ class LiveShotRecording:
     def _registration_stage(self):
         if self.stopped.is_set():
             return "error" if self.error else "stopped"
+        if self._native_evidence_paused:
+            return "waiting_for_camera_delivery_evidence"
         if self._pending is not None:
             return "collecting_departure_evidence"
         if self._saving:
@@ -493,11 +496,13 @@ class LiveShotRecording:
         # Native counters lost mid-session cannot bridge the old lock into a
         # new window. Entirely unnumbered legacy streams remain image-only.
         unknown_in_native_run = self._numbered_input_seen and sequence is None
+        pause_started = unknown_in_native_run and not self._native_evidence_paused
         new_numbered_run = bool(self._history) and sequence is not None and prior_sequence is None
         self._numbered_input_seen |= sequence is not None
+        self._native_evidence_paused = unknown_in_native_run
         if (
             index != self._last_frame + 1 or sample.get("discontinuity") or sequence_gap
-            or unknown_in_native_run or new_numbered_run
+            or pause_started or new_numbered_run
         ):
             self._tracker = _BallOnlyTracker(**self._ball_options)
             if self._pending is not None:
@@ -515,14 +520,16 @@ class LiveShotRecording:
             self._identical_luma_run + 1 if self._digests and digest == self._digests[-1] else 1
         )
         self._digests.append(digest)
-        localization = None if duplicate else _shot_ball(
-            frame.image, self._tracker.ball_threshold, self._tracker.ball_minimum_area,
+        localization = (
+            None if duplicate or self._native_evidence_paused else _shot_ball(
+                frame.image, self._tracker.ball_threshold, self._tracker.ball_minimum_area,
+            )
         )
         self._history.append((index, frame, duplicate, localization))
         self._observed += 1
         self._collect_tail(index)
         if localization is None:
-            self._repeat_luma += 1
+            self._repeat_luma += int(duplicate)
             return
         bracket = self._tracker.observe_ball(localization[0], index)
         if bracket is None:
