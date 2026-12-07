@@ -196,6 +196,30 @@ test('desktop reuses the saved native calibration with an independently marked f
               baseline: { x_mm: 2, y_mm: 1 },
               alternative: null,
               withheld_reason: 'Original ball edge was unclear.',
+              sampling_density: {
+                frames:
+                  subpixelQueries === 2
+                    ? []
+                    : [
+                        {
+                          frame_index: 6,
+                          original_count: 62,
+                          center_delta_mm: 0.73,
+                          equal_ray_max_residual_rad: 0.0018,
+                          density_balanced_max_residual_rad: 0.0017,
+                        },
+                        {
+                          frame_index: 7,
+                          original_count: 59,
+                          center_delta_mm: 1.12,
+                          equal_ray_max_residual_rad: 0.0015,
+                          density_balanced_max_residual_rad: 0.0016,
+                        },
+                      ],
+                physically_validated: false,
+                withheld_reason:
+                  subpixelQueries === 2 ? 'The alternative exceeds the original maximum residual.' : null,
+              },
             },
           },
         },
@@ -320,14 +344,25 @@ test('desktop reuses the saved native calibration with an independently marked f
   await expect(subpixel.getByRole('status')).toContainText(
     'Marker and rim together: Withheld. Both independent subpixel alternatives must first qualify'
   );
+  await expect(subpixel.getByRole('status')).toContainText('Frame 6: estimated ball center changed by 0.73 mm');
+  await expect(subpixel.getByRole('status')).toContainText('Frame 7: estimated ball center changed by 1.12 mm');
   await expect(subpixel.getByRole('status')).toContainText('not measured error');
   await expect(subpixel.getByRole('status')).not.toContainText('Marker fit from unsaturated edges');
+  if (process.env.OPENFLIGHT_RIM_DENSITY_SCREENSHOT) {
+    await subpixel.getByText('This is a difference between two ball models').scrollIntoViewIfNeeded();
+    await subpixel.getByRole('status').screenshot({
+      path: process.env.OPENFLIGHT_RIM_DENSITY_SCREENSHOT,
+      type: 'jpeg',
+    });
+  }
   await subpixel.getByLabel('Compare unsaturated edges of clipped markers').check();
   await expect(subpixel.getByRole('status')).toHaveCount(0);
   await subpixel.getByRole('button', { name: 'Compare subpixel models' }).click();
   await expect(subpixel.getByRole('status')).toContainText(
     'Marker fit from unsaturated edges: Conditional model change 0.23 mm'
   );
+  await expect(subpixel.getByRole('status')).toContainText('Ball rim sampling: Withheld.');
+  await expect(subpixel.getByRole('status')).not.toContainText('0.73 mm');
   if (process.env.OPENFLIGHT_NATIVE_SUBPIXEL_SCREENSHOT)
     await subpixel.screenshot({ path: process.env.OPENFLIGHT_NATIVE_SUBPIXEL_SCREENSHOT, type: 'jpeg' });
   await subpixel.getByText('Compare subpixel marker and ball models').click();
