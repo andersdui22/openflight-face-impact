@@ -830,6 +830,7 @@ export function RealShotClubProfiles({
             ])}
             profile={reviewProfile}
             retainedMeasurements={current.retained_live_measurements}
+            reviewedClub={current}
             disabled={locked || reviewDraftChanged}
             onSave={(setup) => {
               const latest = readClubBag();

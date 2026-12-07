@@ -327,3 +327,138 @@ test('desktop replay reloads the exact club calibration and rejects a later edit
   await page.getByRole('button', { name: 'Open recording', exact: true }).click();
   await expect(notice).toContainText('The saved calibration no longer matches this recording. No substitute was used.');
 });
+
+test('loads a bound surface review as a draft without assigning markers or changing the ball', async ({
+  page,
+  request,
+}) => {
+  const { createHash } = await import('node:crypto');
+  const backend = 'http://127.0.0.1:' + (process.env.OPENFLIGHT_USB_TEST_PORT ?? '8080');
+  const connected = await request.post(`${backend}/api/test/usb-training/connect-metric`, {
+    headers: { 'X-OpenFlight-Smoke': 'usb-fixture' },
+  });
+  expect(connected.ok()).toBeTruthy();
+  const { club, setup } = await connected.json();
+  const { face_reference: face } = setup;
+  const markers = setup.reference_marker_ids.map((markerId: string) => ({
+    markerId,
+    xyzMm: face.marker_xyz_mm[setup.marker_ids_in_face_order.indexOf(markerId)],
+  }));
+  const profile = {
+    ...club,
+    id: 'named',
+    playerId: 'default',
+    marker_geometry_review: {
+      schema: 'openflight-club-marker-geometry-review-v1',
+      player_id: 'default',
+      club_id: 'named',
+      marker_count: markers.length,
+      evidence_class: 'detached_candidate_review_only',
+      tracking_geometry_ready: false,
+      metric_impact_ready: false,
+      physically_validated: false,
+      markers_by_reference_index: markers.map(({ markerId }: { markerId: string }) => ({
+        marker_id: markerId,
+        held_out_view_count: 2,
+        held_out_max_error_px: 0.2,
+      })),
+    },
+  };
+  const profileBindingSha256 = createHash('sha256')
+    .update(
+      JSON.stringify([
+        profile.playerId,
+        profile.id,
+        profile.camera_identity,
+        Object.entries(profile.mode).sort(([a], [b]) => a.localeCompare(b)),
+        profile.reference_px,
+        profile.calibration_json,
+        profile.marker_geometry_review,
+      ])
+    )
+    .digest('hex');
+  const receipt = {
+    schema: 'openflight-saved-recorded-surface-review-v1',
+    profileBindingSha256,
+    physicallyValidated: false,
+    metricImpactReady: false,
+    recordingId: 'a'.repeat(32),
+    fitIndexes: [1, 2, 3],
+    checkIndexes: [4, 5],
+    surface: 'planar',
+    handedness: 'left',
+    preview: {
+      outline_xy: face.face_outline_xy_mm,
+      fit_xy: Array.from({ length: 8 }, (_, i) => [i * 3, 0]),
+      check_xy: Array.from({ length: 4 }, (_, i) => [i * 3, 3]),
+    },
+    markerGeometry: { markers },
+    independentSurfaceErrorMm: 0.2,
+    independentScaleErrorMm: 0.1,
+  };
+  await page.addInitScript(
+    ({ profile, receipt }) => {
+      Object.defineProperty(window, 'openFlightDesktop', {
+        value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+      });
+      localStorage.setItem(
+        'openflight.face-impact.player-club-profiles.v2',
+        JSON.stringify({
+          players: [{ id: 'default', name: 'Synthetic player' }],
+          profiles: [{ ...profile, recorded_surface_reviews: [receipt] }],
+        })
+      );
+    },
+    { profile, receipt }
+  );
+  await page.route(/\/api\/(face-impact\/camera-setup\/|camera\/preview\.jpg)/, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), 'X-OpenFlight-Physical-Camera': 'synthetic-training-authorization' },
+    })
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'My clubs', exact: true }).click();
+  await page.getByLabel('Profile for this recording').selectOption('named');
+  const setupPanel = page.getByLabel('Live Face Impact setup', { exact: true });
+  await openDetails(setupPanel.getByText('Live Face Impact setup for this club', { exact: true }));
+  await setupPanel.getByLabel('Live face type').selectOption('iron');
+  await setupPanel.getByLabel('Live measured ball radius (mm)').fill('21.35');
+  await setupPanel.getByLabel('Live ball radius source').fill('Separately measured fixture ball');
+  await setupPanel.getByRole('button', { name: 'Load saved surface measurements into draft' }).click();
+  await expect(setupPanel.getByRole('status')).toContainText('this draft only');
+  await expect(setupPanel.getByLabel('Physical labels in saved pixel order')).toHaveValue('');
+  await expect(setupPanel.getByLabel('Live measured ball radius (mm)')).toHaveValue('21.35');
+  await expect(setupPanel.getByLabel('Live ball radius source')).toHaveValue('Separately measured fixture ball');
+  await expect(setupPanel.getByLabel('Live measured markers')).toHaveValue(
+    markers.map(({ xyzMm }: { xyzMm: number[] }) => xyzMm.join(', ')).join('\n')
+  );
+  await expect(setupPanel.getByRole('button', { name: 'Verify and save live setup' })).toBeDisabled();
+  const current = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('openflight.face-impact.player-club-profiles.v2')!).profiles[0]
+    );
+  expect(await current()).not.toHaveProperty('live_metric_setup');
+  if (process.env.OPENFLIGHT_SAVED_SURFACE_DRAFT_SCREENSHOT) {
+    await setupPanel.getByRole('button', { name: 'Discard loaded surface draft' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.OPENFLIGHT_SAVED_SURFACE_DRAFT_SCREENSHOT, type: 'jpeg', quality: 72 });
+  }
+  await setupPanel.getByRole('button', { name: 'Discard loaded surface draft' }).click();
+  await expect(setupPanel.getByLabel('Live measured ball radius (mm)')).toHaveValue('21.35');
+  expect(await current()).not.toHaveProperty('live_metric_setup');
+
+  await setupPanel.getByRole('button', { name: 'Load saved surface measurements into draft' }).click();
+  for (const [index, alias] of ['A', 'B', 'C', 'D', 'E'].slice(0, markers.length).entries()) {
+    await setupPanel.getByLabel(`Marker for saved slot ${index + 1}`).selectOption(alias);
+  }
+  await setupPanel.getByLabel('Live marker identity source').fill('Separately verified fixture identities');
+  await setupPanel.getByRole('checkbox').check();
+  await setupPanel.getByRole('button', { name: 'Verify and save live setup' }).click();
+  await expect(setupPanel.getByRole('status')).toContainText('Saved live reference');
+  expect((await current()).live_metric_setup).toMatchObject({
+    face_reference: { surface: 'planar', marker_xyz_mm: markers.map(({ xyzMm }: { xyzMm: number[] }) => xyzMm) },
+    ball_radius_mm: 21.35,
+    ball_radius_source: 'Separately measured fixture ball',
+    reference_confirmed: true,
+  });
+});

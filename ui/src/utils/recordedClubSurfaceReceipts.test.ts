@@ -89,6 +89,42 @@ describe('saved recorded surface review', () => {
     expect(readClubBag().profiles[1].recorded_surface_reviews).toBeUndefined();
   });
 
+  it('preserves fresh measured XYZ and radii only for the exact saved marker binding', async () => {
+    const markerGeometry = {
+      markers: ['toe', 'top', 'heel', 'low'].map((markerId, i) => ({
+        markerId,
+        xyzMm: [i * 3, 10 - i, i * 0.7] as [number, number, number],
+      })),
+      bulgeRadiusMm: 250,
+      rollRadiusMm: 280,
+    };
+    const exact: NamedClub = {
+      ...profile,
+      marker_geometry_review: {
+        ...profile.marker_geometry_review!,
+        markers_by_reference_index: markerGeometry.markers.map(({ markerId }) => ({
+          marker_id: markerId,
+          held_out_view_count: 2,
+          held_out_max_error_px: 0.2,
+        })),
+      },
+    };
+    writeClubBag({ players: [player], profiles: [exact] });
+    await saveRecordedSurfaceReview(exact, { ...evidence, markerGeometry });
+    const updated = readClubBag().profiles[0];
+    const review = (await savedRecordedSurfaceReview(updated)).review;
+    expect(review?.markerGeometry).toEqual(markerGeometry);
+    expect(updated.live_metric_setup).toBeUndefined();
+    const before = localStorage.getItem(clubBagKey);
+    await expect(
+      saveRecordedSurfaceReview(exact, {
+        ...evidence,
+        markerGeometry: { ...markerGeometry, markers: [...markerGeometry.markers].reverse() },
+      })
+    ).rejects.toThrow('ordered marker');
+    expect(localStorage.getItem(clubBagKey)).toBe(before);
+  });
+
   it('refuses guest, changed optics and reused check frames without writing', async () => {
     const before = localStorage.getItem(clubBagKey);
     await expect(saveRecordedSurfaceReview({ ...profile, playerId: 'guest' }, evidence)).rejects.toThrow('named club');

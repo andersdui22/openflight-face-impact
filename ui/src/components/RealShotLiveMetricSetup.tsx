@@ -1,6 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
 import type { ClubMarkerProfile } from './RealShotClubProfiles';
+import type { NamedClub } from '../utils/realShotNamedClubStore';
+import {
+  recordedSurfaceProfileBinding,
+  savedRecordedSurfaceReview,
+  type RecordedSurfaceReceipt,
+} from '../utils/recordedClubSurfaceReceipts';
 
 type Family = 'iron' | 'wedge' | 'driver' | 'wood' | 'hybrid';
 type FaceChoice = Exclude<Family, 'hybrid'> | 'hybrid-planar' | 'hybrid-curved';
@@ -63,23 +69,58 @@ function candidateGeometry(raw?: string): Partial<Face> {
 export function RealShotLiveMetricSetup({
   profile,
   retainedMeasurements,
+  reviewedClub,
   disabled,
   onSave,
 }: {
   profile: ClubMarkerProfile;
   retainedMeasurements?: LiveMetricMeasurements;
+  reviewedClub?: NamedClub;
   disabled: boolean;
   onSave: (setup?: LiveMetricSetup) => void;
 }) {
   const prior = profile.live_metric_setup;
   const measurements = prior ?? retainedMeasurements;
-  const geometry = measurements?.face_reference ?? candidateGeometry(profile.calibration_json);
+  const savedGeometry = measurements?.face_reference ?? candidateGeometry(profile.calibration_json);
+  const [availableReview, setAvailableReview] = useState<{ review: RecordedSurfaceReceipt; binding: string }>();
+  const [draftReview, setDraftReview] = useState<{ review: RecordedSurfaceReceipt; binding: string }>();
+  const formElement = useRef<HTMLFormElement>(null);
+  const independentBallInput = useRef<{ radius: string; source: string }>();
+  const clubBinding = reviewedClub ? recordedSurfaceProfileBinding(reviewedClub) : undefined;
+  useEffect(() => {
+    if (!reviewedClub) return;
+    let active = true;
+    void savedRecordedSurfaceReview(reviewedClub)
+      .then(({ review }) => {
+        if (active)
+          setAvailableReview(review?.markerGeometry && clubBinding ? { review, binding: clubBinding } : undefined);
+      })
+      .catch(() => {
+        if (active) setAvailableReview(undefined);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reviewedClub, clubBinding]);
+  const fromReview = draftReview?.review;
+  const reviewedGeometry = fromReview?.markerGeometry;
+  const geometry =
+    fromReview && reviewedGeometry
+      ? {
+          model_id: savedGeometry.model_id ?? profile.club,
+          evidence_source: `Recorded surface review ${fromReview.recordingId}`,
+          marker_xyz_mm: reviewedGeometry.markers.map(({ xyzMm }) => xyzMm),
+          face_outline_xy_mm: fromReview.preview.outline_xy,
+          bulge_radius_mm: reviewedGeometry.bulgeRadiusMm,
+          roll_radius_mm: reviewedGeometry.rollRadiusMm,
+        }
+      : savedGeometry;
   const [faceChoice, setFaceChoice] = useState<FaceChoice>(
-    geometry.family === 'hybrid'
-      ? geometry.surface === 'curved'
+    savedGeometry.family === 'hybrid'
+      ? savedGeometry.surface === 'curved'
         ? 'hybrid-curved'
         : 'hybrid-planar'
-      : (geometry.family ?? (geometry.surface === 'curved' ? 'driver' : 'iron'))
+      : (savedGeometry.family ?? (savedGeometry.surface === 'curved' ? 'driver' : 'iron'))
   );
   const [planarMarkerSpace, setPlanarMarkerSpace] = useState(geometry.marker_xyz_mm ? 'xyz' : 'xy');
   const [busy, setBusy] = useState(false);
@@ -109,26 +150,71 @@ export function RealShotLiveMetricSetup({
     changeOrder(markerIds.map((_, slot) => (slot === index ? label || '-' : assigned[slot] || '-')).join(', '));
   }
 
+  function loadReviewedGeometry() {
+    if (!availableReview || !formElement.current || availableReview.binding !== clubBinding) return;
+    const requiredSurface = curved ? 'curved' : 'planar';
+    if (availableReview.review.surface !== requiredSurface) {
+      setError(`Choose a ${availableReview.review.surface} club face type before loading these measurements.`);
+      return;
+    }
+    keepIndependentBallInput();
+    setPlanarMarkerSpace('xyz');
+    setManualSlots({});
+    changeOrder('');
+    setDraftReview({ ...availableReview });
+    setError('');
+    setNotice('Reviewed measurements loaded into this draft only. Verify each marker before saving.');
+  }
+
+  function keepIndependentBallInput() {
+    if (!formElement.current) return;
+    const fields = new FormData(formElement.current);
+    independentBallInput.current = {
+      radius: String(fields.get('radius') ?? ''),
+      source: String(fields.get('radiusSource') ?? ''),
+    };
+  }
+
+  function discardReviewedGeometry() {
+    keepIndependentBallInput();
+    setDraftReview(undefined);
+    setPlanarMarkerSpace(savedGeometry.marker_xyz_mm ? 'xyz' : 'xy');
+    setManualSlots({});
+    changeOrder(prior?.reference_marker_ids.join(', ') ?? '');
+    setError('');
+    setNotice('Reviewed draft removed. Your saved live setup is unchanged.');
+  }
+
   function setupFromForm(
     form: HTMLFormElement,
     confirmed: boolean
   ): Omit<LiveMetricSetup, 'reference_confirmed'> & { reference_confirmed: boolean } {
+    if (draftReview && draftReview.binding !== clubBinding)
+      throw new Error('The saved club reference changed. Reopen this club and review the saved geometry.');
+    if (fromReview && (curved ? 'curved' : 'planar') !== fromReview.surface)
+      throw new Error('Choose a face type that matches the loaded surface review.');
     const fields = new FormData(form);
     const value = (name: string) => String(fields.get(name) ?? '').trim();
-    const measuredMarkers = points(value('markers'), measuredMarkerDepth ? 3 : 2);
+    const measuredMarkers =
+      reviewedGeometry?.markers.map(({ xyzMm }) => xyzMm) ?? points(value('markers'), measuredMarkerDepth ? 3 : 2);
     if (measuredMarkers.length !== markerIds.length)
       throw new Error('Measured markers must match the saved reference count.');
-    const handedness = value('faceHandedness');
+    const handedness = fromReview?.handedness ?? value('faceHandedness');
     return {
       schema: 'openflight-live-metric-setup-v1' as const,
       face_reference: {
         family,
         surface: curved ? ('curved' as const) : ('planar' as const),
         model_id: value('model'),
-        evidence_source: value('faceSource'),
-        face_outline_xy_mm: points(value('outline'), 2),
+        evidence_source: fromReview ? geometry.evidence_source! : value('faceSource'),
+        face_outline_xy_mm: fromReview?.preview.outline_xy ?? points(value('outline'), 2),
         ...(measuredMarkerDepth ? { marker_xyz_mm: measuredMarkers } : { marker_xy_mm: measuredMarkers }),
-        ...(curved ? { bulge_radius_mm: Number(value('bulge')), roll_radius_mm: Number(value('roll')) } : {}),
+        ...(curved
+          ? {
+              bulge_radius_mm: reviewedGeometry?.bulgeRadiusMm ?? Number(value('bulge')),
+              roll_radius_mm: reviewedGeometry?.rollRadiusMm ?? Number(value('roll')),
+            }
+          : {}),
       },
       ...(handedness === 'right' || handedness === 'left' ? { face_handedness: handedness } : {}),
       marker_ids_in_face_order: markerIds,
@@ -218,12 +304,36 @@ export function RealShotLiveMetricSetup({
       {!profile.calibration_json ? (
         <p>First attach and save compatible camera optics for this club.</p>
       ) : (
-        <form onSubmit={(event) => void save(event)}>
+        <form
+          ref={formElement}
+          key={fromReview ? 'reviewed-geometry' : 'existing-geometry'}
+          onSubmit={(event) => void save(event)}
+        >
+          {availableReview?.binding === clubBinding && availableReview && !fromReview && (
+            <p>
+              <button type="button" disabled={disabled || busy} onClick={loadReviewedGeometry}>
+                Load saved surface measurements into draft
+              </button>{' '}
+              This replaces geometry fields in the draft only, not the saved live setup or ball measurements.
+            </p>
+          )}
+          {fromReview && (
+            <p>
+              <button type="button" disabled={disabled || busy} onClick={discardReviewedGeometry}>
+                Discard loaded surface draft
+              </button>{' '}
+              Reviewed dimensions stay fixed. Only the saved setup is used for live training.
+            </p>
+          )}
           <fieldset disabled={disabled || busy}>
             <legend>Measured geometry, with origin at face centre</legend>
             <label>
               Physical club handedness{' '}
-              <select name="faceHandedness" defaultValue={measurements?.face_handedness ?? ''}>
+              <select
+                name="faceHandedness"
+                disabled={!!fromReview}
+                defaultValue={fromReview?.handedness ?? measurements?.face_handedness ?? ''}
+              >
                 <option value="">Not specified (legacy setup)</option>
                 <option value="right">Right-handed club</option>
                 <option value="left">Left-handed club</option>
@@ -248,7 +358,8 @@ export function RealShotLiveMetricSetup({
               Live face model ID <input name="model" defaultValue={geometry.model_id ?? profile.club} required />
             </label>
             <label>
-              Live face measurement source <input name="faceSource" defaultValue={geometry.evidence_source} required />
+              Live face measurement source{' '}
+              <input name="faceSource" readOnly={!!fromReview} defaultValue={geometry.evidence_source} required />
             </label>
             <div className="impact-controls__fields">
               {!curved && (
@@ -256,6 +367,7 @@ export function RealShotLiveMetricSetup({
                   Planar face marker measurements{' '}
                   <select
                     value={planarMarkerSpace}
+                    disabled={!!fromReview}
                     onChange={(event) => {
                       setPlanarMarkerSpace(event.target.value);
                       setReferenceConfirmed(false);
@@ -270,6 +382,7 @@ export function RealShotLiveMetricSetup({
                 Live measured markers A–{markerIds.at(-1)} ({measuredMarkerDepth ? 'X,Y,Z' : 'X,Y'} mm)
                 <textarea
                   name="markers"
+                  readOnly={!!fromReview}
                   key={curved ? 'curved' : 'planar'}
                   defaultValue={format(
                     curved ? geometry.marker_xyz_mm : (geometry.marker_xyz_mm ?? geometry.marker_xy_mm)
@@ -279,7 +392,12 @@ export function RealShotLiveMetricSetup({
               </label>
               <label>
                 Live measured outline (X,Y mm){' '}
-                <textarea name="outline" defaultValue={format(geometry.face_outline_xy_mm)} required />
+                <textarea
+                  name="outline"
+                  readOnly={!!fromReview}
+                  defaultValue={format(geometry.face_outline_xy_mm)}
+                  required
+                />
               </label>
             </div>
             {!curved && measuredMarkerDepth && (
@@ -291,6 +409,7 @@ export function RealShotLiveMetricSetup({
                   Live measured bulge (mm){' '}
                   <input
                     name="bulge"
+                    readOnly={!!fromReview}
                     type="number"
                     step="any"
                     min="0.01"
@@ -302,6 +421,7 @@ export function RealShotLiveMetricSetup({
                   Live measured roll (mm){' '}
                   <input
                     name="roll"
+                    readOnly={!!fromReview}
                     type="number"
                     step="any"
                     min="0.01"
@@ -312,6 +432,13 @@ export function RealShotLiveMetricSetup({
               </>
             )}
             <p>Match the measured A–{markerIds.at(-1)} labels to these saved reference positions:</p>
+            {reviewedGeometry && (
+              <p>
+                Draft aliases for the reviewed points:{' '}
+                {reviewedGeometry.markers.map(({ markerId }, index) => `${markerIds[index]} = ${markerId}`).join(', ')}.
+                No image slot has been assigned by loading this draft.
+              </p>
+            )}
             <SavedMarkerLayout points={profile.reference_px} />
             <p>
               If you know a marker's physical identity, choose it in the slot menu before asking for a suggestion. Only
@@ -365,7 +492,7 @@ export function RealShotLiveMetricSetup({
             )}
             <label>
               Live marker identity source{' '}
-              <input name="bindingSource" defaultValue={prior?.marker_binding_source} required />
+              <input name="bindingSource" defaultValue={fromReview ? '' : prior?.marker_binding_source} required />
             </label>
             <label>
               Live measured ball radius (mm){' '}
@@ -374,13 +501,17 @@ export function RealShotLiveMetricSetup({
                 type="number"
                 min="0.01"
                 step="any"
-                defaultValue={measurements?.ball_radius_mm}
+                defaultValue={independentBallInput.current?.radius ?? measurements?.ball_radius_mm}
                 required
               />
             </label>
             <label>
               Live ball radius source{' '}
-              <input name="radiusSource" defaultValue={measurements?.ball_radius_source} required />
+              <input
+                name="radiusSource"
+                defaultValue={independentBallInput.current?.source ?? measurements?.ball_radius_source}
+                required
+              />
             </label>
             <label>
               <input
