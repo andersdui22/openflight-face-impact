@@ -17,9 +17,10 @@ from openflight.camera.continuous_recording_import import (
 MODE = {"width": 4, "height": 2, "format": 2, "pixel_format": "NV12", "numerator": 210, "denominator": 1}
 
 
-def original_zip(*, first=40, corrupt=False, extra=False, mismatched_mode=False, duplicate=False):
+def original_zip(*, first=40, corrupt=False, extra=False, mismatched_mode=False, duplicate=False,
+                 count=3, captured_confirmation=None):
     frames, payloads = [], []
-    for index in range(first, first + 3):
+    for index in range(first, first + count):
         data = bytes([index]) * 12
         payloads.append(data)
         frames.append({
@@ -35,9 +36,14 @@ def original_zip(*, first=40, corrupt=False, extra=False, mismatched_mode=False,
     manifest = {
         "schema": "openflight-continuous-v1", "id": "a" * 32, "app_sha": "b" * 40,
         "source": "native_camera_diagnostic", "mode": mode, "requested_fps": 210,
-        "interval": [first, first + 2], "frames": frames, "physically_validated": True,
+        "interval": [first, first + count - 1], "frames": frames, "physically_validated": True,
         "state": "partial", "automatic_shot": {"replay_departure_bracket_indexes": [first + 1, first + 2]},
     }
+    if captured_confirmation is not None:
+        manifest["automatic_shot"].update(
+            replay_confirmation_frame_index=captured_confirmation,
+            detection_settings={"threshold": 140, "minimum_area": 130, "marker_threshold": 210},
+        )
     output = io.BytesIO()
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         archive.writestr("recording.json", json.dumps(manifest))
@@ -121,3 +127,26 @@ def test_authorized_import_is_replay_capable_but_not_live_calibration(tmp_path, 
     assert preview.data.startswith(b"\x89PNG")
     blocked = client.post(base + "continuous-calibrate", json={"id": rec}, headers=headers)
     assert blocked.status_code == 422 and "not the live calibration" in blocked.json["error"]
+
+
+@pytest.mark.parametrize(("confirmation", "count", "expected"), (
+    (43, 4, 3),
+    (43, 3, None),
+    (44, 5, None),
+    (True, 4, None),
+    (43.0, 4, None),
+))
+def test_import_only_keeps_an_original_confirmation_in_the_exported_window(
+    tmp_path, confirmation, count, expected,
+):
+    payload, originals = original_zip(count=count, captured_confirmation=confirmation)
+    imported = import_original_recording(tmp_path, io.BytesIO(payload), len(payload))
+    target = tmp_path / imported["recording_id"]
+    manifest = open_recording(target)
+    assert manifest["source"] == IMPORTED_RECORDING_SOURCE
+    assert manifest["physically_validated"] is False
+    event = manifest["automatic_shot"]
+    assert event["replay_departure_bracket_indexes"] == [1, 2]
+    assert event.get("replay_confirmation_frame_index") == expected
+    assert event["detection_settings"]["threshold"] == 140
+    assert (target / "frames.bin").read_bytes() == b"".join(originals)
