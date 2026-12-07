@@ -30,6 +30,7 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   );
   let requestCount = 0;
   let withholdCrossing = false;
+  let withheldReason = 'pose_original_frame_mismatch';
   let includeSamples = true;
   await page.route('**/api/face-impact/camera-setup/continuous-ground-replay-review', (route) => {
     requestCount++;
@@ -52,15 +53,15 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
           }),
           analysis: {
             first_contact: withholdCrossing
-              ? { status: 'withheld', ball_relative_mm: null, reason: 'pose_original_frame_mismatch' }
+              ? { status: 'withheld', ball_relative_mm: null, reason: withheldReason }
               : { status: 'estimated', ball_relative_mm: -10, frame_bracket: [40, 41] },
             low_point: { status: 'sampled', ball_relative_mm: 5, sample_frame: 42 },
             ...(includeSamples
               ? {
                   clearance_samples: [
                     { frame_index: 40, clearance_mm: 5, ball_relative_min_mm: -15, ball_relative_max_mm: -12 },
-                    { frame_index: 41, clearance_mm: -5, ball_relative_min_mm: -5, ball_relative_max_mm: -5 },
-                    { frame_index: 42, clearance_mm: -10, ball_relative_min_mm: 5, ball_relative_max_mm: 5 },
+                    { frame_index: 41, clearance_mm: withheldReason.startsWith('rotating') ? 4 : -5, ball_relative_min_mm: -5, ball_relative_max_mm: -5 },
+                    { frame_index: 42, clearance_mm: withheldReason.startsWith('rotating') ? 1 : -10, ball_relative_min_mm: 5, ball_relative_max_mm: 5 },
                     { frame_index: 43, clearance_mm: 10, ball_relative_min_mm: 15, ball_relative_max_mm: 15 },
                   ],
                 }
@@ -133,6 +134,14 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   await expect(order).toContainText('Inconclusive');
   await expect(plot).not.toContainText('Estimated first crossing');
   await expect(low).toContainText('5.0 mm after');
+  withheldReason = 'rotating_sole_path_crosses_between_clear_samples';
+  await run.click();
+  await expect(ground).toContainText('The sole may pass below the plane between two clear frames.');
+  await expect(ground).toContainText('The first crossing could not be established.');
+  await expect(plot).not.toContainText('Estimated first crossing');
+  await expect(low).toContainText('Lowest sampled club position at frame 42');
+  const rotationScreenshot = process.env.OPENFLIGHT_GROUND_ROTATION_SCREENSHOT;
+  if (rotationScreenshot) await ground.screenshot({ path: rotationScreenshot, type: 'jpeg' });
   includeSamples = false;
   await run.click();
   await expect(plot).toHaveCount(0);
@@ -142,5 +151,5 @@ test('keeps unsaved ground crossing and low point distinct and scoped to the ope
   );
   await open(other);
   await expect(review.getByLabel('Conditional ground model results')).toHaveCount(0);
-  expect(requestCount).toBe(3);
+  expect(requestCount).toBe(4);
 });
