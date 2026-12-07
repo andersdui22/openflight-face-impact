@@ -30,6 +30,7 @@ on:
       - src/openflight/camera/real_shot_multiview_calibration.py
       - src/openflight/camera/real_shot_checkerboard_selection.py
       - src/openflight/camera/partial_optical_rim_candidate.py
+      - src/openflight/camera/subpixel_optical_rim.py
       - src/openflight/camera/optical_rim_candidate.py
       - src/openflight/camera/planar_face_rim_review.py
       - src/openflight/camera/recorded_rim_review.py
