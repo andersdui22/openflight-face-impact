@@ -286,3 +286,60 @@ def test_bad_stationary_ball_evidence_does_not_yield_a_depth(archives, tmp_path,
         packet["same_unmoved_ball_confirmed"] = False
     with pytest.raises(ValueError, match=pattern):
         routes.recording_action("static-camera-pair-review", None, data, physical_authorized=True)
+
+
+@pytest.mark.parametrize("archives", [False, True], indirect=True)
+def test_static_board_hint_chooses_unused_verified_original_without_confirming_pair(archives, tmp_path):
+    data, _ = archives
+    before = {p: sha256(p.read_bytes()).digest() for p in tmp_path.glob("*/*")}
+    client = server.app.test_client()
+    endpoint = "/api/face-impact/camera-setup/static-camera-board-frame"
+    local = {"X-OpenFlight-Camera-Setup": "1"}
+    desktop = {**local, "X-OpenFlight-Physical-Camera": "test-token"}
+    base = {"id": data["id"], "optics_candidate_json": data["primary_optics_candidate_json"]}
+    assert client.post(endpoint, json=base, headers=local).status_code == 403
+    first = client.post(endpoint, json=base, headers=desktop)
+    assert first.status_code == 200 and first.headers["Cache-Control"] == "no-store"
+    found = first.json
+    assert found["status"] == "visible_board_hint_requires_review"
+    assert found["requires_orientation_confirmation"] and not found["physically_validated"]
+    assert "orientation_choice" not in found and "exposure_sync_verified" not in found
+    assert found["recording_id"] == data["id"]
+    known = [row["primary"] for row in data["fit_pairs"] + data["held_out_pairs"]]
+    assert found["frame_sha256"] == known[found["index"]]["frame_sha256"]
+    later = client.post(
+        endpoint, json={**base, "exclude_frame_indexes": [found["index"]]}, headers=desktop,
+    )
+    assert later.status_code == 200 and later.json["index"] != found["index"]
+    assert later.json["frame_sha256"] == known[later.json["index"]]["frame_sha256"]
+    for change in ({"exclude_frame_indexes": [True]}, {"exclude_frame_indexes": list(range(5))},
+                   {"optics_candidate_json": data["secondary_optics_candidate_json"]}):
+        rejected = client.post(endpoint, json={**base, **change}, headers=desktop)
+        assert rejected.status_code == 422
+    assert {p: sha256(p.read_bytes()).digest() for p in tmp_path.glob("*/*")} == before
+
+
+def test_static_board_hint_does_not_reuse_same_luma_with_changed_chroma(archives, tmp_path):
+    from io import BytesIO
+
+    from openflight.camera.continuous_recording import open_recording
+    from openflight.camera.static_camera_recording_review import suggest_static_board_frame
+
+    data, _ = archives
+    path = tmp_path / data["id"]
+    manifest = open_recording(path)
+    rgb_luma = (path / "frames.bin").read_bytes()
+    chunks = [rgb_luma[row["offset"]:row["offset"] + row["size"]] for row in manifest["frames"]]
+    mode = {**manifest["mode"], "pixel_format": "NV12", "numerator": 60, "denominator": 1, "format": 2}
+    optic = json.loads(data["primary_optics_candidate_json"])
+    optic["mode"] = mode
+    replay, rows = BytesIO(), []
+    for index, luma in enumerate([chunks[0], chunks[0], chunks[1]]):
+        raw = luma + bytes([128 + index]) * (len(luma) // 2)
+        rows.append({"index": index, "sha256": sha256(raw).hexdigest(),
+                     "offset": replay.tell(), "size": len(raw)})
+        replay.write(raw)
+    result = suggest_static_board_frame(replay, {**manifest, "mode": mode, "frames": rows}, {
+        "id": data["id"], "optics_candidate_json": json.dumps(optic), "exclude_frame_indexes": [0],
+    })
+    assert result["index"] == 2 and result["frame_sha256"] == rows[2]["sha256"]

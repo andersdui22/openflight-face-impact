@@ -76,6 +76,24 @@ test('desktop pairs two independently fitted views without starting a camera or 
       },
     });
   });
+  const hintRequests: number[][] = [];
+  await page.route('**/api/face-impact/camera-setup/static-camera-board-frame', (route) => {
+    const { id, exclude_frame_indexes: excluded, optics_candidate_json: candidate } = route.request().postDataJSON();
+    expect(id).toBe(aClip);
+    expect(JSON.parse(candidate).camera_identity).toBe(cameras[0].camera_identity);
+    hintRequests.push(excluded);
+    const index = [0, 1, 2, 3, 4].find((item) => !excluded.includes(item))!;
+    return route.fulfill({
+      json: {
+        status: 'visible_board_hint_requires_review',
+        recording_id: id,
+        index,
+        frame_sha256: frameHash(0, index),
+        physically_validated: false,
+        requires_orientation_confirmation: true,
+      },
+    });
+  });
   await page.route('**/api/face-impact/camera-setup/static-camera-pair-review', (route) => {
     posted = route.request().postDataJSON();
     return route.fulfill({
@@ -181,13 +199,27 @@ test('desktop pairs two independently fitted views without starting a camera or 
     await panel.getByLabel('Primary frame', { exact: true }).fill(String(index));
     await panel.getByLabel('Overhead frame', { exact: true }).fill(String(index));
     for (const label of ['Primary', 'Overhead']) {
-      await panel.getByRole('button', { name: `Read ${label.toLowerCase()} board` }).click();
-      await panel.getByRole('combobox', { name: `${label} board order`, exact: true }).selectOption('0');
+      const auto = label === 'Primary' && index < 2;
+      if (auto) await panel.getByLabel('Primary frame', { exact: true }).fill('4');
+      const action = auto ? 'Find unused primary board frame' : `Read ${label.toLowerCase()} board`;
+      await panel.getByRole('button', { name: action }).click();
+      const order = panel.getByRole('combobox', { name: `${label} board order`, exact: true });
+      await expect(order).toHaveValue('');
+      if (auto) {
+        await expect(panel.getByLabel('Primary frame', { exact: true })).toHaveValue(String(index));
+        if (index === 1 && process.env.OPENFLIGHT_STATIC_BOARD_FRAME_SCREENSHOT)
+          await panel.getByRole('group', { name: 'Primary', exact: true }).screenshot({
+            path: process.env.OPENFLIGHT_STATIC_BOARD_FRAME_SCREENSHOT,
+            type: 'jpeg',
+          });
+      }
+      await order.selectOption('0');
     }
     await panel.getByLabel('Board stayed still and its labelled corner order matches').check();
     await panel.getByLabel('Pair use').selectOption(index < 3 ? 'fit_pairs' : 'held_out_pairs');
     await panel.getByRole('button', { name: 'Add static pair' }).click();
   }
+  expect(hintRequests).toEqual([[], [0]]);
   await expect(panel.getByText('3 fit pairs · 2 independent check pairs')).toBeVisible();
   await expect(run).toBeDisabled();
   await panel.getByText('I measured the board pitch at its actual print size or screen zoom').click();
