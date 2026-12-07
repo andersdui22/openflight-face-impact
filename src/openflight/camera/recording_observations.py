@@ -171,7 +171,9 @@ def analyze_recording(stream, manifest, threshold, minimum_area, marker_count, *
             luma_origin = luma_origins.setdefault(luma_hash, index)
             luma_repeat = luma_origin != index
             identical_luma_new_payloads += luma_repeat and duplicate_of is None
-            real_shots.observe_image(image, index, duplicate=luma_repeat)
+            real_shots.observe_image(
+                image, index, duplicate=luma_repeat, delivery_sequence=sequence,
+            )
         ball = ball_observation(image, threshold, minimum_area)
         if ball:
             marker_image = image.copy()
