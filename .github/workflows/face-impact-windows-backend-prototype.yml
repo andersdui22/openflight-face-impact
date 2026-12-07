@@ -17,6 +17,7 @@ on:
       - src/openflight/camera/recording_observations.py
       - src/openflight/camera/real_shot_tracking.py
       - src/openflight/camera/camera_preview_temporal.py
+      - src/openflight/camera/camera_preview_quality.py
       - ui/src/components/CameraPreviewQualityReview.tsx
       - src/openflight/camera/real_shot_marker_profile.py
       - src/openflight/camera/real_shot_live_metric.py
