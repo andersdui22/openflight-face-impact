@@ -52,7 +52,7 @@ class _Source:
         return StaticBoardImage(
             self.camera.camera_id, self.camera.mode_id, self.camera.calibration_revision,
             tuple(observed["image_size"]), observed["frame_sha256"],
-            np.asarray(options[choice]["board_pixels_px"]),
+            np.asarray(options[choice]["board_pixels_px"]), observed["original_luma_sha256"],
         )
 
 

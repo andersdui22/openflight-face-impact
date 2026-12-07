@@ -237,3 +237,18 @@ def test_stable_fit_subsets_are_also_reported_against_the_unchanged_holdouts(sce
     assert 0 < changed.holdout_sensitivity.passing_subsets < 4
     assert "static-2" in changed.holdout_sensitivity.failing_omission_ids
     assert not changed.physically_validated and not changed.exposure_sync_verified
+
+
+def test_reordered_copy_of_a_fit_image_is_not_an_independent_board_check(scene):
+    fitted, first_check, second_check = scene[3][0], *scene[4]
+    # The same frozen board image can be exported with a different chroma
+    # payload, then labelled from the opposite corner in both cameras.
+    reopened = replace(
+        first_check,
+        primary=replace(fitted.primary, frame_sha256="e" * 64,
+                        ordered_corners_px=fitted.primary.ordered_corners_px[::-1].copy()),
+        secondary=replace(fitted.secondary, frame_sha256="d" * 64,
+                          ordered_corners_px=fitted.secondary.ordered_corners_px[::-1].copy()),
+    )
+    with pytest.raises(ValueError, match="reused"):
+        _review(scene, held_out=(reopened, second_check))
