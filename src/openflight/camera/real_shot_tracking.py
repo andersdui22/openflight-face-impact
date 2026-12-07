@@ -19,6 +19,7 @@ from .experimental_face_markers import (
 from .offline_marker_tracking import MarkerTracker, TrackingConfig
 from .real_shot_marker_profile import (
     GEOMETRIC_REACQUISITION,
+    adjacent_delivery_numbers,
     contact_marker_window,
     match_profile_window,
 )
@@ -630,7 +631,7 @@ def _with_contact_pose(frames, shot, club_profile, delivery_sequences):
     bracket = shot["departure_bracket_indexes"]
     local = (
         _local_clubhead(frames, bracket) if club_profile is None
-        else match_profile_window(frames, bracket, club_profile)
+        else match_profile_window(frames, bracket, club_profile, delivery_sequences=delivery_sequences)
     )
     deliveries = (
         tuple(delivery_sequences.get(index) for index in bracket) if delivery_sequences else None
@@ -658,13 +659,7 @@ def _contact_pose(shot, local, *, deliveries=None):
         "estimate": None,
         "sensor_contact_time_known": False,
     }
-    if deliveries is not None and not (
-        all(
-            isinstance(value, int) and not isinstance(value, bool) and value >= 0
-            for value in deliveries
-        )
-        and deliveries[1] == deliveries[0] + 1
-    ):
+    if deliveries is not None and not adjacent_delivery_numbers(*deliveries):
         return {**result, "withheld_reason": "nonconsecutive_native_deliveries"}
     fraction_frame = shot["contact_frame_estimate"]
     if after != before + 1 or fraction_frame is None or not before < fraction_frame < after:

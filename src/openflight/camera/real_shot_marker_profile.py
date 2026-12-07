@@ -169,10 +169,35 @@ def _detected_slots(fit):
     )) if observed}
 
 
-def _contradicts_other_side(reference, frame, fit, independent, direction):
-    """Only independent full observations can veto an angle-resolved alias."""
+def adjacent_delivery_numbers(left, right):
+    """Check a native receipt pair, without assigning an exposure interval."""
+    return all(
+        isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        for value in (left, right)
+    ) and right == left + 1
+
+
+def _delivery_run_ids(frames, sequences):
+    if not sequences:
+        return dict.fromkeys((frame["index"] for frame in frames), 0)
+    runs = {}
+    previous = -2
+    run = 0
+    for frame in frames:
+        index = frame["index"]
+        if index != previous + 1 or not adjacent_delivery_numbers(
+            sequences.get(previous), sequences.get(index),
+        ):
+            run += 1
+        runs[index] = run
+        previous = index
+    return runs
+
+
+def _contradicts_other_side(reference, frame, fit, independent_run, direction):
+    """Only independent full observations in this run can veto an angle-resolved alias."""
     for distance in (1, 2):
-        other, _ = independent.get(frame["index"] + direction * distance, (None, None))
+        other, _ = independent_run.get(frame["index"] + direction * distance, (None, None))
         if not _full_observed_anchor(other):
             continue
         alternate, _ = _fit_profile(
@@ -187,17 +212,21 @@ def _contradicts_other_side(reference, frame, fit, independent, direction):
     return False
 
 
-def match_profile_window(frames, bracket, profile):
+def match_profile_window(frames, bracket, profile, *, delivery_sequences=None):
     """Find a bounded contact window; acquire from even a partial unique match."""
     reference = profile["reference_px"]
     first, last = contact_marker_window(bracket)
     nearby = [f for f in frames if first <= f["index"] <= last]
+    runs = _delivery_run_ids(nearby, delivery_sequences)
     independent = {
         f["index"]: _fit_profile(
             reference, f["marker_candidates_px"], None, f.get("marker_strong_candidates_px")
         )
         for f in nearby if not f.get("duplicate")
     }
+    independent_by_run = {}
+    for index, fit in independent.items():
+        independent_by_run.setdefault(runs[index], {})[index] = fit
     anchors = [index for index, (fit, _status) in independent.items() if fit is not None]
     anchor = None
     if anchors:
@@ -219,13 +248,15 @@ def match_profile_window(frames, bracket, profile):
             if frame.get("duplicate"):
                 fit, status = None, "duplicate"
             else:
-                hint = (angle if last_match is not None
-                        and abs(index - last_match) <= 2 else None)
+                hint = (angle if last_match is not None and abs(index - last_match) <= 2
+                        and runs[index] == runs[last_match] else None)
                 fit, status = _match_with_continuity(reference, frame, hint, independent[index])
                 if (
                     fit is not None and hint is not None
                     and independent[index][1] == "ambiguous"
-                    and _contradicts_other_side(reference, frame, fit, independent, direction)
+                    and _contradicts_other_side(
+                        reference, frame, fit, independent_by_run[runs[index]], direction,
+                    )
                 ):
                     fit, status = None, "ambiguous"
                     detail["marker_assignment_reason"] = CONFLICTING_CONTINUITY
