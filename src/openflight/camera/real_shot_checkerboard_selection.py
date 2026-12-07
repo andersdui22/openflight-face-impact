@@ -96,11 +96,27 @@ def _near_projection(left: _View, right: _View) -> bool:
     return False
 
 
-def _sample_geometry(stream, manifest, board, indices, *, excluded_luma=()):
+def _observe_projection(image, index, board, size):
+    found, corners = cv.findChessboardCornersSB(image, (board.columns, board.rows))
+    if not found or corners is None:
+        return None, False
+    return _projection(index, corners.reshape(-1, 2), board, size), True
+
+
+def _sample_geometry(stream, manifest, board, indices, *, excluded=()):
     mode = manifest["mode"]
     size = (mode["width"], mode["height"])
     hashes, luminance, projections = set(), set(), []
-    rejected_luma = set(excluded_luma)
+    rejected_luma, rejected_views = set(), []
+    for entry in excluded:
+        image = decode_recorded_luma(read_payload(stream, entry), mode)
+        luma = sha256(image.tobytes()).digest()
+        if luma in rejected_luma:
+            continue
+        rejected_luma.add(luma)
+        prior, _ = _observe_projection(image, entry["index"], board, size)
+        if prior is not None:
+            rejected_views.append(prior)
     complete_count = 0
     for entry in indices:
         payload = read_payload(stream, entry)
@@ -113,12 +129,11 @@ def _sample_geometry(stream, manifest, board, indices, *, excluded_luma=()):
         if luma in luminance or luma in rejected_luma:
             continue
         luminance.add(luma)
-        found, corners = cv.findChessboardCornersSB(image, (board.columns, board.rows))
-        if not found or corners is None:
-            continue
-        complete_count += 1
-        view = _projection(entry["index"], corners.reshape(-1, 2), board, size)
-        if view is not None and not any(_near_projection(view, prior) for prior in projections):
+        view, complete = _observe_projection(image, entry["index"], board, size)
+        complete_count += complete
+        if view is not None and not any(
+            _near_projection(view, prior) for prior in (*rejected_views, *projections)
+        ):
             projections.append(view)
     return projections, len(luminance), complete_count
 
@@ -153,7 +168,7 @@ def _fit_diagnostics(views: list[_View]) -> tuple[tuple[float, float], float, fl
 
 
 def _verified_projections(  # pylint: disable=too-many-arguments
-    stream, manifest, board, max_samples, minimum, *, excluded_luma=(),
+    stream, manifest, board, max_samples, minimum, *, excluded=(),
 ):
     mode = manifest["mode"]
     if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
@@ -165,7 +180,7 @@ def _verified_projections(  # pylint: disable=too-many-arguments
     sampled = [entries[index] for index in np.linspace(0, len(entries) - 1, count, dtype=int)]
     try:
         projections, rasters, complete = _sample_geometry(
-            stream, manifest, board, sampled, excluded_luma=excluded_luma,
+            stream, manifest, board, sampled, excluded=excluded,
         )
     except cv.error as error:
         raise ValueError("OpenCV could not inspect the sampled checkerboard frames") from error
