@@ -40,7 +40,8 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "multiview-marker-anchor-pixels",
             "multiview-face-landmarks", "multiview-face-surface", "multiview-face-fit-proposal",
             "multiview-marker-calibration", "multiview-marker-correspondence",
-            "multiview-marker-bootstrap", "static-camera-pair-review", "continuous-metric-history",
+            "multiview-marker-bootstrap", "static-camera-pair-review",
+            "static-camera-board-frame", "continuous-metric-history",
             "continuous-outcome-history", "continuous-exclude-outcome",
             "live-metric-profile-review", "continuous-live-start", "continuous-live-status",
             "continuous-live-stop", "continuous-live-next-club")
@@ -518,6 +519,20 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         if manifest.get("capture_purpose") == LIVE_DIAGNOSTIC_PURPOSE:
             return {**manifest, "candidate_review": read_live_candidate_review(path)}
         return manifest
+    if action == "static-camera-board-frame":
+        from .static_camera_recording_review import suggest_static_board_frame
+
+        if not physical_authorized:
+            return {"error": "Native static camera review requires the portable desktop app"}, 403
+        if not _analysis_lock.acquire(blocking=False):
+            return {"error": "A recording analysis is already running"}, 409
+        try:
+            with (path / "frames.bin").open("rb") as stream:
+                return suggest_static_board_frame(stream, manifest, data), 200, {
+                    "Cache-Control": "no-store",
+                }
+        finally:
+            _analysis_lock.release()
     if action == "continuous-native-partial-rim-review":
         from .recorded_native_partial_rim import review_recorded_native_partial_rim
 

@@ -96,10 +96,11 @@ def _near_projection(left: _View, right: _View) -> bool:
     return False
 
 
-def _sample_geometry(stream, manifest, board, indices):
+def _sample_geometry(stream, manifest, board, indices, *, excluded_luma=()):
     mode = manifest["mode"]
     size = (mode["width"], mode["height"])
     hashes, luminance, projections = set(), set(), []
+    rejected_luma = set(excluded_luma)
     complete_count = 0
     for entry in indices:
         payload = read_payload(stream, entry)
@@ -109,7 +110,7 @@ def _sample_geometry(stream, manifest, board, indices):
         hashes.add(digest)
         image = decode_recorded_luma(payload, mode)
         luma = sha256(image.tobytes()).digest()
-        if luma in luminance:
+        if luma in luminance or luma in rejected_luma:
             continue
         luminance.add(luma)
         found, corners = cv.findChessboardCornersSB(image, (board.columns, board.rows))
@@ -151,7 +152,9 @@ def _fit_diagnostics(views: list[_View]) -> tuple[tuple[float, float], float, fl
     return span, scale_ratio, perspective
 
 
-def _verified_projections(stream, manifest, board, max_samples, minimum):
+def _verified_projections(  # pylint: disable=too-many-arguments
+    stream, manifest, board, max_samples, minimum, *, excluded_luma=(),
+):
     mode = manifest["mode"]
     if not 80 <= mode["width"] <= 1920 or not 80 <= mode["height"] <= 1200:
         raise ValueError("Checkerboard selection requires frames between 80×80 and 1920×1200")
@@ -161,7 +164,9 @@ def _verified_projections(stream, manifest, board, max_samples, minimum):
         raise ValueError(f"Recording contains fewer than {minimum} frames")
     sampled = [entries[index] for index in np.linspace(0, len(entries) - 1, count, dtype=int)]
     try:
-        projections, rasters, complete = _sample_geometry(stream, manifest, board, sampled)
+        projections, rasters, complete = _sample_geometry(
+            stream, manifest, board, sampled, excluded_luma=excluded_luma,
+        )
     except cv.error as error:
         raise ValueError("OpenCV could not inspect the sampled checkerboard frames") from error
     return projections, rasters, complete, count

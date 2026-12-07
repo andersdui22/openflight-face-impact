@@ -71,6 +71,45 @@ def _source(stream, manifest, optics_json):
     )), board
 
 
+def suggest_static_board_frame(stream, manifest, data):
+    """Find one visible board in a bounded sample; no axis or pair is confirmed."""
+    from .real_shot_checkerboard_selection import _verified_projections  # pylint: disable=import-outside-toplevel,protected-access
+
+    if (set(data) - {"id", "optics_candidate_json", "exclude_frame_indexes"}
+            or data.get("id") != manifest.get("id")):
+        raise ValueError("Supply only the selected board clip, optics and used frame indexes")
+    _, board = _source(stream, manifest, data.get("optics_candidate_json"))
+    frames = {row["index"]: row for row in manifest["frames"]}
+    excluded = data.get("exclude_frame_indexes", [])
+    if not isinstance(excluded, list) or len(excluded) > 48 or not all(
+        isinstance(index, int) and not isinstance(index, bool) and index in frames
+        for index in excluded
+    ):
+        raise ValueError("Exclude only known original frame indexes")
+    excluded_set = set(excluded)
+    eligible = [row for index, row in frames.items() if index not in excluded_set]
+    excluded_luma = {
+        sha256(decode_recorded_luma(
+            read_payload(stream, frames[index]), manifest["mode"],
+        ).tobytes()).digest()
+        for index in excluded_set
+    }
+    views, _, _, sampled = _verified_projections(
+        stream, {**manifest, "frames": eligible}, board, 12, 1, excluded_luma=excluded_luma,
+    )
+    if not views:
+        raise ValueError(
+            f"No unused complete checkerboard was visible in {sampled} sampled originals"
+        )
+    found = min(views, key=lambda view: (-view.scale, view.index))
+    return {
+        "status": "visible_board_hint_requires_review", "recording_id": manifest["id"],
+        "index": found.index, "frame_sha256": frames[found.index]["sha256"],
+        "sampled_frame_count": sampled, "requires_orientation_confirmation": True,
+        "physically_validated": False,
+    }
+
+
 def _observation(selection, default, board, load):
     if not isinstance(selection, dict):
         raise ValueError("Choose a recorded checkerboard frame")
@@ -80,7 +119,9 @@ def _observation(selection, default, board, load):
     else:
         source, actual_board = _source(*load(recording_id), default.optics_json)
         if actual_board != board or source.camera.camera_id != default.camera.camera_id:
-            raise ValueError("An alternate clip must match the camera and checkerboard for its side")
+            raise ValueError(
+                "An alternate clip must match the camera and checkerboard for its side"
+            )
     frame = source.observed_board(
         {key: value for key, value in selection.items() if key != "recording_id"},
     )

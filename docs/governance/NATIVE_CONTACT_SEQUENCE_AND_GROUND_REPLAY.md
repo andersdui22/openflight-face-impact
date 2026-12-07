@@ -55,3 +55,15 @@ least one qualifying clipped lobe in the pair, and all other original
 marker bindings and physical limits remain unchanged. Without this
 evidence the variation is withheld; neither the unclipped comparison nor
 the saved impact is replaced.
+
+## Find a board image for static two-camera setup
+
+After selecting a finalized, local checkerboard clip with matching saved
+optics, the guide can find a complete board in up to twelve sampled
+originals. It skips frame indexes already used for this side and original
+luminance repeated from those frames. It chooses the largest complete board
+projection left in the sampled set and reopens that exact original with a
+matching frame hash. Selecting a board corner order and confirming that
+the physical board stayed still for both views remain separate manual
+steps. The hint does not pair frames, time-synchronize cameras, fit
+extrinsics, or produce a measurement.

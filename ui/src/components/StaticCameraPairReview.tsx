@@ -23,12 +23,14 @@ function BoardView({
   optics,
   recordings,
   disabled,
+  used,
   onChoice,
 }: {
   label: string;
   optics: OpticsCandidate;
   recordings: readonly string[];
   disabled: boolean;
+  used: readonly Selection[];
   onChoice: (selection: Selection | null) => void;
 }) {
   const [recordingId, setRecordingId] = useState('');
@@ -49,15 +51,42 @@ function BoardView({
   const canLoad =
     recordingId !== '' && frame.trim() !== '' && Number.isSafeInteger(Number(frame)) && Number(frame) >= 0;
 
-  async function load() {
-    if (!canLoad) return;
+  async function load(find = false) {
+    if (!recordingId || (!find && !canLoad)) return;
     clear();
     setError('');
     setWorking(true);
     const request = new AbortController();
     pending.current = request;
     try {
-      const evidence = { id: recordingId, index: Number(frame) };
+      const usedIndexes = used.filter((row) => row.recording_id === recordingId).map((row) => row.index);
+      const hint = find
+        ? await (
+            await setupRequest(
+              'static-camera-board-frame',
+              {
+                id: recordingId,
+                optics_candidate_json: JSON.stringify(optics),
+                exclude_frame_indexes: [...new Set(usedIndexes)],
+              },
+              request.signal
+            )
+          ).json()
+        : null;
+      if (
+        find &&
+        (hint?.status !== 'visible_board_hint_requires_review' ||
+          hint.recording_id !== recordingId ||
+          hint.requires_orientation_confirmation !== true ||
+          hint.physically_validated !== false ||
+          !Number.isSafeInteger(hint.index) ||
+          hint.index < 0 ||
+          usedIndexes.includes(hint.index) ||
+          typeof hint.frame_sha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(hint.frame_sha256))
+      )
+        throw new Error('The board hint did not match a new original in this recording.');
+      const evidence = { id: recordingId, index: hint?.index ?? Number(frame) };
       const [annotation, image] = await Promise.all([
         setupRequest(
           'multiview-board-annotation',
@@ -70,6 +99,9 @@ function BoardView({
       ]);
       if (request.signal.aborted) return;
       if (image.type !== 'image/png' || !image.size) throw new Error('The saved frame is not a readable PNG.');
+      if (annotation.index !== evidence.index || (hint && hint.frame_sha256 !== annotation.frame_sha256))
+        throw new Error('The visible board did not match the selected original frame.');
+      if (hint) setFrame(String(hint.index));
       setPanel({ image: URL.createObjectURL(image), view: annotation });
     } catch (failure) {
       if (!request.signal.aborted) setError(errorText(failure));
@@ -119,6 +151,9 @@ function BoardView({
           }}
         />
       </label>
+      <button type="button" onClick={() => void load(true)} disabled={!recordingId}>
+        Find unused {label.toLowerCase()} board frame
+      </button>
       <button type="button" onClick={() => void load()} disabled={!canLoad}>
         Read {label.toLowerCase()} board
       </button>
@@ -334,6 +369,7 @@ export function StaticCameraPairReview({
             <div className="static-pair-review__views" key={`${primaryId}/${secondaryId}`}>
               <BoardView
                 label="Primary"
+                used={allPairs.map((pair) => pair.primary)}
                 optics={primaryOptics}
                 recordings={recordings}
                 disabled={disabled || busy}
@@ -344,6 +380,7 @@ export function StaticCameraPairReview({
               />
               <BoardView
                 label="Overhead"
+                used={allPairs.map((pair) => pair.secondary)}
                 optics={secondaryOptics}
                 recordings={recordings}
                 disabled={disabled || busy}
