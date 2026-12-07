@@ -6,15 +6,14 @@ from hashlib import sha256
 import cv2 as cv
 import numpy as np
 
-from .continuous_recording import read_payload
 from .real_shot_multiview_calibration import (
     _annotation_group,
     _Evidence,
     _fit_marker,
     _recording_candidate,
     _register_views,
+    _require_distinct_luminance,
 )
-from .recording_observations import decode_recorded_luma
 
 # OpenCV's native error class and the existing shared recording solver.
 # pylint: disable=no-member,protected-access
@@ -66,18 +65,6 @@ def review_recording_face_datum_landmarks(stream, manifest, data):
     return result
 
 
-def _require_distinct_luminance(stream, manifest, groups):
-    entries = {entry["index"]: entry for entry in manifest["frames"]}
-    hashes = set()
-    for row in (*groups.fit_provenance, *groups.check_provenance):
-        payload = read_payload(stream, entries[row["index"]])
-        image = decode_recorded_luma(payload, manifest["mode"])
-        digest = sha256(image.tobytes()).digest()
-        if digest in hashes:
-            raise ValueError("Surface fitting and camera check views need distinct luminance images")
-        hashes.add(digest)
-
-
 def _review_observed_landmarks(
     stream, manifest, data, *, max_landmarks, max_points, require_distinct_luminance=False,
 ):
@@ -94,7 +81,10 @@ def _review_observed_landmarks(
     groups = _track_split(stream, manifest, data.get("annotations"), calibration.image_size, max_points)
     markers = _landmark_ids(groups, data.get("landmark_ids"), max_landmarks)
     if require_distinct_luminance:
-        _require_distinct_luminance(stream, manifest, groups)
+        _require_distinct_luminance(
+            stream, manifest, (*groups.fit_provenance, *groups.check_provenance),
+            subject="Surface fitting and camera check views",
+        )
     evidence = _Evidence(calibration, board, 1.0, 2.0, 5.0)
     try:
         views = _register_views(cv, (*groups.fit, *groups.check), evidence)
