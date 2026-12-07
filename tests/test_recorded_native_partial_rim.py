@@ -125,7 +125,7 @@ def test_local_native_review_never_writes_history_or_originals(local_review, ope
     elif operation == "compare_subpixel":
         assert response.json["status"] == "conditional_subpixel_comparison"
         assert response.json["frame_indexes"] == [6, 7]
-        assert set(response.json["comparison"]) == {"marker_pose", "ball_rim"}
+        assert set(response.json["comparison"]) == {"marker_pose", "ball_rim", "joint_pose_and_rim"}
         assert not response.json["physically_validated"] and not response.json["sensor_contact_time_known"]
         assert all(row["alternative"] is None and row["withheld_reason"]
                    for row in response.json["comparison"].values())
@@ -239,12 +239,20 @@ def test_native_subpixel_models_share_the_baseline_but_can_withhold_independentl
     pose, ball = variants["marker_pose"], variants["ball_rim"]
     assert pose["baseline"] == ball["baseline"] and pose["baseline"] is not None
     assert pose["alternative"] is not None and ball["alternative"] is not None
+    combined = variants["joint_pose_and_rim"]
+    assert combined["baseline"] == pose["baseline"]
+    assert combined["alternative"] is not None, combined["withheld_reason"]
+    assert combined["alternative"] != pose["alternative"]
+    assert combined["alternative"] != ball["alternative"]
     x, y = map(round, scene[3]["local_clubhead"]["frames"][1]["positions_px"][0])
     scene[1][1][1].image[y - 3:y + 4, x - 3:x + 4] = 26
     variants = _subpixel_variants(*scene)
     assert variants["marker_pose"]["alternative"] is None
     assert variants["marker_pose"]["withheld_reason"]
     assert variants["ball_rim"] == ball
+    combined = variants["joint_pose_and_rim"]
+    assert combined["alternative"] is None
+    assert "Both independent" in combined["withheld_reason"]
 
 
 def test_clipped_wing_comparison_requires_explicit_subpixel_scope():

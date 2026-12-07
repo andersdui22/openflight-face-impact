@@ -571,6 +571,7 @@ type NativeSubpixelComparison = NativeScope & {
   comparison: {
     marker_pose: SubpixelVariant;
     ball_rim: SubpixelVariant;
+    joint_pose_and_rim?: SubpixelVariant;
     clipped_marker_pose?: SubpixelVariant & { clipped_lobes_supported: number };
   };
 };
@@ -911,6 +912,10 @@ export function NativeReplayPartialRim({
         reply.frame_indexes[1] !== original.index + 1 ||
         !validSubpixelVariant(reply.comparison?.marker_pose) ||
         !validSubpixelVariant(reply.comparison?.ball_rim) ||
+        (reply.comparison.joint_pose_and_rim !== undefined &&
+          (!validSubpixelVariant(reply.comparison.joint_pose_and_rim) ||
+            (reply.comparison.joint_pose_and_rim.alternative !== null &&
+              (!reply.comparison.marker_pose.alternative || !reply.comparison.ball_rim.alternative)))) ||
         (reviewClippedWings &&
           (!validSubpixelVariant(clipped) ||
             !clipped ||
@@ -1053,6 +1058,12 @@ export function NativeReplayPartialRim({
             <p>Original frames {subpixel.frame_indexes.join(', ')}.</p>
             <SubpixelVariantSummary label="Marker lobe fit" variant={subpixel.comparison.marker_pose} />
             <SubpixelVariantSummary label="Ball rim interpolation" variant={subpixel.comparison.ball_rim} />
+            {subpixel.comparison.joint_pose_and_rim && (
+              <SubpixelVariantSummary
+                label="Marker and rim together"
+                variant={subpixel.comparison.joint_pose_and_rim}
+              />
+            )}
             {reviewClippedWings && subpixel.comparison.clipped_marker_pose && (
               <SubpixelVariantSummary
                 label="Marker fit from unsaturated edges"

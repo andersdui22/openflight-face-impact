@@ -187,6 +187,11 @@ test('desktop reuses the saved native calibration with an independently marked f
               },
             }),
             marker_pose: { baseline: { x_mm: 2, y_mm: 1 }, alternative: { x_mm: 2.4, y_mm: 1 }, withheld_reason: null },
+            joint_pose_and_rim: {
+              baseline: { x_mm: 2, y_mm: 1 },
+              alternative: null,
+              withheld_reason: 'Both independent subpixel alternatives must first qualify',
+            },
             ball_rim: {
               baseline: { x_mm: 2, y_mm: 1 },
               alternative: null,
@@ -311,6 +316,9 @@ test('desktop reuses the saved native calibration with an independently marked f
   await expect(subpixel.getByRole('status')).toContainText('Marker lobe fit: Conditional model change 0.40 mm');
   await expect(subpixel.getByRole('status')).toContainText(
     'Ball rim interpolation: Withheld. Original ball edge was unclear.'
+  );
+  await expect(subpixel.getByRole('status')).toContainText(
+    'Marker and rim together: Withheld. Both independent subpixel alternatives must first qualify'
   );
   await expect(subpixel.getByRole('status')).toContainText('not measured error');
   await expect(subpixel.getByRole('status')).not.toContainText('Marker fit from unsaturated edges');
