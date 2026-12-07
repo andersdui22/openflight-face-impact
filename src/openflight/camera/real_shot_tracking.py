@@ -180,7 +180,7 @@ class RealShotTracker:
         self._follow_locked_ball(ball, index)
 
     def _stationary_limit(self):
-        return max(2.0, self.lock["radius"] * 0.35)
+        return _stationary_tolerance(self.lock["radius"])
 
     def _renew_address(self, ball, index):
         self._reset_lock()
@@ -193,9 +193,11 @@ class RealShotTracker:
         if distance <= limit:
             if self._open is not None:
                 x, y = self._open["ball_lock_px"]
-                if np.hypot(ball["x"] - x, ball["y"] - y) > limit:
-                    # The rolling median absorbs centroid noise but must not
-                    # follow a ball or reflection that drifts away from address.
+                original_radius = self._open["ball_lock_radius_px"]
+                if (np.hypot(ball["x"] - x, ball["y"] - y) > limit
+                        or abs(ball["radius"] - original_radius) > _stationary_tolerance(original_radius)):
+                    # The rolling median absorbs noise but must not follow a
+                    # reflection that drifts or changes size at the address.
                     self._renew_address(ball, index)
                     return
             self.pending = None
@@ -224,14 +226,19 @@ class RealShotTracker:
         if len(self.samples) < 3:
             return
         lock = _median_lock(self.samples[-3:])
+        limit = _stationary_tolerance(lock["radius"])
         if all(
-            _distance(sample, lock) <= max(2.0, lock["radius"] * 0.35)
+            _distance(sample, lock) <= limit and abs(sample["radius"] - lock["radius"]) <= limit
             for sample in self.samples[-3:]
         ):
             self.lock = lock
             self.phase = "locked"
             self.last_stable = {"index": index, "distance": 0.0, "positions": self._positions()}
-            self._open = {"lock_frame_index": index, "ball_lock_px": [lock["x"], lock["y"]]}
+            self._open = {
+                "lock_frame_index": index,
+                "ball_lock_px": [lock["x"], lock["y"]],
+                "ball_lock_radius_px": lock["radius"],
+            }
 
     def _confirm(self, index):
         previous = self.last_stable
@@ -335,6 +342,10 @@ def track_generation(tracking):
         if identity.startswith("T") and "." in identity:
             return int(identity[1:].split(".", 1)[0])
     return None
+
+
+def _stationary_tolerance(radius):
+    return max(2.0, radius * 0.35)
 
 
 def _distance(ball, lock):
