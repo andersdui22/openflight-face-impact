@@ -83,3 +83,29 @@ def test_four_strong_dots_anchor_tracking_over_five_dots_with_two_weak_centers()
     assert measured["angle_relative_to_anchor_deg"] == pytest.approx(0.)
     assert measured["observed"] == [False, True, True, True, True]
     assert measured["marker_evidence"] == ["estimated", "observed", "observed", "observed", "observed"]
+
+
+def test_unique_four_strong_dots_reacquire_over_three_dot_angle_alias():
+    from openflight.camera.real_shot_marker_profile import GEOMETRIC_REACQUISITION
+
+    earlier = _frame(10, 65)
+    later = _frame(11)
+    later["marker_candidates_px"].pop(0)
+    result = match_profile_window([earlier, later], [10, 11], PROFILE)
+    assert result["anchor_index"] == 10
+    current = result["frames"][1]
+    assert current["candidate_policy"] == GEOMETRIC_REACQUISITION
+    assert current["angle_relative_to_anchor_deg"] == pytest.approx(0.)
+    assert current["observed"] == [False, True, True, True, True]
+    assert current["marker_evidence"] == ["estimated", "observed", "observed", "observed", "observed"]
+
+
+def test_partial_reacquisition_does_not_promote_a_weak_fourth_dot():
+    from openflight.camera.real_shot_marker_profile import GEOMETRIC_REACQUISITION
+
+    earlier = _frame(10, 65)
+    later = _frame(11)
+    later["marker_candidates_px"].pop(0)
+    later["marker_strong_candidates_px"] = later["marker_candidates_px"][:3]
+    current = match_profile_window([earlier, later], [10, 11], PROFILE)["frames"][1]
+    assert current.get("candidate_policy") != GEOMETRIC_REACQUISITION
