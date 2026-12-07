@@ -600,3 +600,24 @@ def test_profiled_match_never_promotes_a_weak_centroid_between_two_strict_centro
     points, reliable = _profile_candidates(100, [*strong, weak], strong, components)
     assert points == [*strong, weak]
     assert reliable == strong
+
+
+def test_profiled_match_prefers_four_strong_pixels_over_a_dim_full_rotation_alias():
+    from openflight.camera.real_shot_marker_profile import match_profile_window
+    from openflight.camera.real_shot_tracking import _marker_observations
+
+    reference = [(55, 54), (76, 56), (76, 76), (55, 76), (61, 59)]
+    image = np.zeros((160, 160), np.uint8)
+    for slot in (0, 2, 3, 4):
+        cv.circle(image, reference[slot], 1, 250, -1)
+    for point in [(78, 53), (73, 60)]:
+        cv.circle(image, point, 1, 130, -1)
+    points, strong = _marker_observations(image, None, 200, use_profile=True)
+    assert len(points) == 6 and len(strong) == 4
+    frame = {"index": 10, "marker_candidates_px": points, "marker_strong_candidates_px": strong}
+    profile = {"club": "fixture curved face", "reference_px": reference}
+    fit = match_profile_window([frame], [10, 11], profile)["frames"][0]
+    assert fit["status"] == "matched_partial"
+    assert fit["marker_evidence"] == ["observed", "estimated", "observed", "observed", "observed"]
+    assert fit["angle_relative_to_anchor_deg"] == pytest.approx(0.)
+    assert all(fit["positions_px"][slot] == list(reference[slot]) for slot in (0, 2, 3, 4))
