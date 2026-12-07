@@ -8,7 +8,7 @@ import numpy as np
 
 from .real_shot_contact_geometry import _interpolate
 from .real_shot_live_metric_profile import canonical_face_coordinates
-from .real_shot_live_optical import live_optical_rim
+from .real_shot_live_optical import _rim_search, live_optical_rim
 from .real_shot_marker_profile import GEOMETRIC_REACQUISITION
 from .real_shot_metric import _curved_point, _radii, estimate_face_impact
 from .real_shot_pose_3d import estimate_bound_ball_position, solve_bound_landmark_pose
@@ -192,13 +192,17 @@ def _independent_address_pair(images, tracks, bracket, radius):
             break
         try:
             rim = live_optical_rim(image, ball, radius)
+            # Compare the same camera-space window, not background elsewhere.
+            _, _, _, (x0, y0, x1, y1), _, _ = _rim_search(image, stable, radius)
+            crop = image[y0:y1, x0:x1]
         except ValueError:
             previous = None
             continue
         if previous is not None:
-            later_index, later = previous
+            later_index, later, later_crop = previous
+            distinct = not np.array_equal(crop, later_crop)
             if (
-                not np.array_equal(image, images[later_index])
+                distinct
                 and np.linalg.norm(
                     np.subtract(rim.fitted_center_xy_px, later.fitted_center_xy_px)
                 ) <= 1
@@ -206,9 +210,9 @@ def _independent_address_pair(images, tracks, bracket, radius):
             ):
                 return (rim.fitted_radius_px + later.fitted_radius_px) / 2, [index, later_index]
             # Conflicting independently visible rims are not resolved by discarding one.
-            if not np.array_equal(image, images[later_index]):
+            if distinct:
                 break
-        previous = index, rim
+        previous = index, rim, crop
     raise ValueError("No compatible pair of independent stationary address contours")
 
 
