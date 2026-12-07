@@ -503,3 +503,28 @@ def test_optics_selection_can_use_an_unused_original_without_moving_the_check_sp
     assert not set(result.fit_frame_indexes) & set(result.validation_frame_indexes)
     assert result.fit_scale_ratio >= 1.15 and result.fit_perspective_span >= .035
     assert not result.physically_validated
+
+
+def test_club_anchor_precheck_counts_clutter_only_outside_the_detected_board():
+    from openflight.camera.real_shot_checkerboard_selection import (
+        _marker_like_components_outside_board,
+        _projection,
+    )
+    from openflight.camera.real_shot_recorded_correspondence import _candidate_pixels
+
+    board = reference.BOARD
+    pixels = np.array([(35 + c * 12, 35 + r * 12) for r in range(board.rows) for c in range(board.columns)])
+    view = _projection(0, pixels, board, (200, 190))
+    image = np.full((190, 200), 20, dtype=np.uint8)
+    for x, y in pixels[:14]:
+        image[y-1:y+2, x-1:x+2] = 250
+    for x in (20, 45, 70, 95):
+        image[159:162, x-1:x+2] = 250
+
+    with pytest.raises(ValueError, match="Too many competing reflections"):
+        _candidate_pixels(image, 100)
+    assert _marker_like_components_outside_board(image, view, board) == 4
+
+    for x in range(10, 140, 10):
+        image[173:176, x-1:x+2] = 250
+    assert _marker_like_components_outside_board(image, view, board) is None
