@@ -23,7 +23,7 @@ def _review(*images, center=CENTER, radius=RADIUS):
 def test_sharp_disk_discloses_signed_support_and_stable_radius_without_rim_samples():
     image = _disk()
     second = image.copy()
-    second[80, 90] += 1
+    second[80, 120] += 1
     result = _review(image, second)
     assert result.frame_count == 2
     assert result.status == "diagnostic_only"
@@ -131,3 +131,13 @@ def test_invalid_or_unbounded_native_input_is_rejected(images, kwargs):
     options = {"center_xy_px": CENTER, "radius_px": RADIUS, **kwargs}
     with pytest.raises(ValueError):
         review_optical_edge_support(images, **options)
+
+
+@pytest.mark.parametrize("xy", ((90, 80), (132, 122)))
+def test_core_or_crop_corner_changes_do_not_corroborate_edge_bands(xy):
+    image = _disk()
+    second = image.copy()
+    x, y = xy
+    second[y, x] += 1
+    with pytest.raises(ValueError, match="sampled edge bands"):
+        _review(image, second)
