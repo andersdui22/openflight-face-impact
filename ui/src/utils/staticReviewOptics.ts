@@ -1,5 +1,5 @@
 import type { OpticsCandidate } from '../components/RealShotCalibration';
-import { verifiedShape } from './savedOpticsCatalog';
+import { sameOpticsCamera, verifiedShape } from './savedOpticsCatalog';
 
 const key = 'openflight.face-impact.static-review-optics.v1';
 const maxCandidateBytes = 64 * 1024;
@@ -112,4 +112,14 @@ export function restoreStaticOpticsBackup(preview: ReturnType<typeof previewStat
   const optics = [...previous, ...additions];
   storage.setItem(key, JSON.stringify({ version: 1, optics }));
   return optics;
+}
+
+export function staticOpticsForRecording(
+  candidates: readonly OpticsCandidate[],
+  recording: { id: string; identity?: { opened?: string }; mode: Record<string, unknown> }
+) {
+  return candidates.filter(
+    (candidate) =>
+      candidate.recording_id !== recording.id && sameOpticsCamera(candidate, recording.identity?.opened, recording.mode)
+  );
 }
