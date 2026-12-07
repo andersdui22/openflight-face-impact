@@ -72,7 +72,8 @@ test('capture a stationary native pair, replace one bad frame and download a ZIP
   const pair = panel.getByRole('region', { name: 'REF-001' });
   await expect(pair.getByText(/Overhead camera: Red/)).toBeVisible();
   await expect(pair.getByText(/ELP OV9281: Green/)).toBeVisible();
-  await fixed.check();
+  await expect(fixed).toBeChecked();
+  page.once('dialog', (dialog) => void dialog.accept());
   await pair.getByRole('button', { name: 'Retake Overhead camera only' }).click();
   await expect(pair.getByText(/Overhead camera: Green/)).toBeVisible();
   const download = page.waitForEvent('download');

@@ -132,7 +132,6 @@ export function StaticReferenceCapture({ ownerActive, active }: { ownerActive: b
         a.reference_id.localeCompare(b.reference_id)
       )
     );
-    setFixed(false);
     setImages(result.frames);
     setStatus(
       roles.every((side) => result.frames[side].ok)
@@ -353,7 +352,15 @@ export function StaticReferenceCapture({ ownerActive, active }: { ownerActive: b
                   <button
                     type="button"
                     disabled={!capturable || !fixed}
-                    onClick={() => void run(() => capture(pair.reference_id, role))}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Retake only this view if the iPad has not moved since the other image. If it moved, choose Retake both views.'
+                        )
+                      ) {
+                        void run(() => capture(pair.reference_id, role));
+                      }
+                    }}
                   >
                     Retake {labels[role]} only
                   </button>
