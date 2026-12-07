@@ -280,17 +280,24 @@ def _board_direction_precheck(views, board, calibration, *, spares=()):
     if spares:
         alternatives = _folded_board_rays(spares, board, calibration)
         improvement = [
-            (_separation_deg(np.vstack((fit_rays[:2], direction))), index)
+            (_separation_deg(np.vstack((np.delete(fit_rays, slot, axis=0), direction))),
+             index, slot)
             for index, direction in alternatives.items()
+            for slot in range(1, len(fit_rays))
         ]
         if improvement:
-            score, index = min(improvement, key=lambda row: (-row[0], row[1]))
+            # Keep the first view for marker labelling. On equal geometric
+            # support, prefer the existing earlier view, as before.
+            score, index, slot = min(
+                improvement, key=lambda row: (-round(row[0], 9), row[1], -row[2]),
+            )
             # Avoid a swap based on a marginal difference in the pose proxy.
             if score >= max(_BOARD_DIRECTION_ADVICE_DEG, separation + 1.):
                 return {
                     **_board_report("board_direction_separation_seen"),
                     "fit_frame_reselected": True,
                     "alternate_fitting_index": index,
+                    "replaced_fitting_index": views[slot].index,
                 }
     return _board_report("more_sideways_separation_needed")
 
@@ -371,7 +378,8 @@ def suggest_club_annotation_views(
         report = _board_direction_precheck(fit, board, calibration, spares=tuple(spare.values()))
         replacement = report.get("alternate_fitting_index")
         if replacement is not None:
-            fit[-1] = spare[replacement]
+            replaced = report["replaced_fitting_index"]
+            fit = [spare[replacement] if view.index == replaced else view for view in fit]
         advisory["board_direction_precheck"] = report
     # Preselect an optional additional fit original without reading markers or
     # looking at any residual from a club fit. Leave the check split untouched.
