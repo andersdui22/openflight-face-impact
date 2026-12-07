@@ -1,6 +1,7 @@
 """Stationary native-reference workflow with simulated sample receipts."""
 import hashlib
 import json
+from io import BytesIO
 from zipfile import ZipFile
 
 import numpy as np
@@ -60,7 +61,7 @@ def test_native_pair_red_single_retake_keep_passed_frame_and_export(session):
     assert retake["frames"]["elp"]["sha256"] == before
     assert retake["frames"]["overhead"]["ok"]
     assert len(retake["frames"]["overhead"]["corners_px"]) == 54
-    with session.export() as output, ZipFile(output) as archive:
+    with session.export() as output, ZipFile(BytesIO(output.read())) as archive:
         assert archive.testzip() is None
         index = json.loads(archive.read("references.json"))
         assert not index["exposure_sync_verified"]
@@ -138,7 +139,6 @@ def test_http_capture_is_separate_from_primary_runtime(monkeypatch, session):
         assert response.status_code == 200 and response.json["reference_id"] == "REF-001"
         export = client.post("/api/face-impact/camera-setup/static-reference-export", json={}, headers=headers)
         assert export.status_code == 200 and export.mimetype == "application/zip"
-        from io import BytesIO
         with ZipFile(BytesIO(export.data)) as archive:
             document = json.loads(archive.read("references.json"))
             assert document["reference_values"]["elp_height_from_floor_mm"] == 2500
