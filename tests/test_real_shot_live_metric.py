@@ -450,3 +450,42 @@ def test_alternate_radius_cannot_reuse_first_departed_pixels_as_stationary_suppo
     report["frames"][-1]["ball"] = report["frames"][2]["ball"].copy()
     with pytest.raises(ValueError, match="contrast"):
         estimate_live_metric(profile, observations, report, shot, native_media_foundation=True)
+
+
+def _native_single_address_scene(case):
+    profile, observations, report, shot = _low_light_scene(False)
+    initial, stable, departure = observations
+    for index in (6, 7):
+        pixels = stable[1].image.copy()
+        pixels[0, 0] += index
+        if case != "missing" or index != 6:
+            observations.insert(index - 5, (index, SimpleNamespace(image=pixels), False))
+    for index, frame, _ in observations:
+        gap = int(case == "gap" and index >= 6)
+        frame.driver_sample = _native_sample(index + 201 + gap, discontinuity=(case == "discontinuity" and index == 6))
+    if case == "duplicate":
+        index, frame, _ = observations[1]
+        observations[1] = (index, frame, True)
+    if case == "pair_fallback":
+        # The old lock cannot cross the interruption, but a new supported pair can.
+        initial[1].driver_sample = _native_sample(201)
+        first_address = report["frames"][1]
+        report["frames"][1:1] = [{**first_address, "index": index} for index in (6, 7)]
+    assert stable[0] == 8 and departure[0] == 9
+    return profile, observations, report, shot
+
+
+@pytest.mark.parametrize("case", ("gap", "discontinuity", "missing", "duplicate"))
+def test_native_initial_optical_radius_needs_continuous_delivery(case):
+    with pytest.raises(ValueError, match="continued native delivery"):
+        estimate_live_metric(*_native_single_address_scene(case), native_media_foundation=True)
+
+
+@pytest.mark.parametrize(("case", "indexes"), (("valid", [5]), ("pair_fallback", [6, 7])))
+def test_native_optical_radius_uses_only_uninterrupted_address_support(case, indexes):
+    result = estimate_live_metric(*_native_single_address_scene(case), native_media_foundation=True)
+    support = result.get("address_rim_support_frame_indexes", [result["address_rim_frame_index"]])
+    assert support == indexes
+    assert result["departure_bracket_indexes"] == [8, 9]
+    assert result["sensor_contact_time_known"] is False
+    assert result["physically_validated"] is False

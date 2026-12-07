@@ -113,3 +113,11 @@ activate it or change the club/live profile. The operator must explicitly
 start the guide and confirm the board was fixed to the club; the backend
 then rechecks the recording binding before suggesting separate original
 fit and held-out views.
+
+For a native low-light contact, both the original address-lock contour
+and a fallback pair now require a continuous original delivery bridge
+to the last stationary bracket frame. An older radius separated by
+dropped, discontinuous, or repeated originals cannot support a measurement.
+A separately qualified adjacent address pair within the uninterrupted
+delivery can still support the same search. Neither alternative changes the
+departure endpoints or establishes physical exposure timing.

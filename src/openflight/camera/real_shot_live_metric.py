@@ -176,7 +176,8 @@ def _independent_address_pair(images, tracks, bracket, radius):
             break
         ball = track["ball"]
         if (
-            np.hypot(ball["x"] - stable["x"], ball["y"] - stable["y"]) > max(1.0, min(3.0, radius * 0.15))
+            np.hypot(ball["x"] - stable["x"], ball["y"] - stable["y"])
+            > max(1.0, min(3.0, radius * 0.15))
             or not 0.85 <= ball["radius"] / radius <= 1.15
             or np.array_equal(image, images[before]) or np.array_equal(image, images[after])
         ):
@@ -190,7 +191,9 @@ def _independent_address_pair(images, tracks, bracket, radius):
             later_index, later = previous
             if (
                 not np.array_equal(image, images[later_index])
-                and np.linalg.norm(np.subtract(rim.fitted_center_xy_px, later.fitted_center_xy_px)) <= 1
+                and np.linalg.norm(
+                    np.subtract(rim.fitted_center_xy_px, later.fitted_center_xy_px)
+                ) <= 1
                 and abs(rim.fitted_radius_px - later.fitted_radius_px) <= 1
             ):
                 return (rim.fitted_radius_px + later.fitted_radius_px) / 2, [index, later_index]
@@ -201,16 +204,25 @@ def _independent_address_pair(images, tracks, bracket, radius):
     raise ValueError("No compatible pair of independent stationary address contours")
 
 
-def _live_search_radius(images, tracks, lock, bracket, radius):
+def _live_search_radius(  # pylint: disable=too-many-arguments
+    images, tracks, lock, bracket, radius, *, native_frames=None,
+):
+    before, _ = bracket
     try:
-        return _address_rim(images, tracks, lock, bracket, radius).fitted_radius_px, [lock]
+        fitted = _address_rim(images, tracks, lock, bracket, radius)
+        if native_frames is not None:
+            _check_native_address_support(native_frames, [lock], before)
+        return fitted.fitted_radius_px, [lock]
     except ValueError as initial_error:
         if not np.isfinite(radius) or radius <= 0:
             raise
         try:
-            return _independent_address_pair(images, tracks, bracket, radius)
+            fitted_radius, support = _independent_address_pair(images, tracks, bracket, radius)
         except ValueError:
             raise initial_error from None
+        if native_frames is not None:
+            _check_native_address_support(native_frames, support, before)
+        return fitted_radius, support
 
 
 def _native_delivery_sequence(frame):
@@ -239,7 +251,7 @@ def _native_contact_sequences(frames, bracket):
 
 
 def _check_native_address_support(frames, support, before):
-    # A fallback pair must belong to the same uninterrupted run as the
+    # Both address paths must belong to the same uninterrupted run as the
     # last stationary frame. Contiguous retained indexes are not sample IDs.
     try:
         sequences = tuple(
@@ -247,10 +259,10 @@ def _check_native_address_support(frames, support, before):
         )
     except (KeyError, ValueError) as error:
         raise ValueError(
-            "Address contour pair needs continued native delivery into the bracket"
+            "Address contour support needs continued native delivery into the bracket"
         ) from error
     if any(second != first + 1 for first, second in zip(sequences, sequences[1:])):
-        raise ValueError("Address contour pair needs continued native delivery into the bracket")
+        raise ValueError("Address contour support needs continued native delivery into the bracket")
 
 
 @dataclass(frozen=True)
@@ -277,9 +289,10 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
     indices = {*bracket, lock, *range(max(0, before - 5), before)}
     frames = {
         index: frame for index, frame, duplicate in observations
-        if not duplicate and index in indices
+        if not duplicate
+        and (index in indices or (native_media_foundation and lock <= index < before))
     }
-    images = {index: frame.image for index, frame in frames.items()}
+    images = {index: frame.image for index, frame in frames.items() if index in indices}
     tracks = {
         row["index"]: row
         for row in report["frames"]
@@ -298,7 +311,9 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
     if np.array_equal(images[before], images[after]):
         raise ValueError("Departure endpoint luminance is byte-identical")
     if any(markers[index].get("candidate_policy") == GEOMETRIC_REACQUISITION for index in bracket):
-        raise ValueError("The geometric marker reacquisition does not establish a continuous contact pose")
+        raise ValueError(
+            "The geometric marker reacquisition does not establish a continuous contact pose"
+        )
     native_sequences = _native_contact_sequences(frames, bracket) if native_media_foundation else {}
     sources = [tracks[index]["ball_source"] for index in bracket]
     address_frames = []
@@ -308,9 +323,8 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
             # Fallback detection localizes search only; it is not raw contour evidence.
             radius, address_frames = _live_search_radius(
                 images, tracks, lock, bracket, radius,
+                native_frames=frames if native_media_foundation else None,
             )
-            if native_media_foundation and len(address_frames) > 1:
-                _check_native_address_support(frames, address_frames, before)
         endpoints = [
             _endpoint(profile, images[index], tracks[index]["ball"], radius, markers[index])
             for index in bracket
