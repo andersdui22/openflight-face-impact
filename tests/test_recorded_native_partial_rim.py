@@ -194,17 +194,22 @@ def test_recorded_foreground_proposal_uses_original_replay_without_confirming_a_
         )
 
 
-def test_saved_pose_comparison_has_no_foreground_requirement_and_never_promotes_a_result():
+@pytest.mark.parametrize("neighbor", ("prior", "following"))
+def test_saved_pose_comparison_has_no_foreground_requirement_and_never_promotes_a_result(neighbor):
     from openflight.camera.recorded_native_partial_rim import review_recorded_native_partial_rim
 
     stream, manifest, data = _retained(occluded=False)
     data = {key: value for key, value in data.items() if key not in (
         "observed_occlusion_xyxy", "confirmed_visible_occluder",
     )}
-    result = review_recorded_native_partial_rim(stream, manifest, {**data, "operation": "compare_pose_paths"})
+    options = {"pose_neighbor": "following"} if neighbor == "following" else {}
+    result = review_recorded_native_partial_rim(
+        stream, manifest, {**data, "operation": "compare_pose_paths", **options},
+    )
     assert result["status"] == "conditional_pose_path_comparison"
-    assert result["frame_indexes"] == (5, 6, 7)
-    assert result["delivery_sequences"] == (206, 207, 208)
+    indexes = (6, 7, 8) if neighbor == "following" else (5, 6, 7)
+    assert result["frame_indexes"] == indexes
+    assert result["delivery_sequences"] == tuple(201 + index for index in indexes)
     assert len(set(result["original_luma_sha256"])) == 3
     assert result["target_payload_sha256"] == data["target_payload_sha256"]
     assert result["comparison"]["physically_validated"] is False

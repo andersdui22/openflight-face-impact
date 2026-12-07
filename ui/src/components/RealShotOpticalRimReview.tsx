@@ -784,21 +784,26 @@ export function NativeReplayPartialRim({
     }
   }
 
-  async function comparePosePaths() {
+  async function comparePosePaths(neighbor: 'prior' | 'following') {
     setBusy(true);
     setPoseError('');
     setPoseComparison(undefined);
     try {
       const reply: NativePoseComparison = await (
-        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'compare_pose_paths' })
+        await setupRequest('continuous-native-partial-rim-review', {
+          ...scope,
+          operation: 'compare_pose_paths',
+          ...(neighbor === 'following' && { pose_neighbor: 'following' }),
+        })
       ).json();
+      const firstIndex = original.index - (neighbor === 'prior' ? 1 : 0);
       if (
         !matchesOriginal(reply) ||
         reply.status !== 'conditional_pose_path_comparison' ||
         reply.sensor_contact_time_known !== false ||
         !Array.isArray(reply.frame_indexes) ||
         reply.frame_indexes.length !== 3 ||
-        reply.frame_indexes.some((frame, offset) => frame !== original.index + offset - 1) ||
+        reply.frame_indexes.some((frame, offset) => frame !== firstIndex + offset) ||
         !reply.comparison ||
         (reply.comparison.baseline !== null && !finitePoseImpact(reply.comparison.baseline)) ||
         (reply.comparison.three_pose !== null && !finitePoseImpact(reply.comparison.three_pose))
@@ -913,11 +918,15 @@ export function NativeReplayPartialRim({
       <details aria-label="Contact pose model comparison">
         <summary>Compare two and three observed club poses</summary>
         <p>
-          Uses the same two ball observations in each model. The extra earlier club pose shows how the modeled contact
-          can change. Frame order is not sensor timing, and this comparison does not update the shot.
+          Uses the same two ball observations in each model. Choose one additional original club pose before or after
+          the pair to see how the modeled contact can change. Frame order is not sensor timing, and this comparison does
+          not update the shot.
         </p>
-        <button type="button" disabled={busy} onClick={() => void comparePosePaths()}>
-          Compare pose assumptions
+        <button type="button" disabled={busy} onClick={() => void comparePosePaths('prior')}>
+          Use earlier pose
+        </button>{' '}
+        <button type="button" disabled={busy} onClick={() => void comparePosePaths('following')}>
+          Use later pose
         </button>
         {poseError && <p role="alert">{poseError}</p>}
         {poseComparison && (

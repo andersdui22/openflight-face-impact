@@ -25,6 +25,32 @@ def test_three_pose_path_reduces_to_original_chord_for_constant_step(curved):
     assert review.physically_validated is review.sensor_contact_time_known is False
 
 
+@pytest.mark.parametrize("curved", (False, True))
+def test_following_pose_matches_chord_with_constant_steps(curved):
+    from openflight.camera.contact_pose_path_review import review_contact_pose_path
+
+    profile, before, after = scene(curved, outgoing_x=0., approach=(1., 0., 4.))
+    left, right = before.camera_from_face, after.camera_from_face
+    following = RigidFrameTransform(left.rotation, 2 * right.translation_mm - left.translation_mm)
+    result = review_contact_pose_path(profile, following, before, after, neighbor="following")
+    assert result.three_pose.x_mm == pytest.approx(result.baseline.x_mm, abs=1e-8)
+    assert result.three_pose.y_mm == pytest.approx(result.baseline.y_mm, abs=1e-8)
+    assert result.physically_validated is result.sensor_contact_time_known is False
+
+
+def test_following_pose_changes_only_the_diagnostic_curve():
+    from openflight.camera.contact_pose_path_review import review_contact_pose_path
+
+    profile, before, after = scene(outgoing_x=0., approach=(0., 0., 4.))
+    left, right = before.camera_from_face, after.camera_from_face
+    following = RigidFrameTransform(
+        left.rotation, 2 * right.translation_mm - left.translation_mm + [12., 0., 0.],
+    )
+    result = review_contact_pose_path(profile, following, before, after, neighbor="following")
+    assert result.baseline.x_mm == pytest.approx(0., abs=1e-6)
+    assert result.three_pose.x_mm == pytest.approx(1.5, abs=1e-6)
+
+
 def test_frame_order_curvature_can_move_contact_without_moving_observed_endpoints():
     from openflight.camera.contact_pose_path_review import review_contact_pose_path
 
@@ -78,6 +104,42 @@ def _native_path():
         "positions_px": dots.tolist(), "candidate_policy": "club_profile",
     })
     return profile, observations, report, shot
+
+
+@pytest.mark.parametrize("defect", (None, "duplicate", "gap", "reacquired"))
+def test_native_following_pose_obeys_original_evidence_gates(defect):
+    from hashlib import sha256
+
+    from test_real_shot_live_metric import _native_sample
+
+    from openflight.camera.contact_pose_path_review import review_native_contact_pose_path
+    from openflight.camera.real_shot_marker_profile import GEOMETRIC_REACQUISITION
+
+    profile, observations, report, shot = _native_path()
+    _, third, _ = observations.pop(0)
+    third.driver_sample = _native_sample(311 if defect == "gap" else 310)
+    if defect == "duplicate":
+        third.image = observations[-1][1].image.copy()
+    observations.append((10, third, False))
+    poses = shot["local_clubhead"]["frames"]
+    annotation = poses.pop(0)
+    annotation["index"] = 10
+    if defect == "reacquired":
+        annotation["candidate_policy"] = GEOMETRIC_REACQUISITION
+    poses.append(annotation)
+    args = (profile, observations, report, shot)
+    if defect is not None:
+        with pytest.raises(ValueError, match="independent|consecutive"):
+            review_native_contact_pose_path(*args, neighbor="following")
+    else:
+        result = review_native_contact_pose_path(*args, neighbor="following")
+        assert result.frame_indexes == (8, 9, 10)
+        assert result.delivery_sequences == (308, 309, 310)
+        assert result.original_luma_sha256 == tuple(
+            sha256(frame.image.tobytes()).hexdigest() for _, frame, _ in observations
+        )
+        assert result.comparison.baseline is not None
+        assert result.comparison.sensor_contact_time_known is False
 
 
 def test_native_pose_comparison_holds_original_metric_path_separate():

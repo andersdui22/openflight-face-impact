@@ -105,6 +105,7 @@ test('desktop reuses the saved native calibration with an independently marked f
       });
     }
     if (route.request().postDataJSON().operation === 'compare_pose_paths') {
+      const following = route.request().postDataJSON().pose_neighbor === 'following';
       expect(route.request().postDataJSON()).toEqual({
         id,
         club_id: namedClub.id,
@@ -112,6 +113,7 @@ test('desktop reuses the saved native calibration with an independently marked f
         target_frame_index: target,
         target_payload_sha256: targetHash,
         operation: 'compare_pose_paths',
+        ...(following && { pose_neighbor: 'following' }),
       });
       return route.fulfill({
         json: {
@@ -123,8 +125,8 @@ test('desktop reuses the saved native calibration with an independently marked f
           physically_validated: false,
           sensor_contact_time_known: false,
           archived: false,
-          frame_indexes: [5, 6, 7],
-          comparison: { baseline: { x_mm: 2, y_mm: 1 }, three_pose: { x_mm: 3.2, y_mm: 1 } },
+          frame_indexes: following ? [6, 7, 8] : [5, 6, 7],
+          comparison: { baseline: { x_mm: 2, y_mm: 1 }, three_pose: { x_mm: following ? 2.8 : 3.2, y_mm: 1 } },
         },
       });
     }
@@ -259,9 +261,12 @@ test('desktop reuses the saved native calibration with an independently marked f
   await partial.getByText('Check three visible club markers').click();
   const paths = panel.getByLabel('Contact pose model comparison');
   await paths.getByText('Compare two and three observed club poses').click();
-  await paths.getByRole('button', { name: 'Compare pose assumptions' }).click();
+  await paths.getByRole('button', { name: 'Use earlier pose' }).click();
   await expect(paths.getByRole('status')).toContainText('differ by 1.2 mm');
   await expect(paths.getByRole('status')).toContainText('not a measurement uncertainty bound');
+  await paths.getByRole('button', { name: 'Use later pose' }).click();
+  await expect(paths.getByRole('status')).toContainText('original frames 6, 7, 8');
+  await expect(paths.getByRole('status')).toContainText('differ by 0.8 mm');
   if (process.env.OPENFLIGHT_POSE_PATH_SCREENSHOT) {
     await paths.screenshot({ path: process.env.OPENFLIGHT_POSE_PATH_SCREENSHOT, type: 'jpeg' });
   }
