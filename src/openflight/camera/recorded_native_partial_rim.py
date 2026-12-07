@@ -4,10 +4,13 @@ from dataclasses import asdict
 from hashlib import sha256
 from types import SimpleNamespace
 
+import cv2 as cv
 import numpy as np
 
 from .contact_pose_path_review import review_native_contact_pose_path
 from .continuous_recording import read_payload
+from .live_subpixel_ball_review import review_native_subpixel_ball
+from .live_subpixel_pose_review import review_native_subpixel_pose
 from .native_partial_contact_rim import (
     review_native_partial_contact_rim,
     suggest_native_partial_contact_foreground,
@@ -100,16 +103,44 @@ def _read_originals(stream, manifest, tracker):
     return observations
 
 
+def _subpixel_variant(review, field, source):
+    try:
+        result = asdict(review(*source))
+    except (ValueError, cv.error, np.linalg.LinAlgError) as error:  # pylint: disable=no-member
+        reason = (
+            str(error) if isinstance(error, ValueError)
+            else "Subpixel geometry could not be resolved"
+        )
+        return {"baseline": None, "alternative": None, "withheld_reason": reason}
+    return {
+        "baseline": result["baseline_impact"],
+        "alternative": result[field],
+        "withheld_reason": result["withheld_reason"],
+    }
+
+
+def _subpixel_variants(profile, rows, report, shot):
+    source = profile, rows, report, shot
+    return {
+        "marker_pose": _subpixel_variant(
+            review_native_subpixel_pose, "refined_impact", source,
+        ),
+        "ball_rim": _subpixel_variant(
+            review_native_subpixel_ball, "interpolated_impact", source,
+        ),
+    }
+
+
 def review_recorded_native_partial_rim(stream, manifest, data):
     """Review original pixels against the old saved calibration, without saving."""
     if data.get("id") != manifest["id"]:
         raise ValueError("Choose the open original recording")
     operation = data.get("operation", "review")
-    if operation not in ("review", "suggest_foreground", "compare_pose_paths"):
+    if operation not in ("review", "suggest_foreground", "compare_pose_paths", "compare_subpixel"):
         raise ValueError("Choose a supported native Replay review")
     allow_earlier = data.get("allow_earlier_address", False)
     if not isinstance(allow_earlier, bool) or (
-        allow_earlier and operation == "compare_pose_paths"
+        allow_earlier and operation not in ("review", "suggest_foreground")
     ):
         raise ValueError("Earlier address originals are only supported for optical edge review")
     index = _target(manifest, data)
@@ -132,6 +163,13 @@ def review_recorded_native_partial_rim(stream, manifest, data):
         "profile_revision": prepared.revision,
         "archived": False,
     }
+    if operation == "compare_subpixel":
+        return {
+            **scope, "status": "conditional_subpixel_comparison",
+            "frame_indexes": [index, index + 1],
+            "comparison": _subpixel_variants(prepared, rows, report, shots[0]),
+            "physically_validated": False, "sensor_contact_time_known": False,
+        }
     if operation == "compare_pose_paths":
         comparison = review_native_contact_pose_path(prepared, rows, report, shots[0])
         return {
