@@ -87,7 +87,8 @@ def _read_originals(stream, manifest, tracker):
         raw = read_payload(stream, entry)
         receipt = entry.get("driver_sample")
         if (
-            not isinstance(receipt, dict) or receipt.get("python_received_sha256") != entry["sha256"]
+            not isinstance(receipt, dict)
+            or receipt.get("python_received_sha256") != entry["sha256"]
         ):
             raise ValueError("The original frame is missing its native payload receipt")
         image = decode_recorded_luma(raw, manifest["mode"])
@@ -106,6 +107,11 @@ def review_recorded_native_partial_rim(stream, manifest, data):
     operation = data.get("operation", "review")
     if operation not in ("review", "suggest_foreground", "compare_pose_paths"):
         raise ValueError("Choose a supported native Replay review")
+    allow_earlier = data.get("allow_earlier_address", False)
+    if not isinstance(allow_earlier, bool) or (
+        allow_earlier and operation == "compare_pose_paths"
+    ):
+        raise ValueError("Earlier address originals are only supported for optical edge review")
     index = _target(manifest, data)
     club = data.get("club_profile")
     check_replay_calibration(manifest, data.get("club_id"), club)
@@ -136,6 +142,7 @@ def review_recorded_native_partial_rim(stream, manifest, data):
         "target_frame_index": index,
         "target_luma_sha256": sha256(rows[index][1].image.tobytes()).hexdigest(),
         "max_address_center_spread_mm": 4., "depth_margin_mm": 2., "outline_margin_mm": .5,
+        "allow_earlier_address": allow_earlier,
     }
     if operation == "suggest_foreground":
         suggestion = suggest_native_partial_contact_foreground(

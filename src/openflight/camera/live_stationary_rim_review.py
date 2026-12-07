@@ -11,6 +11,7 @@ from .real_shot_live_optical import _rim_search
 # pylint: disable=protected-access
 
 _ADDRESS_COUNT = 3
+_MAX_ADDRESS_LOOKBACK = 8
 
 
 @dataclass(frozen=True)
@@ -60,36 +61,73 @@ def _check_address_tracks(report, window, center, radius):
         raise ValueError("All address images need one directly localized ball")
 
 
-def review_native_stationary_address(
-    observations, report, shot, *, thresholds=None, clip_level=250,
+@dataclass(frozen=True)
+class _AddressSearch:
+    center: tuple[float, float]
+    radius: float
+    thresholds: tuple[int, int, int] | None
+    clip_level: int
+
+
+def _review_stationary_span(observations, report, start, before, search):
+    # The uninterrupted bridge is checked but contributes no rim pixels.
+    bridge = tuple(range(start, before))
+    images, sequences = _window_frames(observations, bridge, before)
+    _check_address_tracks(report, bridge, search.center, search.radius)
+    images = images[:_ADDRESS_COUNT]
+    thresholds = search.thresholds
+    if thresholds is None:
+        thresholds = _stable_live_levels(images, search.center, search.radius, search.clip_level)
+    rim = review_stationary_rim(
+        images, center_xy_px=search.center, radius_px=search.radius,
+        thresholds=thresholds, clip_level=search.clip_level,
+    )
+    hashes = tuple(sha256(image.tobytes()).hexdigest() for image in images)
+    return NativeStationaryAddressReview(
+        bridge[:_ADDRESS_COUNT], sequences[:_ADDRESS_COUNT], hashes, rim, tuple(thresholds),
+    )
+
+
+def review_native_stationary_address(  # pylint: disable=too-many-arguments
+    observations, report, shot, *, thresholds=None, clip_level=250, allow_earlier=False,
 ):
     """Review repeatable address evidence without substituting a departure rim.
 
-    Uses the three consecutive originals before the earlier departure
-    endpoint. Neither endpoint contributes luma pixels. Absolute sensor
-    time, physical stationarity and depth are not inferred.
+    Default: the three consecutive originals before the last stationary
+    departure frame. Opt-in Replay can use the nearest earlier triplet
+    with a continuous directly observed bridge and the same lock.
+    Neither endpoint contributes rim pixels or certifies sensor time.
     """
     before, after = shot["departure_bracket_indexes"]
     if after != before + 1:
         raise ValueError("Departure endpoints must be adjacent")
-    window = tuple(range(before - _ADDRESS_COUNT, before))
+    start = before - _ADDRESS_COUNT
     lock = shot.get("lock_frame_index")
-    if window[0] < 0 or lock is None or not 0 <= lock <= window[0]:
+    if start < 0 or lock is None or not 0 <= lock <= start:
         raise ValueError("A prior tracker lock and three address frames are required")
     center = tuple(shot["ball_lock_px"])
     radius = shot["ball_lock_radius_px"]
     if len(center) != 2 or not all(isfinite(x) for x in (*center, radius)) or radius <= 0:
         raise ValueError("Invalid stationary lock geometry")
-    images, sequences = _window_frames(observations, window, before)
-    _check_address_tracks(report, window, center, radius)
-    if thresholds is None:
-        thresholds = _stable_live_levels(images, center, radius, clip_level)
-    rim = review_stationary_rim(
-        images, center_xy_px=center, radius_px=radius,
-        thresholds=thresholds, clip_level=clip_level,
-    )
-    hashes = tuple(sha256(image.tobytes()).hexdigest() for image in images)
-    return NativeStationaryAddressReview(window, sequences, hashes, rim, tuple(thresholds))
+    observations = tuple(observations) if allow_earlier else observations
+    search = _AddressSearch(center, radius, thresholds, clip_level)
+    try:
+        return _review_stationary_span(
+            observations, report, start, before, search,
+        )
+    except ValueError as immediate_error:
+        if not allow_earlier:
+            raise
+        for earlier in range(start - 1, max(lock, before - _MAX_ADDRESS_LOOKBACK) - 1, -1):
+            try:
+                return _review_stationary_span(
+                    observations, report, earlier, before, search,
+                )
+            except ValueError:
+                continue
+        raise ValueError(
+            f"No earlier stationary block qualified: {immediate_error}"
+        ) from immediate_error
 
 
 

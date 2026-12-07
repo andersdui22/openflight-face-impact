@@ -126,6 +126,7 @@ test('desktop reuses the saved native calibration with an independently marked f
       target_payload_sha256: targetHash,
       observed_occlusion_xyxy: [117, 16, 151, 97],
       confirmed_visible_occluder: true,
+      ...(queries === 3 && { allow_earlier_address: true }),
     });
     queries += 1;
     return route.fulfill({
@@ -135,7 +136,7 @@ test('desktop reuses the saved native calibration with an independently marked f
         target_frame_index: target,
         target_payload_sha256: targetHash,
         profile_revision: queries === 1 ? 'stale' : revision,
-        address_frame_indexes: [3, 4, 5],
+        address_frame_indexes: queries < 3 ? [3, 4, 5] : [2, 3, 4],
         physically_validated: false,
         sensor_contact_time_known: false,
         archived: false,
@@ -194,6 +195,16 @@ test('desktop reuses the saved native calibration with an independently marked f
   await check.click();
   await expect(panel.getByRole('status')).toContainText('No Face Impact or sensor timing');
   await expect(frame.getByLabel('Interpolated comparison, not observed pixels').locator('circle')).toHaveCount(2);
+  const allowEarlier = panel.getByLabel('Try an earlier stationary block');
+  await expect(allowEarlier).not.toBeChecked();
+  await check.click();
+  await expect(panel.getByRole('alert')).toContainText('does not match');
+  await expect(frame.getByLabel('Interpolated comparison, not observed pixels')).toHaveCount(0);
+  await allowEarlier.check();
+  await check.click();
+  await expect(panel.getByRole('status')).toContainText('from address frames 2, 3, 4');
+  if (process.env.OPENFLIGHT_EARLIER_ADDRESS_SCREENSHOT)
+    await panel.screenshot({ path: process.env.OPENFLIGHT_EARLIER_ADDRESS_SCREENSHOT, type: 'jpeg' });
   await panel.getByLabel('Visible foreground box').fill('119, 18, 152, 99');
   await expect(check).toBeDisabled();
   await expect(panel.getByRole('status')).toHaveCount(0);

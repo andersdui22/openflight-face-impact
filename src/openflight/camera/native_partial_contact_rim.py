@@ -93,7 +93,7 @@ class _NativePartialTarget:
 
 def _prepare_target(  # pylint: disable=too-many-arguments,too-many-locals
     profile, observations, report, shot, *, target_frame_index, target_luma_sha256,
-    max_address_center_spread_mm,
+    max_address_center_spread_mm, allow_earlier_address=False,
 ):
     if not isinstance(profile, LiveMetricProfile):
         raise ValueError("Use a prepared camera and club calibration")
@@ -111,24 +111,29 @@ def _prepare_target(  # pylint: disable=too-many-arguments,too-many-locals
         raise ValueError("The reviewed foreground does not match the target original luminance")
     center = tuple(shot["ball_lock_px"])
     radius = shot["ball_lock_radius_px"]
-    address = review_native_stationary_address(observations, report, shot)
+    address = review_native_stationary_address(
+        observations, report, shot, allow_earlier=allow_earlier_address,
+    )
     _check_address_tracks(report, (before,), center, radius)
     prior, spread = _address_prior(profile, address, hashes.values(), max_address_center_spread_mm)
     pose = _target_pose(profile, shot, before)
     return _NativePartialTarget(
-        before, frames[before].image, hashes[before], sequences[before], address, prior, spread, pose,
+        before, frames[before].image, hashes[before], sequences[before],
+        address, prior, spread, pose,
     )
 
 
 def review_native_partial_contact_rim(  # pylint: disable=too-many-arguments
     profile, observations, report, shot, *, target_frame_index, target_luma_sha256,
-    independently_observed_mask, max_address_center_spread_mm, depth_margin_mm, outline_margin_mm,
+    independently_observed_mask, max_address_center_spread_mm, depth_margin_mm,
+    outline_margin_mm, allow_earlier_address=False,
 ):
     """Check only the last stationary candidate; no address transfer to a moving ball."""
     context = _prepare_target(
         profile, observations, report, shot, target_frame_index=target_frame_index,
         target_luma_sha256=target_luma_sha256,
         max_address_center_spread_mm=max_address_center_spread_mm,
+        allow_earlier_address=allow_earlier_address,
     )
     address = context.address
     review = review_club_face_partial_rim(
@@ -147,7 +152,7 @@ def review_native_partial_contact_rim(  # pylint: disable=too-many-arguments
 
 def suggest_native_partial_contact_foreground(  # pylint: disable=too-many-arguments
     profile, observations, report, shot, *, target_frame_index, target_luma_sha256,
-    max_address_center_spread_mm, depth_margin_mm, outline_margin_mm,
+    max_address_center_spread_mm, depth_margin_mm, outline_margin_mm, allow_earlier_address=False,
 ):
     """Suggest foreground for the operator to identify before requesting a review."""
     observations = tuple(observations)
@@ -155,6 +160,7 @@ def suggest_native_partial_contact_foreground(  # pylint: disable=too-many-argum
         profile, observations, report, shot, target_frame_index=target_frame_index,
         target_luma_sha256=target_luma_sha256,
         max_address_center_spread_mm=max_address_center_spread_mm,
+        allow_earlier_address=allow_earlier_address,
     )
     address = context.address
     originals = {i: frame.image for i, frame, duplicate in observations

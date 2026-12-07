@@ -21,3 +21,17 @@ The existing read-only Replay review can display modeled sole crossing before
 or after the detected departure, or inconclusive. This does not decide which
 physical contact occurred first, does not update the live dashboard, and is
 not saved as a measurement.
+
+## Optional earlier optical support
+
+In the read-only retained native Replay edge review, the operator can try
+an earlier three-frame stationary block when the nearest originals lack
+a reliable edge. The search is limited to eight frame indexes before the
+stored last stationary endpoint and stops at the nearest qualifying block
+after the same tracker lock. All intervening originals must be continuous
+and directly localized; missing, repeated, moving, or discontinuous
+evidence still withholds. Only the selected three images contribute optical
+pixels, and address-depth agreement is checked without trying a later
+alternative based on a metric fit. The original departure, foreground
+confirmation, calibrated marker pose, physical limits, and live calculation
+are unchanged. No overlay is saved as a measurement.

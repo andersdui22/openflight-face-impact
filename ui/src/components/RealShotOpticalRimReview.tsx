@@ -536,6 +536,7 @@ export function NativeReplayPartialRim({
   const [result, setResult] = useState<NativeComparison>();
   const [poseComparison, setPoseComparison] = useState<NativePoseComparison>();
   const [poseError, setPoseError] = useState('');
+  const [allowEarlierAddress, setAllowEarlierAddress] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const { width, height } = mode;
@@ -610,7 +611,11 @@ export function NativeReplayPartialRim({
     setSuggestionNote('');
     try {
       const reply: NativeForeground = await (
-        await setupRequest('continuous-native-partial-rim-review', { ...scope, operation: 'suggest_foreground' })
+        await setupRequest('continuous-native-partial-rim-review', {
+          ...scope,
+          operation: 'suggest_foreground',
+          ...(allowEarlierAddress && { allow_earlier_address: true }),
+        })
       ).json();
       if (!matchesOriginal(reply) || reply.status !== 'foreground_suggestion_only') {
         throw new Error('Suggestion does not match the saved frame and original calibration.');
@@ -646,12 +651,22 @@ export function NativeReplayPartialRim({
           ...scope,
           observed_occlusion_xyxy: rectangle,
           confirmed_visible_occluder: true,
+          ...(allowEarlierAddress && { allow_earlier_address: true }),
         })
       ).json();
       if (
         !matchesOriginal(reply) ||
         reply.status !== 'conditional_visible_rim_review' ||
-        reply.sensor_contact_time_known !== false
+        reply.sensor_contact_time_known !== false ||
+        !Array.isArray(reply.address_frame_indexes) ||
+        reply.address_frame_indexes.length !== 3 ||
+        !reply.address_frame_indexes.every(
+          (index, offset) =>
+            Number.isSafeInteger(index) &&
+            index >= Math.max(0, original.index - (allowEarlierAddress ? 8 : 3)) &&
+            index < original.index &&
+            index === reply.address_frame_indexes[0] + offset
+        )
       )
         throw new Error('Review does not match the saved frame and original calibration.');
       setResult(reply);
@@ -768,6 +783,19 @@ export function NativeReplayPartialRim({
             disabled={busy}
             onBox={changeBox}
           />
+          <label>
+            <input
+              type="checkbox"
+              checked={allowEarlierAddress}
+              onChange={(event) => {
+                setAllowEarlierAddress(event.target.checked);
+                setResult(undefined);
+                setError('');
+                setSuggestionNote('');
+              }}
+            />
+            Try an earlier stationary block if the nearest originals lack a visible edge
+          </label>
           <button type="button" onClick={() => void suggest()}>
             Suggest a foreground box
           </button>
