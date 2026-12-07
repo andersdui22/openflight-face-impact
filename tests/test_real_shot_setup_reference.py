@@ -218,3 +218,38 @@ def test_setup_accepts_fresh_consecutive_views_after_old_metadata_discontinuity(
         for i, image in enumerate(images)
     ]
     assert live_setup_reference([CameraFrame(images[0], 0, 0, 0, 0), *frames], {})["count"] == 4
+
+
+@pytest.mark.parametrize(("sequences", "discontinuity"), (
+    ((24, 27, 28), None),
+    ((None, 27, 28), None),
+    ((26, 27, 28), 1),
+))
+def test_replay_reference_cannot_bridge_missing_native_delivery_evidence(sequences, discontinuity):
+    from hashlib import sha256
+    from io import BytesIO
+
+    from openflight.camera.real_shot_setup_reference import setup_reference_from_recording
+
+    frames, payloads = [], []
+    for i, image in enumerate(_images([(45, 37), (100, 39), (46, 70), (104, 76)])):
+        payload = image.tobytes() + bytes([128]) * (image.size // 2)
+        sequence = sequences[i]
+        frames.append({"index": i, "offset": i * len(payload), "size": len(payload),
+                       "sha256": sha256(payload).hexdigest(),
+                       "driver_sample": None if sequence is None else {
+                           "provenance": "media_foundation_stream_sample",
+                           "delivery_sequence": sequence, "discontinuity": i == discontinuity,
+                       }})
+        payloads.append(payload)
+    mode = {"width": 160, "height": 120, "pixel_format": "NV12", "format": 2, "numerator": 210, "denominator": 1}
+    with pytest.raises(ValueError, match="three distinct"):
+        setup_reference_from_recording(BytesIO(b"".join(payloads)), {"mode": mode, "frames": frames}, {"index": 1})
+    for i, frame in enumerate(frames):
+        frame["driver_sample"] = {"provenance": "media_foundation_stream_sample",
+                                  "delivery_sequence": 26 + i, "discontinuity": False}
+    selected = setup_reference_from_recording(
+        BytesIO(b"".join(payloads)), {"mode": mode, "frames": frames}, {"index": 1},
+    )
+    assert selected["frame_indexes"] == [1, 0, 2]
+    assert selected["physically_validated"] is False
