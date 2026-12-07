@@ -8,6 +8,7 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
   const requests: number[] = [];
   let wrongReceipt = true;
   let bootstrapRequests = 0;
+  const extra = guidedBootstrap ? [5] : [];
   await page.addInitScript(() => {
     Object.defineProperty(window, 'openFlightDesktop', {
       value: { workspace: 'desktop', backendAvailable: true, preferredCameraStartup: true, quit() {} },
@@ -21,7 +22,9 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
       id,
       state: 'complete',
       mode: { width: 640, height: 480 },
-      frames: [...fit, ...checks].sort().map((index) => ({ index, host_timestamp_ns: index, sha256: digest(index) })),
+      frames: [...fit, ...checks, ...extra]
+        .sort()
+        .map((index) => ({ index, host_timestamp_ns: index, sha256: digest(index) })),
     })
   );
   await page.route('**/camera-setup/continuous-frame', (route) =>
@@ -34,6 +37,7 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
     reply(route, {
       fit_views: fit.map((index) => ({ index, frame_sha256: digest(index) })),
       validation_views: checks.map((index) => ({ index, frame_sha256: digest(index) })),
+      ...(guidedBootstrap && { supplemental_fit_view: { index: 5, frame_sha256: digest(5) } }),
     })
   );
   await page.route('**/camera-setup/multiview-board-annotation', (route) => {
@@ -228,7 +232,9 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
     await expect(find).toBeDisabled();
   }
   await annotate(2);
-  await annotate(4);
+  const supplement = annotation.getByRole('button', { name: 'Review additional fit frame 5' });
+  if (guidedBootstrap) await expect(supplement).toBeDisabled();
+  await annotate(4, guidedBootstrap ? ['A', 'B', 'C'] : undefined);
   await annotate(1);
   await expect(fitButton).toBeDisabled();
   await annotate(3, ['A', 'B', 'C']);
@@ -236,7 +242,10 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
   await expect(annotation.getByText('All five views reviewed. Run the separate fit and check.')).toBeVisible();
   await expect(fitButton).toBeDisabled();
   const evidence = review.getByRole('region', { name: 'Marker evidence before fitting' });
-  await expect(evidence.getByText('D: 3 fit · 1 check. Needs 1 more check.')).toBeVisible();
+  const incompleteD = guidedBootstrap
+    ? 'D: 2 fit · 1 check. Needs 1 more fit and 1 more check.'
+    : 'D: 3 fit · 1 check. Needs 1 more check.';
+  await expect(evidence.getByText(incompleteD)).toBeVisible();
   if (process.env.OPENFLIGHT_MARKER_EVIDENCE_SCREENSHOT) {
     await evidence.evaluate((element) => element.scrollIntoView({ block: 'center' }));
     await evidence.screenshot({
@@ -259,7 +268,7 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
   });
   await expect(fitButton).toBeDisabled();
   await annotation.getByRole('button', { name: 'Cancel correction' }).click();
-  await expect(evidence.getByText('D: 3 fit · 1 check. Needs 1 more check.')).toBeVisible();
+  await expect(evidence.getByText(incompleteD)).toBeVisible();
   await annotation.getByRole('button', { name: 'Edit frame 3', exact: true }).click();
   await expect(coordinates.getByRole('listitem')).toHaveCount(3);
   await annotation.getByLabel('Marker to annotate').selectOption('D');
@@ -267,9 +276,24 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
     position: { x: 190, y: 145 },
   });
   await annotation.getByRole('button', { name: 'Save corrected frame' }).click();
+  if (guidedBootstrap) {
+    await expect(evidence.getByText('D: 2 fit · 2 check. Needs 1 more fit.')).toBeVisible();
+    await expect(fitButton).toBeDisabled();
+    if (process.env.OPENFLIGHT_SUPPLEMENTAL_FIT_SCREENSHOT) {
+      await supplement
+        .locator('..')
+        .screenshot({ path: process.env.OPENFLIGHT_SUPPLEMENTAL_FIT_SCREENSHOT, type: 'jpeg' });
+    }
+    await supplement.click();
+    await expect(annotation.getByLabel('Use this frame for')).toHaveValue('fit_views');
+    await expect(annotation.getByLabel('Use this frame for')).toBeDisabled();
+    await annotate(5, ['D']);
+    await expect(annotation.getByText('4 fit frames · 2 held-out frames')).toBeVisible();
+    await expect(supplement).toBeDisabled();
+  }
   await expect(evidence.getByText('D: 3 fit · 2 check.')).toBeVisible();
   await expect(fitButton).toBeEnabled();
-  expect(requests).toEqual(guidedBootstrap ? [0, 2, 2, 1, 4, 2, 4, 1, 3, 3, 3] : [0, 2, 2, 4, 1, 3, 3, 3]);
+  expect(requests).toEqual(guidedBootstrap ? [0, 2, 2, 1, 4, 2, 4, 1, 3, 3, 3, 5] : [0, 2, 2, 4, 1, 3, 3, 3]);
   expect(bootstrapRequests).toBe(guidedBootstrap ? 1 : 0);
 }
 

@@ -34,3 +34,15 @@ cannot be queued. A suggestion becomes a fitting coordinate only if the
 person reviews the image and confirms that individual visible dot.
 Suggestions never transfer to a held-out view or establish a physical
 measurement. The same geometry constraints and fit/check gate still apply.
+
+### Extra fitting original when a marker is hidden
+
+When board-only selection finds an unused distinct original, the guide
+preselects one extra fit frame for possible manual review. Its rank uses
+board projection diversity, never detected marker identities or a fit
+residual. Review is offered only after the three fitting originals have
+been annotated, if a marker still lacks fitting observations and before
+the first fit is attempted. Its role is fitting only; neither independent
+check frame is replaced or promoted. The operator must confirm the board
+axes and mark only visible dots in the extra image. All previous fit and
+check requirements still apply.
