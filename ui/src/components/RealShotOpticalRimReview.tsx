@@ -564,13 +564,19 @@ function RimStressResult({ label, group }: { label: string; group: RimStressSumm
 }
 
 type SubpixelVariant = { baseline: PoseImpact | null; alternative: PoseImpact | null; withheld_reason: string | null };
+type SamplingDensityReview = {
+  frames: { frame_index: number; original_count: number; center_delta_mm: number }[];
+  withheld_reason: string | null;
+  physically_validated: false;
+};
+
 type NativeSubpixelComparison = NativeScope & {
   status: 'conditional_subpixel_comparison';
   sensor_contact_time_known: false;
   frame_indexes: [number, number];
   comparison: {
     marker_pose: SubpixelVariant;
-    ball_rim: SubpixelVariant;
+    ball_rim: SubpixelVariant & { sampling_density?: SamplingDensityReview };
     joint_pose_and_rim?: SubpixelVariant;
     clipped_marker_pose?: SubpixelVariant & { clipped_lobes_supported: number };
   };
@@ -596,6 +602,38 @@ function SubpixelVariantSummary({ label, variant }: { label: string; variant: Su
       {label}:{' '}
       {change === null ? `Withheld. ${variant.withheld_reason}` : `Conditional model change ${change.toFixed(2)} mm.`}
     </p>
+  );
+}
+
+function SamplingDensitySummary({ result, indexes }: { result: SamplingDensityReview; indexes: [number, number] }) {
+  if (result === null || result.physically_validated !== false || !Array.isArray(result.frames))
+    return <p>Ball rim sampling: No matching diagnostic for these originals.</p>;
+  if (result.frames.length === 0 && typeof result.withheld_reason === 'string' && result.withheld_reason.trim())
+    return <p>Ball rim sampling: Withheld. {result.withheld_reason}</p>;
+  if (
+    result.withheld_reason !== null ||
+    result.frames.length !== 2 ||
+    !result.frames.every(
+      (row, i) =>
+        row &&
+        row.frame_index === indexes[i] &&
+        Number.isSafeInteger(row.original_count) &&
+        row.original_count >= 5 &&
+        Number.isFinite(row.center_delta_mm) &&
+        row.center_delta_mm >= 0
+    )
+  )
+    return <p>Ball rim sampling: No matching diagnostic for these originals.</p>;
+  return (
+    <div>
+      <p>Ball rim sampling: The same edge pixels, weighted by direction instead of equally.</p>
+      {result.frames.map((row) => (
+        <p key={row.frame_index}>
+          Frame {row.frame_index}: estimated ball center changed by {row.center_delta_mm.toFixed(2)} mm.
+        </p>
+      ))}
+      <p>This is a difference between two ball models, not measured error or strike-point movement.</p>
+    </div>
   );
 }
 
@@ -1058,6 +1096,12 @@ export function NativeReplayPartialRim({
             <p>Original frames {subpixel.frame_indexes.join(', ')}.</p>
             <SubpixelVariantSummary label="Marker lobe fit" variant={subpixel.comparison.marker_pose} />
             <SubpixelVariantSummary label="Ball rim interpolation" variant={subpixel.comparison.ball_rim} />
+            {subpixel.comparison.ball_rim.sampling_density !== undefined && (
+              <SamplingDensitySummary
+                result={subpixel.comparison.ball_rim.sampling_density}
+                indexes={subpixel.frame_indexes}
+              />
+            )}
             {subpixel.comparison.joint_pose_and_rim && (
               <SubpixelVariantSummary
                 label="Marker and rim together"
