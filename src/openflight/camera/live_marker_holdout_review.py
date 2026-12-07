@@ -9,6 +9,7 @@ import cv2 as cv
 import numpy as np
 
 from .real_shot_live_metric import (
+    _POSE_REPROJECTION_LIMIT_PX,
     _fit_marker_pose,
     _prepare_live_contact,
     _strong_marker_indexes,
@@ -74,10 +75,13 @@ def _case(profile, prepared, side, marker_inputs, held):
         residual, shift, rotation = _check_alternate(
             profile, original, alternative, (model[held], pixels[held]),
         )
-        endpoints[side] = (alternative, same_ball)
-        impact = solve_live_contact_bracket(profile, endpoints[0], endpoints[1])
-        if impact is None:
-            reason = "The held-out fit misses the existing outline or sensitivity limits"
+        if residual > _POSE_REPROJECTION_LIMIT_PX:
+            reason = "Held-out dot disagrees with the pose at the existing reprojection limit"
+        else:
+            endpoints[side] = (alternative, same_ball)
+            impact = solve_live_contact_bracket(profile, endpoints[0], endpoints[1])
+            if impact is None:
+                reason = "The held-out fit misses the existing outline or sensitivity limits"
     except (cv.error, np.linalg.LinAlgError):
         reason = "The held-out pose could not be calculated"
     except ValueError as error:
