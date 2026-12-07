@@ -286,6 +286,7 @@ class _PreparedLiveContact:
     native_sequences: dict
     sources: list
     address_frames: list
+    search_radius_px: float
     marker_views: tuple
     rim_samples: tuple
 
@@ -346,7 +347,7 @@ def _prepare_live_contact(profile, observations, report, shot, *, native_media_f
     geometries, fits, rim_samples = zip(*endpoints, strict=True)
     return _PreparedLiveContact(
         tuple(bracket), tuple(images[index] for index in bracket),
-        geometries, fits, native_sequences, sources, address_frames,
+        geometries, fits, native_sequences, sources, address_frames, radius,
         tuple(markers[index] for index in bracket), rim_samples,
     )
 

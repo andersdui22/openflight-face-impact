@@ -75,12 +75,6 @@ def review_native_subpixel_ball(profile, observations, report, shot):
     baseline = solve_live_contact_bracket(profile, *prepared.geometries)
     if baseline is None:
         raise ValueError("The estimated contact leaves the outline or sensitivity limits")
-    if prepared.address_frames:
-        # A low-light alternative search radius must not silently be replaced.
-        return NativeSubpixelBallReview(
-            (before, after), (prepared.native_sequences[before], prepared.native_sequences[after]),
-            (first, last), baseline, None, (), "The qualified rim used an alternate address radius",
-        )
     positions, comparisons, alternative, reason = [], [], None, None
     tracks = _track_rows(report, prepared.bracket)
     try:
@@ -89,7 +83,7 @@ def review_native_subpixel_ball(profile, observations, report, shot):
             strict=True,
         ):
             center, shift, delta = _refine_ball_endpoint(
-                profile, image, tracks[index], shot["ball_lock_radius_px"], (rim, contract[1]),
+                profile, image, tracks[index], prepared.search_radius_px, (rim, contract[1]),
             )
             positions.append((contract[0], center))
             comparisons.append(BallRimComparison(index, len(rim), shift, delta))
