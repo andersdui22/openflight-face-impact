@@ -138,3 +138,16 @@ it('separates conflicting and reacquired markers from a continuous contact pose'
   expect(rendered).toContain('found again as a separate observation');
   expect(rendered).toContain('not interpolated across this departure interval');
 });
+
+it('retains the departure bracket without presenting a fractional contact across a recorded gap', () => {
+  const shot = {
+    ...report.shots[0],
+    departure_bracket_indexes: [9, 10] as [number, number],
+    contact_frame_estimate: null,
+    contact_pose_2d: { estimate: null, withheld_reason: 'nonconsecutive_native_deliveries' },
+  };
+  const rendered = renderToString(<RealShotTrackingSummary report={{ ...report, shots: [shot] }} />);
+  expect(rendered).toContain('departure bracket 9–10');
+  expect(rendered).toContain('The camera delivery sequence does not establish adjacent images');
+  expect(rendered).not.toContain('estimated contact frame');
+});

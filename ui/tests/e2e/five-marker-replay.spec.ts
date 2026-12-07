@@ -49,6 +49,13 @@ for (const count of [4, 5] as const) {
             physically_validated: false,
             sensor_exposure_known: false,
             shots: [
+              ...(count === 4 ? [{
+                shot_number: 2,
+                coordinate_status: 'unavailable',
+                contact_frame_estimate: null,
+                departure_bracket_indexes: [6, 7],
+                contact_pose_2d: { estimate: null, withheld_reason: 'nonconsecutive_native_deliveries' },
+              }] : []),
               {
                 shot_number: 1,
                 coordinate_status: 'unavailable',
@@ -126,6 +133,13 @@ for (const count of [4, 5] as const) {
     await expect(tracking).toContainText('Frame 1: nearby independent marker matches disagree');
     await expect(tracking).toContainText('Frame 2: markers found again as a separate observation');
     await expect(tracking).toContainText('The club pose was not interpolated across this departure interval');
+    if (count === 4) {
+      const withheld = tracking.getByRole('article').filter({ hasText: 'departure bracket 6–7' });
+      await expect(withheld).toContainText('The camera delivery sequence does not establish adjacent images');
+      await expect(withheld).not.toContainText('estimated contact frame');
+      const path = process.env.OPENFLIGHT_DELIVERY_GAP_SCREENSHOT;
+      if (path) await withheld.screenshot({ path, type: 'jpeg' });
+    }
     if (count === 5 && process.env.OPENFLIGHT_REACQUISITION_SCREENSHOT)
       await tracking.screenshot({ path: process.env.OPENFLIGHT_REACQUISITION_SCREENSHOT, type: 'jpeg' });
     await page.getByLabel('Replay visualization').selectOption('tracking');
