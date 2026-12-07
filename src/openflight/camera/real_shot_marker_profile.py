@@ -130,10 +130,19 @@ def _match_with_continuity(reference, frame, hint, independent):
         # independently observed full pattern can disagree with the old
         # angle, but it does not then establish motion across this boundary.
         return {**own_fit, "candidate_policy": GEOMETRIC_REACQUISITION}, None
-    return _fit_profile(
+    fit, status = _fit_profile(
         reference, frame["marker_candidates_px"], hint, frame.get("marker_strong_candidates_px"),
     )
-
+    if (
+        (own_fit or {}).get("status") == "matched_partial"
+        and own_fit["marker_evidence"].count("observed") == sum(own_fit["observed"]) == 4
+        and abs(_angle(own_fit["angle_relative_to_anchor_deg"] - hint)) > 45
+        and (fit is None or fit["marker_evidence"].count("observed") < 4)
+    ):
+        # A previous angle must not reduce a unique four-dot observation to
+        # a three-dot alias. This reacquires, not proves a continuous pose.
+        return {**own_fit, "candidate_policy": GEOMETRIC_REACQUISITION}, None
+    return fit, status
 
 
 def _full_observed_anchor(fit):
