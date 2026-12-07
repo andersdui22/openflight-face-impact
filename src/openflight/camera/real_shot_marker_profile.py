@@ -180,7 +180,12 @@ def match_profile_window(frames, bracket, profile):
     anchors = [index for index, (fit, _status) in independent.items() if fit is not None]
     anchor = None
     if anchors:
-        anchor = min(anchors, key=lambda i: (-sum(independent[i][0]["observed"]), abs(i - bracket[0])))
+        def anchor_rank(index):
+            fit, _ = independent[index]
+            measured = fit["marker_evidence"].count("observed")
+            return -measured, -sum(fit["observed"]), abs(index - bracket[0])
+
+        anchor = min(anchors, key=anchor_rank)
     result = {}
     for direction in (-1, 1):
         angle = None
