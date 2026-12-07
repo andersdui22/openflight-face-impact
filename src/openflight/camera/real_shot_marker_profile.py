@@ -86,6 +86,18 @@ def _fit_profile(reference, candidates, previous, strong=None):
         margin = solutions[1][0] - error if len(solutions) > 1 else None
         if margin is not None and margin < 0.75:
             return None, "ambiguous"
+        if strong is not None and np.isin(observed_values, strong).sum() < 4 <= len(strong):
+            # Faint extras can complete a rotated alias at the expense of an
+            # actual bright dot. Only a separate, unambiguous bright fit wins.
+            strict = points[np.isin(points, strong)]
+            bright_fit, _ = _fit_profile(
+                reference, np.column_stack((strict.real, strict.imag)), None,
+            )
+            if (bright_fit is not None and sum(bright_fit["observed"]) >= 4
+                    and (previous is None or abs(_angle(
+                        bright_fit["angle_relative_to_anchor_deg"] - previous
+                    )) <= 45)):
+                return bright_fit, None
         projected = (ref - origin) * factor + center
         values = projected.copy()
         values[list(slots)] = observed_values
