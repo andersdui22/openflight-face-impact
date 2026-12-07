@@ -184,6 +184,11 @@ def review_recorded_native_partial_rim(stream, manifest, data):
     clipped_wings = data.get("review_clipped_marker_wings", False)
     if not isinstance(clipped_wings, bool) or (clipped_wings and operation != "compare_subpixel"):
         raise ValueError("Clipped marker wings are only supported for the subpixel comparison")
+    pose_neighbor = data.get("pose_neighbor", "prior")
+    if pose_neighbor not in ("prior", "following") or (
+        "pose_neighbor" in data and operation != "compare_pose_paths"
+    ):
+        raise ValueError("Choose an earlier or later original only for the pose comparison")
     index = _target(manifest, data)
     club = data.get("club_profile")
     check_replay_calibration(manifest, data.get("club_id"), club)
@@ -217,7 +222,9 @@ def review_recorded_native_partial_rim(stream, manifest, data):
             "physically_validated": False, "sensor_contact_time_known": False,
         }
     if operation == "compare_pose_paths":
-        comparison = review_native_contact_pose_path(prepared, rows, report, shots[0])
+        comparison = review_native_contact_pose_path(
+            prepared, rows, report, shots[0], neighbor=pose_neighbor,
+        )
         return {
             **asdict(comparison), **scope, "status": "conditional_pose_path_comparison",
             "physically_validated": False, "sensor_contact_time_known": False,

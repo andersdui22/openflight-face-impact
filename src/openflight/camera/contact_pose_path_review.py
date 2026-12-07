@@ -33,24 +33,27 @@ class ContactPosePathReview:
     sensor_contact_time_known: Literal[False] = field(init=False, default=False)
 
 
-def _local_vects(prior, before, after):
+def _local_vects(before, neighbors):
     rotations = tuple(cv.Rodrigues(before.rotation.T @ pose.rotation)[0].ravel()
-                      for pose in (prior, after))
+                      for pose in neighbors)
     if any(np.linalg.norm(vector) >= np.pi - .001 for vector in rotations):
         raise ValueError("The adjacent poses do not establish a unique local orientation")
-    translations = np.stack([
-        pose.translation_mm - before.translation_mm for pose in (prior, after)
-    ])
+    translations = np.stack([pose.translation_mm - before.translation_mm for pose in neighbors])
     return np.stack(rotations), translations
 
 
-def _quadratic(before, after, local, fractions):
+def _quadratic(before, after, local, neighbor, fractions):
     rotation_vectors, translations = local
     a = before.ball_center_camera_mm
     b = after.ball_center_camera_mm
     first = before.camera_from_face
     for fraction in fractions:
-        weights = .5 * fraction * np.array([fraction - 1., fraction + 1.])
+        if neighbor == "following":
+            # Nodes 0, 1, 2 with pose 0 as the local reference.
+            weights = fraction * np.array([2. - fraction, .5 * (fraction - 1.)])
+        else:
+            # Nodes -1, 0, 1 with the same pose 0 as the local reference.
+            weights = .5 * fraction * np.array([fraction - 1., fraction + 1.])
         step = weights @ rotation_vectors
         if np.linalg.norm(step) >= np.pi - .001:
             raise ValueError("The modeled path leaves the local orientation branch")
@@ -69,25 +72,26 @@ def _outcome(solve, *args):
     return candidate, None if candidate is not None else "outline_or_phase_sensitivity"
 
 
-def review_contact_pose_path(profile, prior_pose, before, after):
+def review_contact_pose_path(profile, neighbor_pose, before, after, *, neighbor="prior"):
     """Compare pose interpolation using one additional independently bound pose.
 
-    The three positions have phase coordinates -1, 0, 1 by source order,
-    not exposure time. The two-contact-endpoint ball trajectory is unchanged
-    for both hypotheses.
+    Local phase nodes are -1, 0, 1 or 0, 1, 2 by source order, not
+    exposure time. The same two endpoint ball observations are used.
     """
-    if not isinstance(prior_pose, RigidFrameTransform):
-        raise ValueError("Supply the preceding independently fitted pose")
+    if neighbor not in ("prior", "following") or not isinstance(neighbor_pose, RigidFrameTransform):
+        raise ValueError("Supply the preceding or following independently fitted pose")
     if not all(isinstance(item, ContactHypothesis) for item in (before, after)):
         raise ValueError("Supply both calibrated endpoint hypotheses")
     endpoints = [(row.camera_from_face, row.ball_center_camera_mm) for row in (before, after)]
     baseline, reason = _outcome(solve_live_contact_bracket, profile, *endpoints)
+    last = after.camera_from_face
+    neighbors = (last, neighbor_pose) if neighbor == "following" else (neighbor_pose, last)
     try:
-        local = _local_vects(prior_pose, before.camera_from_face, after.camera_from_face)
+        local = _local_vects(before.camera_from_face, neighbors)
     except ValueError as error:
         return ContactPosePathReview(baseline, reason, None, str(error))
     three_pose, comparison_reason = _outcome(
-        _solve_live_contact_path, profile, partial(_quadratic, before, after, local),
+        _solve_live_contact_path, profile, partial(_quadratic, before, after, local, neighbor),
     )
     return ContactPosePathReview(baseline, reason, three_pose, comparison_reason)
 
@@ -103,30 +107,32 @@ class NativeContactPosePathReview:
     comparison: ContactPosePathReview
 
 
-def review_native_contact_pose_path(profile, observations, report, shot):
-    """Use one independent original before the usual qualified departure endpoints."""
+def review_native_contact_pose_path(profile, observations, report, shot, *, neighbor="prior"):
+    """Use one independent original beside the usual qualified departure endpoints."""
+    if neighbor not in ("prior", "following"):
+        raise ValueError("Choose the preceding or following original club pose")
     observations = tuple(observations)
     prepared = _prepare_live_contact(
         profile, observations, report, shot, native_media_foundation=True,
     )
     before, after = prepared.bracket
-    targets = [(frame, duplicate) for index, frame, duplicate in observations if index == before - 1]
-    if len(targets) != 1 or targets[0][1]:
-        raise ValueError("The previous pose needs an independent native original")
-    frame = targets[0][0]
-    prior_sequence = _native_delivery_sequence(frame)
-    if prior_sequence + 1 != prepared.native_sequences[before]:
-        raise ValueError("The prior pose and bracket must share consecutive native delivery")
-    hashes = tuple(
-        sha256(image.tobytes()).hexdigest() for image in (frame.image, *prepared.images)
-    )
+    following = neighbor == "following"
+    target = after + 1 if following else before - 1
+    matches = [(frame, duplicate) for index, frame, duplicate in observations if index == target]
+    if len(matches) != 1 or matches[0][1]:
+        raise ValueError("The neighboring pose needs an independent native original")
+    frame = matches[0][0]
+    sequence = _native_delivery_sequence(frame)
+    indexes = (before, after, target) if following else (target, before, after)
+    all_sequences = {**prepared.native_sequences, target: sequence}
+    sequences = tuple(all_sequences[index] for index in indexes)
+    if sequences != tuple(range(sequences[0], sequences[0] + 3)):
+        raise ValueError("The neighboring pose and bracket must share consecutive native delivery")
+    images = (*prepared.images, frame.image) if following else (frame.image, *prepared.images)
+    hashes = tuple(sha256(image.tobytes()).hexdigest() for image in images)
     if len(set(hashes)) != 3:
         raise ValueError("All three poses need independent original luminance")
-    prior = _target_pose(profile, shot, before - 1)
+    pose = _target_pose(profile, shot, target)
     endpoints = [ContactHypothesis(*geometry) for geometry in prepared.geometries]
-    review = review_contact_pose_path(profile, prior, *endpoints)
-    return NativeContactPosePathReview(
-        (before - 1, before, after),
-        (prior_sequence, prepared.native_sequences[before], prepared.native_sequences[after]),
-        hashes, profile.revision, review,
-    )
+    review = review_contact_pose_path(profile, pose, *endpoints, neighbor=neighbor)
+    return NativeContactPosePathReview(indexes, sequences, hashes, profile.revision, review)
