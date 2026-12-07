@@ -60,9 +60,11 @@ export function RealShotMultiviewCalibration({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [candidate, setCandidate] = useState<Candidate | null>(null);
+  const [fitAttempted, setFitAttempted] = useState(false);
 
   async function fit() {
     if (!optics || !ready || !rigid) return;
+    setFitAttempted(true);
     setCandidate(null);
     setError('');
     setBusy(true);
@@ -147,6 +149,7 @@ export function RealShotMultiviewCalibration({
             onChange={(e) => {
               setCandidate(null);
               setOptics(e.target.files?.[0] ?? null);
+              setFitAttempted(false);
               setOpticsRevision((rev) => rev + 1);
               setCollected({ fit_views: [], validation_views: [] });
             }}
@@ -186,6 +189,7 @@ export function RealShotMultiviewCalibration({
             setCandidate(null);
             setOptics(new File([JSON.stringify(sessionOptics)], 'session-optics.json', { type: 'application/json' }));
             setSource('collected');
+            setFitAttempted(false);
             setOpticsRevision((rev) => rev + 1);
             setCollected({ fit_views: [], validation_views: [] });
           }}
@@ -199,6 +203,9 @@ export function RealShotMultiviewCalibration({
         frameIndex={frameIndex}
         optics={optics}
         guidedNavigation={guidedNavigation}
+        allowSupplementalFit={
+          !fitAttempted && collected.fit_views.length >= 3 && !!coverage?.markers.some(({ fitNeeded }) => fitNeeded > 0)
+        }
         guidedStartOpticsJson={guidedStartOptics ? JSON.stringify(guidedStartOptics) : undefined}
         onGuidedOptics={(file) => {
           setOptics(file);

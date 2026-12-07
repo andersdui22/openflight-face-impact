@@ -148,15 +148,21 @@ def test_suggests_three_fit_and_two_unassisted_check_frames_from_original_raster
     result = suggest_club_annotation_views(stream, manifest, reference.BOARD)
     fit, check = result["fit_views"], result["validation_views"]
     assert len(fit) == 3 and len(check) == 2
-    assert len({row["frame_sha256"] for row in fit + check}) == 5
+    supplemental = result["supplemental_fit_view"]
+    assert len({row["frame_sha256"] for row in fit + check + [supplemental]}) == 6
+    assert len({row["index"] for row in fit + check + [supplemental]}) == 6
     assert result["distinct_raster_count"] == 8
-    for row in fit + check:
+    for row in fit + check + [supplemental]:
         assert row["frame_sha256"] == next(
             entry["sha256"] for entry in manifest["frames"] if entry["index"] == row["index"]
         )
     assert not result["physically_validated"]
     manifest["frames"].reverse()
     assert suggest_club_annotation_views(stream, manifest, reference.BOARD) == result
+    no_spare_stream, no_spare_manifest = _record(board_views[:5], native=True)
+    no_spare_manifest["state"] = "complete"
+    no_spare = suggest_club_annotation_views(no_spare_stream, no_spare_manifest, reference.BOARD)
+    assert "supplemental_fit_view" not in no_spare
 
 
 def test_club_plan_refuses_incomplete_or_repeated_checkerboard_views(board_views):

@@ -307,6 +307,18 @@ def suggest_club_annotation_views(stream, manifest, board, *, calibration=None):
         if replacement is not None:
             fit[-1] = spare[replacement]
         advisory["board_direction_precheck"] = report
+    # Preselect an optional additional fit original without reading markers or
+    # looking at any residual from a club fit. Leave the check split untouched.
+    reserved = {view.index for view in ranked + fit}
+    selected_features = np.asarray([view.features for view in fit])
+    remaining = [view for view in projections if view.index not in reserved]
+    if remaining:
+        extra = min(remaining, key=lambda view: (
+            -float(np.linalg.norm(selected_features - view.features, axis=1).min()), view.index,
+        ))
+        advisory["supplemental_fit_view"] = {
+            "index": extra.index, "frame_sha256": frames[extra.index],
+        }
     return {
         **{
             role: [

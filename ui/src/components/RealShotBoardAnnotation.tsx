@@ -27,6 +27,7 @@ export type AnnotationSplit = { fit_views: BoardView[]; validation_views: BoardV
 type FrameCorrection = { role: keyof AnnotationSplit; view: BoardView };
 type PlannedFrame = Pick<BoardView, 'index' | 'frame_sha256'>;
 export type FramePlan = Record<keyof AnnotationSplit, PlannedFrame[]> & {
+  supplemental_fit_view?: PlannedFrame;
   board_direction_precheck?: {
     basis: 'unconfirmed_board_center_only';
     status: 'more_sideways_separation_needed' | 'board_direction_separation_seen' | 'unavailable';
@@ -38,12 +39,13 @@ const roles = ['fit_views', 'validation_views'] as const;
 function validPlan(value: FramePlan) {
   if (!value || value.fit_views?.length !== 3 || value.validation_views?.length !== 2) return false;
   const frames = [...value.fit_views, ...value.validation_views];
+  if (value.supplemental_fit_view !== undefined) frames.push(value.supplemental_fit_view);
   return (
     frames.every(
       (frame) => Number.isSafeInteger(frame?.index) && frame.index >= 0 && /^[a-f0-9]{64}$/.test(frame.frame_sha256)
     ) &&
-    new Set(frames.map((frame) => frame.index)).size === 5 &&
-    new Set(frames.map((frame) => frame.frame_sha256)).size === 5
+    new Set(frames.map((frame) => frame.index)).size === frames.length &&
+    new Set(frames.map((frame) => frame.frame_sha256)).size === frames.length
   );
 }
 function unreviewedPlanFrames(plan: FramePlan, annotations: AnnotationSplit) {
@@ -88,6 +90,7 @@ export function RealShotBoardAnnotation({
   initialPlan = null,
   namedViewReview,
   onPlan,
+  allowSupplementalFit = false,
 }: {
   recordingId: string;
   frameIndex: number;
@@ -108,6 +111,7 @@ export function RealShotBoardAnnotation({
   initialPlan?: FramePlan | null;
   namedViewReview?: Record<string, unknown>;
   onPlan?: (value: FramePlan) => void;
+  allowSupplementalFit?: boolean;
 }) {
   const faceMode = !!faceLandmarks;
   const choices = faceLandmarks ?? ids.map((id) => ({ id, label: id }));
@@ -140,9 +144,14 @@ export function RealShotBoardAnnotation({
   const thresholdValue = Number(threshold);
   const validThreshold = Number.isInteger(thresholdValue) && thresholdValue >= 1 && thresholdValue <= 254;
   const anchors = annotations.fit_views.filter((view) => seedMarkerIds?.every((id) => id in view.marker_pixels_px));
+  const supplemental = guidedNavigation && !faceMode ? plan?.supplemental_fit_view : undefined;
+  const supplementalAlreadyUsed =
+    !!supplemental && annotations.fit_views.some((view) => view.frame_sha256 === supplemental.frame_sha256);
   const plannedRole =
     preview &&
-    roles.find((role) => plan?.[role].some((frame) => frame.frame_sha256 === preview.detection.frame_sha256));
+    (supplemental?.frame_sha256 === preview.detection.frame_sha256
+      ? 'fit_views'
+      : roles.find((role) => plan?.[role].some((frame) => frame.frame_sha256 === preview.detection.frame_sha256)));
   const reservedCheck = plannedRole === 'validation_views';
   const reviewByHand = !!plan || faceMode;
   const assisted = !!preview && assistedHashes.has(preview.detection.frame_sha256);
@@ -301,11 +310,16 @@ export function RealShotBoardAnnotation({
   }
 
   async function load(index = frameIndex, reviewedPlan = plan, edit?: FrameCorrection, source = optics) {
-    const planned = reviewedPlan
-      ? roles
-          .map((role) => ({ role, candidate: reviewedPlan[role].find((item) => item.index === index) }))
-          .find((entry) => entry.candidate)
-      : undefined;
+    const extra = guidedNavigation && !faceMode ? reviewedPlan?.supplemental_fit_view : undefined;
+    if (extra?.index === index && !allowSupplementalFit && !edit) return;
+    const planned =
+      extra?.index === index
+        ? { role: 'fit_views' as const, candidate: extra }
+        : reviewedPlan
+          ? roles
+              .map((role) => ({ role, candidate: reviewedPlan[role].find((item) => item.index === index) }))
+              .find((entry) => entry.candidate)
+          : undefined;
     if (!source) return;
     frameRequest.current?.abort();
     const controller = new AbortController();
@@ -641,9 +655,27 @@ export function RealShotBoardAnnotation({
               })}
             </p>
           ))}
+          {supplemental && (
+            <p>
+              {supplementalAlreadyUsed
+                ? 'Additional fitting original reviewed.'
+                : 'Additional fitting original for a missing dot. The two check images stay unchanged.'}{' '}
+              <button
+                type="button"
+                disabled={!allowSupplementalFit || supplementalAlreadyUsed}
+                onClick={() => void load(supplemental.index)}
+              >
+                Review additional fit frame {supplemental.index}
+              </button>
+            </p>
+          )}
         </fieldset>
       )}
-      <button type="button" disabled={disabled || busy || !optics} onClick={() => void load()}>
+      <button
+        type="button"
+        disabled={disabled || busy || !optics || (supplemental?.index === frameIndex && !allowSupplementalFit)}
+        onClick={() => void load()}
+      >
         {busy ? 'Detecting checkerboard…' : `Detect board on replay frame ${frameIndex}`}
       </button>
       {error && <p role="alert">{error}</p>}
