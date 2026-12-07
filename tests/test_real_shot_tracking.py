@@ -541,3 +541,33 @@ def test_same_center_with_disagreeing_apparent_ball_sizes_does_not_authorize_dep
             cv.circle(image, (center, 72), radius, 180, -1)
         tracker.observe_image(image, index, detect_clubhead=False)
     assert [shot["departure_bracket_indexes"] for shot in tracker.report()["shots"]] == [[start + 3, start + 4]]
+
+
+@pytest.mark.parametrize("count", (4, 5))
+def test_unique_full_geometry_can_overrule_a_plausible_but_wrong_continuity_fit(count):
+    from openflight.camera.real_shot_marker_profile import (
+        GEOMETRIC_REACQUISITION,
+        _fit_profile,
+        marker_profile,
+        match_profile_window,
+    )
+    from openflight.camera.real_shot_tracking import _contact_pose
+
+    reference = np.array([[20, 30], [70, 30], [72, 58], [20, 58], [45, 44]], dtype=float)[:count]
+    observed = -(reference - reference.mean(axis=0)) + [90, 100]
+    same_angle_alias, _ = _fit_profile(reference.tolist(), observed.tolist(), 0)
+    assert same_angle_alias["status"] == "matched_full"
+    assert 0.75 < same_angle_alias["match_residual_px"] <= 2.0
+    assert same_angle_alias["positions_px"] != observed.tolist()
+    profile = marker_profile({"club": "fixture rapid club", "reference_px": reference.tolist()}, (200, 200))
+    rows = [
+        {"index": 8, "marker_candidates_px": reference.tolist()},
+        {"index": 9, "marker_candidates_px": observed[::-1].tolist()},
+    ]
+    match = match_profile_window(rows, [8, 9], profile)
+    current = match["frames"][1]
+    assert current["candidate_policy"] == GEOMETRIC_REACQUISITION
+    assert current["positions_px"] == observed.tolist()
+    assert _contact_pose({"departure_bracket_indexes": [8, 9], "contact_frame_estimate": 8.5}, match)[
+        "estimate"
+    ] is None

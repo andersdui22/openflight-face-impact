@@ -121,19 +121,18 @@ CONFLICTING_CONTINUITY = "conflicting_continuity"
 def _match_with_continuity(reference, frame, hint, independent):
     if hint is None:
         return independent
-    fit, status = _fit_profile(
-        reference, frame["marker_candidates_px"], hint, frame.get("marker_strong_candidates_px"),
-    )
     own_fit = independent[0]
     if (
-        (fit is None or fit["status"] != "matched_full")
-        and _full_observed_anchor(own_fit)
+        _full_observed_anchor(own_fit)
         and abs(_angle(own_fit["angle_relative_to_anchor_deg"] - hint)) > 45
     ):
-        # A stale image-plane angle must not veto an independently identified
-        # full pattern. This is a new image observation, not continuity evidence.
+        # Even a complete hint-constrained match can be an alias. A unique
+        # independently observed full pattern can disagree with the old
+        # angle, but it does not then establish motion across this boundary.
         return {**own_fit, "candidate_policy": GEOMETRIC_REACQUISITION}, None
-    return fit, status
+    return _fit_profile(
+        reference, frame["marker_candidates_px"], hint, frame.get("marker_strong_candidates_px"),
+    )
 
 
 
