@@ -119,3 +119,23 @@ def test_local_threshold_drift_cannot_hide_in_agreeing_global_ellipses(outward):
     image[sector & band] = 113
     with pytest.raises(ValueError, match="local optical boundary moves"):
         _propose(image, **settings)
+
+
+def test_full_rim_abstains_when_occluder_supplies_the_dark_side_of_a_closed_edge():
+    image = _scene()
+    # Pixel 124 is the last bright point on the horizontal line and 125 is
+    # already outside the fitted contour, but supplies its dark-side contrast.
+    assert image[57, 124] == 164 and image[57, 125] == 30
+    mask = np.zeros_like(image, dtype=bool)
+    mask[57, 125] = True
+    with pytest.raises(ValueError, match="known occlusion"):
+        _propose(image, exclusion_mask=mask)
+
+
+def test_separated_occluder_does_not_veto_unmasked_rim_evidence():
+    image = _scene()
+    mask = np.zeros_like(image, dtype=bool)
+    mask[57, 126] = True
+    clean = _propose(image)
+    separated = _propose(image, exclusion_mask=mask)
+    np.testing.assert_array_equal(clean.samples_xy_px, separated.samples_xy_px)

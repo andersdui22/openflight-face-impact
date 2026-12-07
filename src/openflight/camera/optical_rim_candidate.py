@@ -90,6 +90,17 @@ def _has_local_drift(contours, shape, limit):
                for edge in others)
 
 
+def _excluded_optical_support(contours, interior, excluded):
+    # Check every threshold's bright support and the immediately adjacent
+    # dark-side witnesses. Do not mask the image itself: a mask edge must
+    # never manufacture a replacement silhouette.
+    support = interior.copy()
+    for edge in (contours[0], contours[2]):
+        cv.fillPoly(support, [edge.astype(np.int32)], 1)
+    neighborhood = cv.dilate(support, np.ones((3, 3), dtype=np.uint8))
+    return bool(np.any(neighborhood.astype(bool) & excluded))
+
+
 def propose_optical_rim_candidate(image, *, roi, thresholds, radius_range_px, clip_level,  # pylint: disable=too-many-arguments
                                   exclusion_mask=None):
     """Propose a contour, or reject clipped, conflicting or unstable image evidence.
@@ -129,8 +140,8 @@ def propose_optical_rim_candidate(image, *, roi, thresholds, radius_range_px, cl
         if excluded.shape != raster.shape or excluded.dtype != np.bool_:
             raise ValueError("known occlusion mask must match the original luminance raster")
         x0, y0, x1, y1 = roi
-        if np.any(inside & excluded[y0:y1, x0:x1]):
-            raise ValueError("contour intersects a known occlusion; no full optical rim proposed")
+        if _excluded_optical_support(contours, interior, excluded[y0:y1, x0:x1]):
+            raise ValueError("contour or its edge support intersects a known occlusion")
 
     indexes = np.linspace(0, len(contour), min(32, len(contour)), endpoint=False, dtype=int)
     samples = contour[indexes] + origin
