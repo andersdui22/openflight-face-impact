@@ -115,7 +115,8 @@ test('keeps first-fit and later marker suggestions separate from clicked and hel
     return route.fulfill({
       json: {
         frame_sha256: '6'.repeat(64),
-        matches: [{ marker_id: 'A', pixel_xy: [321, 264] }],
+        matches: [{ marker_id: 'A', candidate_index: 0, pixel_xy: [321.37, 264.42] }],
+        localization_basis: ['original_luma_subpixel_candidate'],
         abstentions: [
           ['B', 'ambiguous'],
           ['C', 'missing'],
@@ -256,6 +257,17 @@ test('keeps first-fit and later marker suggestions separate from clicked and hel
   await expect(editor.getByLabel('Use this frame for')).toHaveValue('fit_views');
   await expect(editor.getByRole('option', { name: 'Held-out validation' })).toHaveAttribute('disabled', '');
   await expect(editor.getByText('This reviewed frame is not independent held-out evidence.')).toBeVisible();
+  const targetReview = editor.getByLabel('Confirm visible marker matches');
+  const useCenter = targetReview.getByRole('button', { name: 'Confirm visible A (subpixel candidate)' });
+  await expect(useCenter).toBeEnabled();
+  if (process.env.OPENFLIGHT_TARGET_SUBPIXEL_SCREENSHOT)
+    await targetReview.screenshot({ path: process.env.OPENFLIGHT_TARGET_SUBPIXEL_SCREENSHOT, type: 'jpeg' });
+  await useCenter.click();
+  const coordinates = editor.getByLabel('Clicked marker coordinates');
+  await expect(coordinates).toContainText('A: 321.4, 264.4 px');
+  await expect(useCenter).toBeDisabled();
+  await editor.getByRole('button', { name: 'Remove marker A' }).click();
+  await expect(coordinates.locator('li')).toHaveCount(0);
   if (process.env.OPENFLIGHT_CAMERA_SCREENSHOT) {
     await page.setViewportSize({ width: 1024, height: 900 });
     await raw.locator('..').screenshot({ path: process.env.OPENFLIGHT_CAMERA_SCREENSHOT, type: 'jpeg' });

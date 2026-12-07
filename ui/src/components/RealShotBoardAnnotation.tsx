@@ -69,13 +69,14 @@ function unreviewedPlanFrames(plan: FramePlan, annotations: AnnotationSplit) {
   );
 }
 
-type SuggestedMatch = { marker_id: string; pixel_xy: Point };
+type SuggestedMatch = { marker_id: string; pixel_xy: Point; candidate_index?: number };
 type Suggestions = {
   frame_sha256: string;
   matches: SuggestedMatch[];
   abstentions: [string, string][];
   physically_validated: false;
   evidence_class: 'suggested_correspondence_requires_review';
+  localization_basis?: unknown[];
 };
 
 const ids = ['A', 'B', 'C', 'D', 'E'] as const;
@@ -148,7 +149,7 @@ export function RealShotBoardAnnotation({
   const anchorHint = plan?.fit_anchor_precheck;
   useEffect(() => () => planRequest.current?.abort(), [namedPlanScope, optics, guidedStartOpticsJson]);
   const [error, setError] = useState('');
-  const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
+  const [suggestions, setSuggestions] = useState<{ scope: string; result: Suggestions } | null>(null);
   const [initialReview, setInitialReview] = useState<InitialMarkerReview | null>(null);
   const [anchor, setAnchor] = useState('');
   const [threshold, setThreshold] = useState('100');
@@ -264,7 +265,10 @@ export function RealShotBoardAnnotation({
             .map((id) => initialReview.abstentions.find(([label]) => label === id) ?? [id, 'not_matched_in_this_view']),
         }
       : null;
-  const visibleSuggestions = (seedMarkerIds ? suggestions : null) ?? initialOverlay;
+  const suggestionScope =
+    activeBoard && JSON.stringify([recordingId, activeBoard, anchor, thresholdValue, annotations]);
+  const laterSuggestions = seedMarkerIds && suggestions?.scope === suggestionScope ? suggestions.result : null;
+  const visibleSuggestions = laterSuggestions ?? initialOverlay;
   const duplicate =
     preview &&
     [...annotations.fit_views, ...annotations.validation_views].some(
@@ -432,8 +436,8 @@ export function RealShotBoardAnnotation({
       ) {
         throw new Error('The returned suggestions did not match this recorded frame.');
       }
-      if (mounted.current) {
-        setSuggestions(result);
+      if (mounted.current && suggestionScope) {
+        setSuggestions({ scope: suggestionScope, result });
         onAssisted([frame_sha256]);
         setSplit('fit_views');
       }
@@ -893,6 +897,43 @@ export function RealShotBoardAnnotation({
               {visibleSuggestions.abstentions.length > 0 &&
                 ` Unresolved IDs: ${visibleSuggestions.abstentions.map(([id]) => id).join(', ')}.`}
             </p>
+          )}
+          {laterSuggestions && assisted && confirmed && split === 'fit_views' && !duplicate && (
+            <div aria-label="Confirm visible marker matches">
+              <p>Verify each dot in the original before using its suggested center. You can still mark it manually.</p>
+              {laterSuggestions.matches.map(({ marker_id, candidate_index, pixel_xy: [x, y] }) => {
+                const [width, height] = preview.detection.image_size;
+                const basis =
+                  Array.isArray(laterSuggestions.localization_basis) &&
+                  candidate_index !== undefined &&
+                  Number.isSafeInteger(candidate_index)
+                    ? laterSuggestions.localization_basis[candidate_index]
+                    : undefined;
+                return (
+                  <button
+                    key={marker_id}
+                    type="button"
+                    disabled={
+                      disabled ||
+                      busy ||
+                      !choices.some(({ id }) => id === marker_id) ||
+                      marker_id in points ||
+                      !Number.isFinite(x) ||
+                      !Number.isFinite(y) ||
+                      x < 0 ||
+                      y < 0 ||
+                      x >= width ||
+                      y >= height ||
+                      Object.values(points).some(([px, py]) => Math.hypot(x - px, y - py) < 2)
+                    }
+                    onClick={() => setPoints((old) => (marker_id in old ? old : { ...old, [marker_id]: [x, y] }))}
+                  >
+                    Confirm visible {marker_id}
+                    {markerLocalizationHint(isMarkerLocalizationBasis(basis) ? basis : undefined)}
+                  </button>
+                );
+              })}
+            </div>
           )}
           {initialOverlay && !duplicate && (
             <div aria-label="Confirm visible first-fit suggestions">
