@@ -3,7 +3,7 @@
 from hashlib import sha256
 
 import pytest
-from test_real_shot_live_metric import _low_light_scene, _native_sample, _scene
+from test_real_shot_live_metric import _native_sample, _native_single_address_scene, _scene
 
 from openflight.camera.live_subpixel_ball_review import review_native_subpixel_ball
 from openflight.camera.real_shot_live_metric import estimate_live_metric
@@ -43,13 +43,18 @@ def test_preserves_baseline_and_original_provenance(curved, fast):
 
 
 def test_does_not_replace_alternate_radius_or_solve_after_native_gap():
-    scene = _native(_low_light_scene(False))
+    scene = _native_single_address_scene("valid")
     result = review_native_subpixel_ball(*scene)
     assert result.interpolated_impact is None
     assert "alternate address radius" in result.withheld_reason
     scene[1][-1][1].driver_sample = _native_sample(211)
     with pytest.raises(ValueError, match="consecutive Media Foundation"):
         review_native_subpixel_ball(*scene)
+
+
+def test_missing_address_bridge_cannot_reach_subpixel_comparison():
+    with pytest.raises(ValueError, match="continued native delivery"):
+        review_native_subpixel_ball(*_native_single_address_scene("missing"))
 
 
 def test_uncorroborated_native_originals_cannot_reach_subpixel_review():
