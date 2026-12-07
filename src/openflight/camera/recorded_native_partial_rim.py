@@ -18,6 +18,7 @@ from .native_partial_contact_rim import (
     suggest_native_partial_contact_foreground,
 )
 from .native_perspective_marker_review import review_unlabelled_middle_markers
+from .native_replay_detector import saved_detector_settings
 from .real_shot_live_metric_profile import check_replay_calibration, prepare_live_metric_profile
 from .real_shot_marker_profile import _fit_profile, marker_profile
 from .real_shot_tracking import RealShotTracker
@@ -25,7 +26,6 @@ from .recording_observations import decode_recorded_luma
 
 _MAX_REVIEW_BYTES = 64 * 1024**2
 _MAX_REVIEW_FRAMES = 160
-_LIMITS = {"threshold": (0, 254), "minimum_area": (25, 100_000), "marker_threshold": (0, 254)}
 
 
 def _integer(value):
@@ -72,16 +72,8 @@ def _observed_mask(data, dimensions):
 
 
 def _tracker(event, club, dimensions):
-    settings = event.get("detection_settings")
-    if not isinstance(settings, dict) or any(
-        not _integer(settings.get(key)) or not low <= settings[key] <= high
-        for key, (low, high) in _LIMITS.items()
-    ):
-        raise ValueError("The original automatic shot detection settings are unavailable")
     return RealShotTracker(
-        ball_threshold=settings["threshold"], ball_minimum_area=settings["minimum_area"],
-        marker_threshold=settings["marker_threshold"],
-        club_profile=marker_profile(club, dimensions),
+        **saved_detector_settings(event), club_profile=marker_profile(club, dimensions),
     )
 
 
