@@ -75,3 +75,33 @@ test('reports apparent ball size instability and clears it when a fresh ball is 
   result.registration_stage = 'ready_for_shot';
   await expect(readiness).toHaveText('Ball stable · ready for a shot');
 });
+
+test('does not present a locked ball as ready while the camera repeats the same image', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  const result = {
+    state: 'locked',
+    registration_stage: 'ready_for_shot',
+    identical_luma_run: 16,
+    confirmed_count: 0,
+    dropped_frames: 0,
+    latest_shot: null,
+    error: null,
+  };
+  await page.route('**/api/face-impact/camera-setup/continuous-live-status', (route) =>
+    route.fulfill({ json: { live: result } })
+  );
+  await page.goto('/');
+  const readiness = page.getByLabel('Live registration and calibration status');
+  const warning = page.getByLabel('Live image quality');
+  await expect(readiness).toHaveText('Repeated camera image · waiting for new evidence');
+  await expect(warning).toContainText('do not provide new ball or club observations');
+  if (process.env.OPENFLIGHT_REPEATED_IMAGE_SCREENSHOT)
+    await readiness.screenshot({ path: process.env.OPENFLIGHT_REPEATED_IMAGE_SCREENSHOT, type: 'jpeg' });
+  result.identical_luma_run = 1;
+  await expect(readiness).toHaveText('Ball stable · ready for a shot');
+  await expect(warning).toHaveCount(0);
+});
