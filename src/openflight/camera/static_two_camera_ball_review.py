@@ -1,12 +1,13 @@
 """Cross-check stationary ball depth with two independently calibrated cameras."""
 
 from dataclasses import dataclass, field
-from math import acos, degrees, isfinite
+from math import acos, asin, degrees, isfinite
 from re import fullmatch
 from typing import Literal
 
 import numpy as np
 
+from .calibrated_rays import calibrated_pixel_rays
 from .real_shot_pose_3d import estimate_bound_ball_position
 from .static_camera_pair_review import StaticCameraOptics, StaticCameraPairReview, _binding
 
@@ -34,6 +35,15 @@ class StaticBallDepthLimits:
 
 
 @dataclass(frozen=True)
+class SharedCenterRimCheck:
+    """Original-ray discrepancies for the same proposed stationary sphere."""
+
+    max_residual_rad: tuple[float, float]
+    limit_rad: float
+    supported_by_both: bool
+
+
+@dataclass(frozen=True)
 class StaticBallDepthReview:
     """Three independently calculated center proposals in primary optical XYZ."""
 
@@ -44,6 +54,7 @@ class StaticBallDepthReview:
     parallax_deg: float
     ray_separation_mm: float
     max_center_delta_mm: float
+    shared_center_rim: SharedCenterRimCheck
     exposure_sync_verified: Literal[False] = field(init=False, default=False)
     physically_validated: Literal[False] = field(init=False, default=False)
     eligible_for_live_impact: Literal[False] = field(init=False, default=False)
@@ -80,6 +91,19 @@ def _closest_rays(primary, secondary, relative, limits):
     if separation > limits.max_ray_separation_mm:
         raise ValueError("The two stationary-ball rays do not intersect within the review limit")
     return (first + second) / 2., angle, separation
+
+
+def _rim_discrepancy(view, center, radius):
+    calibration = view.camera.optics
+    rays = calibrated_pixel_rays(
+        calibration, view.rim_pixels_px, image_size=calibration.image_size,
+    )
+    distance = np.linalg.norm(center)
+    if not np.isfinite(distance) or center[2] <= radius:
+        raise ValueError("The proposed shared ball must lie in front of both cameras")
+    axis = center / distance
+    observed_angles = np.arctan2(np.linalg.norm(np.cross(rays, axis), axis=1), rays @ axis)
+    return float(np.max(np.abs(observed_angles - asin(radius / distance))))
 
 
 def review_static_ball_depth(  # pylint: disable=too-many-arguments
@@ -131,7 +155,17 @@ def review_static_ball_depth(  # pylint: disable=too-many-arguments
     ))
     if disagreement > limits.max_same_center_delta_mm:
         raise ValueError("Parallax and independent optical ball ranges disagree")
+    # A small ray gap and similar centre estimates do not show that the
+    # midpoint is tangent to the originally observed rims in both images.
+    second_proposal = pair.secondary_from_primary.apply(proposed[None, :])[0]
+    residuals = (
+        _rim_discrepancy(primary, proposed, radius_mm),
+        _rim_discrepancy(secondary, second_proposal, radius_mm),
+    )
+    rim_check = SharedCenterRimCheck(
+        residuals, limits.max_rim_residual_rad, max(residuals) <= limits.max_rim_residual_rad,
+    )
     return StaticBallDepthReview(
         hashes, tuple(map(float, a)), tuple(map(float, b_primary)), tuple(map(float, proposed)),
-        angle, separation, disagreement,
+        angle, separation, disagreement, rim_check,
     )
