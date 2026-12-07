@@ -11,21 +11,21 @@ import test_real_shot_multiview_calibration as fixture
 from openflight.camera.real_shot_recorded_bootstrap import suggest_recording_marker_bootstrap
 
 
-def _raster(view, index, *, gaussian=False):
+def _raster(view, index, *, gaussian=False, peak=195):
     image = np.full(fixture.SIZE[::-1], 10 + index, dtype=np.uint8)
     for x, y in view.marker_pixels_px.values():
         u, v = round(x), round(y)
         if gaussian:
             yy, xx = np.mgrid[v-4:v+5, u-4:u+5]
-            patch = 10 + index + 195 * np.exp(-.5 * ((xx-x)**2 + (yy-y)**2) / 1.15**2)
-            image[v-4:v+5, u-4:u+5] = np.rint(patch).astype(np.uint8)
+            patch = 10 + index + peak * np.exp(-.5 * ((xx-x)**2 + (yy-y)**2) / 1.15**2)
+            image[v-4:v+5, u-4:u+5] = np.clip(np.rint(patch), 0, 255).astype(np.uint8)
         else:
             image[v - 2:v + 3, u - 2:u + 3] = 240
     image[50:55, 65:70] = 220
     return image.tobytes()
 
 
-def _input(*, repeated=None, gaussian=False):
+def _input(*, repeated=None, gaussian=False, peak=195):
     _, fit, _ = fixture._case()
     width, height = fixture.SIZE
     mode = {"width": width, "height": height, "pixel_format": "NV12",
@@ -46,7 +46,7 @@ def _input(*, repeated=None, gaussian=False):
     }
     stream, annotations = io.BytesIO(), []
     for index, view in enumerate(fit):
-        luma = _raster(fit[0], 0) if repeated is not None and index == 1 else _raster(view, index, gaussian=gaussian)
+        luma = _raster(fit[0], 0) if repeated is not None and index == 1 else _raster(view, index, gaussian=gaussian, peak=peak)
         chroma = 0 if repeated == "payload" and index == 1 else index
         payload = luma + bytes([chroma + 128]) * (width * height // 2)
         digest = sha256(payload).hexdigest()
@@ -160,19 +160,31 @@ def test_protected_bootstrap_route_is_read_only_and_uses_analysis_lock(monkeypat
 
 
 
-def test_fit_proposals_use_qualified_subpixel_centers_and_retain_weighted_clutter_provenance():
-    stream, manifest, data = _input(gaussian=True)
+@pytest.mark.parametrize(("peak", "basis"), [
+    (195, "original_luma_subpixel_candidate"),
+    (360, "clipped_luma_wings_subpixel_candidate"),
+])
+def test_fit_proposals_use_qualified_subpixel_centers_and_retain_weighted_clutter_provenance(peak, basis):
+    stream, manifest, data = _input(gaussian=True, peak=peak)
     before = stream.getvalue()
     result = suggest_recording_marker_bootstrap(stream, manifest, data)
     assert len(result["suggested_observations"]) == 15
     assert result["independent_held_out_required"] is True
     targets = {str(frame["index"]): frame for frame in result["target_frames"]}
     _, fit, _ = fixture._case()
+    refined = 0
     for item in result["suggested_observations"]:
         target = targets[item["view_id"]]
-        assert target["localization_basis"][item["candidate_index"]] == "original_luma_subpixel_candidate"
+        method = target["localization_basis"][item["candidate_index"]]
+        assert method in (basis, "component_weighted_centroid")
+        refined += method == basis
         expected = fit[target["index"]].marker_pixels_px[item["marker_id"]]
         assert item["pixel_xy"] == pytest.approx(expected, abs=.025)
         clutter_index = target["candidate_pixels_px"].index([67., 52.])
         assert target["localization_basis"][clutter_index] == "component_weighted_centroid"
+    if peak == 195:
+        assert refined == 15
+    else:
+        # Some subpixel phases lack the required support; don't force a refinement.
+        assert 8 <= refined < 15
     assert stream.getvalue() == before

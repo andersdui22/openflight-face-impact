@@ -75,6 +75,12 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
       frame_sha256: staleAnchor ? digest(4) : digest(0),
       image_size: [640, 480],
       evidence_class: 'visible_candidate_requires_review',
+      localization_basis: [
+        'clipped_luma_wings_subpixel_candidate',
+        'component_weighted_centroid',
+        'component_weighted_centroid',
+        'component_weighted_centroid',
+      ],
       unlabelled_pixels_px: [
         [110, 125],
         [170, 127],
@@ -108,7 +114,7 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
         index,
         frame_sha256: digest(index),
         candidate_pixels_px: [[110.375, 125.25]],
-        localization_basis: ['original_luma_subpixel_candidate'],
+        localization_basis: ['clipped_luma_wings_subpixel_candidate'],
       })),
       suggested_observations: [2, 4].map((index) => ({
         marker_id: 'A',
@@ -158,12 +164,19 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
       await findReflections.click();
       await expect(annotation.getByText('4 unlabelled reflections.', { exact: false })).toBeVisible();
       await expect(save).toBeDisabled();
-      await annotation.getByRole('button', { name: 'Confirm A at reflection 1', exact: true }).click();
+      await annotation
+        .getByRole('button', { name: 'Confirm A at reflection 1 (subpixel from unsaturated edges)', exact: true })
+        .click();
       await expect(annotation.getByRole('button', { name: 'Confirm A at reflection 2', exact: true })).toBeDisabled();
       await annotation.getByLabel('Marker to annotate').selectOption('B');
-      await expect(annotation.getByRole('button', { name: 'Confirm B at reflection 1', exact: true })).toBeDisabled();
+      await expect(
+        annotation.getByRole('button', {
+          name: 'Confirm B at reflection 1 (subpixel from unsaturated edges)',
+          exact: true,
+        })
+      ).toBeDisabled();
       if (process.env.OPENFLIGHT_ANCHOR_CANDIDATE_SCREENSHOT) {
-        await image.locator('..').screenshot({
+        await annotation.getByLabel('Unlabelled anchor reflections').screenshot({
           path: process.env.OPENFLIGHT_ANCHOR_CANDIDATE_SCREENSHOT,
           type: 'jpeg',
           quality: 76,
@@ -224,7 +237,7 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean) {
     await expect(save).toBeDisabled();
     if (process.env.OPENFLIGHT_GUIDED_BOOTSTRAP_SCREENSHOT)
       await confirmation.screenshot({ path: process.env.OPENFLIGHT_GUIDED_BOOTSTRAP_SCREENSHOT, type: 'jpeg' });
-    await confirmation.getByRole('button', { name: 'Confirm suggested A (subpixel candidate)' }).click();
+    await confirmation.getByRole('button', { name: 'Confirm suggested A (subpixel from unsaturated edges)' }).click();
     await expect(annotation.getByLabel('Clicked marker coordinates')).toContainText('A: 110.4, 125.3 px');
     await fitTwo.click();
   } else {

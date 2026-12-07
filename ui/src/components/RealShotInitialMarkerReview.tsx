@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { setupRequest } from '../utils/faceImpactCameraSetupRequest';
+import { isMarkerLocalizationBasis, type LocalizationBasis } from '../utils/markerLocalizationBasis';
 import type { AnnotationSplit, BoardView } from './RealShotBoardAnnotation';
 
 export type IndexedBoard = Omit<BoardView, 'marker_pixels_px'>;
-type LocalizationBasis = 'original_luma_subpixel_candidate' | 'component_weighted_centroid';
 type Match = { marker_id: string; pixel_xy: [number, number]; localizationBasis?: LocalizationBasis };
 export type InitialMarkerReview = {
   anchor: BoardView;
@@ -47,9 +47,7 @@ function bindReview(anchor: BoardView, targets: IndexedBoard[], result: Reply): 
       frame.localization_basis !== undefined &&
       (!Array.isArray(frame.localization_basis) ||
         frame.localization_basis.length !== frame.candidate_pixels_px.length ||
-        frame.localization_basis.some(
-          (basis) => basis !== 'original_luma_subpixel_candidate' && basis !== 'component_weighted_centroid'
-        ))
+        !frame.localization_basis.every(isMarkerLocalizationBasis))
     )
       throw new Error('Marker localization evidence did not match the detected pixels.');
     matches[target.frame_sha256] = [];
