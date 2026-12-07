@@ -351,7 +351,8 @@ def _marker_like_components_outside_board(image, view, board):
         return None
     try:
         candidates = _candidate_pixels(
-            image, 100, accept_pixel=lambda point: cv.pointPolygonTest(outline, tuple(point), False) < 0,
+            image, 100,
+            accept_pixel=lambda point: cv.pointPolygonTest(outline, tuple(point), False) < 0,
         )
     except ValueError:
         return None
