@@ -357,3 +357,63 @@ test('desktop reuses the saved native calibration with an independently marked f
   await expect(check).toBeDisabled();
   await expect(panel.getByRole('status')).toHaveCount(0);
 });
+
+test('shows an imported confirmation only when its original frame is present', async ({ page }) => {
+  const full = '1'.repeat(32);
+  const cropped = '2'.repeat(32);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'openFlightDesktop', {
+      value: { workspace: 'desktop', backendAvailable: true, quit() {} },
+    });
+  });
+  await page.route('**/api/face-impact/camera-setup/continuous-list', (route) =>
+    route.fulfill({ json: { recordings: [full, cropped] } })
+  );
+  await page.route('**/api/face-impact/camera-setup/continuous-open', (route) => {
+    const { id } = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        id,
+        source: 'imported_original_recording',
+        state: 'complete',
+        mode: { width: 180, height: 120, pixel_format: 'NV12' },
+        import_provenance: { original_first_index: 40, original_last_index: id === full ? 43 : 42 },
+        automatic_shot: {
+          replay_departure_bracket_indexes: [1, 2],
+          replay_confirmation_frame_index: 3,
+        },
+        frames: Array.from({ length: id === full ? 4 : 3 }, (_, index) => ({
+          index,
+          host_timestamp_ns: 10_000_000 + index,
+          original_export_frame_index: 40 + index,
+          sha256: String(index + 1).repeat(64),
+          driver_sample: null,
+        })),
+      },
+    });
+  });
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Face Impact navigation' })
+    .getByRole('button', { name: 'History & replay' })
+    .click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Replay & recordings' })
+    .click();
+  await page.getByRole('button', { name: 'Refresh recordings' }).click();
+  await page.getByLabel('Saved recording').selectOption(full);
+  await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  const confirmation = page.getByLabel('Saved departure confirmation');
+  await expect(confirmation).toContainText('clip frame 3 · original frame 43');
+  await expect(confirmation).toContainText('not a measurement of contact time');
+  await confirmation.getByRole('button', { name: 'Go to saved confirmation' }).click();
+  await expect(page.getByLabel('Timeline')).toHaveValue('3');
+  if (process.env.OPENFLIGHT_CONFIRMATION_SCREENSHOT)
+    await confirmation.screenshot({ path: process.env.OPENFLIGHT_CONFIRMATION_SCREENSHOT, type: 'jpeg' });
+  await page.getByLabel('Saved recording').selectOption(cropped);
+  await page.getByRole('button', { name: 'Open recording', exact: true }).click();
+  await expect(confirmation).toContainText('No original confirmation is available in this clip');
+  await expect(confirmation.getByRole('button', { name: 'Go to saved confirmation' })).toHaveCount(0);
+  await expect(page.getByLabel('Timeline')).toHaveValue('1');
+});
