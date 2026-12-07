@@ -9,6 +9,7 @@ type ClubheadFrame = {
   image_plane_center_px: [number, number] | null;
   angle_relative_to_anchor_deg: number | null;
   candidate_policy?: string;
+  marker_assignment_reason?: string;
 };
 
 export type RealShotSummary = {
@@ -82,6 +83,14 @@ function contactLabel(shot: RealShotSummary) {
   return bracket ? `contact frame unavailable (departure bracket ${bracket.join('–')})` : 'contact frame unavailable';
 }
 
+function markerDiscontinuity(frame?: ClubheadFrame) {
+  if (frame?.marker_assignment_reason === 'conflicting_continuity')
+    return ` Frame ${frame.index}: nearby independent marker matches disagree, so the orientation was withheld.`;
+  if (frame?.candidate_policy === 'club_profile_geometric_reacquisition')
+    return ` Frame ${frame.index}: markers found again as a separate observation, not continuous tracking.`;
+  return '';
+}
+
 function markerSummary(shot: RealShotSummary) {
   const local = shot.local_clubhead;
   if (!local || !shot.departure_bracket_indexes) return null;
@@ -100,16 +109,23 @@ function markerSummary(shot: RealShotSummary) {
     return ` Frame ${frame.index}: ${frame.observed.filter(Boolean).length}/${count} observed${quality}, ${frame.angle_relative_to_anchor_deg.toFixed(1)}° relative to anchor in the image plane.`;
   };
   const estimate = stable?.status === 'matched_partial' ? stable : null;
+  const stableDiscontinuity = markerDiscontinuity(stable);
+  const motionDiscontinuity = markerDiscontinuity(motion);
   return (
     <p>
       {local.club ? `Club profile: ${local.club}. ` : ''}Local marker anchor: frame {local.anchor_index}.
       {local.club_calibration_candidate && ' Calibration candidate attached; not validated for physical impact.'}
       {estimate &&
         ` Last stable ball frame ${before}: ${estimate.observed.filter(Boolean).length}/${count} observed markers, image-plane estimate only.`}
-      {motion?.image_plane_center_px == null
-        ? ` No reliable clubhead orientation in frame ${after}.`
-        : describePose(motion)}
-      {confirmation?.index !== motion?.index && describePose(confirmation)}
+      {stableDiscontinuity}
+      {motionDiscontinuity ||
+        (motion?.image_plane_center_px == null
+          ? ` No reliable clubhead orientation in frame ${after}.`
+          : describePose(motion))}
+      {confirmation?.index !== motion?.index && (markerDiscontinuity(confirmation) || describePose(confirmation))}
+      {(stableDiscontinuity || motionDiscontinuity) &&
+        !shot.contact_pose_2d?.estimate &&
+        ' The club pose was not interpolated across this departure interval.'}
     </p>
   );
 }

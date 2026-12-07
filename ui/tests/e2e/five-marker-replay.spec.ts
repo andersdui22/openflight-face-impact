@@ -52,6 +52,8 @@ for (const count of [4, 5] as const) {
                 shot_number: 1,
                 coordinate_status: 'unavailable',
                 contact_frame_estimate: null,
+                departure_bracket_indexes: [1, 2],
+                contact_pose_2d: { estimate: null },
                 local_clubhead: {
                   marker_count: count,
                   angle_reference: 'club_profile',
@@ -65,6 +67,15 @@ for (const count of [4, 5] as const) {
                       marker_evidence: evidence,
                       image_plane_center_px: [295, 220],
                       angle_relative_to_anchor_deg: 22,
+                    },
+                    {
+                      index: 1,
+                      status: 'ambiguous',
+                      marker_assignment_reason: 'conflicting_continuity',
+                      positions_px: [],
+                      observed: [],
+                      image_plane_center_px: null,
+                      angle_relative_to_anchor_deg: null,
                     },
                     {
                       index: 2,
@@ -110,6 +121,12 @@ for (const count of [4, 5] as const) {
     await page.getByRole('button', { name: 'Open recording', exact: true }).click();
     await page.getByLabel('Expected markers').selectOption(String(count));
     await page.getByRole('button', { name: 'Analyze Recording', exact: true }).click();
+    const tracking = page.getByRole('region', { name: 'Image-plane shot tracking' });
+    await expect(tracking).toContainText('Frame 1: nearby independent marker matches disagree');
+    await expect(tracking).toContainText('Frame 2: markers found again as a separate observation');
+    await expect(tracking).toContainText('The club pose was not interpolated across this departure interval');
+    if (count === 5 && process.env.OPENFLIGHT_REACQUISITION_SCREENSHOT)
+      await tracking.screenshot({ path: process.env.OPENFLIGHT_REACQUISITION_SCREENSHOT, type: 'jpeg' });
     await page.getByLabel('Replay visualization').selectOption('tracking');
     await expect(page.locator('[data-evidence="observed"]')).toHaveCount(count - 2);
     await expect(page.locator('[data-evidence="weak_observed"]')).toHaveCount(1);

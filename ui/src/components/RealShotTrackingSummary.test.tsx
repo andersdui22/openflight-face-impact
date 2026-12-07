@@ -105,3 +105,36 @@ describe('RealShotTrackingSummary', () => {
     expect(html).not.toContain(' mm');
   });
 });
+
+it('separates conflicting and reacquired markers from a continuous contact pose', () => {
+  const shot: RealShotReport['shots'][number] = {
+    ...report.shots[0],
+    departure_bracket_indexes: [9, 10],
+    local_clubhead: {
+      anchor_index: 8,
+      frames: [
+        {
+          index: 9,
+          status: 'ambiguous',
+          observed: [],
+          image_plane_center_px: null,
+          angle_relative_to_anchor_deg: null,
+          marker_assignment_reason: 'conflicting_continuity',
+        },
+        {
+          index: 10,
+          status: 'matched_full',
+          observed: [true, true, true, true],
+          image_plane_center_px: [70, 50],
+          angle_relative_to_anchor_deg: 180,
+          candidate_policy: 'club_profile_geometric_reacquisition',
+        },
+      ],
+    },
+    contact_pose_2d: { estimate: null },
+  };
+  const rendered = renderToString(<RealShotTrackingSummary report={{ ...report, shots: [shot] }} />);
+  expect(rendered).toContain('nearby independent marker matches disagree');
+  expect(rendered).toContain('found again as a separate observation');
+  expect(rendered).toContain('not interpolated across this departure interval');
+});
