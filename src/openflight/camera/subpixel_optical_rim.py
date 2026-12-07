@@ -41,16 +41,19 @@ def _interpolated_luminance(image, positions, clip, mask):
     if (x0.min() < 0 or y0.min() < 0 or x0.max() + 1 >= image.shape[1]
             or y0.max() + 1 >= image.shape[0]):
         raise ValueError("Subpixel neighborhood is outside the original image")
-    patches = (image[y0, x0], image[y0, x0 + 1], image[y0 + 1, x0], image[y0 + 1, x0 + 1])
-    if any((patch >= clip).any() for patch in patches):
-        raise ValueError("Subpixel neighborhood contains clipped original pixels")
-    if mask is not None and (
-        mask[y0, x0] | mask[y0, x0 + 1] | mask[y0 + 1, x0] | mask[y0 + 1, x0 + 1]
-    ).any():
-        raise ValueError("Subpixel neighborhood crosses a known exclusion")
     a, b = x - x0, y - y0
-    return ((1 - a) * (1 - b) * patches[0] + a * (1 - b) * patches[1]
-            + (1 - a) * b * patches[2] + a * b * patches[3])
+    weights = ((1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b)
+    indices = ((y0, x0), (y0, x0 + 1), (y0 + 1, x0), (y0 + 1, x0 + 1))
+    value = np.zeros_like(x)
+    for weight, key in zip(weights, indices, strict=True):
+        patch = image[key]
+        contributes = weight > 0
+        if ((patch >= clip) & contributes).any():
+            raise ValueError("Subpixel neighborhood contains clipped original pixels")
+        if mask is not None and (mask[key] & contributes).any():
+            raise ValueError("Subpixel neighborhood crosses a known exclusion")
+        value += weight * patch
+    return value
 
 
 def _find_crossings(values, positions, middle):

@@ -136,3 +136,22 @@ def test_motion_smeared_outline_is_not_rescued_by_subpixel_interpolation():
     with pytest.raises(ValueError) as refinement:
         review_subpixel_optical_rim(blurred, track, radius)
     assert str(refinement.value) == str(baseline.value)
+
+
+@pytest.mark.parametrize("kind", ("clipped", "masked"))
+def test_unused_adjacent_pixel_does_not_invalidate_integer_row_rim_sample(kind):
+    from openflight.camera.subpixel_optical_rim import _interpolated_luminance
+
+    image = np.full((5, 6), 32, dtype=np.uint8)
+    image[2, 2:4] = [170, 90]
+    mask = np.zeros_like(image, dtype=bool)
+    if kind == "clipped":
+        image[3, 2] = 255
+    else:
+        mask[3, 2] = True
+    # The lower row has exactly zero weight for this horizontal sample.
+    horizontal = np.array([[[2.5, 2.]]])
+    np.testing.assert_array_equal(_interpolated_luminance(image, horizontal, 250, mask), [[130.]])
+    using_lower_row = np.array([[[2.5, 2.01]]])
+    with pytest.raises(ValueError, match="clipped|exclusion"):
+        _interpolated_luminance(image, using_lower_row, 250, mask)
