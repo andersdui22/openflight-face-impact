@@ -19,8 +19,18 @@ type View = {
   image_size: Pixel;
   board_choices: { origin_px: Pixel; positive_x_corner_px: Pixel; positive_y_corner_px: Pixel }[];
 };
+type FitSensitivity = {
+  status: 'assessed' | 'unresolved_subset' | 'needs_four_to_six_fit_pairs';
+  attempted: number;
+  supported: number;
+  unresolved_pair_ids: string[];
+  max_secondary_center_delta_mm: number | null;
+  max_relative_rotation_delta_deg: number | null;
+};
+
 type Fit = {
   held_out: { primary_rms_px: number; secondary_rms_px: number }[];
+  fit_sensitivity?: FitSensitivity;
   physically_validated: false;
   exposure_sync_verified: false;
   eligible_for_live_impact: false;
@@ -292,6 +302,7 @@ export function StaticCameraPairReview({
   const [boardConfirmed, setBoardConfirmed] = useState(false);
   const [pitch, setPitch] = useState(false);
   const [reopenedNeedsBoardCheck, setReopenedNeedsBoardCheck] = useState(false);
+  const [includeFitSensitivity, setIncludeFitSensitivity] = useState(false);
   const [split, setSplit] = useState<'fit_pairs' | 'held_out_pairs'>('fit_pairs');
   const [groups, setGroups] = useState<StaticPairGroups>({
     fit_pairs: [],
@@ -316,6 +327,8 @@ export function StaticCameraPairReview({
   const allowReview =
     distinct && pitch && !reopenedNeedsBoardCheck && groups.fit_pairs.length >= 3 && groups.held_out_pairs.length >= 2;
 
+  const enoughForSensitivity = groups.fit_pairs.length >= 4 && groups.fit_pairs.length <= 6;
+
   function reset() {
     setPrimary(null);
     setSecondary(null);
@@ -323,6 +336,7 @@ export function StaticCameraPairReview({
     setBoardConfirmed(false);
     setPitch(false);
     setReopenedNeedsBoardCheck(false);
+    setIncludeFitSensitivity(false);
     setResult(undefined);
     setError('');
     setDraftStatus('');
@@ -337,7 +351,11 @@ export function StaticCameraPairReview({
       secondary_optics_candidate_json: JSON.stringify(secondaryOptics),
       measured_pitch_confirmed: pitch,
       ...groups,
-      ...(ballPacket ? { stationary_ball_check: ballPacket } : {}),
+      ...(ballPacket
+        ? { stationary_ball_check: ballPacket }
+        : includeFitSensitivity && enoughForSensitivity
+          ? { include_fit_sensitivity: true }
+          : {}),
     });
   }
 
@@ -356,6 +374,24 @@ export function StaticCameraPairReview({
     return result;
   }
 
+  function compatibleSensitivity(item: FitSensitivity | undefined) {
+    if (!includeFitSensitivity || !enoughForSensitivity) return true;
+    if (!item || !['assessed', 'unresolved_subset'].includes(item.status)) return false;
+    return (
+      item.attempted === groups.fit_pairs.length &&
+      Number.isInteger(item.supported) &&
+      item.supported >= 0 &&
+      item.supported <= item.attempted &&
+      Array.isArray(item.unresolved_pair_ids) &&
+      item.unresolved_pair_ids.length === item.attempted - item.supported &&
+      item.unresolved_pair_ids.every((id) => typeof id === 'string') &&
+      (item.status === 'assessed') === (item.supported === item.attempted) &&
+      [item.max_secondary_center_delta_mm, item.max_relative_rotation_delta_deg].every((value) =>
+        item.supported ? typeof value === 'number' && Number.isFinite(value) && value >= 0 : value === null
+      )
+    );
+  }
+
   async function review() {
     if (!allowReview || !primaryOptics || !secondaryOptics) return;
     setBusy(true);
@@ -368,6 +404,7 @@ export function StaticCameraPairReview({
         reviewed?.physically_validated !== false ||
         reviewed.exposure_sync_verified !== false ||
         reviewed.eligible_for_live_impact !== false ||
+        !compatibleSensitivity(reviewed.fit_sensitivity) ||
         !Array.isArray(reviewed.held_out) ||
         reviewed.held_out.length !== groups.held_out_pairs.length ||
         !reviewed.held_out.every((row) =>
@@ -583,6 +620,18 @@ export function StaticCameraPairReview({
                 Confirm saved board pairs had matching order and stillness
               </button>
             )}
+            <label>
+              <input
+                type="checkbox"
+                checked={includeFitSensitivity && enoughForSensitivity}
+                disabled={!enoughForSensitivity}
+                onChange={(event) => {
+                  setIncludeFitSensitivity(event.target.checked);
+                  setResult(undefined);
+                }}
+              />
+              Check sensitivity to individual fitting pairs (four to six fitting pairs)
+            </label>
             <button type="button" disabled={!allowReview || busy} onClick={() => void review()}>
               {busy ? 'Reviewing paired board views…' : 'Review static camera geometry'}
             </button>
@@ -595,6 +644,24 @@ export function StaticCameraPairReview({
           Static review only. Worst independent cross-camera RMS: {fitWorst?.toFixed(3)} px. No timing or physical
           precision has been verified.
         </p>
+      )}
+      {result?.fit_sensitivity && (
+        <aside aria-label="Static fitting-view sensitivity">
+          <p>
+            {result.fit_sensitivity.supported} of {result.fit_sensitivity.attempted} subsets produced a supported static
+            fit. This is variation between fits, not physical uncertainty or timing.
+          </p>
+          {result.fit_sensitivity.supported > 0 && (
+            <p>
+              Largest change in overhead camera centre:{' '}
+              {result.fit_sensitivity.max_secondary_center_delta_mm?.toFixed(2)} mm. Largest rotation change:{' '}
+              {result.fit_sensitivity.max_relative_rotation_delta_deg?.toFixed(3)}°.
+            </p>
+          )}
+          {result.fit_sensitivity.unresolved_pair_ids.length > 0 && (
+            <p>Unresolved after omission: {result.fit_sensitivity.unresolved_pair_ids.join(', ')}.</p>
+          )}
+        </aside>
       )}
       {result && (
         <button type="button" disabled={disabled || busy} onClick={() => void saveDraft()}>

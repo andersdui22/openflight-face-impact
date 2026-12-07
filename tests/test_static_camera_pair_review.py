@@ -144,3 +144,75 @@ def test_similar_board_poses_do_not_supply_independent_orientation(scene):
         rows.append(replace(sample, primary=a, secondary=b))
     with pytest.raises(ValueError, match="more variation"):
         _review(scene, fit=tuple(rows))
+
+
+def _extended_scene(scene):
+    primary, overhead, board, fit, held, truth = scene
+    objects = board.object_points().astype(float)
+    board_in_primary = RigidFrameTransform(
+        cv.Rodrigues(np.array([.34, .18, -.07]))[0],
+        np.array([-48., -32., 660.]),
+    )
+    views = []
+    for camera, pose in ((primary, board_in_primary), (overhead, truth.compose(board_in_primary))):
+        optic = camera.optics
+        pixels = cv.projectPoints(objects, cv.Rodrigues(pose.rotation)[0], pose.translation_mm,
+                                  optic.camera_matrix, optic.distortion)[0].reshape(-1, 2)
+        views.append(StaticBoardImage(
+            camera.camera_id, camera.mode_id, camera.calibration_revision, optic.image_size,
+            sha256(f"extra-static-pair:{camera.camera_id}".encode()).hexdigest(), pixels,
+        ))
+    return (*fit, StaticBoardPair("extra-fit", *views, True)), held
+
+
+def test_fit_subset_sensitivity_does_not_use_independent_check_pairs(scene):
+    fit, held = _extended_scene(scene)
+    original = _review(scene, fit=fit, held_out=held, include_fit_sensitivity=True)
+    shifted = replace(held[0], secondary=replace(
+        held[0].secondary, ordered_corners_px=held[0].secondary.ordered_corners_px + [.04, -.03],
+    ))
+    changed_check = _review(scene, fit=fit, held_out=(shifted, held[1]), include_fit_sensitivity=True)
+    sensitivity = original.fit_sensitivity
+    assert sensitivity.status == "assessed"
+    assert sensitivity.attempted == sensitivity.supported == 4
+    assert sensitivity.unresolved_pair_ids == ()
+    assert 0 < sensitivity.max_secondary_center_delta_mm < 1
+    assert 0 < sensitivity.max_relative_rotation_delta_deg < .1
+    assert changed_check.fit_sensitivity == sensitivity
+    assert changed_check.held_out != original.held_out
+    assert not original.exposure_sync_verified
+    assert not original.eligible_for_live_impact
+
+
+def test_fit_sensitivity_needs_a_spare_fit_pair_but_does_not_change_base_review(scene):
+    original = _review(scene)
+    with_sensitivity = _review(scene, include_fit_sensitivity=True)
+    assert original.fit_sensitivity is None
+    assert with_sensitivity.fit_sensitivity.status == "needs_four_to_six_fit_pairs"
+    assert with_sensitivity.fit_sensitivity.max_secondary_center_delta_mm is None
+    np.testing.assert_array_equal(
+        with_sensitivity.secondary_from_primary.translation_mm,
+        original.secondary_from_primary.translation_mm,
+    )
+    assert with_sensitivity.held_out == original.held_out
+
+
+def test_unresolved_subset_keeps_supported_original_static_review(scene, monkeypatch):
+    from openflight.camera import static_camera_pair_review as solver
+
+    fit, held = _extended_scene(scene)
+    real_refine = solver._refine
+
+    def refine_with_one_degenerate_subset(cv_module, objects, fitting, lenses):
+        if len(fitting) == 3 and all(pair.source.pose_id != "extra-fit" for pair in fitting):
+            raise ValueError("fixture deliberately models one unresolved subset")
+        return real_refine(cv_module, objects, fitting, lenses)
+
+    monkeypatch.setattr(solver, "_refine", refine_with_one_degenerate_subset)
+    result = _review(scene, fit=fit, held_out=held, include_fit_sensitivity=True)
+    diagnostics = result.fit_sensitivity
+    assert diagnostics.status == "unresolved_subset"
+    assert diagnostics.attempted == 4 and diagnostics.supported == 3
+    assert diagnostics.unresolved_pair_ids == ("extra-fit",)
+    assert len(result.held_out) == 2
+    assert not result.physically_validated and not result.exposure_sync_verified

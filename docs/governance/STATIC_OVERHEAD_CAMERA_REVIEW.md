@@ -72,3 +72,16 @@ rim sample counts, those three conditional estimates, and disagreement
 diagnostics. The API does not save the receipt or produce a live contact or
 clock result. There is no assumption of time synchronization or physical
 accuracy. The check is optional: omit the packet for existing board-only review.
+
+## Optional sensitivity to fitting pairs
+
+With four to six fitting pairs, check **Check sensitivity to individual fitting
+pairs** in the desktop review (or pass the boolean `include_fit_sensitivity`).
+The ordinary fit and independent check results remain unchanged. The diagnostic
+repeats the fit while omitting one fitting pair at a time; it never reassigns or
+fits an independent check pair. It reports the largest observed shift of the
+overhead camera centre in primary-camera coordinates, and the largest rotation
+change. An unresolved subset is reported, not silently counted as stable.
+These changes describe the model under the selected inputs, not a physical
+uncertainty bound, a calibrated timing relation, or permission to use either
+camera for live impact.

@@ -53,7 +53,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
         identity: { opened: cameras[side(id)].camera_identity },
         state: 'complete',
         capture_purpose: [aBall, bBall].includes(id) ? null : 'optics_checkerboard',
-        frames: Array.from({ length: 5 }, (_, index) => ({
+        frames: Array.from({ length: 6 }, (_, index) => ({
           index,
           host_timestamp_ns: index * 1e6,
           driver_sample: null,
@@ -134,6 +134,16 @@ test('desktop pairs two independently fitted views without starting a camera or 
               },
             }
           : {}),
+        ...(posted?.include_fit_sensitivity && {
+          fit_sensitivity: {
+            status: 'assessed',
+            attempted: 4,
+            supported: 4,
+            unresolved_pair_ids: [],
+            max_secondary_center_delta_mm: 0.86,
+            max_relative_rotation_delta_deg: 0.074,
+          },
+        }),
         held_out: [
           { primary_rms_px: 0.17, secondary_rms_px: 0.18 },
           { primary_rms_px: 0.14, secondary_rms_px: 0.21 },
@@ -283,6 +293,34 @@ test('desktop pairs two independently fitted views without starting a camera or 
       secondary: { recording_id: bClip, frame_sha256: frameHash(1, index), index, orientation_choice: 0 },
     })),
   });
+  const independentPairs = posted?.held_out_pairs;
+  const sensitivity = panel.getByLabel('Check sensitivity to individual fitting pairs');
+  await expect(sensitivity).toBeDisabled({ timeout: 5000 });
+  for (const label of ['Primary', 'Overhead']) {
+    await panel.getByLabel(`${label} frame`, { exact: true }).fill('5');
+    await panel.getByRole('button', { name: `Read ${label.toLowerCase()} board` }).click();
+    await panel.getByRole('combobox', { name: `${label} board order`, exact: true }).selectOption('0');
+  }
+  await panel.getByLabel('Board stayed still and its labelled corner order matches').check();
+  await panel.getByLabel('Pair use').selectOption('fit_pairs');
+  await panel.getByRole('button', { name: 'Add static pair' }).click();
+  await sensitivity.check();
+  await run.click();
+  const sensitivityResult = panel.getByLabel('Static fitting-view sensitivity');
+  await expect(sensitivityResult).toContainText('4 of 4 subsets');
+  await expect(sensitivityResult).toContainText('0.86 mm');
+  await expect(sensitivityResult).toContainText('not physical uncertainty or timing');
+  expect(posted?.held_out_pairs).toEqual(independentPairs);
+  expect(posted?.include_fit_sensitivity).toBe(true);
+  if (process.env.OPENFLIGHT_STATIC_FIT_SENSITIVITY_SCREENSHOT) {
+    await sensitivityResult.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: process.env.OPENFLIGHT_STATIC_FIT_SENSITIVITY_SCREENSHOT,
+      type: 'jpeg',
+      quality: 72,
+    });
+  }
+
   const stationary = panel.getByLabel('Stationary ball depth cross-check');
   await stationary.getByText('Cross-check stationary ball depth', { exact: true }).click();
   const checkButton = stationary.getByRole('button', { name: 'Review stationary ball depth' });
@@ -400,7 +438,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
       .evaluate((element) => element.scrollIntoView({ block: 'center' }));
     await page.screenshot({ path: process.env.OPENFLIGHT_STATIC_DRAFT_SCREENSHOT, type: 'jpeg', quality: 72 });
   }
-  await expect(panel.getByText('3 fit pairs · 2 independent check pairs')).toBeVisible();
+  await expect(panel.getByText('4 fit pairs · 2 independent check pairs')).toBeVisible();
   await expect(panel.getByText('Worst independent cross-camera RMS:', { exact: false })).toHaveCount(0);
   await expect(run).toBeDisabled();
   await panel.getByText('I measured the board pitch at its actual print size or screen zoom').click();
