@@ -201,3 +201,27 @@ def test_dark_scene_with_repeated_local_ceiling_warns_against_brighter_reflectio
     mixed = [*bright[:2], *far_from_ceiling[2:]]
     limited = assess_preview_sequence(mixed, PreviewView(ball_edge=40))
     assert not any("Keep the short-exposure profile" in tip for tip in limited["sequence_suggestions"])
+
+
+def test_local_round_edge_saturation_cannot_look_like_a_sharp_ball_preview():
+    images = []
+    for index in range(3):
+        image = _scene(index).copy()
+        ball_side = image[:, :105]
+        ball_side[ball_side > 170] = 255
+        images.append(image)
+    report = assess_preview_sequence(images, PreviewView(ball_edge=40))
+    sample = report["sequence"]
+    assert sample["unique_round_contour_frames"] == 3
+    assert sample["near_ceiling_frame_count"] == 0
+    assert sample["edge_spread_proxy"] is None
+    assert sample["local_round_edge_ceiling_frames"] == 3
+    assert any("round candidate is locally near the luma ceiling" in line
+               for line in report["sequence_suggestions"])
+
+
+def test_unrelated_bright_dots_do_not_veto_unclipped_round_edge_spread():
+    frames = [_scene(index, marker=255) for index in range(3)]
+    result = assess_preview_sequence(frames, PreviewView(ball_edge=40))["sequence"]
+    assert result["local_round_edge_ceiling_frames"] == 0
+    assert result["edge_spread_proxy"]["eligible_frames"] == 3
