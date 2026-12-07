@@ -35,13 +35,14 @@ def _target_frame(manifest, raw_target):
     return entry
 
 
-def _candidate_pixels(image, threshold):
+def _candidate_pixels(image, threshold, *, accept_pixel=None):
     shapes = extract_offline_marker_components(
         image, threshold=threshold, min_area_px=4, max_area_px=80,
     )
     pixels = [
         shape.weighted_centroid_px for shape in shapes
         if max(shape.bounds_px[2:]) <= 15 and shape.local_contrast >= 25
+        and (accept_pixel is None or accept_pixel(shape.weighted_centroid_px))
     ]
     if len(pixels) > 12:
         raise ValueError(

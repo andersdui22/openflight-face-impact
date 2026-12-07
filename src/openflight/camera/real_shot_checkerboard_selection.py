@@ -350,10 +350,13 @@ def _marker_like_components_outside_board(image, view, board):
     if not np.isfinite(outline).all() or not cv.isContourConvex(outline):
         return None
     try:
-        candidates = _candidate_pixels(image, 100)
+        candidates = _candidate_pixels(
+            image, 100,
+            accept_pixel=lambda point: cv.pointPolygonTest(outline, tuple(point), False) < 0,
+        )
     except ValueError:
         return None
-    return sum(cv.pointPolygonTest(outline, tuple(point), False) < 0 for point in candidates)
+    return len(candidates)
 
 
 def _prioritize_visible_anchor(stream, manifest, board, candidates):
