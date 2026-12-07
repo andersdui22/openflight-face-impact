@@ -121,3 +121,10 @@ dropped, discontinuous, or repeated originals cannot support a measurement.
 A separately qualified adjacent address pair within the uninterrupted
 delivery can still support the same search. Neither alternative changes the
 departure endpoints or establishes physical exposure timing.
+
+The rolling live observer may propose a departure after its first address
+samples are no longer in the retained window. If analysis of that window
+cannot reproduce the same departure bracket, the candidate remains a
+diagnostic instead of a confirmed saved shot. Repeated frames do not
+supply independent address observations. The configured window length
+and retention preferences are unchanged.

@@ -20,6 +20,9 @@ on:
       - ui/src/components/CameraPreviewQualityReview.tsx
       - src/openflight/camera/real_shot_marker_profile.py
       - src/openflight/camera/real_shot_live_metric.py
+      - src/openflight/camera/live_shot_recording.py
+      - tests/test_live_shot_recording.py
+      - tests/test_live_subpixel_ball_review.py
       - src/openflight/camera/real_shot_live_metric_profile.py
       - src/openflight/camera/real_shot_pose_3d.py
       - src/openflight/camera/synthetic_face_landmark_pose.py
