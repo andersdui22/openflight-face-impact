@@ -69,3 +69,17 @@ def test_conflict_reason_survives_contact_summary_and_export_for_distinct_frames
             assert row.get("marker_assignment_reason") == (None if duplicate else CONFLICTING_CONTINUITY)
         assert endpoint["marker_evidence"] is None
         assert not trace["marker_observations"] and not trace["estimated_markers"]
+
+
+def test_four_strong_dots_anchor_tracking_over_five_dots_with_two_weak_centers():
+    weaker = _frame(10, 65)
+    weaker["marker_strong_candidates_px"] = weaker["marker_candidates_px"][:3]
+    stronger = _frame(11)
+    stronger["marker_candidates_px"].pop(0)
+    result = match_profile_window([weaker, stronger], [10, 11], PROFILE)
+    assert result["anchor_index"] == 11
+    measured = result["frames"][1]
+    assert measured["status"] == "matched_partial"
+    assert measured["angle_relative_to_anchor_deg"] == pytest.approx(0.)
+    assert measured["observed"] == [False, True, True, True, True]
+    assert measured["marker_evidence"] == ["estimated", "observed", "observed", "observed", "observed"]
