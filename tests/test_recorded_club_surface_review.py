@@ -268,7 +268,7 @@ def test_named_club_face_comparison_requires_exact_profile_clip_and_ordered_boar
     assert [row["index"] for row in plan["fit_views"]] == [0, 1, 2]
     assert [row["index"] for row in plan["validation_views"]] == [4, 5]
     for row in [*plan["fit_views"], *plan["validation_views"]]:
-        assert set(row) == {"index", "frame_sha256", "ordered_board_pixels_sha256"}
+        assert set(row) == {"index", "frame_sha256"}
         assert row["frame_sha256"] == manifest["frames"][row["index"]]["sha256"]
     with pytest.raises(ValueError, match="original club clip"):
         suggest_named_club_face_views(stream, manifest, wrong_clip)
@@ -373,7 +373,10 @@ def test_named_surface_uses_club_board_not_camera_optics_square_size():
     assert result["metric_impact_ready"] is False and result["physically_validated"] is False
     assert packet == frozen
     del packet["club_board_square_size_mm"]
-    assert suggest_named_club_face_views(stream, manifest, packet)["club_board"]["square_size_mm"] == 14
+    extended = suggest_named_club_face_views(stream, manifest, {**packet, "include_board_receipts": True})
+    assert extended["club_board"]["square_size_mm"] == 14
+    assert all(len(row["ordered_board_pixels_sha256"]) == 64
+               for row in extended["fit_views"] + extended["validation_views"])
     assert review_recorded_club_surface(stream, manifest, packet)["club_board"]["square_size_mm"] == 14
     packet["club_board_square_size_mm"] = 20
     with pytest.raises(ValueError, match="same club checkerboard scale"):

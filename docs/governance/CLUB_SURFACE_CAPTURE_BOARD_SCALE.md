@@ -12,8 +12,9 @@ and exact saved optical bytes and reject a conflicting club pitch. Legacy
 marker reviews without clip scale still refer to the original optics board
 as before. This does not rescale saved points or mutate camera optics.
 
-When the saved marker frames are reused, their exact image and ordered
-checkerboard receipts can preselect the axes. Operators still confirm the
+When saved marker frames are reused, the guide requests exact frame and
+ordered checkerboard receipts to preselect the axes. Existing callers keep
+the original plan response format. Operators still confirm the
 physical axes and choose observable face landmarks. The existing texture
 suggestions in fitting frames are not independent checks. The independent
 physical span, separate fitting/check points and tolerances are unchanged.

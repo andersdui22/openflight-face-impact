@@ -169,6 +169,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     expect(payload.club_board_square_size_mm).toBe(20);
     expect(JSON.parse(payload.optics_candidate_json).recording_id).toBe(first);
     if (payload.named_club_review) {
+      expect(payload.include_board_receipts).toBe(true);
       expect(payload.named_club_review).toMatchObject({
         player_id: 'sample-player',
         club_id: 'sample-driver',

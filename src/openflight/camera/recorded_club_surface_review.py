@@ -163,7 +163,7 @@ def _review_named_club_face(binding, raw, evidence):
     }
 
 
-def _pick_review_frames(stream, recording_frames, receipts, count, seen):
+def _pick_review_frames(stream, recording_frames, receipts, count, seen, *, include_board_receipts):
     native_mode, entries = recording_frames
     picks = []
     for row in sorted(receipts, key=lambda receipt: receipt["index"]):
@@ -178,8 +178,10 @@ def _pick_review_frames(stream, recording_frames, receipts, count, seen):
         if digest in seen:
             continue
         seen.add(digest)
-        picks.append({"index": row["index"], "frame_sha256": row["sha256"],
-                      "ordered_board_pixels_sha256": order})
+        selection = {"index": row["index"], "frame_sha256": row["sha256"]}
+        if include_board_receipts:
+            selection["ordered_board_pixels_sha256"] = order
+        picks.append(selection)
         if len(picks) == count:
             return picks
     raise ValueError(
@@ -194,16 +196,19 @@ def suggest_named_club_face_views(stream, manifest, data):
         "native_camera_diagnostic", "synthetic_camera_setup_fixture",
     ):
         raise ValueError("Use a finalized original local board-and-club recording")
+    with_receipts = data.get("include_board_receipts", False)
+    if not isinstance(with_receipts, bool):
+        raise ValueError("Board receipt option must be boolean")
     _, sidecar, club_board = _named_club_board(data, manifest)
     frames = manifest["mode"], {entry["index"]: entry for entry in manifest["frames"]}
     seen = set()
     return {
-        "club_board": club_board,
+        **({"club_board": club_board} if with_receipts else {}),
         "fit_views": _pick_review_frames(
-            stream, frames, sidecar["fit_images"], 3, seen,
+            stream, frames, sidecar["fit_images"], 3, seen, include_board_receipts=with_receipts,
         ),
         "validation_views": _pick_review_frames(
-            stream, frames, sidecar["validation_images"], 2, seen,
+            stream, frames, sidecar["validation_images"], 2, seen, include_board_receipts=with_receipts,
         ),
     }
 

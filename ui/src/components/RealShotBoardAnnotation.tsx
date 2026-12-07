@@ -331,7 +331,7 @@ export function RealShotBoardAnnotation({
           rigid_board_attachment_confirmed: true,
           optics_candidate_json: await source.text(),
           ...scale,
-          ...(kind === 'named' && { named_club_review: namedViewReview }),
+          ...(kind === 'named' && { named_club_review: namedViewReview, include_board_receipts: true }),
           ...(kind !== 'named' && !repair && guidedNavigation && !faceMode && { prefer_visible_marker_anchor: true }),
           ...(repair && { recheck_annotations: annotations, assisted_frame_hashes: [...assistedHashes] }),
           ...(replaceIndex !== undefined && { replace_annotation_index: replaceIndex }),
