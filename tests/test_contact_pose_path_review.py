@@ -211,3 +211,34 @@ def test_samples_between_nominal_and_band_edges_contribute_to_radial_bounds():
     assert impact is not None
     assert impact.x_mm == pytest.approx(.25, abs=1e-6)
     assert impact.radial_bounds_mm[0] == pytest.approx(0., abs=1e-6)
+
+
+def test_following_rotation_across_the_before_pose_branch_withholds_only_the_comparison():
+    from openflight.camera.contact_pose_path_review import review_contact_pose_path
+    from openflight.camera.real_shot_metric import ContactHypothesis
+
+    profile, before, after = scene(outgoing_x=0., approach=(0., 0., 4.))
+    left = before.camera_from_face
+    right = after.camera_from_face
+
+    def pose_at(degrees, position):
+        step, _ = cv.Rodrigues(np.array([0., 0., np.deg2rad(degrees)]))
+        return RigidFrameTransform(left.rotation @ step, position)
+
+    end = ContactHypothesis(pose_at(145, right.translation_mm), after.ball_center_camera_mm)
+    following_xyz = 2 * right.translation_mm - left.translation_mm
+    broad = review_contact_pose_path(
+        profile, pose_at(-145, following_xyz), before, end, neighbor="following",
+    )
+    assert broad.baseline is not None
+    assert broad.three_pose is None
+    assert "single local orientation branch" in broad.three_pose_reason
+
+    same_branch = review_contact_pose_path(
+        profile, pose_at(155, following_xyz), before, end, neighbor="following",
+    )
+    assert same_branch.three_pose is not None
+    nearer = review_contact_pose_path(
+        profile, pose_at(-145, 2 * left.translation_mm - right.translation_mm), before, end,
+    )
+    assert nearer.three_pose is not None

@@ -33,14 +33,23 @@ class ContactPosePathReview:
     sensor_contact_time_known: Literal[False] = field(init=False, default=False)
 
 
-def _local_vects(before, neighbors):
-    rotations = tuple(cv.Rodrigues(before.rotation.T @ pose.rotation)[0].ravel()
-                      for pose in neighbors)
-    if any(np.linalg.norm(vector) >= np.pi - .001 for vector in rotations):
+def _local_vects(before, neighbors, neighbor):
+    rotations = np.stack([
+        cv.Rodrigues(before.rotation.T @ pose.rotation)[0].ravel() for pose in neighbors
+    ])
+    half_angles = 0.5 * np.linalg.norm(rotations, axis=1)
+    if np.any(2. * half_angles >= np.pi - .001):
         raise ValueError("The adjacent poses do not establish a unique local orientation")
+    if neighbor == "following":
+        # The positive-scalar quaternion lift represents the two principal
+        # logs in the before-pose chart. A negative dot means their shortest
+        # connecting rotation leaves that chart, even if both nodes are inside.
+        vectors = 0.5 * rotations * np.sinc(half_angles[:, None] / np.pi)
+        cover_dot = np.prod(np.cos(half_angles)) + vectors[0] @ vectors[1]
+        if cover_dot <= np.cos(0.5 * (np.pi - .001)):
+            raise ValueError("The following poses do not share a single local orientation branch")
     translations = np.stack([pose.translation_mm - before.translation_mm for pose in neighbors])
-    return np.stack(rotations), translations
-
+    return rotations, translations
 
 def _quadratic(before, after, local, neighbor, fractions):
     rotation_vectors, translations = local
@@ -87,7 +96,7 @@ def review_contact_pose_path(profile, neighbor_pose, before, after, *, neighbor=
     last = after.camera_from_face
     neighbors = (last, neighbor_pose) if neighbor == "following" else (neighbor_pose, last)
     try:
-        local = _local_vects(before.camera_from_face, neighbors)
+        local = _local_vects(before.camera_from_face, neighbors, neighbor)
     except ValueError as error:
         return ContactPosePathReview(baseline, reason, None, str(error))
     three_pose, comparison_reason = _outcome(
