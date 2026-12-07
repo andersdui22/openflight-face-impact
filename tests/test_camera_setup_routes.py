@@ -328,3 +328,28 @@ def test_optics_rescue_upload_rejects_malformed_zip_without_disclosing_data(monk
     )
     assert response.status_code == 422 and response.headers["Cache-Control"] == "no-store"
     assert b"unrelated" not in response.data
+
+
+def test_club_marker_pattern_checks_known_axes_and_single_dot_losses_without_camera(monkeypatch):
+    monkeypatch.setattr(server, "mock_mode", True)
+    monkeypatch.setattr(server, "windows_usb_runtime", None)
+    client = server.app.test_client()
+    request = {"club": "Synthetic", "width": 640, "height": 480}
+    patterns = [
+        ([[100, 100], [150, 100], [150, 140], [100, 140]], "ambiguous"),
+        ([[100, 100], [167, 107], [146, 150], [107, 130]], "matched_full"),
+        ([[100, 100], [167, 107], [146, 150], [107, 130], [125, 103]], "matched_full"),
+    ]
+    for points, expected in patterns:
+        response = client.post(BASE + "club-marker-pattern-review", headers=HEADERS,
+                               json={**request, "reference_px": points})
+        assert response.status_code == 200, response.json
+        assert response.json["full"] == expected
+        assert response.json["physically_validated"] is False
+        assert [row["missing_slot"] for row in response.json["single_omissions"]] == list(range(1, len(points) + 1))
+        if expected == "matched_full":
+            assert all(row["status"] == "matched_partial" for row in response.json["single_omissions"])
+        assert server.windows_usb_runtime is None
+    invalid = client.post(BASE + "club-marker-pattern-review", headers=HEADERS,
+                          json={**request, "reference_px": [[-1, 0]] * 4})
+    assert invalid.status_code == 422

@@ -295,6 +295,10 @@ def _camera_action(action, server):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return {"error": "Expected camera setup JSON"}, 400
+    if action == "club-marker-pattern-review":
+        from .real_shot_marker_profile import review_marker_reference
+
+        return review_marker_reference(data), 200, {"Cache-Control": "no-store"}
     if action == "club-mesh-scale-review":
         from .club_mesh_scale_review import review_club_mesh_scale
 
