@@ -83,12 +83,21 @@ def _clip(tmp, camera, size, matrix, relative, *, nv12=False):
 
 @pytest.fixture
 def archives(tmp_path, monkeypatch, request):
-    nv12 = getattr(request, "param", False)
+    mode = getattr(request, "param", False)
+    nv12 = bool(mode)
     first = _clip(tmp_path, "primary", (640, 480), np.array(
         [[670., 0, 320.], [0, 670., 240.], [0, 0, 1.]]), (np.eye(3), np.zeros(3)), nv12=nv12)
     truth = cv.Rodrigues(np.array([.15, -.15, .08]))[0], np.array([-65., 42., 33.])
-    second = _clip(tmp_path, "overhead", (960, 720), np.array(
-        [[1150., 0, 480.], [0, 1140., 360.], [0, 0, 1.]]), truth, nv12=nv12)
+    if mode == "converging":
+        center = np.array([3., 1., 350.])
+        rotation = cv.Rodrigues(np.array([0., .22, 0.]))[0]
+        truth = rotation, center - rotation @ center
+        size = (640, 480)
+        matrix = np.array([[670., 0, 320.], [0, 670., 240.], [0, 0, 1.]])
+    else:
+        size = (960, 720)
+        matrix = np.array([[1150., 0, 480.], [0, 1140., 360.], [0, 0, 1.]])
+    second = _clip(tmp_path, "overhead", size, matrix, truth, nv12=nv12)
     manifests = {entry[0]: entry[1] for entry in (first, second)}
     for directory, manifest in manifests.items():
         rows = manifest["frames"]
@@ -279,6 +288,11 @@ def test_stationary_ball_route_checks_original_optical_rims_not_submitted_center
     result = reply.json["stationary_ball_check"]
     assert np.linalg.norm(result["triangulated_center_in_primary_mm"] - point) < 3.
     assert result["source_hashes"] == [packet["primary"]["frame_sha256"], packet["secondary"]["frame_sha256"]]
+    for side in ("primary", "secondary"):
+        optics = json.loads(data[f"{side}_optics_candidate_json"])
+        width, height = (optics["mode"][key] for key in ("width", "height"))
+        payload = (tmp_path / packet[side]["recording_id"] / "frames.bin").read_bytes()
+        assert result[f"{side}_source"]["original_luma_sha256"] == sha256(payload[:width * height]).hexdigest()
     assert min(result[key]["original_rim_samples"] for key in ("primary_source", "secondary_source")) >= 20
     assert not result["eligible_for_live_impact"]
     assert not result["physically_validated"]
@@ -483,3 +497,28 @@ def test_static_fit_and_check_cannot_share_the_same_nv12_luminance(archives, tmp
     })
     assert result.status_code == 422, result.json
     assert "reused" in result.json["error"]
+
+
+@pytest.mark.parametrize("archives", ("converging",), indirect=True)
+def test_static_ball_crosscheck_rejects_relabelled_identical_luminance(archives, tmp_path):
+    data, truth = archives
+    packet, _ = _static_ball_packet(tmp_path, data, truth)
+    first, second = packet["primary"], packet["secondary"]
+    primary = (tmp_path / first["recording_id"] / "frames.bin").read_bytes()
+    secondary_path = tmp_path / second["recording_id"]
+    size = 640 * 480
+    secondary = primary[:size] + bytes([130]) * (size // 2)
+    second["frame_sha256"] = sha256(secondary).hexdigest()
+    assert second["frame_sha256"] != first["frame_sha256"]
+    (secondary_path / "frames.bin").write_bytes(secondary)
+    (secondary_path / "frames.jsonl").write_text(json.dumps({
+        "index": 0, "offset": 0, "size": len(secondary), "sha256": second["frame_sha256"],
+    }) + "\n", encoding="utf-8")
+    data["stationary_ball_check"] = packet
+    client = server.app.test_client()
+    reply = client.post(
+        "/api/face-impact/camera-setup/static-camera-pair-review", json=data,
+        headers={"X-OpenFlight-Camera-Setup": "1", "X-OpenFlight-Physical-Camera": "test-token"},
+    )
+    assert reply.status_code == 422, reply.json
+    assert "identical stationary-ball luminance" in reply.json["error"]

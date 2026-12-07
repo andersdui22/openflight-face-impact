@@ -268,6 +268,7 @@ def _stationary_ball_view(load, side, packet):
     return StationaryBallView(side.camera, entry["sha256"], rim.samples_xy_px), {
         "recording_id": manifest["id"], "index": index,
         "original_frame_sha256": entry["sha256"], "original_rim_samples": len(rim.samples_xy_px),
+        "original_luma_sha256": sha256(image.tobytes()).hexdigest(),
     }
 
 
@@ -282,6 +283,8 @@ def _static_ball_check(load, sources, review, packet):
         _stationary_ball_view(load, side, packet[key])
         for side, key in zip(sources, ("primary", "secondary"), strict=True)
     )
+    if a_source["original_luma_sha256"] == b_source["original_luma_sha256"]:
+        raise ValueError("Both cameras supplied identical stationary-ball luminance")
     limits = StaticBallDepthLimits(
         packet["min_parallax_deg"], packet["max_ray_separation_mm"],
         packet["max_same_center_delta_mm"], .003,
