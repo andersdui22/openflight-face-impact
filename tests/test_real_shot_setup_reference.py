@@ -174,3 +174,19 @@ def test_preview_coordinates_match_the_same_image_without_claiming_identity(coun
     assert displayed.shape == image.shape
     assert all(displayed[y, x+1] > 220 for x, y in points)
     assert "reference_px" not in result
+
+
+def test_live_setup_does_not_switch_club_from_a_plausible_fifth_reflection():
+    from openflight.camera.real_shot_setup_reference import live_setup_reference
+    from openflight.camera.triggered_buffer import CameraFrame
+
+    points = [(45, 37), (100, 39), (46, 70), (104, 76), (76, 29)]
+    frames = [CameraFrame(image, i, i, 0, 0) for i, image in enumerate(_images(points))]
+    report = live_setup_reference(frames, {
+        "profiles": [
+            {"reference_px": [[x, y] for x, y in points[:4]]},
+            {"reference_px": [[x, y] for x, y in points]},
+        ],
+    })
+    assert report["count"] == 5
+    assert report["recognition"] is None
