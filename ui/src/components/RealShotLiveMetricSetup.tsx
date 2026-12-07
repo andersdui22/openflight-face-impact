@@ -128,6 +128,7 @@ export function RealShotLiveMetricSetup({
   const [error, setError] = useState('');
   const [referenceOrder, setReferenceOrder] = useState(prior?.reference_marker_ids.join(', ') ?? '');
   const [referenceConfirmed, setReferenceConfirmed] = useState(false);
+  const [reviewOrderProposed, setReviewOrderProposed] = useState(false);
   const [manualSlots, setManualSlots] = useState<Partial<Record<number, string>>>({});
   const family: Family = faceChoice === 'hybrid-planar' || faceChoice === 'hybrid-curved' ? 'hybrid' : faceChoice;
   const curved = faceChoice === 'driver' || faceChoice === 'wood' || faceChoice === 'hybrid-curved';
@@ -143,11 +144,23 @@ export function RealShotLiveMetricSetup({
   function changeOrder(order: string) {
     setReferenceOrder(order);
     setReferenceConfirmed(false);
+    setReviewOrderProposed(false);
   }
 
   function changeSlot(index: number, label: string) {
     setManualSlots((slots) => ({ ...slots, [index]: label || undefined }));
     changeOrder(markerIds.map((_, slot) => (slot === index ? label || '-' : assigned[slot] || '-')).join(', '));
+  }
+
+  function proposeReviewedOrder() {
+    if (!fromReview || !reviewedGeometry || !clubBinding || draftReview?.binding !== clubBinding) return;
+    if (reviewedGeometry.markers.length !== markerIds.length) return;
+    setManualSlots({});
+    // Draft aliases follow the exact already-reviewed image-slot order.
+    changeOrder(markerIds.join(', '));
+    setReviewOrderProposed(true);
+    setError('');
+    setNotice('Suggested from the saved reference. Verify every marker against the club before confirming.');
   }
 
   function loadReviewedGeometry() {
@@ -219,7 +232,11 @@ export function RealShotLiveMetricSetup({
       ...(handedness === 'right' || handedness === 'left' ? { face_handedness: handedness } : {}),
       marker_ids_in_face_order: markerIds,
       reference_marker_ids: assigned,
-      marker_binding_source: value('bindingSource'),
+      marker_binding_source:
+        value('bindingSource') ||
+        (reviewOrderProposed && fromReview && confirmed
+          ? `Saved marker review for recording ${fromReview.recordingId}; visually confirmed`
+          : ''),
       reference_confirmed: confirmed,
       ball_radius_mm: Number(value('radius')),
       ball_radius_source: value('radiusSource'),
@@ -439,6 +456,14 @@ export function RealShotLiveMetricSetup({
                 No image slot has been assigned by loading this draft.
               </p>
             )}
+            {fromReview && draftReview?.binding === clubBinding && (
+              <p>
+                <button type="button" onClick={proposeReviewedOrder}>
+                  Suggest saved reference order
+                </button>{' '}
+                Uses only the order from the reviewed image reference. It does not confirm the labels.
+              </p>
+            )}
             <SavedMarkerLayout points={profile.reference_px} />
             <p>
               If you know a marker's physical identity, choose it in the slot menu before asking for a suggestion. Only
@@ -492,7 +517,12 @@ export function RealShotLiveMetricSetup({
             )}
             <label>
               Live marker identity source{' '}
-              <input name="bindingSource" defaultValue={fromReview ? '' : prior?.marker_binding_source} required />
+              <input
+                name="bindingSource"
+                defaultValue={fromReview ? '' : prior?.marker_binding_source}
+                placeholder={reviewOrderProposed ? 'Use the saved review after visual confirmation' : undefined}
+                required={!reviewOrderProposed}
+              />
             </label>
             <label>
               Live measured ball radius (mm){' '}
