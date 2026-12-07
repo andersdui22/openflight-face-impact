@@ -141,3 +141,46 @@ def test_independent_target_angle_bound_can_withhold_same_original_motion():
     result = review_replay_swing_path(**case)
     assert result.classification == "inconclusive"
     assert result.reason == "local_segments_disagree_or_overlap_neutral_zone"
+
+
+@pytest.mark.parametrize(("threshold", "bracket", "confirmed", "expected"), [
+    (140, [3, 4], 5, "in_to_out"),
+    (254, [3, 4], 5, "inconclusive"),
+    (140, [2, 3], 4, "inconclusive"),
+    (140, [3, 4], 6, "inconclusive"),
+    (None, [3, 4], 5, "inconclusive"),
+    (True, [3, 4], 5, "inconclusive"),
+])
+def test_automatic_replay_only_corroborates_its_saved_detector_and_departure(
+    threshold, bracket, confirmed, expected,
+):
+    from openflight.camera.recorded_swing_path import review_recorded_swing_path
+
+    raw, manifest, inputs = _recorded_case(True)
+    event = {
+        "replay_departure_bracket_indexes": bracket,
+        "replay_confirmation_frame_index": confirmed,
+    }
+    if threshold is not None:
+        event["detection_settings"] = {
+            "threshold": threshold, "minimum_area": 130, "marker_threshold": 210,
+        }
+    manifest.update(capture_purpose="automatic_shot_window", automatic_shot=event)
+    result = review_recorded_swing_path(raw, manifest, (0, 6), **inputs)
+    assert result.classification == expected
+    assert result.physically_validated is False
+    if expected == "inconclusive":
+        assert result.reason == "need_bound_observed_ball_departure"
+
+
+def test_imported_partial_automatic_receipt_cannot_be_used_as_manual_replay():
+    from openflight.camera.recorded_swing_path import review_recorded_swing_path
+
+    raw, manifest, inputs = _recorded_case(True)
+    manifest["automatic_shot"] = {
+        "replay_departure_bracket_indexes": [3, 4],
+        "detection_settings": {"threshold": 140, "minimum_area": 130, "marker_threshold": 210},
+    }
+    result = review_recorded_swing_path(raw, manifest, (0, 6), **inputs)
+    assert result.classification == "inconclusive"
+    assert result.reason == "need_bound_observed_ball_departure"

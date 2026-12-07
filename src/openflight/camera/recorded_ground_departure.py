@@ -10,6 +10,7 @@ from .ground_departure_order import compare_ground_to_ball_departure
 from .ground_replay_evidence import _window_issue
 from .live_address_ball import stationary_ball_contradicts_departure
 from .live_ball_occlusion import unsupported_ball_occlusion
+from .native_replay_detector import saved_detector_settings
 from .real_shot_live_optical import live_optical_rim
 from .real_shot_tracking import RealShotTracker
 from .recording_observations import decode_recorded_luma
@@ -43,11 +44,33 @@ def _supported_departure(report, observations):
     return before, after
 
 
+def _automatic_departure_receipt(manifest, origins):
+    event = manifest.get("automatic_shot")
+    settings = saved_detector_settings(event)
+    bracket = event.get("replay_departure_bracket_indexes")
+    confirm = event.get("replay_confirmation_frame_index")
+    if not isinstance(bracket, list) or len(bracket) != 2 or any(
+        not isinstance(i, int) or isinstance(i, bool) for i in (*bracket, confirm)
+    ):
+        raise ValueError("The automatic shot departure receipt is incomplete")
+    before, after = bracket
+    frame_indexes = {origin.frame_index for origin in origins}
+    if after != before + 1 or confirm != after + 1 or not {before, after, confirm} <= frame_indexes:
+        raise ValueError("The automatic shot departure receipt must match this original window")
+    return settings, (before, after)
+
+
 def ground_ball_departure_sources(stream, manifest, origins):
     """Return original receipts for an independently corroborated ball departure."""
     if len(origins) < 5 or _window_issue(origins) is not None:
         return None
-    tracker = RealShotTracker()
+    settings, expected = {}, None
+    if manifest.get("capture_purpose") == "automatic_shot_window" or "automatic_shot" in manifest:
+        try:
+            settings, expected = _automatic_departure_receipt(manifest, origins)
+        except ValueError:
+            return None
+    tracker = RealShotTracker(**settings)
     observations = []
     for origin in origins:
         i = origin.frame_index
@@ -56,7 +79,7 @@ def ground_ball_departure_sources(stream, manifest, origins):
         tracker.observe_image(image, i, detect_clubhead=False)
         observations.append((i, SimpleNamespace(image=image), False))
     bracket = _supported_departure(tracker.report(), observations)
-    if bracket is None:
+    if bracket is None or (expected is not None and bracket != expected):
         return None
     by_index = {origin.frame_index: origin for origin in origins}
     return tuple(by_index[i] for i in bracket)
