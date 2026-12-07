@@ -1,6 +1,7 @@
 """Development-only local interpolation from an already qualified full rim."""
 
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Literal
 
 import numpy as np
@@ -56,7 +57,7 @@ def _interpolated_luminance(image, positions, clip, mask):
     return value
 
 
-def _find_crossings(values, positions, middle):
+def _find_crossings(values, positions, middle, *, sample=None):
     descending = (values[:, :-1] > middle) & (values[:, 1:] <= middle)
     if (np.any(descending.sum(axis=1) != 1)
             or np.any(np.diff(values, axis=1) > _MAX_UPWARD_CODE)):
@@ -69,7 +70,16 @@ def _find_crossings(values, positions, middle):
         raise ValueError("Subpixel rim has insufficient local edge contrast")
     fraction = (inner - middle) / drop
     start, stop = positions[rows, indexes], positions[rows, indexes + 1]
-    return start + fraction[:, None] * (stop - start)
+    if sample is None:
+        return start + fraction[:, None] * (stop - start)
+    # Along a diagonal the bilinear surface is not generally linear.
+    # Bisect only the already-qualified half-pixel bracket; each midpoint
+    # retains the original clipping and foreground checks.
+    for _ in range(14):
+        midpoint = (start + stop) * .5
+        inside = (sample(midpoint) > middle)[:, None]
+        start, stop = np.where(inside, midpoint, start), np.where(inside, stop, midpoint)
+    return (start + stop) * .5
 
 
 def review_subpixel_optical_rim(
@@ -86,8 +96,8 @@ def review_subpixel_optical_rim(
     original = candidate.samples_xy_px.copy()
     positions = _ray_centers(original, candidate.fitted_center_xy_px)
     mask = None if exclusion_mask is None else np.asarray(exclusion_mask)
-    values = _interpolated_luminance(np.asarray(image), positions, clip, mask)
-    refined = _find_crossings(values, positions, middle)
+    sample = partial(_interpolated_luminance, np.asarray(image), clip=clip, mask=mask)
+    refined = _find_crossings(sample(positions), positions, middle, sample=sample)
     original.setflags(write=False)
     refined.setflags(write=False)
     return SubpixelRimReview(original, refined, middle)
