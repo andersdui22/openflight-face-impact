@@ -205,6 +205,7 @@ def review_static_recording_pair(primary, secondary, data, *, load):
     review = review_static_camera_pair(
         sources[0].camera, sources[1].camera, boards[0], pairs[:len(fit)], pairs[len(fit):],
         measured_pitch_confirmed=True,
+        include_fit_sensitivity=data.get("include_fit_sensitivity", False),
     )
     transform = review.secondary_from_primary
     return {
@@ -224,6 +225,7 @@ def review_static_recording_pair(primary, secondary, data, *, load):
         "held_out": [asdict(score) | binding for score, binding in
                      zip(review.held_out, provenance[len(fit):], strict=True)],
         "evidence_class": "operator_reviewed_static_board_candidate",
+        **({"fit_sensitivity": asdict(review.fit_sensitivity)} if review.fit_sensitivity else {}),
         "physically_validated": review.physically_validated,
         "exposure_sync_verified": review.exposure_sync_verified,
         "eligible_for_live_impact": review.eligible_for_live_impact,

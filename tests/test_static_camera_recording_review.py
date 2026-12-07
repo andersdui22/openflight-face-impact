@@ -130,6 +130,29 @@ def test_recording_review_uses_exact_frames_and_does_not_save_or_enable_fusion(a
     assert before == {p: sha256(p.read_bytes()).digest() for p in tmp_path.glob("*/*")}
 
 
+
+def test_static_route_opt_in_fit_sensitivity_is_not_a_measurement(archives):
+    data, _ = archives
+    endpoint = "/api/face-impact/camera-setup/static-camera-pair-review"
+    headers = {
+        "X-OpenFlight-Camera-Setup": "1",
+        "X-OpenFlight-Physical-Camera": "test-token",
+    }
+    client = server.app.test_client()
+    baseline = client.post(endpoint, json=data, headers=headers)
+    response = client.post(endpoint, json={**data, "include_fit_sensitivity": True}, headers=headers)
+    assert response.status_code == baseline.status_code == 200
+    output = response.json
+    assert output.pop("fit_sensitivity") == {
+        "status": "needs_four_to_six_fit_pairs",
+        "attempted": 0, "supported": 0, "unresolved_pair_ids": [],
+        "max_relative_rotation_delta_deg": None, "max_secondary_center_delta_mm": None,
+    }
+    assert baseline.json == output
+    assert not output["physically_validated"] and not output["exposure_sync_verified"]
+    assert client.post(endpoint, json={**data, "include_fit_sensitivity": "true"}, headers=headers).status_code == 422
+
+
 def test_mismatched_hash_and_actual_payload_corruption_fail(archives, tmp_path):
     data, _truth = archives
     first = data["fit_pairs"][0]["primary"]

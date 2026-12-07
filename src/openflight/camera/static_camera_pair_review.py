@@ -68,6 +68,18 @@ class StaticBoardPairScore:
 
 
 @dataclass(frozen=True)
+class StaticPairFitSensitivity:
+    """Observed variation between static model fits, not a physical error bound."""
+
+    status: str
+    attempted: int = 0
+    supported: int = 0
+    unresolved_pair_ids: tuple[str, ...] = ()
+    max_secondary_center_delta_mm: float | None = None
+    max_relative_rotation_delta_deg: float | None = None
+
+
+@dataclass(frozen=True)
 class StaticCameraPairReview:
     """Maps primary optical coordinates into secondary optical coordinates."""
 
@@ -80,6 +92,7 @@ class StaticCameraPairReview:
     physically_validated: bool = False
     exposure_sync_verified: bool = False
     eligible_for_live_impact: bool = False
+    fit_sensitivity: StaticPairFitSensitivity | None = None
 
 
 @dataclass(frozen=True)
@@ -202,6 +215,28 @@ def _scores(cv, objects, transform, optics, views):
                                    pair.source.secondary.frame_sha256, errors[0], errors[1])
 
 
+def _fit_subset_sensitivity(cv, objects, fitting, lenses, baseline):
+    if not 4 <= len(fitting) <= 6:
+        return StaticPairFitSensitivity("needs_four_to_six_fit_pairs")
+    center = baseline.inverse().translation_mm
+    distances, angles, unresolved = [], [], []
+    for index, pair in enumerate(fitting):
+        subset = (*fitting[:index], *fitting[index + 1:])
+        try:
+            alternative = _refine(cv, objects, subset, lenses)
+            tuple(_scores(cv, objects, alternative, lenses, subset))
+        except (ValueError, cv.error, np.linalg.LinAlgError):
+            unresolved.append(pair.source.pose_id)
+            continue
+        distances.append(float(np.linalg.norm(alternative.inverse().translation_mm - center)))
+        cosine = (np.trace(baseline.rotation.T @ alternative.rotation) - 1.) / 2.
+        angles.append(float(np.degrees(np.arccos(np.clip(cosine, -1., 1.)))))
+    return StaticPairFitSensitivity(
+        "unresolved_subset" if unresolved else "assessed", len(fitting), len(distances),
+        tuple(unresolved), max(distances, default=None), max(angles, default=None),
+    )
+
+
 def review_static_camera_pair(  # pylint: disable=too-many-arguments
     primary: StaticCameraOptics,
     secondary: StaticCameraOptics,
@@ -210,6 +245,7 @@ def review_static_camera_pair(  # pylint: disable=too-many-arguments
     held_out: tuple[StaticBoardPair, ...],
     *,
     measured_pitch_confirmed: bool,
+    include_fit_sensitivity: bool = False,
 ) -> StaticCameraPairReview:
     """Fit on three or more independent static pairs; independently cross-project holdouts."""
     import cv2 as cv  # pylint: disable=import-outside-toplevel,no-member
@@ -218,6 +254,8 @@ def review_static_camera_pair(  # pylint: disable=too-many-arguments
     bindings = tuple(_binding(camera) for camera in cameras)
     if bindings[0][0] == bindings[1][0]:
         raise ValueError("two distinct physical camera identities are required")
+    if not isinstance(include_fit_sensitivity, bool):
+        raise ValueError("Fit sensitivity must be explicitly enabled or disabled")
     if measured_pitch_confirmed is not True:
         raise ValueError("confirm board pitch was measured at current print or display scale")
     if len(fit) < 3 or len(held_out) < 2 or len(fit) + len(held_out) > _MAX_PAIRS:
@@ -234,6 +272,8 @@ def review_static_camera_pair(  # pylint: disable=too-many-arguments
             *bindings, board, relative,
             tuple(_scores(cv, objects, relative, lenses, fitting)),
             tuple(_scores(cv, objects, relative, lenses, independent)),
+            fit_sensitivity=_fit_subset_sensitivity(cv, objects, fitting, lenses, relative)
+            if include_fit_sensitivity else None,
         )
     except cv.error as error:  # pylint: disable=no-member
         raise ValueError("OpenCV could not review the static camera pair") from error

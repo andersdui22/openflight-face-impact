@@ -300,6 +300,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   await face.getByRole('button', { name: 'Remove frame 4', exact: true }).click();
   await expect(result).toHaveCount(0);
   await expect(review).toBeDisabled();
+  let includeMeasuredCurvature = false;
   await page.route('**/api/face-impact/camera-setup/multiview-face-surface', (route) => {
     const payload = route.request().postDataJSON();
     expect(payload.id).toBe(same);
@@ -323,6 +324,7 @@ test('fits optics with automatic frame selection and reuses it with a matching r
       json: {
         schema: 'openflight-recorded-club-surface-review-v1',
         surface: 'curved',
+        ...(includeMeasuredCurvature && { bulge_radius_mm: 255, roll_radius_mm: 280 }),
         review_preview: {
           outline_xy: [
             [-40, -25],
@@ -417,7 +419,10 @@ test('fits optics with automatic frame selection and reuses it with a matching r
               [8, 6],
               [8, 1],
             ],
-            marker_geometry_review: { recording_id: same },
+            marker_geometry_review: {
+              recording_id: same,
+              markers_by_reference_index: Array.from({ length: 4 }, (_, i) => ({ marker_id: `marker-${i}` })),
+            },
           },
         ],
       });
@@ -505,6 +510,14 @@ test('fits optics with automatic frame selection and reuses it with a matching r
     await surfaceResult.screenshot({ path: process.env.OPENFLIGHT_NAMED_SURFACE_SCREENSHOT, type: 'jpeg' });
   }
   await surfaceResult.getByRole('button', { name: 'Save surface review for this club' }).click();
+  await expect(surface.getByRole('alert')).toHaveText('Review the exact original fitting and independent views again.');
+  expect(await page.evaluate(() => localStorage.getItem('openflight.face-impact.player-club-profiles.v2'))).toBe(
+    clubBag
+  );
+  includeMeasuredCurvature = true;
+  await surfaceReview.click();
+  await expect(surfaceResult).toContainText('Synthetic driver: compared 4 saved markers');
+  await surfaceResult.getByRole('button', { name: 'Save surface review for this club' }).click();
   const savedNotice = surface.getByText('Saved a review for Synthetic driver. Live calibration is unchanged.');
   await expect(savedNotice).toBeVisible();
   if (process.env.OPENFLIGHT_SAVED_SURFACE_SCREENSHOT) {
@@ -513,7 +526,18 @@ test('fits optics with automatic frame selection and reuses it with a matching r
   const savedBag = await page.evaluate(() => localStorage.getItem('openflight.face-impact.player-club-profiles.v2')!);
   const { recorded_surface_reviews: savedReviews, ...untouched } = JSON.parse(savedBag).profiles[0];
   expect(untouched).toEqual(JSON.parse(clubBag).profiles[0]);
-  expect(savedReviews).toMatchObject([{ recordingId: same, physicallyValidated: false, metricImpactReady: false }]);
+  expect(savedReviews).toMatchObject([
+    {
+      recordingId: same,
+      physicallyValidated: false,
+      metricImpactReady: false,
+      markerGeometry: {
+        bulgeRadiusMm: 255,
+        rollRadiusMm: 280,
+        markers: Array.from({ length: 4 }, (_, i) => ({ markerId: `marker-${i}`, xyzMm: [i * 3, 10, 0] })),
+      },
+    },
+  ]);
   await surface.getByLabel('I confirm this is the same physical club', { exact: false }).check();
   await surfaceReview.click();
   await expect(surfaceResult).toContainText('Synthetic driver: compared 4 saved markers');
