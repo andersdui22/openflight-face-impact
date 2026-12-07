@@ -10,6 +10,7 @@ import numpy as np
 
 from .contact_pose_path_review import review_native_contact_pose_path
 from .continuous_recording import read_payload
+from .live_native_rim_size_review import review_native_rim_size
 from .live_subpixel_ball_review import review_native_subpixel_ball
 from .live_subpixel_pose_review import review_native_subpixel_pose
 from .native_partial_contact_rim import (
@@ -173,7 +174,8 @@ def review_recorded_native_partial_rim(stream, manifest, data):
         raise ValueError("Choose the open original recording")
     operation = data.get("operation", "review")
     if operation not in (
-        "review", "suggest_foreground", "compare_pose_paths", "compare_subpixel", "review_partial_markers",
+        "review", "suggest_foreground", "compare_pose_paths", "compare_subpixel",
+        "review_partial_markers", "stress_ball_rim",
     ):
         raise ValueError("Choose a supported native Replay review")
     allow_earlier = data.get("allow_earlier_address", False)
@@ -219,6 +221,20 @@ def review_recorded_native_partial_rim(stream, manifest, data):
             "comparison": _subpixel_variants(
                 prepared, rows, report, shots[0], clipped_wings=clipped_wings,
             ),
+            "physically_validated": False, "sensor_contact_time_known": False,
+        }
+    if operation == "stress_ball_rim":
+        stress = review_native_rim_size(prepared, rows, report, shots[0])
+        return {
+            **scope, "status": "conditional_ball_rim_stress",
+            "frame_indexes": stress.frame_indexes,
+            "delivery_sequences": stress.delivery_sequences,
+            "original_luma_sha256": stress.original_luma_sha256,
+            "size_shifts": {
+                "attempted": stress.attempted, "supported": stress.supported,
+                "largest_supported_shift_mm": stress.largest_supported_shift_mm,
+            },
+            "sector_omissions": asdict(stress.sector_omissions),
             "physically_validated": False, "sensor_contact_time_known": False,
         }
     if operation == "compare_pose_paths":

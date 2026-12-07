@@ -39,6 +39,17 @@ def radial_rim_scenarios(points):
             yield (values + step * directions).tolist()
 
 
+def rim_quadrant_omissions(points):
+    """Drop each occupied camera-image quadrant after locating the fitted centre."""
+    model = _radial_model(points)
+    if model is None:
+        return
+    values, directions = model
+    sectors = (directions[:, 0] >= 0).astype(int) + 2 * (directions[:, 1] >= 0)
+    for sector in np.unique(sectors):
+        yield values[sectors != sector].tolist()
+
+
 def _radial_cases(endpoint):
     for points in radial_rim_scenarios(endpoint["silhouette_rim_px"]):
         yield (None, ()) if points is None else ({**endpoint, "silhouette_rim_px": points}, points)
