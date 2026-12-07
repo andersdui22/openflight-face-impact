@@ -28,6 +28,19 @@ type Review = {
   held_out_max_px: number;
 };
 
+type Repeatability = {
+  schema: 'openflight-ground-board-repeatability-v1';
+  recording_id: string;
+  frame_indexes: [number, number, number];
+  payload_sha256: [string, string, string];
+  physically_validated: false;
+  archived: false;
+  max_target_change_deg: number;
+  max_normal_change_deg: number;
+  max_plane_shift_mm: number;
+  max_held_out_error_px: number;
+};
+
 export function RealShotGroundBoardReview({
   recordingId,
   frameIndex,
@@ -46,6 +59,9 @@ export function RealShotGroundBoardReview({
   const [confirmed, setConfirmed] = useState(false);
   const [height, setHeight] = useState('');
   const [result, setResult] = useState<Review>();
+  const [unchanged, setUnchanged] = useState(false);
+  const [repeatability, setRepeatability] = useState<Repeatability>();
+  const [repeatabilityError, setRepeatabilityError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const objectUrl = useRef<string | null>(null);
@@ -61,11 +77,18 @@ export function RealShotGroundBoardReview({
   const canReview =
     !!selected && confirmed && height.trim() !== '' && Number.isFinite(Number(height)) && Number(height) >= 0;
 
+  function clearRepeatability() {
+    setUnchanged(false);
+    setRepeatability(undefined);
+    setRepeatabilityError('');
+  }
+
   async function load() {
     if (!optics || !frameSha || busy) return;
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
     setPreview(undefined);
     setResult(undefined);
+    clearRepeatability();
     setOrientation('');
     setConfirmed(false);
     setError('');
@@ -99,6 +122,7 @@ export function RealShotGroundBoardReview({
     if (!optics || !canReview || busy) return;
     setError('');
     setResult(undefined);
+    clearRepeatability();
     setBusy(true);
     try {
       const request = await setupRequest('continuous-ground-board-plane', {
@@ -126,6 +150,50 @@ export function RealShotGroundBoardReview({
       if (mounted.current) setResult(output);
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : 'Ground plane review failed.');
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function checkRepeatability() {
+    if (!optics || !canReview || !unchanged || !result || busy) return;
+    setRepeatability(undefined);
+    setRepeatabilityError('');
+    setBusy(true);
+    try {
+      const response = await setupRequest('continuous-ground-board-plane', {
+        operation: 'repeatability',
+        id: recordingId,
+        index: frameIndex,
+        frame_sha256: frameSha,
+        optics_candidate_json: optics.raw,
+        orientation_choice: Number(orientation),
+        surface_and_target_confirmed: true,
+        board_surface_offset_mm: Number(height),
+        reference_unchanged_confirmed: true,
+      });
+      const output = (await response.json()) as Repeatability;
+      if (
+        output.schema !== 'openflight-ground-board-repeatability-v1' ||
+        output.recording_id !== recordingId ||
+        output.frame_indexes?.length !== 3 ||
+        output.frame_indexes[0] !== frameIndex ||
+        output.payload_sha256?.length !== 3 ||
+        output.payload_sha256[0] !== frameSha ||
+        output.physically_validated !== false ||
+        output.archived !== false ||
+        ![
+          output.max_target_change_deg,
+          output.max_normal_change_deg,
+          output.max_plane_shift_mm,
+          output.max_held_out_error_px,
+        ].every((value) => Number.isFinite(value) && value >= 0)
+      )
+        throw new Error('The repeatability check does not match the reviewed original.');
+      if (mounted.current) setRepeatability(output);
+    } catch (failure) {
+      if (mounted.current)
+        setRepeatabilityError(failure instanceof Error ? failure.message : 'Original check views unavailable.');
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -189,6 +257,7 @@ export function RealShotGroundBoardReview({
                   setOrientation(event.target.value);
                   setConfirmed(false);
                   setResult(undefined);
+                  clearRepeatability();
                 }}
               >
                 <option value="">Choose and check the axes</option>
@@ -210,6 +279,7 @@ export function RealShotGroundBoardReview({
                 onChange={(event) => {
                   setHeight(event.target.value);
                   setResult(undefined);
+                  clearRepeatability();
                 }}
               />
             </label>
@@ -221,6 +291,7 @@ export function RealShotGroundBoardReview({
                 onChange={(event) => {
                   setConfirmed(event.target.checked);
                   setResult(undefined);
+                  clearRepeatability();
                 }}
               />
               I verified that the board is flat, the axes match the physical board, and +X points toward the target.
@@ -232,6 +303,37 @@ export function RealShotGroundBoardReview({
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {result && (
+        <details aria-label="Ground reference repeatability">
+          <summary>Check the same board axes on other originals</summary>
+          <p>Checks the fitted ground and target direction in two nearby originals without changing this setup.</p>
+          <label>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={unchanged}
+              onChange={(event) => {
+                setUnchanged(event.target.checked);
+                setRepeatability(undefined);
+                setRepeatabilityError('');
+              }}
+            />
+            The camera, board and physical target remained unchanged
+          </label>
+          <button type="button" disabled={!unchanged || busy} onClick={() => void checkRepeatability()}>
+            Check ground reference repeatability
+          </button>
+          {repeatabilityError && <p role="alert">{repeatabilityError}</p>}
+          {repeatability && (
+            <p role="status">
+              Original frames {repeatability.frame_indexes.join(', ')}. Maximum ground-normal change{' '}
+              {repeatability.max_normal_change_deg.toFixed(2)}°, target-line change{' '}
+              {repeatability.max_target_change_deg.toFixed(2)}°, and plane shift{' '}
+              {repeatability.max_plane_shift_mm.toFixed(1)} mm. Repeatability is not a physical accuracy bound.
+            </p>
+          )}
+        </details>
+      )}
       {result && (
         <div role="status">
           <p>Conditional ground-plane preview, not saved or physically validated.</p>
