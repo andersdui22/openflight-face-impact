@@ -52,9 +52,8 @@ def _candidate_pixels(image, threshold, *, accept_pixel=None):
 
 
 
-def _review_candidate_pixels(image, threshold):
+def _refine_candidate_pixels(image, candidates):
     """Refine each existing original-luma component independently, without making new detections."""
-    candidates = _candidate_pixels(image, threshold)
     pixels, basis = [], []
     for centroid in candidates:
         method = "original_luma_subpixel_candidate"
@@ -72,6 +71,10 @@ def _review_candidate_pixels(image, threshold):
             pixels.append(list(refined))
             basis.append(method)
     return np.asarray(pixels, dtype=np.float64).reshape(-1, 2), basis
+
+
+def _review_candidate_pixels(image, threshold):
+    return _refine_candidate_pixels(image, _candidate_pixels(image, threshold))
 
 
 def suggest_unlabelled_anchor_pixels(stream, manifest, data):
@@ -121,6 +124,32 @@ def _seed_geometry(candidate):
     })
 
 
+def _matching_signature(result):
+    return (
+        tuple((match.marker_id, match.candidate_index) for match in result.matches),
+        result.abstentions,
+    )
+
+
+def _refine_stable_suggestions(image, candidates, resolve):
+    baseline = resolve(candidates)
+    weighted = ["component_weighted_centroid"] * len(candidates)
+    if not baseline.matches:
+        return baseline, candidates, weighted
+    refined, basis = _refine_candidate_pixels(image, candidates)
+    if np.array_equal(refined, candidates):
+        return baseline, candidates, weighted
+    try:
+        alternative = resolve(refined)
+    except (ValueError, np.linalg.LinAlgError):
+        return baseline, candidates, weighted
+    # Subpixel edge shape can change localization, not which observed blob
+    # carries an ID suggestion. Never rescue ambiguity or assign new IDs.
+    if _matching_signature(baseline) != _matching_signature(alternative):
+        return baseline, candidates, weighted
+    return alternative, refined, basis
+
+
 def suggest_recording_marker_correspondence(stream, manifest, data):
     """Rebuild checked seed geometry and detect target pixels from the saved luma.
 
@@ -148,16 +177,22 @@ def suggest_recording_marker_correspondence(stream, manifest, data):
         raise ValueError("Choose a target with different luminance from all fit and held-out views")
     pixels = _candidate_pixels(image, threshold)
     anchor = _confirmed_anchor(data["annotations"], anchor_index, calibration.image_size)
-    result = associate_registered_candidates(
-        calibration, board, _seed_geometry(seed), anchor,
-        UnlabelledMarkerView(str(entry["index"]), calibration.image_size,
-                             np.asarray(target["board_pixels_px"]), pixels),
-        max_board_rms_px=1.0, max_assignment_error_px=2.0, min_assignment_margin_px=0.5,
-    )
+    geometry = _seed_geometry(seed)
+    corners = np.asarray(target["board_pixels_px"])
+
+    def resolve(candidates):
+        return associate_registered_candidates(
+            calibration, board, geometry, anchor,
+            UnlabelledMarkerView(str(entry["index"]), calibration.image_size, corners, candidates),
+            max_board_rms_px=1.0, max_assignment_error_px=2.0, min_assignment_margin_px=0.5,
+        )
+
+    result, pixels, basis = _refine_stable_suggestions(image, pixels, resolve)
     return {
         **asdict(result),
         "frame_sha256": entry["sha256"],
         "candidate_pixels_px": pixels.tolist(),
+        "localization_basis": basis,
         "marker_threshold": threshold,
         "evidence_class": "suggested_correspondence_requires_review",
     }
