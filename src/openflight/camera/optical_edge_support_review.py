@@ -184,6 +184,15 @@ def review_optical_edge_support(images, *, center_xy_px, radius_px, clip_level=2
     search = max(4.0, 0.25 * radius_px)
     half_steps = int(2 * search)
     search_radii = radius_px + np.arange(-half_steps, half_steps + 1) * 0.5
+    # The broad inner/outer bands extend at most 3.5 pixels from any
+    # searched radius. Their union is continuous at the 0.5 px search
+    # step. A core highlight or a crop corner does not corroborate edges.
+    used = (radial >= search_radii[0] - 3.5) & (radial <= search_radii[-1] + 3.5)
+    fingerprints = {sha256(crop[used].tobytes()).digest() for crop in crops}
+    if len(fingerprints) != len(crops):
+        raise ValueError(
+            "identical native luminance crops in the sampled edge bands cannot corroborate support"
+        )
     sector_index = np.floor((theta + _STEP_DEG * 0.5) / _STEP_DEG).astype(int) % _SECTORS
     sectors = []
     for index in range(_SECTORS):
