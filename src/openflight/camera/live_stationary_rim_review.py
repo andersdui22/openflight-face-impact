@@ -36,10 +36,17 @@ def _window_frames(observations, window, before):
         frames[index] = frame
     if set(frames) != required:
         raise ValueError("Address review needs all adjacent original frames")
-    sequences = tuple(_native_delivery_sequence(frames[index]) for index in (*window, before))
+    indexes = (*window, before)
+    sequences = tuple(_native_delivery_sequence(frames[index]) for index in indexes)
     if any(b != a + 1 for a, b in zip(sequences, sequences[1:])):
         raise ValueError("Address review needs consecutive Media Foundation delivery")
-    return tuple(frames[index].image for index in window), sequences[:-1]
+    images = tuple(frames[index].image for index in indexes)
+    hashes = tuple(sha256(image.tobytes()).hexdigest() for image in images)
+    if hashes[-1] in hashes[:-1]:
+        raise ValueError("Address and departure originals share identical luminance")
+    if len(set(hashes)) != len(hashes):
+        raise ValueError("Address or bridge frames contain identical original luminance")
+    return images[:-1], sequences[:-1], hashes[:-1]
 
 
 def _check_address_tracks(report, window, center, radius):
@@ -72,7 +79,7 @@ class _AddressSearch:
 def _review_stationary_span(observations, report, start, before, search):
     # The uninterrupted bridge is checked but contributes no rim pixels.
     bridge = tuple(range(start, before))
-    images, sequences = _window_frames(observations, bridge, before)
+    images, sequences, hashes = _window_frames(observations, bridge, before)
     _check_address_tracks(report, bridge, search.center, search.radius)
     images = images[:_ADDRESS_COUNT]
     thresholds = search.thresholds
@@ -82,9 +89,9 @@ def _review_stationary_span(observations, report, start, before, search):
         images, center_xy_px=search.center, radius_px=search.radius,
         thresholds=thresholds, clip_level=search.clip_level,
     )
-    hashes = tuple(sha256(image.tobytes()).hexdigest() for image in images)
     return NativeStationaryAddressReview(
-        bridge[:_ADDRESS_COUNT], sequences[:_ADDRESS_COUNT], hashes, rim, tuple(thresholds),
+        bridge[:_ADDRESS_COUNT], sequences[:_ADDRESS_COUNT], hashes[:_ADDRESS_COUNT],
+        rim, tuple(thresholds),
     )
 
 

@@ -155,3 +155,22 @@ def test_address_fallback_never_bypasses_missing_or_moving_bridge(failure):
         rows[4][1].driver_sample = _native_sample(207, discontinuity=True)
     with pytest.raises(ValueError, match="No earlier stationary block qualified"):
         review_native_stationary_address(rows, report, shot, allow_earlier=True, thresholds=(75, 110, 142))
+
+
+def test_repeated_last_stationary_raster_cannot_validate_an_earlier_address_original():
+    rows, report, shot = _window()
+    rows[3][1].image = rows[0][1].image.copy()
+    # Flags still say distinct and deliveries are consecutive.
+    with pytest.raises(ValueError, match="Address and departure originals share identical luminance"):
+        _review(rows, report, shot)
+
+
+def test_earlier_address_fallback_cannot_cross_unflagged_bridge_repeat():
+    rows, report, shot = _earlier_window()
+    # Force the nearest block to fail its rim check as before, and the last
+    # stationary frame to have the exact same raster as a checked bridge frame.
+    rows[5][1].image = rows[4][1].image.copy()
+    with pytest.raises(ValueError, match="No earlier stationary block qualified"):
+        review_native_stationary_address(
+            rows, report, shot, allow_earlier=True, thresholds=(75, 110, 142),
+        )
