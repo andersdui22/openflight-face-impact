@@ -607,14 +607,20 @@ def test_unconfirmed_faint_event_does_not_prevent_a_later_automatic_registration
     live._ball_options.update(ball_threshold=220, ball_minimum_area=120)
     live._tracker.ball_threshold = 220
     live._tracker.ball_minimum_area = 120
-    images = [frame.image for frame in _reflection_sequence(2, 8, 132)]
-    images += [np.full((120, 160), 12, np.uint8) for _ in range(10)]
-    images += [frame.image for frame in _reflection_sequence(0, 8, 218)]
+    first = [frame.image for frame in _reflection_sequence(2, 8, 132)]
+    reset = [np.full((120, 160), 12, np.uint8) for _ in range(10)]
+    second = [frame.image for frame in _reflection_sequence(0, 8, 218)]
     try:
-        for index, image in enumerate(images):
+        for index, image in enumerate(first):
+            live._observe(index, _frame(index, image, content_index=index))
+        # Verify rearming after an actual rejection, not the unrelated
+        # policy of dropping arrivals while the one-item analysis queue is full.
+        _wait_for(lambda: live.unconfirmed_ir_count == 1)
+        for index, image in enumerate([*reset, *second], len(first)):
             live._observe(index, _frame(index, image, content_index=index))
         _wait_for(lambda: live.confirmed_count == 1)
         status = live.status()
+        assert status["analysis_backlog_rejections"] == 0
         assert status["unconfirmed_ir_count"] == 1
         assert status["confirmed_count"] == 1
         assert status["latest_shot"]["departure_bracket_indexes"] == [29, 30]
