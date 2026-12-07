@@ -134,3 +134,24 @@ def test_refuses_delivery_gap_or_alternative_pose_without_interpolation():
     supplied["poses"] = (replace(first, origin=replace(first.origin, luminance_sha256="b" * 64)), *rest)
     result = review_recorded_ground_replay(stream, manifest, (1, 4), **supplied)
     assert result.first_contact.reason == result.low_point.reason == "pose_original_frame_mismatch"
+
+
+def test_known_break_before_first_selected_frame_does_not_cross_review_window():
+    stream, manifest, supplied = _fixture()
+    # Media Foundation marks a break immediately before this sample, not
+    # after it. Only indices 1–4 feed the pose reconstruction.
+    manifest["frames"][1]["driver_sample"]["discontinuity"] = True
+    manifest["frames"][0]["driver_sample"]["delivery_sequence"] = 880
+    result = review_recorded_ground_replay(stream, manifest, (1, 4), **supplied)
+    assert result.first_contact.status == "estimated"
+    assert result.first_contact.frame_bracket == (1, 2)
+    assert result.first_contact.ball_relative_mm == pytest.approx(-10)
+    assert result.low_point.status == "sampled"
+    assert result.low_point.sample_frame == 3
+
+
+def test_window_start_still_requires_a_known_discontinuity_flag():
+    stream, manifest, _ = _fixture()
+    del manifest["frames"][1]["driver_sample"]["discontinuity"]
+    with pytest.raises(ValueError, match="interrupted"):
+        read_ground_original_window(stream, manifest, 1, 4)

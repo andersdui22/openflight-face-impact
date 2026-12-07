@@ -27,9 +27,12 @@ def _window(manifest, first, last):
     return frames
 
 
-def _delivery(entry):
+def _delivery(entry, *, window_start):
     sample = entry.get("driver_sample")
-    if not isinstance(sample, dict) or sample.get("discontinuity") is not False:
+    discontinuity = sample.get("discontinuity") if isinstance(sample, dict) else None
+    # The flag describes the boundary *before* this sample. At the
+    # first selected frame that boundary is outside the replay evidence.
+    if discontinuity is not False and not (window_start and discontinuity is True):
         raise ValueError("Ground replay needs known uninterrupted driver delivery evidence")
     sequence = sample.get("delivery_sequence")
     if not _index(sequence):
@@ -64,7 +67,7 @@ def read_ground_original_window(stream, manifest, first, last):
         prior = min(prior_payload, prior_luma)
         if first <= index <= last:
             selected.append(GroundFrameOrigin(
-                manifest["id"], index, _delivery(entry), payload, luma,
+                manifest["id"], index, _delivery(entry, window_start=index == first), payload, luma,
                 prior if prior < index else None,
             ))
     return tuple(selected)
