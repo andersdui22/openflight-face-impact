@@ -67,3 +67,11 @@ matching frame hash. Selecting a board corner order and confirming that
 the physical board stayed still for both views remain separate manual
 steps. The hint does not pair frames, time-synchronize cameras, fit
 extrinsics, or produce a measurement.
+
+Each side now lists only recent finalized local checkerboard clips with
+the same opened camera identity and exact recording mode as its selected
+optics, excluding the optics source and ordinary swing recordings. The
+desktop-only list checks recorded metadata and the finalized index without
+opening image payloads. The selection can be refreshed after a clip is
+saved. A listed clip is not evidence that the board is visible; the chosen
+original and its board are verified separately.

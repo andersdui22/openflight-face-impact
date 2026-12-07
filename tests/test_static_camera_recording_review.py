@@ -343,3 +343,58 @@ def test_static_board_hint_does_not_reuse_same_luma_with_changed_chroma(archives
         "id": data["id"], "optics_candidate_json": json.dumps(optic), "exclude_frame_indexes": [0],
     })
     assert result["index"] == 2 and result["frame_sha256"] == rows[2]["sha256"]
+
+
+def test_static_board_catalogue_filters_saved_clips_without_reading_pixels(archives, tmp_path, monkeypatch):
+    from shutil import copytree
+
+    data, _ = archives
+    source = tmp_path / data["id"]
+    raw_optics = json.loads(data["primary_optics_candidate_json"])
+
+    def extra(key, **overrides):
+        path = tmp_path / (key * 32)
+        copytree(source, path)
+        manifest = json.loads((path / "recording.json").read_text())
+        (path / "recording.json").write_text(json.dumps({**manifest, "id": path.name, **overrides}))
+        return path
+
+    training = extra("1", capture_purpose=None)
+    other_mode = extra("2", mode={**raw_optics["mode"], "numerator": 120})
+    partial = extra("3")
+    (partial / "result.json").write_text('{"state":"partial","written":5}')
+    calibration = extra("4")
+    raw_optics["recording_id"] = calibration.name
+    corrupt = extra("5")
+    (corrupt / "recording.json").write_text("{")
+    incomplete = extra("6")
+    (incomplete / "frames.bin").unlink()
+    second_match = extra("7")
+    # Listing parses metadata/index and checks file extent, but cannot open a raw payload.
+    from pathlib import Path
+
+    original_open = Path.open
+
+    def checked_open(path, *args, **kwargs):
+        assert path.name != "frames.bin"
+        return original_open(path, *args, **kwargs)
+
+    assert training.exists() and other_mode.exists()
+    monkeypatch.setattr(Path, "open", checked_open)
+    client = server.app.test_client()
+    endpoint = "/api/face-impact/camera-setup/static-camera-board-clips"
+    local = {"X-OpenFlight-Camera-Setup": "1"}
+    desktop = {**local, "X-OpenFlight-Physical-Camera": "test-token"}
+    primary = {"optics_candidate_json": json.dumps(raw_optics)}
+    assert client.post(endpoint, json=primary, headers=local).status_code == 403
+    reply = client.post(endpoint, json=primary, headers=desktop)
+    assert reply.status_code == 200 and reply.headers["Cache-Control"] == "no-store"
+    assert reply.json == {"recordings": [second_match.name, source.name]}
+    overhead = client.post(endpoint, json={
+        "optics_candidate_json": data["secondary_optics_candidate_json"],
+    }, headers=desktop)
+    assert overhead.json == {"recordings": [data["secondary_id"]]}
+    raw_optics["camera_identity"] = "unused-mode"
+    assert client.post(endpoint, json={"optics_candidate_json": json.dumps(raw_optics)},
+                       headers=desktop).json == {"recordings": []}
+    assert client.post(endpoint, json={"optics_candidate_json": "{}"}, headers=desktop).status_code == 422
