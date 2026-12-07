@@ -36,7 +36,7 @@ def _gap(hypothesis, radii, ball_radius):
     return float(np.linalg.norm(offset) - ball_radius)
 
 
-def _for_gap(path, radii, ball_radius, target):
+def _phase_for_gap(path, radii, ball_radius, target):
     lower, upper = 0.0, 1.0
     for _ in range(24):
         phase = (lower + upper) / 2
@@ -45,7 +45,7 @@ def _for_gap(path, radii, ball_radius, target):
             lower = phase
         else:
             upper = phase
-    return next(path([(lower + upper) / 2]))
+    return (lower + upper) / 2
 
 
 def solve_live_contact_bracket(profile, left, right):
@@ -68,16 +68,24 @@ def _solve_live_contact_path(profile, path):
         or any(b >= a for a, b in zip(gaps, gaps[1:]))
     ):
         raise ValueError("The two frames do not support a unique approaching contact crossing")
-    nominal, early, late = [
-        _for_gap(path, radii, ball_radius, gap)
+    nominal_phase, early_phase, late_phase = [
+        _phase_for_gap(path, radii, ball_radius, gap)
         for gap in (0.0, _TANGENCY_BAND_MM, -_TANGENCY_BAND_MM)
     ]
+    # A rotating or curved path can leave the outline between the endpoints
+    # of the tangency band; even a straight path can pass nearer the origin.
+    # Include interior phase samples, not imaginary frames or a continuous bound.
+    band_phases = np.linspace(early_phase, late_phase, 9)
+    alternatives = list(path([
+        phase for phase in band_phases if abs(phase - nominal_phase) > 1e-10
+    ]))
+    nominal = next(path([nominal_phase]))
     outcome = estimate_face_impact(
         profile.face,
         outline,
         ball_radius,
         nominal,
-        [early, late],
+        alternatives,
         tangency_tolerance_mm=0.51,
         max_spread_mm=2.0,
     )

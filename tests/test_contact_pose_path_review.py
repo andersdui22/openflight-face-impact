@@ -117,3 +117,35 @@ def test_native_third_pose_does_not_replace_missing_independent_evidence(problem
         shot["local_clubhead"]["frames"][0]["candidate_policy"] = GEOMETRIC_REACQUISITION
     with pytest.raises(ValueError, match="independent|consecutive"):
         review_native_contact_pose_path(*inputs)
+
+
+def test_between_tangency_samples_the_face_can_cross_its_measured_outline():
+    from openflight.camera.contact_pose_path_review import review_contact_pose_path
+    from openflight.camera.real_shot_metric import ContactHypothesis
+
+    profile, before, _ = scene(outgoing_x=0.)
+    # Gap = 4 - 8s. The old samples at s = 7/16, 1/2, 9/16 are
+    # inside the face, but the quadratic at s = 17/32 crosses its toe.
+    def pose_at(phase):
+        contact_x = 40.02 - 64 * (phase - 17 / 32)**2
+        return RigidFrameTransform(np.eye(3), np.array([-contact_x, 0., 426 + 8 * phase]))
+
+    comparison = review_contact_pose_path(
+        profile, pose_at(-1),
+        ContactHypothesis(pose_at(0), before.ball_center_camera_mm),
+        ContactHypothesis(pose_at(1), before.ball_center_camera_mm),
+    )
+    assert comparison.baseline is not None
+    assert comparison.three_pose is None
+    assert comparison.three_pose_reason == "outline_or_phase_sensitivity"
+
+
+def test_samples_between_nominal_and_band_edges_contribute_to_radial_bounds():
+    from openflight.camera.real_shot_live_metric import solve_live_contact_bracket
+
+    profile, before, after = scene(outgoing_x=0., offset_x=.25, approach=(4., 0., 4.))
+    end = [(hyp.camera_from_face, hyp.ball_center_camera_mm) for hyp in (before, after)]
+    impact = solve_live_contact_bracket(profile, *end)
+    assert impact is not None
+    assert impact.x_mm == pytest.approx(.25, abs=1e-6)
+    assert impact.radial_bounds_mm[0] == pytest.approx(0., abs=1e-6)
