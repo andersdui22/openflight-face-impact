@@ -11,14 +11,15 @@ import numpy as np
 from .contact_pose_path_review import review_native_contact_pose_path
 from .continuous_recording import read_payload
 from .live_native_rim_size_review import review_native_rim_size
-from .live_subpixel_ball_review import review_native_subpixel_ball
-from .live_subpixel_pose_review import review_native_subpixel_pose
+from .live_subpixel_ball_review import _refine_ball_endpoint, review_native_subpixel_ball
+from .live_subpixel_pose_review import _refine_pose, review_native_subpixel_pose
 from .native_partial_contact_rim import (
     review_native_partial_contact_rim,
     suggest_native_partial_contact_foreground,
 )
 from .native_perspective_marker_review import review_unlabelled_middle_markers
 from .native_replay_detector import saved_detector_settings
+from .real_shot_live_metric import _prepare_live_contact, solve_live_contact_bracket
 from .real_shot_live_metric_profile import check_replay_calibration, prepare_live_metric_profile
 from .real_shot_marker_profile import _fit_profile, marker_profile
 from .real_shot_tracking import RealShotTracker
@@ -122,6 +123,41 @@ def _subpixel_variant(review, field, source, *, report_clipped=False):
     return comparison
 
 
+def _joint_subpixel_impact(source, variants):
+    pose, ball = (variants[key] for key in ("marker_pose", "ball_rim"))
+    value = {"baseline": pose["baseline"], "alternative": None, "withheld_reason": None}
+    if pose["alternative"] is None or ball["alternative"] is None:
+        value["withheld_reason"] = "Both independent subpixel alternatives must first qualify"
+        return value
+    if pose["baseline"] != ball["baseline"]:
+        return {**value, "withheld_reason": "Subpixel alternatives must share the same baseline"}
+
+    profile, observations, report, shot = source
+    tracks = {row["index"]: row["ball"] for row in report["frames"] if not row["duplicate"]}
+    try:
+        prepared = _prepare_live_contact(
+            profile, observations, report, shot, native_media_foundation=True,
+        )
+        combined = []
+        for index, image, markers, old, rim in zip(
+            prepared.bracket, prepared.images, prepared.marker_views,
+            prepared.geometries, prepared.rim_samples, strict=True,
+        ):
+            refined_pose, _, _ = _refine_pose(profile, image, markers)
+            center, _, _ = _refine_ball_endpoint(
+                profile, image, tracks[index], prepared.search_radius_px, (rim, old[1]),
+            )
+            combined.append((refined_pose.camera_from_face, center))
+        alternative = solve_live_contact_bracket(profile, combined[0], combined[1])
+    except (cv.error, np.linalg.LinAlgError):  # pylint: disable=no-member
+        return {**value, "withheld_reason": "Joint subpixel geometry could not be resolved"}
+    except ValueError as error:
+        return {**value, "withheld_reason": str(error)}
+    if alternative is None:
+        return {**value, "withheld_reason": "Joint subpixel impact exceeded the original limits"}
+    return {**value, "alternative": asdict(alternative)}
+
+
 def _subpixel_variants(profile, rows, report, shot, *, clipped_wings=False):
     source = profile, rows, report, shot
     comparison = {
@@ -132,6 +168,7 @@ def _subpixel_variants(profile, rows, report, shot, *, clipped_wings=False):
             review_native_subpixel_ball, "interpolated_impact", source,
         ),
     }
+    comparison["joint_pose_and_rim"] = _joint_subpixel_impact(source, comparison)
     if clipped_wings:
         comparison["clipped_marker_pose"] = _subpixel_variant(
             partial(review_native_subpixel_pose, allow_clipped_wings=True),
