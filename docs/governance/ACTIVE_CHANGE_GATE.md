@@ -849,3 +849,11 @@ which is separate from the live reference solver. Allow explicitly selecting
 physical hand while holding the existing outward validation and independent
 fit checks. Legacy input remains unchanged. This is a review-only candidate;
 no measurement or profile is updated. No admission of unreviewed face meshes.
+
+## 7 December 2026 — Original club dot held-out follow-up
+
+The owner authorized original-image investigation, local subpixel dot selection,
+measured scale independent of saved optics, and targeted replacement of
+unsuitable views. Base is the exact draft #425 head fcd8503. The narrow scope
+is documented in GUIDED_CLUB_DOT_REVIEW.md. There is no tolerance relaxation,
+benchmark change, physical gate approval, merge or release.

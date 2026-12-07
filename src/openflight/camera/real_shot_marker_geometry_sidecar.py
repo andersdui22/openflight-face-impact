@@ -203,10 +203,15 @@ def build_review_only_marker_sidecar(
         or candidate.get("optics_candidate_file_sha256") != binding["optics_file_sha256"]
     ):
         raise ValueError("Use the same camera, exact native mode and attached optics file bytes")
-    _, optics = _recording_candidate(profile["calibration_json"], {
+    optics_board, optics = _recording_candidate(profile["calibration_json"], {
         "id": candidate["recording_id"], "identity": {"opened": binding["camera_identity"]},
         "mode": binding["mode"],
     })
+    if "club_board" in candidate and candidate["club_board"] != {
+        "columns": optics_board.columns, "rows": optics_board.rows,
+        "square_size_mm": optics_board.square_size_mm,
+    }:
+        raise ValueError("A different club board scale requires a matching face geometry review before linking")
     _validate_optics(optics)
     fit, heldout = _candidate_provenance(candidate)
     geometry = candidate.get("geometry")

@@ -106,3 +106,47 @@ def test_unclipped_fit_cannot_ignore_an_occluded_inner_flank(gain):
     # the brightness mask. The remaining samples still fit almost perfectly.
     pixel[19:22, 23] = 17
     assert refine_observed_marker(pixel, seed) is None
+
+
+def test_broad_calibration_dot_localization_rejects_connected_clutter():
+    from openflight.camera.subpixel_marker import refine_calibration_dot
+
+    y, x = np.indices((41, 41), dtype=float)
+    expected = (20.36, 20.62)
+    radius = np.hypot(x - expected[0], y - expected[1])
+    image = np.rint(20 + 200 / (1 + np.exp((radius - 4.2) / 0.42))).astype(np.uint8)
+    detected = refine_calibration_dot(image, (21.4, 20.0))
+    assert detected is not None
+    assert np.linalg.norm(np.asarray(detected) - expected) < 0.15
+    image[18:23, 24:34] = 220
+    assert refine_calibration_dot(image, (21.4, 20.0)) is None
+
+
+def test_saved_dot_centre_proposal_binds_to_exact_image():
+    from hashlib import sha256
+    from io import BytesIO
+
+    import pytest
+
+    from openflight.camera.real_shot_recorded_correspondence import (
+        suggest_nearby_recorded_dot_centres,
+    )
+
+    yy, xx = np.indices((96, 96), dtype=float)
+    centre = (30.26, 31.68)
+    disk = np.hypot(xx - centre[0], yy - centre[1])
+    y = np.rint(20 + 200 / (1 + np.exp((disk - 4.2) / .42))).astype(np.uint8)
+    payload = y.tobytes() + bytes([128]) * (96 * 96 // 2)
+    digest = sha256(payload).hexdigest()
+    manifest = {
+        "mode": {"width": 96, "height": 96, "format": 2, "pixel_format": "NV12", "numerator": 210, "denominator": 1},
+        "frames": [{"index": 4, "offset": 0, "sha256": digest, "size": len(payload)}],
+    }
+    request = {"frame": {"index": 4, "frame_sha256": digest},
+               "marker_pixels_px": {"A": [31.0, 31.0], "B": [70.0, 40.0]}}
+    result = suggest_nearby_recorded_dot_centres(BytesIO(payload), manifest, request)
+    assert result["evidence_class"] == "local_original_luma_requires_review"
+    assert result["suggested_centres_px"] == {"A": pytest.approx(centre, abs=.15)}
+    assert request["marker_pixels_px"]["A"] == [31.0, 31.0]
+    with pytest.raises(ValueError, match="SHA-256"):
+        suggest_nearby_recorded_dot_centres(BytesIO(b"h" + payload[1:]), manifest, request)

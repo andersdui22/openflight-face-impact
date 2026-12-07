@@ -37,7 +37,7 @@ _ALLOWED = ("continuous-start", "continuous-stop", "continuous-status", "continu
             "continuous-calibrate", "continuous-setup-reference", "continuous-impact-review",
             "continuous-ground-replay-review", "continuous-ground-board-plane", "continuous-rim-review", "continuous-optical-edge-review", "continuous-impact-draft-review",
             "multiview-board-annotation", "multiview-suggest-views",
-            "multiview-marker-anchor-pixels",
+            "multiview-marker-anchor-pixels", "multiview-local-dot-centres",
             "multiview-face-landmarks", "multiview-face-surface", "multiview-face-fit-proposal",
             "multiview-marker-calibration", "multiview-marker-correspondence",
             "multiview-marker-bootstrap", "static-camera-pair-review",
@@ -577,16 +577,14 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
         return result
     if action == "multiview-suggest-views":
         from .real_shot_checkerboard_selection import suggest_club_annotation_views
-        from .real_shot_multiview_calibration import _recording_candidate
+        from .real_shot_multiview_calibration import _club_recording_candidate
 
         if data.get("rigid_board_attachment_confirmed") is not True:
             raise ValueError("Confirm that the checkerboard was rigidly attached to the club")
         prefer_anchor = data.get("prefer_visible_marker_anchor", False)
         if not isinstance(prefer_anchor, bool) or (prefer_anchor and named_view_reuse):
             raise ValueError("A marker anchor hint requires a new marker fitting plan")
-        optics = None if named_view_reuse else _recording_candidate(
-            data.get("optics_candidate_json"), manifest
-        )
+        optics = None if named_view_reuse else _club_recording_candidate(data, manifest)
         if not _analysis_lock.acquire(blocking=False):
             return {"error": "A recording analysis is already running"}, 409
         try:
@@ -603,9 +601,17 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
                     prefer_visible_marker_anchor=prefer_anchor,
                     repair=data.get("recheck_annotations"),
                     assisted_hashes=data.get("assisted_frame_hashes", ()),
+                    replace_index=data.get("replace_annotation_index"),
                 )
         finally:
             _analysis_lock.release()
+    if action == "multiview-local-dot-centres":
+        from .real_shot_recorded_correspondence import suggest_nearby_recorded_dot_centres
+
+        with (path / "frames.bin").open("rb") as stream:
+            return suggest_nearby_recorded_dot_centres(stream, manifest, data), 200, {
+                "Cache-Control": "no-store",
+            }
     if action == "multiview-marker-anchor-pixels":
         from .real_shot_recorded_correspondence import suggest_unlabelled_anchor_pixels
 
@@ -874,6 +880,7 @@ def recording_action(action, camera, data, *, physical_authorized, sole_mesh_sou
             **{key: diagnostics.get(key) for key in (
                 "optics_candidate_json", "annotations", "frame_plan", "failure",
                 "rigid_board_attachment_confirmed", "assisted_frame_hashes", "before_repair",
+                "club_board_square_size_mm",
             )},
         }, allow_nan=False)
         if len(diagnostics.encode()) > 120 * 1024:

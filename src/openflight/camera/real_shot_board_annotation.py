@@ -11,7 +11,7 @@ import cv2 as cv
 import numpy as np
 
 from .continuous_recording import read_payload
-from .real_shot_multiview_calibration import _recording_candidate
+from .real_shot_multiview_calibration import _club_recording_candidate
 from .recording_observations import decode_recorded_luma
 
 # OpenCV members are supplied by the native extension.
@@ -44,7 +44,7 @@ def assist_recording_board_annotation(stream, manifest, data):
     if frame is None:
         raise ValueError("Choose an existing frame index in the open recording")
 
-    board, calibration = _recording_candidate(data.get("optics_candidate_json"), manifest)
+    board, calibration = _club_recording_candidate(data, manifest)
     width, height = calibration.image_size
     if not 80 <= width <= 1920 or not 80 <= height <= 1200:
         raise ValueError("Board annotation requires frames between 80×80 and 1920×1200")

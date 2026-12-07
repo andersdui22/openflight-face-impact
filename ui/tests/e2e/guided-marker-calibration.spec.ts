@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair = false) {
+async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair = false, repairDots = false) {
   const id = 'a'.repeat(32);
   const digest = (index: number) => String(index + 1).repeat(64);
   const fit = [0, 2, 4];
@@ -36,8 +36,10 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair 
   );
   await page.route('**/camera-setup/multiview-suggest-views', (route) => {
     const request = route.request().postDataJSON();
+    if (repairDots) expect(request.club_board_square_size_mm).toBe(20);
     if (repair && request.recheck_annotations) {
       expect(request.recheck_annotations).toEqual(failedAnnotations);
+      expect(request.replace_annotation_index).toBe(repairDots ? 3 : undefined);
       return reply(route, {
         fit_views: fit.map((index) => ({ index, frame_sha256: digest(index) })),
         validation_views: [1, 6].map((index) => ({ index, frame_sha256: digest(index) })),
@@ -96,11 +98,14 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair 
 
   if (repair) {
     await page.route('**/camera-setup/multiview-marker-calibration', (route) => {
-      failedAnnotations = route.request().postDataJSON().annotations;
+      const request = route.request().postDataJSON();
+      failedAnnotations = request.annotations;
+      if (repairDots) expect(request.club_board_square_size_mm).toBe(20);
       return route.fulfill({ status: 422, json: { error: 'Frame 3: checkerboard pose is ambiguous' } });
     });
     await page.route('**/camera-setup/continuous-export', (route) => {
       const diagnostics = route.request().postDataJSON().calibration_diagnostics;
+      if (repairDots) expect(diagnostics.club_board_square_size_mm).toBe(20);
       expect(diagnostics.before_repair).toEqual({
         annotations: failedAnnotations,
         failure: 'Frame 3: checkerboard pose is ambiguous',
@@ -108,10 +113,19 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair 
       expect(diagnostics.annotations.validation_views.map((frame: { index: number }) => frame.index)).toEqual([1, 6]);
       return reply(route, { download: '/api/face-impact/camera-setup/continuous-download/test-ticket' });
     });
-    await page.route('**/camera-setup/continuous-download/test-ticket', (route) =>
-      route.fulfill({ headers: { 'Content-Disposition': 'attachment; filename="diagnostics.zip"' }, body: 'test' })
-    );
   }
+  await page.route('**/camera-setup/multiview-local-dot-centres', (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      id,
+      frame: { index: 3, frame_sha256: digest(3) },
+    });
+    return reply(route, {
+      index: 3,
+      frame_sha256: digest(3),
+      suggested_centres_px: { A: [119.75, 120.125] },
+      evidence_class: 'local_original_luma_requires_review',
+    });
+  });
   let staleAnchor = true;
   await page.route('**/camera-setup/multiview-marker-anchor-pixels', (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
@@ -190,6 +204,7 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair 
     mimeType: 'application/json',
     buffer: Buffer.from('{}'),
   });
+  if (repairDots) await review.getByLabel('Measured square size in this club recording').fill('20');
   await review.getByLabel('The board was rigidly fixed').check();
   const annotation = review.getByLabel('Annotate saved calibration frames');
   await annotation.getByText('Annotate saved calibration frames', { exact: true }).click();
@@ -348,6 +363,19 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair 
   await annotation.getByRole('img', { name: 'Raw saved frame for marker annotation' }).click({
     position: { x: 190, y: 145 },
   });
+  if (repairDots) {
+    await annotation.getByRole('button', { name: 'Review subpixel dot centres' }).click();
+    await expect(annotation.getByText('1 isolated dots refined', { exact: false })).toBeVisible();
+    await expect(coordinates).not.toContainText('A: 119.8, 120.1 px');
+    if (process.env.OPENFLIGHT_LOCAL_DOT_SCREENSHOT) {
+      await annotation.getByLabel('Local dot centre review').screenshot({
+        path: process.env.OPENFLIGHT_LOCAL_DOT_SCREENSHOT,
+      });
+    }
+    await annotation.getByRole('button', { name: 'Accept visible cyan dot centres' }).click();
+    await expect(coordinates).toContainText('A: 119.8, 120.1 px');
+    await expect(annotation.getByLabel('Use this frame for')).toHaveValue('validation_views');
+  }
   await annotation.getByRole('button', { name: 'Save corrected frame' }).click();
   if (guidedBootstrap) {
     await expect(evidence.getByText('D: 2 fit · 2 check. Needs 1 more fit.')).toBeVisible();
@@ -371,7 +399,11 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair 
   if (repair) {
     await fitButton.click();
     await expect(review.getByRole('alert')).toContainText('Frame 3: checkerboard pose is ambiguous');
-    await annotation.getByRole('button', { name: 'Recheck poses and replace unsuitable frames' }).click();
+    await annotation
+      .getByRole('button', {
+        name: repairDots ? 'Suggest alternative to frame 3' : 'Recheck poses and replace unsuitable frames',
+      })
+      .click();
     await expect(annotation.getByText('3 fit frames · 1 held-out frames')).toBeVisible();
     await expect(annotation.getByRole('button', { name: 'Check frame 1 (reviewed)' })).toBeDisabled();
     await expect(fitButton).toBeDisabled();
@@ -379,11 +411,22 @@ async function exerciseMarkerGuide(page: Page, guidedBootstrap: boolean, repair 
     await expect(annotation.getByText('Check: Frame 3: checkerboard pose is ambiguous')).toBeVisible();
     await annotate(6);
     await expect(fitButton).toBeEnabled();
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      review.getByRole('button', { name: 'Export calibration diagnostics ZIP' }).click(),
-    ]);
-    expect(download.suggestedFilename()).toBe('diagnostics.zip');
+    await page.evaluate(() => {
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        const path = new URL(this.href).pathname;
+        if (path.includes('/continuous-download/')) {
+          document.body.dataset.testDownloadRoute = path;
+          return;
+        }
+        click.call(this);
+      };
+    });
+    await review.getByRole('button', { name: 'Export calibration diagnostics ZIP' }).click();
+    await expect(page.locator('body')).toHaveAttribute(
+      'data-test-download-route',
+      '/api/face-impact/camera-setup/continuous-download/test-ticket'
+    );
   }
 }
 
@@ -395,3 +438,6 @@ test('suggests exact marker centers only in planned fitting views after a hand-l
 
 test('replaces only the bad held-out frame and exports the prior failed annotations', ({ page }) =>
   exerciseMarkerGuide(page, false, true));
+
+test('reviews local dot centers and preserves other marks when a control image is replaced', ({ page }) =>
+  exerciseMarkerGuide(page, false, true, true));

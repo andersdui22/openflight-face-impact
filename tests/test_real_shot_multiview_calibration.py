@@ -425,3 +425,46 @@ def test_reversed_corner_order_does_not_make_an_existing_fit_view_independent():
     )
     with pytest.raises(ValueError, match="duplicate checkerboard"):
         _solve(fit, [reused, *heldout[1:]])
+
+
+def test_recording_board_scale_can_differ_from_saved_optics():
+    from io import BytesIO
+
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    _, payloads, manifest, data = _recording_case()
+    original = fit_recording_multiview_markers(BytesIO(payloads), manifest, data)
+    overridden = fit_recording_multiview_markers(
+        BytesIO(payloads), manifest, {**data, "club_board_square_size_mm": 20.0}
+    )
+    assert overridden["club_board"]["square_size_mm"] == 20.0
+    assert overridden["optics_candidate_file_sha256"] == original["optics_candidate_file_sha256"]
+    original_mm = np.asarray(original["geometry"]["marker_xyz_board_mm"])
+    override_mm = np.asarray(overridden["geometry"]["marker_xyz_board_mm"])
+    assert np.allclose(override_mm, original_mm * (20.0 / BOARD.square_size_mm))
+    assert not overridden["metric_impact_ready"]
+
+
+def test_reports_multiple_held_out_marker_failures_and_exact_views():
+    _, fit, check = _case()
+    check[0] = _corrupt(check[0], "dot-1", 1.0)
+    check[1] = _corrupt(check[1], "dot-4", 1.0)
+    with pytest.raises(ValueError) as failure:
+        _solve(fit, check)
+    message = str(failure.value)
+    for dot, view in (("dot-1", check[0]), ("dot-4", check[1])):
+        assert f"{dot}: held-out marker projection exceeds" in message
+        assert f"frame {view.view_id}: 1.000 px" in message
+
+
+@pytest.mark.parametrize("value", [True, "20", 0, 251, None, float("nan")])
+def test_invalid_club_board_scale_does_not_fall_back(value):
+    from io import BytesIO
+
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    _, payloads, manifest, data = _recording_case()
+    with pytest.raises(ValueError, match="measured checkerboard square size"):
+        fit_recording_multiview_markers(
+            BytesIO(payloads), manifest, {**data, "club_board_square_size_mm": value}
+        )

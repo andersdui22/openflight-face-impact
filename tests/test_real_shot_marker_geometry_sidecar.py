@@ -205,3 +205,13 @@ def test_protected_review_returns_validation_error_for_wrong_optics_or_mutated_m
     response = client.post(route, json=data, headers=headers)
     assert response.status_code == 422
     assert "Invalid native mode denominator" in response.json["error"]
+
+
+def test_different_recording_board_scale_cannot_be_linked_to_unmatched_face_review():
+    profile, candidate, ids = _fixtures()
+    candidate["club_board"] = {**asdict(fixture.BOARD), "square_size_mm": 20.0}
+    assert fixture.BOARD.square_size_mm != 20.0
+    with pytest.raises(ValueError, match="different club board scale"):
+        _bind(profile, candidate, ids)
+    candidate["club_board"] = asdict(fixture.BOARD)
+    assert _matches(_bind(profile, candidate, ids), profile)

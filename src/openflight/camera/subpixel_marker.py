@@ -111,3 +111,74 @@ def refine_observed_marker(image, seed_xy, *, allow_censored_core=False):
     if np.linalg.norm(refined - seed) > 0.75:
         return None
     return tuple(map(float, refined))
+
+
+def _subpixel_crossings(patch, support, level):
+    x_edges = support[:, :-1] != support[:, 1:]
+    y_edges = support[:-1, :] != support[1:, :]
+    yx, xx = np.nonzero(x_edges)
+    yy, xy = np.nonzero(y_edges)
+    x0, x1 = patch[yx, xx], patch[yx, xx + 1]
+    y0, y1 = patch[yy, xy], patch[yy + 1, xy]
+    if np.any((x0 >= level) == (x1 >= level)) or np.any((y0 >= level) == (y1 >= level)):
+        return None
+    return np.concatenate((
+        np.column_stack((xx + (level - x0) / (x1 - x0), yx)),
+        np.column_stack((xy, yy + (level - y0) / (y1 - y0))),
+    )).astype(np.float32)
+
+
+def _closed_dot_centre(cv, patch, level, half):
+    _, labels = cv.connectedComponents((patch >= level).astype(np.uint8), connectivity=8)
+    component = labels[half, half]
+    if not component:
+        return None
+    support = labels == component
+    if not 12 <= np.count_nonzero(support) <= 135:
+        return None
+    if any(row.any() for row in (support[0], support[-1], support[:, 0], support[:, -1])):
+        return None
+    edges = _subpixel_crossings(patch, support, level)
+    if edges is None or len(edges) < 16:
+        return None
+    centre, axes, angle = cv.fitEllipse(edges)
+    if min(axes) < 3 or max(axes) > 14 or max(axes) > min(axes) * 1.5:
+        return None
+    dx, dy = (edges - centre).T
+    sine, cosine = np.sin(np.deg2rad(angle)), np.cos(np.deg2rad(angle))
+    norm = np.hypot((cosine * dx + sine * dy) / axes[0], (-sine * dx + cosine * dy) / axes[1])
+    if np.max(np.abs(norm * 2 - 1)) > 0.26:
+        return None
+    return np.asarray(centre)
+
+
+def refine_calibration_dot(image, seed_xy):
+    """Localize a user-identified visible, broad dot from multiple closed raw-luma edges."""
+    import cv2 as cv  # pylint: disable=import-outside-toplevel,no-member
+
+    raster, seed = np.asarray(image), np.asarray(seed_xy, dtype=float)
+    if raster.ndim != 2 or raster.dtype != np.uint8 or seed.shape != (2,) or not np.isfinite(seed).all():
+        return None
+    x, y = map(round, seed)
+    half = 8
+    if not (half <= x < raster.shape[1] - half and half <= y < raster.shape[0] - half):
+        return None
+    patch = raster[y-half:y+half+1, x-half:x+half+1].astype(float)
+    ring = np.concatenate((patch[0], patch[-1], patch[1:-1, 0], patch[1:-1, -1]))
+    background = float(np.median(ring))
+    peak = float(np.max(patch[half-2:half+3, half-2:half+3]))
+    if peak - background < 35:
+        return None
+    centres = []
+    for fraction in (0.45, 0.58, 0.71):
+        centre = _closed_dot_centre(cv, patch, background + fraction * (peak - background), half)
+        if centre is None:
+            return None
+        centres.append(centre)
+    point = np.mean(centres, axis=0)
+    if max(np.linalg.norm(centre - point) for centre in centres) > 0.32:
+        return None
+    point += (x - half, y - half)
+    if np.linalg.norm(point - seed) > 2.5:
+        return None
+    return tuple(map(float, point))

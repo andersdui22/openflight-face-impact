@@ -324,7 +324,7 @@ def _camera_action(action, server):
                   "continuous-ground-strike-inputs",
                   "continuous-luma-window",
                   "continuous-impact-review", "multiview-board-annotation", "multiview-marker-calibration",
-                  "multiview-marker-anchor-pixels",
+                  "multiview-marker-anchor-pixels", "multiview-local-dot-centres",
                   "multiview-marker-correspondence", "multiview-marker-bootstrap", "continuous-metric-analytics",
                   "static-camera-pair-review",
                   "history-transfer-preview", "history-transfer-restore",
