@@ -288,6 +288,8 @@ def _alternative_address_scene(case):
     for index in (6, 7):
         image = stable[1].image.copy()
         image[0, 0] += 7 if case == "repeated" else index
+        if case in ("valid", "motion", "endpoint", "single"):
+            image[image == 116] += index - 6
         ball = stable_row["ball"].copy()
         if case == "motion" and index == 6:
             ball["x"] += 4
@@ -321,7 +323,7 @@ def test_alternate_radius_records_both_original_support_hashes_without_replacing
     assert provenance["original_luma_sha256"] == [digests[8], digests[9]]
 
 
-@pytest.mark.parametrize("case", ("single", "repeated", "motion", "endpoint"))
+@pytest.mark.parametrize("case", ("single", "repeated", "repeated_rim", "motion", "endpoint"))
 def test_alternate_radius_requires_independent_stationary_rims_and_unchanged_endpoint_gates(case):
     with pytest.raises(ValueError, match="contrast"):
         estimate_live_metric(*_alternative_address_scene(case))
@@ -471,6 +473,8 @@ def _native_single_address_scene(case):
     for index in (6, 7):
         pixels = stable[1].image.copy()
         pixels[0, 0] += index
+        if case == "pair_fallback":
+            pixels[pixels == 116] += index - 6
         if case != "missing" or index != 6:
             observations.insert(index - 5, (index, SimpleNamespace(image=pixels), False))
     for index, frame, _ in observations:
