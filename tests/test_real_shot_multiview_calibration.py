@@ -175,12 +175,13 @@ def test_small_synthetic_pixel_error_has_reported_residual_and_reasonable_depth(
     assert not result.physically_validated
 
 
-def _recording_case():
+def _recording_case(*, same_fit_and_holdout_luma=False):
     import json
     from hashlib import sha256
 
     points, fit, held_out = _case()
-    mode = {"width": 640, "height": 480, "format": 2}
+    mode = {"width": 640, "height": 480, "format": 2,
+            "numerator": 210, "denominator": 1, "pixel_format": "NV12"}
     optical = {
         "schema": "openflight-real-shot-calibration-candidate-v1",
         "recording_id": "separate-optics",
@@ -191,10 +192,15 @@ def _recording_case():
                    "fit_rms_px": .1, "held_out_rms_px": [.11, .13, .15]},
     }
     frames, observations = [], []
-    payloads = bytes(range(1, 8))
+    payloads = bytearray()
     for index, view in enumerate((*fit, *held_out)):
-        digest = sha256(payloads[index:index + 1]).hexdigest()
-        frames.append({"index": index, "sha256": digest, "size": 1, "offset": index})
+        # Give each original a distinct native payload, even when two views
+        # share the exact same decoded luminance and differ only in chroma.
+        y = 0 if same_fit_and_holdout_luma and index == len(fit) else index
+        pixels = bytes([32 + y]) * (640 * 480) + bytes([128 + index]) * (640 * 480 // 2)
+        digest = sha256(pixels).hexdigest()
+        frames.append({"index": index, "sha256": digest, "size": len(pixels), "offset": len(payloads)})
+        payloads.extend(pixels)
         observations.append({"index": index, "frame_sha256": digest,
                              "board_pixels_px": view.board_pixels_px.tolist(),
                              "marker_pixels_px": view.marker_pixels_px})
@@ -383,3 +389,18 @@ def test_board_depth_sensitivity_matches_independent_finite_difference_projectio
     assert _solve(fit, heldout).marker_quality[0].board_depth_response_mm_per_px == pytest.approx(
         expected, rel=1e-6,
     )
+
+
+
+def test_rejects_repeated_decoded_luminance_across_fit_and_held_out():
+    from io import BytesIO
+
+    from openflight.camera.real_shot_multiview_calibration import fit_recording_multiview_markers
+
+    _, payloads, manifest, data = _recording_case(same_fit_and_holdout_luma=True)
+    fit = data["annotations"]["fit_views"][0]
+    held_out = data["annotations"]["validation_views"][0]
+    assert fit["frame_sha256"] != held_out["frame_sha256"]
+    assert fit["board_pixels_px"] != held_out["board_pixels_px"]
+    with pytest.raises(ValueError, match="distinct luminance"):
+        fit_recording_multiview_markers(BytesIO(payloads), manifest, data)

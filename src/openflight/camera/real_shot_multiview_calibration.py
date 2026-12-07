@@ -21,6 +21,7 @@ from .calibrated_rays import calibrated_pixel_rays
 from .checkerboard_calibration import Checkerboard, CheckerboardCalibration
 from .continuous_recording import read_payload
 from .real_shot_calibration import _board
+from .recording_observations import decode_recorded_luma
 from .rigid_frame import RigidFrameTransform
 
 
@@ -407,6 +408,19 @@ def _annotation_group(raw_group, *, minimum, evidence, stream, seen, max_points=
     return views, provenance
 
 
+def _require_distinct_luminance(stream, manifest, rows, *, subject):
+    """Reject repeated measured rasters, even if chroma gives a different payload SHA."""
+    entries = {entry["index"]: entry for entry in manifest["frames"]}
+    hashes = set()
+    for row in rows:
+        payload = read_payload(stream, entries[row["index"]])
+        image = decode_recorded_luma(payload, manifest["mode"])
+        digest = sha256(image.tobytes()).digest()
+        if digest in hashes:
+            raise ValueError(f"{subject} need distinct luminance images")
+        hashes.add(digest)
+
+
 def fit_recording_multiview_markers(stream, manifest, data):
     """Fit a recording-bound candidate from operator-supplied annotations, never save it."""
     if data.get("rigid_board_attachment_confirmed") is not True:
@@ -423,6 +437,10 @@ def fit_recording_multiview_markers(stream, manifest, data):
     )
     validation, validation_provenance = _annotation_group(
         annotations["validation_views"], minimum=2, evidence=evidence, stream=stream, seen=seen
+    )
+    _require_distinct_luminance(
+        stream, manifest, (*fit_provenance, *validation_provenance),
+        subject="Marker fitting and held-out views",
     )
     geometry = calibrate_multiview_markers(
         calibration, board, fit, validation,
