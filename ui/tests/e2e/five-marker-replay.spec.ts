@@ -31,6 +31,7 @@ for (const count of [4, 5] as const) {
       count === 4
         ? ['observed', 'observed', 'weak_observed', 'estimated']
         : ['observed', 'observed', 'observed', 'weak_observed', 'estimated'];
+    const reacquiredEvidence = positions.map((_, slot) => (count === 5 && slot === 4 ? 'estimated' : 'observed'));
     const observation = {
       state: 'ball_stable',
       marker_candidates: positions,
@@ -79,10 +80,10 @@ for (const count of [4, 5] as const) {
                     },
                     {
                       index: 2,
-                      status: 'matched_full',
+                      status: count === 5 ? 'matched_partial' : 'matched_full',
                       positions_px: positions,
-                      observed: positions.map(() => true),
-                      marker_evidence: positions.map(() => 'observed'),
+                      observed: reacquiredEvidence.map((state) => state === 'observed'),
+                      marker_evidence: reacquiredEvidence,
                       image_plane_center_px: [303, 221],
                       angle_relative_to_anchor_deg: 87,
                       candidate_policy: 'club_profile_geometric_reacquisition',
@@ -153,6 +154,13 @@ for (const count of [4, 5] as const) {
     await page.getByRole('button', { name: 'Next frame' }).click();
     await expect(page.locator('[data-image-plane-pose]')).toHaveCount(1);
     await expect(page.getByText(/does not establish a continuous contact pose/)).toBeVisible();
+    await expect(
+      page.getByText(
+        count === 5 ? /Pattern re-identified from 4 observed dots/ : /Pattern re-identified from all 4 observed dots/
+      )
+    ).toBeVisible();
+    await expect(page.locator('[data-evidence="observed"]')).toHaveCount(4);
+    await expect(page.locator('[data-evidence="estimated"]')).toHaveCount(count === 5 ? 1 : 0);
     if (count === 5 && process.env.OPENFLIGHT_REPLAY_POSE_SCREENSHOT) {
       await page.getByText(/does not establish a continuous contact pose/).scrollIntoViewIfNeeded();
       await page.screenshot({ path: process.env.OPENFLIGHT_REPLAY_POSE_SCREENSHOT, type: 'jpeg', quality: 72 });

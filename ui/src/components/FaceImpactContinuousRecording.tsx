@@ -1717,8 +1717,8 @@ export function FaceImpactContinuousRecording({
               {profileDots
                 ? `${profileReplayName[0].toUpperCase()}${profileReplayName.slice(1)} profile · ${profileDots.filter((dot) => dot.state === 'observed').length} observed · ${profileDots.filter((dot) => dot.state === 'weak_observed').length} weak · ${profileDots.filter((dot) => dot.state === 'estimated').length} estimated. Colours: yellow observed, orange weak, dashed blue estimated. M1–M${profileReplayCount} are local profile slots, not verified physical identities.`
                 : `No unambiguous ${profileReplayName} profile match for this frame. Switch to Observations to see unlabelled candidates.`}
-              {profileObservation?.reacquired &&
-                ' Full pattern re-identified in this frame. It does not establish a continuous contact pose.'}
+              {profileObservation?.reacquiredObservedCount != null &&
+                ` Pattern re-identified from ${profileObservation.reacquiredObservedCount === profileReplayCount ? 'all ' : ''}${profileObservation.reacquiredObservedCount} observed dots. It does not establish a continuous contact pose.`}
               {showImagePose &&
                 (profileObservation?.imagePose
                   ? ' Dashes show a fitted centre and orientation in the image plane, not a 3D or contact measurement.'
