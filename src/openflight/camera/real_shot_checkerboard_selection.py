@@ -28,6 +28,8 @@ from .recording_observations import decode_recorded_luma
 
 _MIN_VIEWS = MIN_FIT_VIEWS + MIN_VALIDATION_VIEWS
 _MIN_GRID_SHIFT = 0.015
+_MIN_FIT_SCALE_RATIO = 1.15
+_MIN_FIT_PERSPECTIVE_SPAN = 0.035
 _BOARD_DIRECTION_ADVICE_DEG = 5.
 
 
@@ -159,12 +161,37 @@ def _fit_diagnostics(views: list[_View]) -> tuple[tuple[float, float], float, fl
     scales = [view.scale for view in views]
     scale_ratio = max(scales) / min(scales)
     perspective = float(np.ptp([view.perspective for view in views], axis=0).max())
-    if scale_ratio < 1.15 or perspective < 0.035:
+    if scale_ratio < _MIN_FIT_SCALE_RATIO or perspective < _MIN_FIT_PERSPECTIVE_SPAN:
         raise ValueError(
             "Sampled checkerboard fit views need more variation in size and perspective; "
             "move the board nearer/farther and tilt it in different directions"
         )
     return span, scale_ratio, perspective
+
+
+def _qualify_optics_fit(initial, unused):
+    try:
+        return initial, _fit_diagnostics(initial)
+    except ValueError:
+        # Only original views not yet assigned to either role. No intrinsic
+        # fit or held-out result influences the choice. Keep the primary
+        # largest-board frame and exchange no more than one fitting view.
+        candidates = []
+        for spare in unused:
+            for slot in range(1, len(initial)):
+                proposed = initial[:slot] + [spare] + initial[slot + 1:]
+                try:
+                    diagnostics = _fit_diagnostics(proposed)
+                except ValueError:
+                    continue
+                span, scale, perspective = diagnostics
+                support = min(scale / _MIN_FIT_SCALE_RATIO, perspective / _MIN_FIT_PERSPECTIVE_SPAN)
+                rank = (-round(support, 9), -round(sum(span), 9), spare.index, initial[slot].index)
+                candidates.append((rank, proposed, diagnostics))
+        if not candidates:
+            raise
+        _, selected, diagnostics = min(candidates, key=lambda row: row[0])
+        return selected, diagnostics
 
 
 def _verified_projections(  # pylint: disable=too-many-arguments
@@ -219,7 +246,10 @@ def suggest_recording_checkerboard_views(
     reserved = {2, 6, 10}
     fit = [view for index, view in enumerate(ranked) if index not in reserved]
     validation = [view for index, view in enumerate(ranked) if index in reserved]
-    span, scale_ratio, perspective = _fit_diagnostics(fit)
+    assigned = {view.index for view in ranked}
+    fit, (span, scale_ratio, perspective) = _qualify_optics_fit(
+        fit, (view for view in projections if view.index not in assigned),
+    )
     return CheckerboardViewSelection(
         tuple(sorted(view.index for view in fit)),
         tuple(sorted(view.index for view in validation)),

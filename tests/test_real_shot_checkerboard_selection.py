@@ -465,3 +465,41 @@ def test_sideways_precheck_can_replace_the_middle_fit_view_and_keep_the_anchor()
         "alternate_fitting_index": 3,
         "replaced_fitting_index": 1,
     }
+
+
+def test_optics_selection_can_use_an_unused_original_without_moving_the_check_split(render_board):
+    poses = (
+        ((-0.058897, -0.050923, 0.11052), (-176.0029, -122.4825, 541.5198)),
+        ((0.036899, 0.019793, -0.107093), (-157.5089, -72.151, 443.3777)),
+        ((-0.0472, -0.033027, -0.185599), (-149.1013, -48.5816, 484.2401)),
+        ((-0.06191, 0.004401, 0.110129), (-55.8589, -120.565, 477.2997)),
+        ((-0.058396, -0.042924, 0.124655), (-178.9647, -95.735, 531.3901)),
+        ((-0.00941, -0.032813, 0.161298), (-127.2915, -115.2622, 471.4101)),
+        ((-0.024657, 0.039659, 0.028633), (-3.0229, -101.0546, 451.199)),
+        ((0.069555, 0.011031, 0.162737), (-15.6455, -82.9222, 515.8562)),
+        ((-0.014033, -0.003983, 0.079552), (-229.7176, -13.6337, 466.2247)),
+        ((-0.068514, 0.041604, 0.171512), (-120.6303, -111.9443, 519.7824)),
+        ((-0.014666, 0.041716, -0.181804), (-167.8794, -23.3935, 434.1761)),
+        ((-0.040565, 0.019888, 0.058974), (-88.9253, -101.189, 450.7324)),
+        ((0.171871, 0.100123, 0.122827), (-41.2358, -113.9864, 506.8879)),
+        ((0.128431, 0.011211, 0.016956), (-110.6796, -77.5349, 538.8606)),
+        ((0.228293, -0.131252, 0.175963), (4.5691, -118.5043, 477.0314)),
+        ((-0.042425, 0.054674, -0.180779), (-157.4614, -108.4354, 545.3711)),
+    )
+    images = [render_board(*pose) for pose in poses]
+    stream, manifest = _record(images, native=True)
+    result = suggest_recording_checkerboard_views(stream, manifest, reference.BOARD)
+    assert len(result.fit_frame_indexes) == 10
+    assert result.validation_frame_indexes == (13, 23, 35)
+    assert 33 in result.fit_frame_indexes
+    by_index = dict(zip((entry["index"] for entry in manifest["frames"]), images, strict=True))
+    fitted = calibrate_checkerboard(
+        reference.BOARD,
+        [by_index[index] for index in result.fit_frame_indexes],
+        [by_index[index] for index in result.validation_frame_indexes],
+        max_validation_rms_px=1.0,
+    )
+    assert max(fitted.validation_rms_px) < 1.0
+    assert not set(result.fit_frame_indexes) & set(result.validation_frame_indexes)
+    assert result.fit_scale_ratio >= 1.15 and result.fit_perspective_span >= .035
+    assert not result.physically_validated
