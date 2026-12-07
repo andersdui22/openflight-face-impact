@@ -34,9 +34,8 @@ def _scene_with_fractional_lobes(curved, *, fast=True, seed_quantization=0.25):
     return scene
 
 
-@pytest.mark.parametrize("curved", (False, True))
-def test_preserves_baseline_and_compares_independent_subpixel_pose_fit(curved):
-    scene = _scene_with_fractional_lobes(curved)
+def test_preserves_baseline_and_compares_independent_subpixel_pose_fit():
+    scene = _scene_with_fractional_lobes(False)
     baseline = estimate_live_metric(*scene, native_media_foundation=True)
     review = review_native_subpixel_pose(*scene)
     assert review.baseline_impact.x_mm == baseline["impact"]["x_mm"]
@@ -49,7 +48,7 @@ def test_preserves_baseline_and_compares_independent_subpixel_pose_fit(curved):
     assert review.original_luma_sha256 == tuple(
         sha256(frame.image.tobytes()).hexdigest() for _, frame, _ in scene[1]
     )
-    expected = estimate_live_metric(*_scene(curved, fast=True))["impact"]
+    expected = estimate_live_metric(*_scene(False, fast=True))["impact"]
     x, y = expected["x_mm"], expected["y_mm"]
     baseline_shift = hypot(review.baseline_impact.x_mm - x, review.baseline_impact.y_mm - y)
     refined_shift = hypot(review.refined_impact.x_mm - x, review.refined_impact.y_mm - y)
@@ -57,6 +56,23 @@ def test_preserves_baseline_and_compares_independent_subpixel_pose_fit(curved):
     for comparison in review.pose_fits:
         assert comparison.refined_rms_px < comparison.baseline_rms_px
         assert comparison.max_marker_shift_px <= .75
+
+
+def test_curved_scene_with_mixed_ball_and_marker_pixels_withholds_only_alternate():
+    scene = _scene_with_fractional_lobes(True)
+    baseline = estimate_live_metric(*scene, native_media_foundation=True)
+    review = review_native_subpixel_pose(*scene)
+    # This fixture has a lobe embedded in the bright, partially overwritten
+    # ball raster. A low residual on just the selected pixels does not make
+    # the lobe an independent observation.
+    assert review.refined_impact is None
+    assert review.withheld_reason == (
+        "Not every strong observed marker supports an independent subpixel fit"
+    )
+    assert review.baseline_impact.x_mm == baseline["impact"]["x_mm"]
+    assert review.baseline_impact.y_mm == baseline["impact"]["y_mm"]
+    assert review.sensor_contact_time_known is False
+    assert review.physically_validated is False
 
 
 def test_withholds_the_alternate_pose_when_one_observed_dot_has_no_independent_lobe():
