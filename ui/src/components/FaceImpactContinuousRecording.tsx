@@ -1,3 +1,4 @@
+import { readStaticReviewOptics, saveStaticReviewOptics } from '../utils/staticReviewOptics';
 import { chooseSavedOptics, sameOpticsCamera, savedOpticsCatalog } from '../utils/savedOpticsCatalog';
 import { savedContactOptics } from '../utils/savedContactOptics';
 import type { BoundStudioSole } from '../services/clubStudioMesh';
@@ -217,6 +218,7 @@ export function FaceImpactContinuousRecording({
   const rescueCamera = backupCameraReady ? liveCamera : undefined;
   const rescueCameraKey = backupCameraKey(rescueCamera);
   const [reviewOptics, setReviewOptics] = useState<OpticsCandidate[]>([]);
+  const [independentOptics, setIndependentOptics] = useState(readStaticReviewOptics);
   const [opticalRimGuide, setOpticalRimGuide] = useState<OpticalRimGuide>();
   const [reviewedGroundBoard, setReviewedGroundBoard] = useState<ReviewedGroundBoard>();
   const [reviewedGroundAddress, setReviewedGroundAddress] = useState<GroundAddressInput>();
@@ -307,15 +309,15 @@ export function FaceImpactContinuousRecording({
   const step = replayPlaybackStep(frame, nextFrame, pacing);
   const playing = playRequested && step.delayMs !== null;
   const persistedOptics = useMemo(() => savedOpticsCatalog(soleClubBag.profiles), [soleClubBag]);
-  const reviewedOpticsChoices = useMemo(
-    () => [
-      ...reviewOptics,
-      ...persistedOptics.filter(
-        (candidate) => !reviewOptics.some((recent) => recent.candidate_sha256 === candidate.candidate_sha256)
-      ),
-    ],
-    [reviewOptics, persistedOptics]
-  );
+  const reviewedOpticsChoices = useMemo(() => {
+    // The explicitly archived standalone revision survives a later session fit;
+    // neither candidate is automatically installed into live measurement.
+    const options = new Map<string, OpticsCandidate>();
+    for (const candidate of [...independentOptics, ...reviewOptics, ...persistedOptics]) {
+      if (!options.has(candidate.candidate_sha256)) options.set(candidate.candidate_sha256, candidate);
+    }
+    return [...options.values()];
+  }, [independentOptics, reviewOptics, persistedOptics]);
   const fittedOptics =
     lastOptics &&
     recording &&
@@ -1158,6 +1160,9 @@ export function FaceImpactContinuousRecording({
                 )
               );
             }}
+            onSaveStaticOptics={
+              desktop ? (candidate) => setIndependentOptics(saveStaticReviewOptics(candidate)) : undefined
+            }
             sessionOptics={matchingOptics}
             onOpenClubLibrary={desktop && onOpenSetup ? () => onOpenSetup('clubs') : undefined}
           />

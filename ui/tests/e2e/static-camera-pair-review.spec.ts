@@ -22,6 +22,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
   let rejectOriginal = false;
   let changedOptics = false;
   let reviewCount = 0;
+  let fitCount = 0;
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
     if (/\/camera-setup\/(start|stop|restore-selected|continuous-live-start|continuous-live-stop)$/.test(path)) {
@@ -62,6 +63,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
   await page.route('**/api/face-impact/camera-setup/continuous-calibrate', (route) => {
     const { id } = route.request().postDataJSON();
     const s = side(id);
+    fitCount++;
     return route.fulfill({
       json: {
         ...cameras[s],
@@ -69,7 +71,16 @@ test('desktop pairs two independently fitted views without starting a camera or 
         candidate_sha256: digest(s),
         geometry: null,
         schema: 'openflight-real-shot-calibration-candidate-v1',
-        optics: { fit_rms_px: changedOptics ? 0.15 : 0.14, held_out_rms_px: [0.19, 0.21, 0.22] },
+        optics: {
+          fit_rms_px: changedOptics ? 0.15 : 0.14,
+          held_out_rms_px: [0.19, 0.21, 0.22],
+          camera_matrix: [
+            [700, 0, cameras[s].mode.width / 2],
+            [0, 680, cameras[s].mode.height / 2],
+            [0, 0, 1],
+          ],
+          distortion: [0, 0, 0, 0, 0],
+        },
       },
     });
   });
@@ -166,7 +177,7 @@ test('desktop pairs two independently fitted views without starting a camera or 
       body: Buffer.from([aBall, bBall].includes(route.request().postDataJSON().id) ? ballPng : boardPng, 'base64'),
     })
   );
-  async function fitBothOptics() {
+  async function fitBothOptics(save = false) {
     await page
       .getByRole('navigation', { name: 'Face Impact navigation' })
       .getByRole('button', { name: 'History & replay' })
@@ -198,6 +209,15 @@ test('desktop pairs two independently fitted views without starting a camera or 
       await form.getByLabel('Measured square (mm)').fill('15');
       await form.getByRole('button', { name: 'Find suitable frames and fit optics' }).click();
       await expect(form.getByRole('status')).toContainText(changedOptics ? 'Fit RMS 0.15 px' : 'Fit RMS 0.14 px');
+      if (save) {
+        const saveOptics = form.getByRole('button', { name: 'Save optics for static camera review' });
+        if (id === bCal && process.env.OPENFLIGHT_STATIC_OPTICS_SCREENSHOT) {
+          await saveOptics.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+          await page.screenshot({ path: process.env.OPENFLIGHT_STATIC_OPTICS_SCREENSHOT, type: 'jpeg', quality: 72 });
+        }
+        await saveOptics.click();
+        await expect(form.getByText('Optics saved independently for static review')).toBeVisible();
+      }
     }
   }
   await fitBothOptics();
@@ -326,8 +346,19 @@ test('desktop pairs two independently fitted views without starting a camera or 
   await expect(panel.getByRole('alert')).toContainText('saved optics no longer match');
   expect(reviewCount).toBe(before);
   changedOptics = false;
-  await fitBothOptics();
+  await fitBothOptics(true);
+  const oldFits = fitCount;
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Face Impact section' })
+    .getByRole('button', { name: 'Calibration' })
+    .click();
+  await panel.getByText('Review two fixed cameras', { exact: true }).click();
+  await expect(panel.getByLabel('Primary optics').locator('option')).toHaveCount(3);
   await resume.click();
+  expect(fitCount).toBe(oldFits);
+  expect(reviewCount).toBe(before);
   await expect(panel.getByText('References restored.', { exact: false })).toBeVisible();
   if (process.env.OPENFLIGHT_STATIC_DRAFT_SCREENSHOT) {
     await panel
